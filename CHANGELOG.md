@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.1 - 2026-12-04
+
+- macOS release builds are notarized by Apple and stapled, so the
+  downloaded app opens without a Gatekeeper prompt.
+
 ## 0.1.0 - 2026-12-04
 
 - macOS builds are Developer ID signed (hardened runtime, secure
