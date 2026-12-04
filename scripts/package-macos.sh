@@ -27,7 +27,24 @@ plist="$app_path/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c 'Delete :LSBackgroundOnly' "$plist" >/dev/null 2>&1 || true
 /usr/libexec/PlistBuddy -c 'Add :LSBackgroundOnly bool false' "$plist"
 
-# This is an ad-hoc signature for local execution, not a Developer ID signature
-# and not evidence of notarization.
-codesign --force --deep --sign - "$app_path"
+# Signing identity: CODESIGN_IDENTITY wins when set ("-" forces an ad-hoc
+# signature). Otherwise the first "Developer ID Application" identity in the
+# keychain is used, falling back to ad-hoc when none exists (e.g. CI). A
+# Developer ID signature gives the app a stable designated requirement, so
+# macOS keeps Accessibility permission across rebuilds. It is not notarized.
+identity="${CODESIGN_IDENTITY:-}"
+if [[ -z "$identity" ]]; then
+  identity="$(security find-identity -v -p codesigning 2>/dev/null \
+    | awk -F'"' '/"Developer ID Application: / { print $2; exit }')"
+fi
+
+if [[ -z "$identity" || "$identity" == "-" ]]; then
+  echo "Signing ad-hoc (no Developer ID Application identity found)" >&2
+  codesign --force --deep --sign - "$app_path"
+else
+  echo "Signing with: $identity" >&2
+  codesign --force --deep --options runtime --timestamp \
+    --sign "$identity" "$app_path"
+fi
+codesign --verify --deep --strict "$app_path"
 echo "$app_path"

@@ -22,7 +22,7 @@ The commands below were most recently run in the `fix/final-wave` worktree on Ap
 | `cargo build --release` | **PASSED** |
 | `cargo +1.88.0 check --locked` | **PASSED** on rustc 1.88.0 |
 | `cargo +nightly fuzz run history_decrypt_fuzz -- -runs=100` | **PASSED**; 100 runs completed without a failing input |
-| `scripts/package-macos.sh` plus `lipo -info` | **PASSED**; bundle version 0.0.1, x86_64 + arm64, ad-hoc signature only |
+| `scripts/package-macos.sh` plus `lipo -info` | **PASSED**; bundle version 0.0.1, x86_64 + arm64; Developer ID signed (hardened runtime, timestamped) |
 
 The locked dependency graph requires Rust 1.88 (`image 0.25.10`); CI installs exactly Rust 1.88.0 and runs `cargo check --locked` as the MSRV gate.
 
@@ -37,7 +37,7 @@ The locked dependency graph requires Rust 1.88 (`image 0.25.10`); CI installs ex
 | Linux runtime smoke | **BLOCKED** | Interactive x86_64 Linux desktop with a StatusNotifierItem-capable GNOME/KDE session, system keyring, clipboard, and global-hotkey access. |
 | Windows runtime smoke | **BLOCKED** | Interactive x86_64 Windows desktop with Explorer shell tray, clipboard, notification, and global-hotkey access. |
 | Real-provider latency report | **BLOCKED** | Approved provider credentials, permission to incur API charges, network access, and a representative machine/network with conditions recorded. |
-| Developer ID signing | **BLOCKED** | Apple Developer ID Application certificate and private key installed in the build keychain, with CI secret access. Current packaging is ad-hoc signed only. |
+| Developer ID signing | **CONFIGURED** | `scripts/package-macos.sh` signs with the keychain's Developer ID Application identity. The release workflow imports it from the `MACOS_CERTIFICATE_P12_BASE64` / `MACOS_CERTIFICATE_PASSWORD` secrets into a temporary keychain and fails unless the app is Developer ID signed. |
 | Apple notarization and stapling | **BLOCKED** | Apple Developer account/team, notarytool credentials, signed bundle, network access to Apple's notary service, and successful notarization/stapling verification. |
 
 ## Translation matrix

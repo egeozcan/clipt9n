@@ -62,11 +62,38 @@ jobs:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
       - name: install cargo-bundle
         run: cargo install cargo-bundle --version 0.11.0 --locked
+      - name: import Developer ID signing certificate
+        env:
+          MACOS_CERTIFICATE_P12_BASE64: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+        run: |
+          if [ -z "$MACOS_CERTIFICATE_P12_BASE64" ] || [ -z "$MACOS_CERTIFICATE_PASSWORD" ]; then
+            echo "MACOS_CERTIFICATE_P12_BASE64 and MACOS_CERTIFICATE_PASSWORD secrets are required" >&2
+            exit 1
+          fi
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          keychain_password="$(openssl rand -base64 32)"
+          certificate="$RUNNER_TEMP/certificate.p12"
+          printf '%s' "$MACOS_CERTIFICATE_P12_BASE64" | base64 --decode > "$certificate"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$certificate" -k "$keychain" -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          rm -f "$certificate"
+          security find-identity -v -p codesigning "$keychain"
       - name: package universal app
+        env:
+          CODESIGN_IDENTITY: Developer ID Application
         run: scripts/package-macos.sh
       - name: verify and archive universal app
         run: |
           lipo -info target/release/bundle/osx/clipt9n.app/Contents/MacOS/clipt9n
+          codesign --verify --deep --strict --verbose=2 target/release/bundle/osx/clipt9n.app
+          codesign -dv --verbose=2 target/release/bundle/osx/clipt9n.app 2>&1 \
+            | grep -q '^Authority=Developer ID Application: ' \
+            || { echo "app is not Developer ID signed" >&2; exit 1; }
           ditto -c -k --keepParent target/release/bundle/osx/clipt9n.app clipt9n-macos-universal.app.zip
           shasum -a 256 clipt9n-macos-universal.app.zip > clipt9n-macos-universal.app.zip.sha256
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -76,6 +103,9 @@ jobs:
             clipt9n-macos-universal.app.zip
             clipt9n-macos-universal.app.zip.sha256
           if-no-files-found: error
+      - name: remove signing keychain
+        if: always()
+        run: security delete-keychain "$RUNNER_TEMP/signing.keychain-db" 2>/dev/null || true
 
   linux-binary:
     name: Linux x86_64 package
