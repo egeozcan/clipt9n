@@ -9,9 +9,10 @@ use crate::ui::prompt_default_inner_size;
 impl super::ClipApp {
     pub(super) fn update_setup_wizard(
         &mut self,
-        ctx: &egui::Context,
+        ui: &mut egui::Ui,
         mut model: crate::ui::setup::SetupWizardModel,
     ) {
+        let ctx = &ui.ctx().clone();
         // Reject edits made between frames before draining results. This
         // prevents a result for the prior immutable scope from touching the
         // newly-edited model.
@@ -39,7 +40,7 @@ impl super::ClipApp {
             }
         }
 
-        let mut outcome = crate::ui::setup::draw(ctx, &mut model);
+        let mut outcome = crate::ui::setup::draw(ui, &mut model);
         // Edits can occur inside draw, including in the same frame as a Save
         // click. Invalidate and suppress that outcome before any persistence.
         if invalidate_changed_verification(&mut self.setup_verification_gen, &mut model) {
@@ -635,7 +636,7 @@ mod tests {
         Mock::given(method("POST"))
             .and(path("/chat/completions"))
             .and(body_json(serde_json::json!({
-                "model": "gpt-4o-mini",
+                "model": "gpt-6-luna",
                 "messages": [
                     {"role": "system", "content": "system"},
                     {"role": "user", "content": "Hello, world."}

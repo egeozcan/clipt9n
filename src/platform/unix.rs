@@ -161,7 +161,8 @@ pub(crate) fn secure_atomic_write(
         )
     })?;
     let mut random = [0u8; 8];
-    rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut random);
+    rand::TryRng::try_fill_bytes(&mut rand::rngs::SysRng, &mut random)
+        .expect("OS random number generator failed");
     let suffix = u64::from_ne_bytes(random);
     let temp_path = parent.join(format!(
         ".{}.tmp-{}-{suffix:016x}",

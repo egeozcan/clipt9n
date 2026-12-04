@@ -84,8 +84,9 @@ impl super::ClipApp {
         }
     }
 
-    pub(super) fn update_settings(&mut self, ctx: &egui::Context, mut model: Box<SettingsModel>) {
-        let outcome = crate::ui::settings::draw(ctx, &mut model);
+    pub(super) fn update_settings(&mut self, ui: &mut egui::Ui, mut model: Box<SettingsModel>) {
+        let ctx = &ui.ctx().clone();
+        let outcome = crate::ui::settings::draw(ui, &mut model);
         match outcome {
             Some(SettingsOutcome::Cancel) => {
                 tracing::info!("settings cancelled — no changes written");

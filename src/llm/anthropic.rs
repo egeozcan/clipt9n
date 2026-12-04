@@ -68,6 +68,9 @@ struct AnthropicResponse {
 struct AnthropicContent {
     #[serde(rename = "type")]
     kind: String,
+    /// Absent on non-text blocks (e.g. `thinking`, which current Claude
+    /// models emit by default), so it must not be required.
+    #[serde(default)]
     text: String,
 }
 

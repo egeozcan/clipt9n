@@ -41,10 +41,10 @@ pub fn format_preview(text: &str) -> String {
     }
 }
 
-pub fn draw(ctx: &egui::Context, model: &SizeConfirmModel) -> Option<SizeConfirmOutcome> {
+pub fn draw(ui: &mut egui::Ui, model: &SizeConfirmModel) -> Option<SizeConfirmOutcome> {
     let mut clicked: Option<SizeConfirmOutcome> = None;
     theme::window_frame(
-        ctx,
+        ui,
         "Confirm send",
         Some("clipt9n · large clipboard"),
         |ui| {
@@ -182,7 +182,7 @@ fn confirm_button(ui: &mut egui::Ui) -> egui::Response {
     if response.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Send"));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Send"));
     response
 }
 
@@ -230,7 +230,7 @@ fn cancel_button(ui: &mut egui::Ui) -> egui::Response {
     if response.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Cancel"));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Cancel"));
     response
 }
 

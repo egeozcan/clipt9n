@@ -47,12 +47,14 @@ fn clicking_the_literal_slot_text_fires_pick_outcome() {
     let state = Arc::new(Mutex::new(fresh_state("Guten Tag.")));
     let state_clone = Arc::clone(&state);
 
-    let mut harness = Harness::new(move |ctx| {
-        let mut s = state_clone.lock().unwrap();
-        if let Some(PromptOutcome::Pick(n)) = draw(ctx, &s.cfg, &s.model, None, &mut None) {
-            s.picked = Some(n);
-        }
-    });
+    let mut harness = Harness::builder()
+        .allow_missing_glyphs()
+        .build_ui(move |ui| {
+            let mut s = state_clone.lock().unwrap();
+            if let Some(PromptOutcome::Pick(n)) = draw(ui, &s.cfg, &s.model, None, &mut None) {
+                s.picked = Some(n);
+            }
+        });
 
     // Lay out one frame so the AccessKit tree (with bounding rects) is built.
     harness.run();
@@ -78,13 +80,7 @@ fn clicking_the_literal_slot_text_fires_pick_outcome() {
 
     // Step 2: Get the Label's pixel rect from AccessKit (egui populates
     // this when the widget is laid out).
-    let bounds = label_node
-        .raw_bounds()
-        .expect("inner 'English' Label node must have raw_bounds after layout");
-    let center = egui::Pos2::new(
-        ((bounds.x0 + bounds.x1) / 2.0) as f32,
-        ((bounds.y0 + bounds.y1) / 2.0) as f32,
-    );
+    let center = label_node.rect().center();
 
     // Step 3: Inject raw pointer events at the Label's center. These
     // flow through egui's hit-test priority queue, which is the path

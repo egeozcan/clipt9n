@@ -899,12 +899,12 @@ mod tests {
     fn round_trip_with_100_random_strings() {
         // Spec exit criterion §M5 #5: encrypt → store → load → decrypt
         // for 100 random strings of varying length.
-        use rand::distributions::{Alphanumeric, DistString};
+        use rand::distr::{Alphanumeric, SampleString};
         let h = History::in_memory(test_key()).unwrap();
         let mut originals = Vec::with_capacity(100);
         for i in 0..100 {
             let len = (i % 50) + 1;
-            let s = Alphanumeric.sample_string(&mut rand::thread_rng(), len);
+            let s = Alphanumeric.sample_string(&mut rand::rng(), len);
             let mut e = fixture_entry("translate", &s, &s);
             e.created_at = i as i64;
             h.insert(e).unwrap();

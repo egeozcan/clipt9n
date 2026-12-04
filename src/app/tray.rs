@@ -22,10 +22,11 @@ impl super::ClipApp {
 
     pub(super) fn update_confirming_tray_hide(
         &mut self,
-        ctx: &egui::Context,
+        ui: &mut egui::Ui,
         model: crate::ui::tray_modal::TrayHideModel,
     ) {
-        let outcome = crate::ui::tray_modal::draw(ctx, &model);
+        let ctx = &ui.ctx().clone();
+        let outcome = crate::ui::tray_modal::draw(ui, &model);
         match outcome {
             Some(crate::ui::tray_modal::TrayHideOutcome::Cancel) => {
                 self.dismiss_tray_modal_to_idle(ctx);

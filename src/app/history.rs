@@ -92,10 +92,11 @@ impl super::ClipApp {
 
     pub(super) fn update_showing_history(
         &mut self,
-        ctx: &egui::Context,
+        ui: &mut egui::Ui,
         mut model: crate::ui::history::HistoryModel,
     ) {
-        let click_outcome = crate::ui::history::draw(ctx, &mut model);
+        let ctx = &ui.ctx().clone();
+        let click_outcome = crate::ui::history::draw(ui, &mut model);
         // Banner is one-shot per session — clear AFTER the first draw
         // renders it, so subsequent frames don't re-render it.
         model.show_corruption_banner = false;

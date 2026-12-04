@@ -28,7 +28,8 @@ pub const TRAY_HIDE_MODAL_SIZE: Vec2 = Vec2::new(440.0, 220.0);
 
 /// Paint the modal. Returns at most one outcome per frame (the user
 /// either pressed a button or did not).
-pub fn draw(ctx: &egui::Context, model: &TrayHideModel) -> Option<TrayHideOutcome> {
+pub fn draw(ui: &mut egui::Ui, model: &TrayHideModel) -> Option<TrayHideOutcome> {
+    let ctx = &ui.ctx().clone();
     let mut outcome: Option<TrayHideOutcome> = None;
 
     egui::Window::new("hide-icon-confirm")

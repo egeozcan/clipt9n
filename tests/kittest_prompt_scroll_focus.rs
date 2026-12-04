@@ -47,8 +47,9 @@ fn arrow_down_keeps_focus_through_scroll_to_last_slot() {
     // Constrain to a small height so the 8-slot list overflows the
     // ScrollArea and scrolling is required to reveal slots 5–8.
     let mut harness = Harness::builder()
+        .allow_missing_glyphs()
         .with_size(egui::Vec2::new(480.0, 380.0))
-        .build(move |ctx| {
+        .build_ui(move |ui| {
             let mut s = state_clone.lock().unwrap();
             let focus_target = if s.first_frame {
                 s.first_frame = false;
@@ -57,7 +58,7 @@ fn arrow_down_keeps_focus_through_scroll_to_last_slot() {
                 None
             };
             let mut focused = None;
-            let _ = draw(ctx, &s.cfg, &s.model, focus_target, &mut focused);
+            let _ = draw(ui, &s.cfg, &s.model, focus_target, &mut focused);
             s.focused_slot = focused;
         });
 
@@ -74,7 +75,7 @@ fn arrow_down_keeps_focus_through_scroll_to_last_slot() {
     // would clear focus once a slot below the visible region was reached
     // (typically around slot 5 with this harness size).
     for expected in 2..=8u8 {
-        harness.press_key(Key::ArrowDown);
+        harness.key_press(Key::ArrowDown);
         // Several steps so the scroll animation completes before we
         // sample focus state.
         for _ in 0..6 {

@@ -99,12 +99,9 @@ impl super::ClipApp {
         }
     }
 
-    pub(super) fn update_showing_glossary(
-        &mut self,
-        ctx: &egui::Context,
-        mut model: GlossaryModel,
-    ) {
-        match crate::ui::glossary::draw(ctx, &mut model) {
+    pub(super) fn update_showing_glossary(&mut self, ui: &mut egui::Ui, mut model: GlossaryModel) {
+        let ctx = &ui.ctx().clone();
+        match crate::ui::glossary::draw(ui, &mut model) {
             Some(GlossaryOutcome::Close) => {
                 tracing::info!("glossary editor closed — no changes written");
                 self.dismiss_glossary_to_idle(ctx);

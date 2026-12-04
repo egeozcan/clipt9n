@@ -9,6 +9,7 @@
 
 use clipt9n::llm::templates::TemplateKind;
 use clipt9n::ui::templates::{draw, TemplatesModel, TemplatesOutcome};
+use egui_kittest::kittest::NodeT;
 use egui_kittest::kittest::Queryable;
 use egui_kittest::Harness;
 use std::sync::{Arc, Mutex};
@@ -25,12 +26,14 @@ fn harness(
 ) -> (Harness<'static>, Arc<Mutex<Option<TemplatesOutcome>>>) {
     let outcome = Arc::new(Mutex::new(None));
     let outcome_sink = Arc::clone(&outcome);
-    let harness = Harness::new(move |ctx| {
-        let mut m = model.lock().unwrap();
-        if let Some(produced) = draw(ctx, &mut m) {
-            *outcome_sink.lock().unwrap() = Some(produced);
-        }
-    });
+    let harness = Harness::builder()
+        .allow_missing_glyphs()
+        .build_ui(move |ui| {
+            let mut m = model.lock().unwrap();
+            if let Some(produced) = draw(ui, &mut m) {
+                *outcome_sink.lock().unwrap() = Some(produced);
+            }
+        });
     (harness, outcome)
 }
 
@@ -120,7 +123,7 @@ fn reset_is_disabled_when_the_slot_already_matches_the_built_in() {
 
     let reset = h.get_by_label("Reset to default");
     assert!(
-        reset.is_disabled(),
+        reset.accesskit_node().is_disabled(),
         "nothing to reset on an untouched default"
     );
 }
@@ -143,7 +146,7 @@ fn escape_closes_immediately_when_nothing_was_edited() {
     let (mut h, outcome) = harness(Arc::clone(&model));
     h.run();
 
-    h.press_key(egui::Key::Escape);
+    h.key_press(egui::Key::Escape);
     h.run();
 
     assert_eq!(*outcome.lock().unwrap(), Some(TemplatesOutcome::Close));
@@ -161,7 +164,7 @@ fn escape_on_an_edited_template_asks_before_discarding() {
     let (mut h, outcome) = harness(Arc::clone(&model));
     h.run();
 
-    h.press_key(egui::Key::Escape);
+    h.key_press(egui::Key::Escape);
     h.run();
 
     assert_eq!(
@@ -187,7 +190,7 @@ fn escape_asks_even_when_the_edit_is_in_a_kind_that_is_not_showing() {
     let (mut h, outcome) = harness(Arc::clone(&model));
     h.run();
 
-    h.press_key(egui::Key::Escape);
+    h.key_press(egui::Key::Escape);
     h.run();
 
     assert_eq!(*outcome.lock().unwrap(), None);
@@ -239,11 +242,11 @@ fn a_read_only_kind_says_why_and_offers_no_editable_field() {
     let _ = h.get_by_label_contains("empty string");
     let source = h.get_by_label("Translate template source");
     assert!(
-        source.is_disabled(),
+        source.accesskit_node().is_disabled(),
         "an override that config disabled must not be typed into"
     );
     let reset = h.get_by_label("Reset to default");
-    assert!(reset.is_disabled());
+    assert!(reset.accesskit_node().is_disabled());
 }
 
 #[test]
@@ -259,7 +262,7 @@ fn an_unreadable_override_shows_its_error_and_still_opens() {
     let _ = h.get_by_label_contains("permission denied");
     // Still usable: the user can rebuild the file from here.
     let source = h.get_by_label("Translate template source");
-    assert!(!source.is_disabled());
+    assert!(!source.accesskit_node().is_disabled());
 }
 
 #[test]

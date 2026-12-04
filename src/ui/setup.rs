@@ -240,12 +240,12 @@ pub fn verify_enabled(model: &SetupWizardModel) -> bool {
 }
 
 /// Paint the wizard. Returns at most one outcome per frame.
-pub fn draw(ctx: &egui::Context, model: &mut SetupWizardModel) -> Option<SetupOutcome> {
+pub fn draw(ui: &mut egui::Ui, model: &mut SetupWizardModel) -> Option<SetupOutcome> {
     let mut outcome: Option<SetupOutcome> = None;
     let frame = egui::CentralPanel::default()
         .frame(egui::Frame::new().fill(theme::PANEL).inner_margin(20.0));
 
-    frame.show(ctx, |ui| {
+    frame.show(ui, |ui| {
         ui.set_max_width(540.0); // 580px outer - 2 × 20px margin
                                  // Wrap entire wizard in a ScrollArea so long content (e.g.
                                  // provider error messages) doesn't get clipped by the fixed
@@ -340,7 +340,7 @@ pub fn draw(ctx: &egui::Context, model: &mut SetupWizardModel) -> Option<SetupOu
                         // a button role, so we provide the WidgetInfo explicitly.
                         let card_label = label.to_string();
                         resp.widget_info(|| {
-                            egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &card_label)
+                            egui::WidgetInfo::labeled(egui::Role::Button, true, &card_label)
                         });
                         if resp.clicked() {
                             model.provider = (*id).to_string();
@@ -404,7 +404,7 @@ pub fn draw(ctx: &egui::Context, model: &mut SetupWizardModel) -> Option<SetupOu
                     // `on_hover_text` takes self, so we check clicked() before calling it.
                     let toggle_resp = ui.button(RichText::new(toggle_label).monospace().size(11.0));
                     toggle_resp.widget_info(|| {
-                        egui::WidgetInfo::labeled(egui::WidgetType::Button, true, hover_text)
+                        egui::WidgetInfo::labeled(egui::Role::Button, true, hover_text)
                     });
                     let key_toggled = toggle_resp.clicked();
                     toggle_resp.on_hover_text(hover_text);
@@ -504,7 +504,8 @@ pub fn draw(ctx: &egui::Context, model: &mut SetupWizardModel) -> Option<SetupOu
 
                 ui.horizontal(|ui| {
                     let mut t = model.test_translation;
-                    ui.checkbox(&mut t, "");
+                    ui.checkbox(&mut t, "")
+                        .accessible_name("Test with a real translation");
                     model.test_translation = t;
                     ui.label(
                         RichText::new("Test with a real translation")
@@ -634,7 +635,7 @@ fn draw_check_row(ui: &mut egui::Ui, label: &str, detail: &str, status: CheckSta
         CheckStatus::Idle => ("○", theme::INK_3),
         CheckStatus::Running => ("◐", theme::WARN),
         CheckStatus::Ok => ("✓", theme::GOOD),
-        CheckStatus::Fail => ("✕", theme::BAD),
+        CheckStatus::Fail => ("×", theme::BAD),
     };
     ui.horizontal(|ui| {
         ui.label(
@@ -823,16 +824,16 @@ mod tests {
 
     #[test]
     fn default_model_returns_provider_specific_models() {
-        assert_eq!(default_model("anthropic"), "claude-haiku-4-5-20251001");
-        assert_eq!(default_model("openai"), "gpt-4o-mini");
-        assert_eq!(default_model("gemini"), "gemini-2.0-flash");
+        assert_eq!(default_model("anthropic"), "claude-haiku-5-5");
+        assert_eq!(default_model("openai"), "gpt-6-luna");
+        assert_eq!(default_model("gemini"), "gemini-3.5-flash-lite");
         assert_eq!(default_model("ollama"), "llama3.2");
-        assert_eq!(default_model("deepseek"), "deepseek-v4-flash");
+        assert_eq!(default_model("deepseek"), "deepseek-flash");
     }
 
     #[test]
     fn default_model_falls_back_to_anthropic_for_unknown() {
-        assert_eq!(default_model("nonexistent"), "claude-haiku-4-5-20251001");
+        assert_eq!(default_model("nonexistent"), "claude-haiku-5-5");
     }
 
     #[test]

@@ -140,14 +140,14 @@ pub fn slot_strings(slot: SlotDef, cfg: &Config) -> (&str, &str) {
 /// focused. Callers use this to implement arrow-key wrap-around and
 /// keyboard navigation that stays within the slot list.
 pub fn draw(
-    ctx: &egui::Context,
+    ui: &mut egui::Ui,
     cfg: &Config,
     model: &PromptModel,
     focus_target: Option<u8>,
     focused_slot: &mut Option<u8>,
 ) -> Option<PromptOutcome> {
     let mut clicked: Option<PromptOutcome> = None;
-    theme::window_frame(ctx, "Translate clipboard", Some("clipt9n · prompt"), |ui| {
+    theme::window_frame(ui, "Translate clipboard", Some("clipt9n · prompt"), |ui| {
         if model.clipboard_text.is_empty() {
             draw_empty(ui);
         } else {
@@ -527,8 +527,7 @@ fn draw_slot_row(
 
     // AccessKit / VoiceOver hook.
     let label_for_a11y = label.to_string();
-    response
-        .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &label_for_a11y));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label_for_a11y));
 
     if hovered {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);

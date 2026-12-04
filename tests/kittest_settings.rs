@@ -40,12 +40,14 @@ fn harness_for(model: SettingsModel) -> Rig {
     let outcome: Arc<Mutex<Option<SettingsOutcome>>> = Arc::new(Mutex::new(None));
     let model_clone = Arc::clone(&model);
     let outcome_clone = Arc::clone(&outcome);
-    let harness = Harness::new(move |ctx| {
-        let mut m = model_clone.lock().unwrap();
-        if let Some(o) = draw(ctx, &mut m) {
-            *outcome_clone.lock().unwrap() = Some(o);
-        }
-    });
+    let harness = Harness::builder()
+        .allow_missing_glyphs()
+        .build_ui(move |ui| {
+            let mut m = model_clone.lock().unwrap();
+            if let Some(o) = draw(ui, &mut m) {
+                *outcome_clone.lock().unwrap() = Some(o);
+            }
+        });
     (harness, model, outcome)
 }
 
@@ -186,7 +188,7 @@ fn changed_hotkey_surfaces_the_restart_notice() {
 fn escape_dispatches_cancel() {
     let (mut harness, _model, outcome) = harness_for(model_on(SettingsTab::Provider));
     harness.run();
-    harness.press_key(egui::Key::Escape);
+    harness.key_press(egui::Key::Escape);
     harness.run();
     assert_eq!(*outcome.lock().unwrap(), Some(SettingsOutcome::Cancel));
 }

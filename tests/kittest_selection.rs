@@ -46,12 +46,14 @@ fn selection_capture_prompt_shows_clipboard_text_and_language_chip() {
     )));
     let state_clone = Arc::clone(&state);
 
-    let mut harness = Harness::new(move |ctx| {
-        let mut s = state_clone.lock().unwrap();
-        if let Some(o) = draw(ctx, &s.cfg, &s.model, None, &mut None) {
-            s.outcome = Some(o);
-        }
-    });
+    let mut harness = Harness::builder()
+        .allow_missing_glyphs()
+        .build_ui(move |ui| {
+            let mut s = state_clone.lock().unwrap();
+            if let Some(o) = draw(ui, &s.cfg, &s.model, None, &mut None) {
+                s.outcome = Some(o);
+            }
+        });
     harness.run();
 
     // The clipboard preview must render the text — the preview block
@@ -85,12 +87,14 @@ fn unknown_language_shows_fallback_chip_and_still_renders_text() {
     }));
     let state_clone = Arc::clone(&state);
 
-    let mut harness = Harness::new(move |ctx| {
-        let mut s = state_clone.lock().unwrap();
-        if let Some(o) = draw(ctx, &s.cfg, &s.model, None, &mut None) {
-            s.outcome = Some(o);
-        }
-    });
+    let mut harness = Harness::builder()
+        .allow_missing_glyphs()
+        .build_ui(move |ui| {
+            let mut s = state_clone.lock().unwrap();
+            if let Some(o) = draw(ui, &s.cfg, &s.model, None, &mut None) {
+                s.outcome = Some(o);
+            }
+        });
     harness.run();
 
     // Clipboard header is always visible.
@@ -114,25 +118,21 @@ fn clicking_slot_after_selection_capture_fires_pick() {
     )));
     let state_clone = Arc::clone(&state);
 
-    let mut harness = Harness::new(move |ctx| {
-        let mut s = state_clone.lock().unwrap();
-        if let Some(o) = draw(ctx, &s.cfg, &s.model, None, &mut None) {
-            s.outcome = Some(o);
-        }
-    });
+    let mut harness = Harness::builder()
+        .allow_missing_glyphs()
+        .build_ui(move |ui| {
+            let mut s = state_clone.lock().unwrap();
+            if let Some(o) = draw(ui, &s.cfg, &s.model, None, &mut None) {
+                s.outcome = Some(o);
+            }
+        });
     harness.run();
 
     // Find slot 4 (Fix grammar) — it renders as a clickable row.
     // Use raw pixel events on the inner Label, same pattern as
     // kittest_prompt.rs for the M4 regression.
     let label_node = harness.get(by().role(Role::Label).label("Fix grammar").include_labels());
-    let bounds = label_node
-        .raw_bounds()
-        .expect("'Fix grammar' label must have raw_bounds after layout");
-    let center = egui::Pos2::new(
-        ((bounds.x0 + bounds.x1) / 2.0) as f32,
-        ((bounds.y0 + bounds.y1) / 2.0) as f32,
-    );
+    let center = label_node.rect().center();
 
     let modifiers = egui::Modifiers::default();
     {
@@ -183,12 +183,14 @@ fn glossary_chips_render_after_selection_capture() {
     }));
     let state_clone = Arc::clone(&state);
 
-    let mut harness = Harness::new(move |ctx| {
-        let mut s = state_clone.lock().unwrap();
-        if let Some(o) = draw(ctx, &s.cfg, &s.model, None, &mut None) {
-            s.outcome = Some(o);
-        }
-    });
+    let mut harness = Harness::builder()
+        .allow_missing_glyphs()
+        .build_ui(move |ui| {
+            let mut s = state_clone.lock().unwrap();
+            if let Some(o) = draw(ui, &s.cfg, &s.model, None, &mut None) {
+                s.outcome = Some(o);
+            }
+        });
     harness.run();
 
     // The glossary-chip strip renders the section header and individual

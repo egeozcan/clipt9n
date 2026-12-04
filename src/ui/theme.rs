@@ -116,14 +116,14 @@ pub fn kbd(ui: &mut egui::Ui, text: &str) -> egui::Response {
 /// we paint our own title bar). Returns the inner-body return value of
 /// `body`.
 pub fn window_frame<R>(
-    ctx: &egui::Context,
+    ui: &mut egui::Ui,
     title: &str,
     subtitle: Option<&str>,
     body: impl FnOnce(&mut egui::Ui) -> R,
 ) -> R {
     egui::CentralPanel::default()
         .frame(egui::Frame::new().fill(PANEL))
-        .show(ctx, |ui| {
+        .show(ui, |ui| {
             // Title bar
             egui::Frame::new()
                 .fill(Color32::from_rgba_unmultiplied(0x14, 0x16, 0x1c, 0x99))

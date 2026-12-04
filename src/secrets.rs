@@ -303,7 +303,8 @@ fn provision_missing_keychain_entry(
         Some(bytes) => (history_secret_from_bytes(&bytes)?, true),
         None => {
             let mut secret = Zeroizing::new([0u8; 32]);
-            rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, secret.as_mut());
+            rand::TryRng::try_fill_bytes(&mut rand::rngs::SysRng, secret.as_mut())
+                .expect("OS random number generator failed");
             (secret, false)
         }
     };

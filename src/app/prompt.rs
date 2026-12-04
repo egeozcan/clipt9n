@@ -119,7 +119,8 @@ impl super::ClipApp {
         self.app_state = AppState::Showing;
     }
 
-    pub(super) fn update_showing(&mut self, ctx: &egui::Context) {
+    pub(super) fn update_showing(&mut self, ui: &mut egui::Ui) {
+        let ctx = &ui.ctx().clone();
         // prompt_model was snapshotted at show_window(); we re-draw it each
         // frame against the same snapshot so the user sees a stable view
         // until they dismiss or pick a slot.
@@ -140,7 +141,7 @@ impl super::ClipApp {
         } else {
             None
         };
-        let click = prompt::draw(ctx, &self.cfg, &self.prompt_model, focus_target, &mut None);
+        let click = prompt::draw(ui, &self.cfg, &self.prompt_model, focus_target, &mut None);
         let key = self.handle_keys_showing(ctx);
         let outcome = click.or(key);
         // Capture Shift-held state at pick time. Shift+pick means
@@ -166,16 +167,17 @@ impl super::ClipApp {
 
     pub(super) fn update_entering_custom(
         &mut self,
-        ctx: &egui::Context,
+        ui: &mut egui::Ui,
         mut model: prompt_custom::CustomPromptModel,
     ) {
+        let ctx = &ui.ctx().clone();
         // Refresh clipboard text in case the user pasted something else
         // between summoning and entering custom mode. Cheap.
         if model.clipboard_text != self.prompt_model.clipboard_text {
             model.clipboard_text = self.prompt_model.clipboard_text.clone();
         }
 
-        let click = prompt_custom::draw(ctx, &mut model);
+        let click = prompt_custom::draw(ui, &mut model);
         let key_outcome = self.handle_keys_entering_custom(ctx, &model);
 
         // Apply preset click before dispatch so the user sees the chip's
@@ -208,13 +210,14 @@ impl super::ClipApp {
 
     pub(super) fn update_confirming_size(
         &mut self,
-        ctx: &egui::Context,
+        ui: &mut egui::Ui,
         pending_action: Action,
         action_label: String,
         overlay_label: String,
         char_count: usize,
         preview: String,
     ) {
+        let ctx = &ui.ctx().clone();
         let model = size_confirm::SizeConfirmModel {
             char_count,
             preview: preview.clone(),
@@ -224,7 +227,7 @@ impl super::ClipApp {
         // the user presses Enter, egui's button click handler fires the
         // focused button's outcome; only fall back to global Esc/Enter
         // shortcuts when no button consumed the keystroke.
-        let click = size_confirm::draw(ctx, &model);
+        let click = size_confirm::draw(ui, &model);
         let key = ctx.input(|i| {
             if i.key_pressed(Key::Escape) {
                 Some(size_confirm::SizeConfirmOutcome::Cancel)
@@ -270,13 +273,14 @@ impl super::ClipApp {
 
     pub(super) fn update_translating(
         &mut self,
-        ctx: &egui::Context,
+        ui: &mut egui::Ui,
         gen: u64,
         action_label: String,
         overlay_label: String,
         started_at: std::time::Instant,
         preview_mode: bool,
     ) {
+        let ctx = &ui.ctx().clone();
         // Tighter repaint cadence so the bar animates smoothly.
         if !self.reduced_motion {
             ctx.request_repaint_after(Duration::from_millis(translating::TICK_MS));
@@ -288,7 +292,7 @@ impl super::ClipApp {
             elapsed: started_at.elapsed(),
             reduced_motion: self.reduced_motion,
         };
-        let click = translating::draw(ctx, &model);
+        let click = translating::draw(ui, &model);
         let cancelled_by_key = ctx.input(|i| i.key_pressed(Key::Escape));
 
         if click == Some(translating::TranslatingOutcome::Cancel) || cancelled_by_key {
@@ -316,7 +320,7 @@ impl super::ClipApp {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn update_showing_result(
         &mut self,
-        ctx: &egui::Context,
+        ui: &mut egui::Ui,
         result_text: String,
         source_text: String,
         action_label: String,
@@ -324,12 +328,13 @@ impl super::ClipApp {
         action: Action,
         slot: u8,
     ) {
+        let ctx = &ui.ctx().clone();
         let model = result::ResultModel {
             result_text: result_text.clone(),
             action_label: action_label.clone(),
             source_char_count: source_text.chars().count(),
         };
-        let click = result::draw(ctx, &model);
+        let click = result::draw(ui, &model);
         let key = ctx.input(|i| {
             if i.key_pressed(Key::Escape) {
                 Some(result::ResultOutcome::Dismiss)

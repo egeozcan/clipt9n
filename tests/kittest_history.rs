@@ -7,7 +7,7 @@
 
 use clipt9n::history::store::HistoryEntry;
 use clipt9n::ui::history::{draw, HistoryModel, HistoryOutcome};
-use egui_kittest::kittest::{Key, Queryable};
+use egui_kittest::kittest::Queryable;
 use egui_kittest::Harness;
 use zeroize::Zeroizing;
 
@@ -47,10 +47,12 @@ fn modal_opens_then_cancel_button_dismisses_without_clearing() {
     }));
 
     let model_clone = Arc::clone(&model);
-    let mut harness = Harness::new(move |ctx| {
-        let mut m = model_clone.lock().unwrap();
-        let _ = draw(ctx, &mut m);
-    });
+    let mut harness = Harness::builder()
+        .allow_missing_glyphs()
+        .build_ui(move |ui| {
+            let mut m = model_clone.lock().unwrap();
+            let _ = draw(ui, &mut m);
+        });
 
     // First frame: paint normally. No modal.
     harness.run();
@@ -94,13 +96,15 @@ fn modal_clear_button_emits_clear_all_outcome() {
     }));
 
     let model_clone = Arc::clone(&model);
-    let mut harness = Harness::new(move |ctx| {
-        let mut m = model_clone.lock().unwrap();
-        // Stash the outcome on the model via a side-channel.
-        if let Some(HistoryOutcome::ClearAll) = draw(ctx, &mut m) {
-            m.query = "__clear_all__".into();
-        }
-    });
+    let mut harness = Harness::builder()
+        .allow_missing_glyphs()
+        .build_ui(move |ui| {
+            let mut m = model_clone.lock().unwrap();
+            // Stash the outcome on the model via a side-channel.
+            if let Some(HistoryOutcome::ClearAll) = draw(ui, &mut m) {
+                m.query = "__clear_all__".into();
+            }
+        });
 
     harness.run();
     harness.get_by_label("Clear all").click();
@@ -122,9 +126,8 @@ fn enter_inside_modal_emits_clear_all_via_keyboard_path() {
 
     // Keyboard activation path (distinct from Test 2's mouse-click path).
     // We focus the "Clear all" button via AccessKit and dispatch a
-    // Key::Enter press through `Node::key_press`, which internally calls
-    // `focus()` then injects KeyDown+KeyUp events targeted at the focused
-    // node. This proves the AccessKit tree exposes the danger button as
+    // Key::Enter press after `Node::focus()`, so the KeyDown+KeyUp events
+    // land on the focused node. This proves the AccessKit tree exposes the danger button as
     // both focus-acquirable AND keyboard-activatable, which is a real
     // assistive-tech (AT) concern beyond mouse activation.
     //
@@ -141,17 +144,20 @@ fn enter_inside_modal_emits_clear_all_via_keyboard_path() {
     }));
 
     let model_clone = Arc::clone(&model);
-    let mut harness = Harness::new(move |ctx| {
-        let mut m = model_clone.lock().unwrap();
-        if let Some(HistoryOutcome::ClearAll) = draw(ctx, &mut m) {
-            m.query = "__clear_all__".into();
-        }
-    });
+    let mut harness = Harness::builder()
+        .allow_missing_glyphs()
+        .build_ui(move |ui| {
+            let mut m = model_clone.lock().unwrap();
+            if let Some(HistoryOutcome::ClearAll) = draw(ui, &mut m) {
+                m.query = "__clear_all__".into();
+            }
+        });
 
     harness.run();
-    // `Node::key_press` focuses the node first, then sends Enter
-    // (KeyDown + KeyUp) — no mouse click involved.
-    harness.get_by_label("Clear all").key_press(Key::Enter);
+    // Focus the node through AccessKit, then send Enter (KeyDown + KeyUp)
+    // — no mouse click involved.
+    harness.get_by_label("Clear all").focus();
+    harness.key_press(egui::Key::Enter);
     harness.run();
 
     let m = model.lock().unwrap();
@@ -184,10 +190,12 @@ fn typing_into_search_field_propagates_to_model_query() {
     }));
 
     let model_clone = Arc::clone(&model);
-    let mut harness = Harness::new(move |ctx| {
-        let mut m = model_clone.lock().unwrap();
-        let _ = draw(ctx, &mut m);
-    });
+    let mut harness = Harness::builder()
+        .allow_missing_glyphs()
+        .build_ui(move |ui| {
+            let mut m = model_clone.lock().unwrap();
+            let _ = draw(ui, &mut m);
+        });
 
     harness.run();
 
@@ -231,10 +239,12 @@ fn typing_a_query_filters_the_list_and_clamps_selected() {
     }));
 
     let model_clone = Arc::clone(&model);
-    let mut harness = Harness::new(move |ctx| {
-        let mut m = model_clone.lock().unwrap();
-        let _ = draw(ctx, &mut m);
-    });
+    let mut harness = Harness::builder()
+        .allow_missing_glyphs()
+        .build_ui(move |ui| {
+            let mut m = model_clone.lock().unwrap();
+            let _ = draw(ui, &mut m);
+        });
 
     harness.run();
 
@@ -281,10 +291,12 @@ fn active_row_marker_renders_when_selected_changes() {
     }));
 
     let model_clone = Arc::clone(&model);
-    let mut harness = Harness::new(move |ctx| {
-        let mut m = model_clone.lock().unwrap();
-        let _ = draw(ctx, &mut m);
-    });
+    let mut harness = Harness::builder()
+        .allow_missing_glyphs()
+        .build_ui(move |ui| {
+            let mut m = model_clone.lock().unwrap();
+            let _ = draw(ui, &mut m);
+        });
 
     harness.run();
 

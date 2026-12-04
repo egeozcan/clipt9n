@@ -41,7 +41,7 @@ fn entry_model() -> SetupWizardModel {
 ///    targeted `.click()` does not propagate through egui's hit-test to the
 ///    Frame's `resp.clicked()` check. Instead, we inject raw pixel-level
 ///    `PointerMoved` + `PointerButton` events at the Label node's
-///    `raw_bounds()` center — the same technique used in kittest_prompt.rs
+///    `rect()` center — the same technique used in kittest_prompt.rs
 ///    for the M4 slot-row regression. These events flow through egui's
 ///    hit-test priority queue and register as a click on the Frame's
 ///    interaction rect.
@@ -53,10 +53,12 @@ fn switching_provider_updates_env_var_hint_under_env_radio() {
     }));
 
     let model_clone = Arc::clone(&model);
-    let mut harness = Harness::new(move |ctx| {
-        let mut m = model_clone.lock().unwrap();
-        let _ = draw(ctx, &mut m);
-    });
+    let mut harness = Harness::builder()
+        .allow_missing_glyphs()
+        .build_ui(move |ui| {
+            let mut m = model_clone.lock().unwrap();
+            let _ = draw(ui, &mut m);
+        });
 
     // First frame: paint with "anthropic" selected.
     harness.run();
@@ -74,13 +76,7 @@ fn switching_provider_updates_env_var_hint_under_env_radio() {
     // Find the "OpenAI" Label node and get its pixel bounding rect.
     // We use include_labels() so Label-role nodes are included in the result.
     let label_node = harness.get(by().role(Role::Label).label("OpenAI").include_labels());
-    let bounds = label_node
-        .raw_bounds()
-        .expect("'OpenAI' Label node must have raw_bounds after layout");
-    let center = egui::Pos2::new(
-        ((bounds.x0 + bounds.x1) / 2.0) as f32,
-        ((bounds.y0 + bounds.y1) / 2.0) as f32,
-    );
+    let center = label_node.rect().center();
 
     // Inject raw pointer events at the Label's center. These flow through
     // egui's hit-test and register a click on the provider card Frame's
@@ -134,10 +130,12 @@ fn show_hide_toggle_flips_show_key_flag() {
     }));
 
     let model_clone = Arc::clone(&model);
-    let mut harness = Harness::new(move |ctx| {
-        let mut m = model_clone.lock().unwrap();
-        let _ = draw(ctx, &mut m);
-    });
+    let mut harness = Harness::builder()
+        .allow_missing_glyphs()
+        .build_ui(move |ui| {
+            let mut m = model_clone.lock().unwrap();
+            let _ = draw(ui, &mut m);
+        });
 
     harness.run();
     {
@@ -170,13 +168,7 @@ fn show_hide_toggle_flips_show_key_flag() {
         // visible-text label. egui keeps that as a child Label node
         // even after the parent Button's widget_info override.
         let label_node = harness.get(by().label("hide").include_labels());
-        let bounds = label_node
-            .raw_bounds()
-            .expect("'hide' button must have raw_bounds after layout");
-        let center = egui::Pos2::new(
-            ((bounds.x0 + bounds.x1) / 2.0) as f32,
-            ((bounds.y0 + bounds.y1) / 2.0) as f32,
-        );
+        let center = label_node.rect().center();
         let modifiers = egui::Modifiers::default();
         {
             let input = harness.input_mut();
@@ -213,10 +205,12 @@ fn sample_translation_checkbox_toggles_second_check_row_visibility() {
     }));
 
     let model_clone = Arc::clone(&model);
-    let mut harness = Harness::new(move |ctx| {
-        let mut m = model_clone.lock().unwrap();
-        let _ = draw(ctx, &mut m);
-    });
+    let mut harness = Harness::builder()
+        .allow_missing_glyphs()
+        .build_ui(move |ui| {
+            let mut m = model_clone.lock().unwrap();
+            let _ = draw(ui, &mut m);
+        });
 
     harness.run();
     let row_present = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -255,10 +249,12 @@ fn save_and_start_button_only_visible_in_done_phase() {
     }));
 
     let model_clone = Arc::clone(&model);
-    let mut harness = Harness::new(move |ctx| {
-        let mut m = model_clone.lock().unwrap();
-        let _ = draw(ctx, &mut m);
-    });
+    let mut harness = Harness::builder()
+        .allow_missing_glyphs()
+        .build_ui(move |ui| {
+            let mut m = model_clone.lock().unwrap();
+            let _ = draw(ui, &mut m);
+        });
 
     harness.run();
     // Phase is Entry — only Verify button is visible.
@@ -308,7 +304,7 @@ fn save_and_start_button_only_visible_in_done_phase() {
 /// - `.click()` is tried first on the button node; if the AccessKit click
 ///   doesn't propagate through egui's hit-test (the button is `add_enabled`
 ///   and the node may be reported as disabled), we fall back to raw pixel
-///   events at the button's `raw_bounds()` center (same pattern as Test 1).
+///   events at the button's `rect()` center (same pattern as Test 1).
 #[test]
 fn verify_button_click_does_not_panic_when_check_handler_is_absent() {
     use std::sync::{Arc, Mutex};
@@ -321,12 +317,17 @@ fn verify_button_click_does_not_panic_when_check_handler_is_absent() {
     // We stash the emitted outcome into model.err_msg as a sentinel string
     // so we can read it back through the Arc.
     let model_clone = Arc::clone(&model);
-    let mut harness = Harness::new(move |ctx| {
-        let mut m = model_clone.lock().unwrap();
-        if let Some(o) = draw(ctx, &mut m) {
-            m.err_msg = format!("__outcome:{o:?}");
-        }
-    });
+    // Render at the real wizard window size: at kittest's 800x600 default
+    // the Verify button lays out just below the viewport.
+    let mut harness = Harness::builder()
+        .allow_missing_glyphs()
+        .with_size(clipt9n::ui::setup::SETUP_WIZARD_INNER_SIZE)
+        .build_ui(move |ui| {
+            let mut m = model_clone.lock().unwrap();
+            if let Some(o) = draw(ui, &mut m) {
+                m.err_msg = format!("__outcome:{o:?}");
+            }
+        });
 
     // Initial render so AccessKit tree is populated.
     harness.run();
@@ -339,13 +340,7 @@ fn verify_button_click_does_not_panic_when_check_handler_is_absent() {
     if click_result.is_err() {
         // Fallback: raw pixel events at the Verify button's bounds center.
         let label_node = harness.get(by().role(Role::Label).label("Verify →").include_labels());
-        let bounds = label_node
-            .raw_bounds()
-            .expect("'Verify →' label node must have raw_bounds after layout");
-        let center = egui::Pos2::new(
-            ((bounds.x0 + bounds.x1) / 2.0) as f32,
-            ((bounds.y0 + bounds.y1) / 2.0) as f32,
-        );
+        let center = label_node.rect().center();
         let modifiers = egui::Modifiers::default();
         {
             let input = harness.input_mut();
@@ -388,12 +383,14 @@ fn provider_key_link_emits_url_outcome_for_selected_provider() {
 
     let model_clone = Arc::clone(&model);
     let outcome_clone = Arc::clone(&outcome);
-    let mut harness = Harness::new(move |ctx| {
-        let mut m = model_clone.lock().unwrap();
-        if let Some(o) = draw(ctx, &mut m) {
-            *outcome_clone.lock().unwrap() = Some(o);
-        }
-    });
+    let mut harness = Harness::builder()
+        .allow_missing_glyphs()
+        .build_ui(move |ui| {
+            let mut m = model_clone.lock().unwrap();
+            if let Some(o) = draw(ui, &mut m) {
+                *outcome_clone.lock().unwrap() = Some(o);
+            }
+        });
     harness.run();
 
     // The link is rendered via `ui.link(...)`. Locate the node by its
@@ -404,13 +401,7 @@ fn provider_key_link_emits_url_outcome_for_selected_provider() {
         by().label("Get your API key from the provider dashboard")
             .include_labels(),
     );
-    let bounds = link_node
-        .raw_bounds()
-        .expect("link node must have raw_bounds after layout");
-    let center = egui::Pos2::new(
-        ((bounds.x0 + bounds.x1) / 2.0) as f32,
-        ((bounds.y0 + bounds.y1) / 2.0) as f32,
-    );
+    let center = link_node.rect().center();
     let modifiers = egui::Modifiers::default();
     {
         let input = harness.input_mut();

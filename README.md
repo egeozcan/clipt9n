@@ -270,7 +270,7 @@ Example:
 ```toml
 [provider]
 type = "anthropic"
-model = "claude-haiku-4-5"
+model = "claude-haiku-5-5"
 base_url = "https://api.anthropic.com/v1"
 timeout_seconds = 30
 

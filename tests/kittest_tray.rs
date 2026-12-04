@@ -20,12 +20,14 @@ fn cancel_dispatches_cancel_outcome() {
     let model = entry_model();
 
     let outcome_clone = Arc::clone(&outcome);
-    let mut harness = Harness::new(move |ctx| {
-        let result = draw(ctx, &model);
-        if let Some(o) = result {
-            *outcome_clone.lock().unwrap() = Some(o);
-        }
-    });
+    let mut harness = Harness::builder()
+        .allow_missing_glyphs()
+        .build_ui(move |ui| {
+            let result = draw(ui, &model);
+            if let Some(o) = result {
+                *outcome_clone.lock().unwrap() = Some(o);
+            }
+        });
 
     harness.run();
     let cancel_btn = harness.get_by_label("Cancel");
@@ -42,12 +44,14 @@ fn hide_button_dispatches_confirm_outcome() {
     let model = entry_model();
 
     let outcome_clone = Arc::clone(&outcome);
-    let mut harness = Harness::new(move |ctx| {
-        let result = draw(ctx, &model);
-        if let Some(o) = result {
-            *outcome_clone.lock().unwrap() = Some(o);
-        }
-    });
+    let mut harness = Harness::builder()
+        .allow_missing_glyphs()
+        .build_ui(move |ui| {
+            let result = draw(ui, &model);
+            if let Some(o) = result {
+                *outcome_clone.lock().unwrap() = Some(o);
+            }
+        });
 
     harness.run();
     let hide_btn = harness.get_by_label("Hide");
@@ -63,9 +67,11 @@ fn modal_displays_configured_hotkey() {
     let model = TrayHideModel {
         hotkey_display: "Ctrl+Shift+Z".into(),
     };
-    let mut harness = Harness::new(move |ctx| {
-        let _ = draw(ctx, &model);
-    });
+    let mut harness = Harness::builder()
+        .allow_missing_glyphs()
+        .build_ui(move |ui| {
+            let _ = draw(ui, &model);
+        });
     harness.run();
 
     // The modal renders a label containing the configured hotkey as part of
@@ -87,12 +93,14 @@ fn esc_key_dispatches_cancel() {
     let model = entry_model();
 
     let outcome_clone = Arc::clone(&outcome);
-    let mut harness = Harness::new(move |ctx| {
-        let result = draw(ctx, &model);
-        if let Some(o) = result {
-            *outcome_clone.lock().unwrap() = Some(o);
-        }
-    });
+    let mut harness = Harness::builder()
+        .allow_missing_glyphs()
+        .build_ui(move |ui| {
+            let result = draw(ui, &model);
+            if let Some(o) = result {
+                *outcome_clone.lock().unwrap() = Some(o);
+            }
+        });
 
     harness.run();
     // Inject a raw Escape key event using the established kittest pattern

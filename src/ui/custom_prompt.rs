@@ -66,9 +66,9 @@ pub fn submit_enabled(instruction: &str) -> bool {
 /// click events; keyboard handling (Cmd+Enter, Esc) lives in `App::update`.
 /// Mutates `model.instruction` to reflect TextEdit contents and may set
 /// `model.focus_textarea_next_frame = false` after first focus call.
-pub fn draw(ctx: &egui::Context, model: &mut CustomPromptModel) -> Option<CustomPromptOutcome> {
+pub fn draw(ui: &mut egui::Ui, model: &mut CustomPromptModel) -> Option<CustomPromptOutcome> {
     let mut clicked: Option<CustomPromptOutcome> = None;
-    theme::window_frame(ctx, "Custom prompt", Some("clipt9n · slot 6"), |ui| {
+    theme::window_frame(ui, "Custom prompt", Some("clipt9n · slot 6"), |ui| {
         let body_padding = egui::Margin::symmetric(18, 14);
         egui::Frame::new()
             .inner_margin(body_padding)
@@ -95,7 +95,7 @@ pub fn draw(ctx: &egui::Context, model: &mut CustomPromptModel) -> Option<Custom
                 }
                 response.widget_info(|| {
                     egui::WidgetInfo::labeled(
-                        egui::WidgetType::TextEdit,
+                        egui::Role::TextInput,
                         true,
                         "Custom prompt instruction",
                     )
@@ -246,7 +246,7 @@ fn chip(ui: &mut egui::Ui, label: &str) -> egui::Response {
     if hovered {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
     response
 }
 
@@ -307,7 +307,7 @@ fn run_button(ui: &mut egui::Ui, enabled: bool) -> egui::Response {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, "Run custom prompt")
+        egui::WidgetInfo::labeled(egui::Role::Button, enabled, "Run custom prompt")
     });
     response
 }

@@ -625,12 +625,16 @@ impl Config {
         let default_url = profile.default_base_url;
         let default_account = profile.account;
 
-        // Detect if the model matches the default for a DIFFERENT provider.
+        // Detect if the model matches the default for a DIFFERENT provider,
+        // or a default any provider has since retired (never user-chosen).
         let model_is_stale = self.provider.model != default_model
             && crate::llm::profiles::PROVIDER_PROFILES
                 .iter()
                 .any(|candidate| {
-                    candidate.id != kind && self.provider.model == candidate.default_model
+                    (candidate.id != kind && self.provider.model == candidate.default_model)
+                        || candidate
+                            .previous_default_models
+                            .contains(&self.provider.model.as_str())
                 });
         if model_is_stale {
             self.provider.model = default_model.to_string();
@@ -817,7 +821,7 @@ mod tests {
         let path = std::path::PathBuf::from("/tmp/clipt9n-nonexistent-config-12345.toml");
         let cfg = Config::load(&path).unwrap();
         assert_eq!(cfg.provider.kind, "anthropic");
-        assert_eq!(cfg.provider.model, "claude-haiku-4-5-20251001");
+        assert_eq!(cfg.provider.model, "claude-haiku-5-5");
         assert_eq!(cfg.languages.slot_1.code, "en");
         assert_eq!(cfg.languages.slot_2.label, "Deutsch");
     }
@@ -1290,7 +1294,7 @@ account = "ollama"
         let cfg = Config::load(file.path()).unwrap();
 
         assert_eq!(cfg.provider.kind, "openai");
-        assert_eq!(cfg.provider.model, "gpt-4o-mini");
+        assert_eq!(cfg.provider.model, "gpt-6-luna");
         assert_eq!(cfg.provider.base_url, "https://api.openai.com/v1");
         assert_eq!(cfg.provider.api_key.account, "openai");
     }
@@ -1322,7 +1326,7 @@ base_url = "http://localhost:9999/custom"
         let toml = r#"
 [provider]
 type = "deepseek"
-model = "claude-haiku-4-5-20251001"
+model = "claude-haiku-5-5"
 base_url = "https://api.anthropic.com/v1"
 timeout_seconds = 30
 
@@ -1333,9 +1337,34 @@ account = "anthropic"
         let mut cfg: Config = toml::from_str(toml).unwrap();
         cfg.normalize();
         assert_eq!(cfg.provider.kind, "deepseek");
-        assert_eq!(cfg.provider.model, "deepseek-v4-flash");
+        assert_eq!(cfg.provider.model, "deepseek-flash");
         assert_eq!(cfg.provider.base_url, "https://api.deepseek.com/v1");
         assert_eq!(cfg.provider.api_key.account, "deepseek");
+    }
+
+    #[test]
+    fn normalize_upgrades_retired_default_models() {
+        for (kind, retired, current) in [
+            ("anthropic", "claude-haiku-4-5-20251001", "claude-haiku-5-5"),
+            ("openai", "gpt-4o-mini", "gpt-6-luna"),
+            ("gemini", "gemini-2.0-flash", "gemini-3.5-flash-lite"),
+            ("deepseek", "deepseek-v4-flash", "deepseek-flash"),
+        ] {
+            let profile = crate::llm::profiles::provider_profile(kind).unwrap();
+            let mut provider = ProviderConfig {
+                kind: kind.into(),
+                model: retired.into(),
+                base_url: profile.default_base_url.into(),
+                ..ProviderConfig::default()
+            };
+            provider.api_key.account = profile.account.into();
+            let mut cfg = Config {
+                provider,
+                ..Config::default()
+            };
+            cfg.normalize();
+            assert_eq!(cfg.provider.model, current, "{kind}");
+        }
     }
 
     #[test]
@@ -1364,7 +1393,7 @@ account = "deepseek"
         let toml = r#"
 [provider]
 type = "anthropic"
-model = "claude-haiku-4-5-20251001"
+model = "claude-haiku-5-5"
 base_url = "https://api.anthropic.com/v1"
 timeout_seconds = 30
 
@@ -1374,7 +1403,7 @@ account = "anthropic"
 "#;
         let mut cfg: Config = toml::from_str(toml).unwrap();
         cfg.normalize();
-        assert_eq!(cfg.provider.model, "claude-haiku-4-5-20251001");
+        assert_eq!(cfg.provider.model, "claude-haiku-5-5");
         assert_eq!(cfg.provider.base_url, "https://api.anthropic.com/v1");
         assert_eq!(cfg.provider.api_key.account, "anthropic");
     }

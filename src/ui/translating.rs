@@ -65,10 +65,10 @@ pub fn format_elapsed(elapsed: Duration) -> String {
 
 /// Render the overlay. Returns `Some(TranslatingOutcome::Cancel)` if the
 /// user clicked Cancel; `None` otherwise.
-pub fn draw(ctx: &egui::Context, model: &TranslatingModel) -> Option<TranslatingOutcome> {
+pub fn draw(ui: &mut egui::Ui, model: &TranslatingModel) -> Option<TranslatingOutcome> {
     let mut clicked: Option<TranslatingOutcome> = None;
     theme::window_frame(
-        ctx,
+        ui,
         &model.overlay_label,
         Some(&model.provider_model),
         |ui| {
@@ -87,7 +87,7 @@ pub fn draw(ctx: &egui::Context, model: &TranslatingModel) -> Option<Translating
                             ui.label(RichText::new("Translating…").color(theme::INK).size(13.5));
                         resp.widget_info(|| {
                             egui::WidgetInfo::labeled(
-                                egui::WidgetType::Label,
+                                egui::Role::Label,
                                 true,
                                 "Translation in progress",
                             )
@@ -215,9 +215,8 @@ fn cancel_button(ui: &mut egui::Ui) -> egui::Response {
     if response.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Cancel translation")
-    });
+    response
+        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Cancel translation"));
     response
 }
 

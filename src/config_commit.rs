@@ -570,7 +570,7 @@ mod tests {
     fn candidate() -> Config {
         let mut candidate = Config::default();
         candidate.provider.kind = "openai".into();
-        candidate.provider.model = "gpt-4o-mini".into();
+        candidate.provider.model = "gpt-6-luna".into();
         candidate
     }
 
@@ -651,7 +651,7 @@ mod tests {
 
         let persisted = Config::load(&path).unwrap();
         assert_eq!(persisted.provider.kind, "openai");
-        assert_eq!(persisted.provider.model, "gpt-4o-mini");
+        assert_eq!(persisted.provider.model, "gpt-6-luna");
         assert_eq!(platform.parent_syncs.get(), 1);
         assert_eq!(
             std::fs::read_dir(dir.path()).unwrap().count(),

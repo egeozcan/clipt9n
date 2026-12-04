@@ -34,12 +34,14 @@ fn harness(
 ) -> (Harness<'static>, Arc<Mutex<Option<GlossaryOutcome>>>) {
     let outcome = Arc::new(Mutex::new(None));
     let outcome_sink = Arc::clone(&outcome);
-    let harness = Harness::new(move |ctx| {
-        let mut m = model.lock().unwrap();
-        if let Some(produced) = draw(ctx, &mut m) {
-            *outcome_sink.lock().unwrap() = Some(produced);
-        }
-    });
+    let harness = Harness::builder()
+        .allow_missing_glyphs()
+        .build_ui(move |ui| {
+            let mut m = model.lock().unwrap();
+            if let Some(produced) = draw(ui, &mut m) {
+                *outcome_sink.lock().unwrap() = Some(produced);
+            }
+        });
     (harness, outcome)
 }
 
@@ -157,7 +159,7 @@ fn escape_closes_immediately_when_nothing_was_edited() {
     let (mut h, outcome) = harness(Arc::clone(&model));
     h.run();
 
-    h.press_key(egui::Key::Escape);
+    h.key_press(egui::Key::Escape);
     h.run();
 
     assert_eq!(*outcome.lock().unwrap(), Some(GlossaryOutcome::Close));
@@ -173,7 +175,7 @@ fn escape_on_an_edited_table_asks_before_discarding() {
     let (mut h, outcome) = harness(Arc::clone(&model));
     h.run();
 
-    h.press_key(egui::Key::Escape);
+    h.key_press(egui::Key::Escape);
     h.run();
 
     assert_eq!(

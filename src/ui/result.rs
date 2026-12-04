@@ -33,9 +33,9 @@ pub enum ResultOutcome {
 /// Maximum height allocated to the scrollable preview area.
 const PREVIEW_MAX_HEIGHT: f32 = 280.0;
 
-pub fn draw(ctx: &egui::Context, model: &ResultModel) -> Option<ResultOutcome> {
+pub fn draw(ui: &mut egui::Ui, model: &ResultModel) -> Option<ResultOutcome> {
     let mut clicked: Option<ResultOutcome> = None;
-    theme::window_frame(ctx, "Translation result", Some("clipt9n · preview"), |ui| {
+    theme::window_frame(ui, "Translation result", Some("clipt9n · preview"), |ui| {
         let body_padding = egui::Margin::symmetric(18, 14);
         egui::Frame::new()
             .inner_margin(body_padding)
@@ -197,9 +197,8 @@ fn copy_button(ui: &mut egui::Ui) -> egui::Response {
     if response.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Copy to clipboard")
-    });
+    response
+        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Copy to clipboard"));
     response
 }
 
@@ -244,7 +243,7 @@ fn dismiss_button(ui: &mut egui::Ui) -> egui::Response {
     if response.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Dismiss"));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Dismiss"));
     response
 }
 

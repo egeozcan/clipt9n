@@ -641,8 +641,17 @@ fn dismiss_on_blur(state: &AppState) -> bool {
     )
 }
 
+fn wants_window(state: &AppState) -> bool {
+    !matches!(state, AppState::Idle | AppState::TranslatingInline { .. })
+}
+
 impl eframe::App for ClipApp {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    /// Runs before every `ui` pass, and on its own while the window is
+    /// hidden: eframe skips the UI pass for hidden windows, so everything
+    /// that must react while the app sits in the tray (hotkeys, tray menu,
+    /// translation outcomes, the window-visibility switch itself) lives
+    /// here rather than in `ui`.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         // No periodic repaint here on purpose: the event loop sleeps until
         // woken. Every channel drained below has a producer that calls
         // `request_repaint()` after sending (hotkeys via
@@ -656,17 +665,17 @@ impl eframe::App for ClipApp {
         // glossary reload) must update their status in this same cycle.
         self.refresh_tray_status();
 
-        let want_visible = !matches!(
-            self.app_state,
-            AppState::Idle | AppState::TranslatingInline { .. }
-        );
+        let want_visible = wants_window(&self.app_state);
         self.set_window_visible(ctx, want_visible);
+    }
 
-        if !want_visible {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = &ui.ctx().clone();
+        if !wants_window(&self.app_state) {
             // Idle: paint clean chrome.
             egui::CentralPanel::default()
                 .frame(egui::Frame::new().fill(theme::PANEL))
-                .show(ctx, |_| {});
+                .show(ui, |_| {});
             return;
         }
 
@@ -695,8 +704,8 @@ impl eframe::App for ClipApp {
         match std::mem::replace(&mut self.app_state, AppState::Idle) {
             AppState::Idle => unreachable!("handled above"),
             AppState::TranslatingInline { .. } => unreachable!("handled above"),
-            AppState::Showing => self.update_showing(ctx),
-            AppState::EnteringCustom { model } => self.update_entering_custom(ctx, model),
+            AppState::Showing => self.update_showing(ui),
+            AppState::EnteringCustom { model } => self.update_entering_custom(ui, model),
             AppState::ConfirmingSize {
                 pending_action,
                 action_label,
@@ -705,7 +714,7 @@ impl eframe::App for ClipApp {
                 preview,
             } => {
                 self.update_confirming_size(
-                    ctx,
+                    ui,
                     pending_action,
                     action_label,
                     overlay_label,
@@ -721,7 +730,7 @@ impl eframe::App for ClipApp {
                 preview_mode,
             } => {
                 self.update_translating(
-                    ctx,
+                    ui,
                     gen,
                     action_label,
                     overlay_label,
@@ -729,11 +738,11 @@ impl eframe::App for ClipApp {
                     preview_mode,
                 );
             }
-            AppState::ShowingHistory { model } => self.update_showing_history(ctx, model),
-            AppState::ShowingGlossary { model } => self.update_showing_glossary(ctx, model),
-            AppState::ShowingTemplates { model } => self.update_showing_templates(ctx, model),
-            AppState::SetupWizard { model } => self.update_setup_wizard(ctx, model),
-            AppState::Settings { model } => self.update_settings(ctx, model),
+            AppState::ShowingHistory { model } => self.update_showing_history(ui, model),
+            AppState::ShowingGlossary { model } => self.update_showing_glossary(ui, model),
+            AppState::ShowingTemplates { model } => self.update_showing_templates(ui, model),
+            AppState::SetupWizard { model } => self.update_setup_wizard(ui, model),
+            AppState::Settings { model } => self.update_settings(ui, model),
             AppState::ShowingResult {
                 result_text,
                 source_text,
@@ -743,7 +752,7 @@ impl eframe::App for ClipApp {
                 slot,
             } => {
                 self.update_showing_result(
-                    ctx,
+                    ui,
                     result_text,
                     source_text,
                     action_label,
@@ -753,7 +762,7 @@ impl eframe::App for ClipApp {
                 );
             }
             AppState::ConfirmingTrayHide { model } => {
-                self.update_confirming_tray_hide(ctx, model);
+                self.update_confirming_tray_hide(ui, model);
             }
         }
     }

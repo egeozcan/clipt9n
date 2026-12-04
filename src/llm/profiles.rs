@@ -13,6 +13,10 @@ pub struct ProviderProfile {
     pub id: &'static str,
     pub implementation: ProviderImplementation,
     pub default_model: &'static str,
+    /// Defaults this profile shipped before `default_model`. A saved config
+    /// still holding one of these was never chosen by the user, so
+    /// `Config::normalize` upgrades it to the current default.
+    pub previous_default_models: &'static [&'static str],
     pub default_base_url: &'static str,
     pub account: &'static str,
     pub env_var: &'static str,
@@ -23,7 +27,8 @@ pub static PROVIDER_PROFILES: &[ProviderProfile] = &[
     ProviderProfile {
         id: "anthropic",
         implementation: ProviderImplementation::Anthropic,
-        default_model: "claude-haiku-4-5-20251001",
+        default_model: "claude-haiku-5-5",
+        previous_default_models: &["claude-haiku-4-5-20251001", "claude-haiku-4-5"],
         default_base_url: "https://api.anthropic.com/v1",
         account: "anthropic",
         env_var: "ANTHROPIC_API_KEY",
@@ -32,7 +37,8 @@ pub static PROVIDER_PROFILES: &[ProviderProfile] = &[
     ProviderProfile {
         id: "openai",
         implementation: ProviderImplementation::OpenAiCompatible,
-        default_model: "gpt-4o-mini",
+        default_model: "gpt-6-luna",
+        previous_default_models: &["gpt-4o-mini"],
         default_base_url: "https://api.openai.com/v1",
         account: "openai",
         env_var: "OPENAI_API_KEY",
@@ -41,7 +47,8 @@ pub static PROVIDER_PROFILES: &[ProviderProfile] = &[
     ProviderProfile {
         id: "gemini",
         implementation: ProviderImplementation::OpenAiCompatible,
-        default_model: "gemini-2.0-flash",
+        default_model: "gemini-3.5-flash-lite",
+        previous_default_models: &["gemini-2.0-flash"],
         default_base_url: "https://generativelanguage.googleapis.com/v1beta/openai",
         account: "gemini",
         env_var: "GEMINI_API_KEY",
@@ -51,6 +58,7 @@ pub static PROVIDER_PROFILES: &[ProviderProfile] = &[
         id: "ollama",
         implementation: ProviderImplementation::OpenAiCompatible,
         default_model: "llama3.2",
+        previous_default_models: &[],
         default_base_url: "http://localhost:11434/v1",
         account: "ollama",
         env_var: "OLLAMA_API_KEY",
@@ -59,7 +67,8 @@ pub static PROVIDER_PROFILES: &[ProviderProfile] = &[
     ProviderProfile {
         id: "deepseek",
         implementation: ProviderImplementation::OpenAiCompatible,
-        default_model: "deepseek-v4-flash",
+        default_model: "deepseek-flash",
+        previous_default_models: &["deepseek-v4-flash"],
         default_base_url: "https://api.deepseek.com/v1",
         account: "deepseek",
         env_var: "DEEPSEEK_API_KEY",
@@ -93,7 +102,7 @@ mod tests {
             (
                 "anthropic",
                 ProviderImplementation::Anthropic,
-                "claude-haiku-4-5-20251001",
+                "claude-haiku-5-5",
                 "https://api.anthropic.com/v1",
                 "anthropic",
                 "ANTHROPIC_API_KEY",
@@ -101,7 +110,7 @@ mod tests {
             (
                 "openai",
                 ProviderImplementation::OpenAiCompatible,
-                "gpt-4o-mini",
+                "gpt-6-luna",
                 "https://api.openai.com/v1",
                 "openai",
                 "OPENAI_API_KEY",
@@ -109,7 +118,7 @@ mod tests {
             (
                 "gemini",
                 ProviderImplementation::OpenAiCompatible,
-                "gemini-2.0-flash",
+                "gemini-3.5-flash-lite",
                 "https://generativelanguage.googleapis.com/v1beta/openai",
                 "gemini",
                 "GEMINI_API_KEY",
@@ -125,7 +134,7 @@ mod tests {
             (
                 "deepseek",
                 ProviderImplementation::OpenAiCompatible,
-                "deepseek-v4-flash",
+                "deepseek-flash",
                 "https://api.deepseek.com/v1",
                 "deepseek",
                 "DEEPSEEK_API_KEY",

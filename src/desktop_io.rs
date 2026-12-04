@@ -206,7 +206,8 @@ impl<C: DesktopClipboard> Drop for ClipboardRestoreGuard<'_, C> {
 
 fn selection_probe_text() -> String {
     let mut random = [0u8; 16];
-    rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut random);
+    rand::TryRng::try_fill_bytes(&mut rand::rngs::SysRng, &mut random)
+        .expect("OS random number generator failed");
     let suffix: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
     format!("clipt9n-selection-probe-{suffix}")
 }

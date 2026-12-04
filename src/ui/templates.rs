@@ -141,7 +141,8 @@ pub fn slot_status(slot: &TemplateSlot) -> &'static str {
 
 /// Paint the editor. Returns an outcome iff the user asked for a
 /// transition this frame; the App routes it (`app/templates.rs`).
-pub fn draw(ctx: &egui::Context, model: &mut TemplatesModel) -> Option<TemplatesOutcome> {
+pub fn draw(ui: &mut egui::Ui, model: &mut TemplatesModel) -> Option<TemplatesOutcome> {
+    let ctx = &ui.ctx().clone();
     let mut outcome: Option<TemplatesOutcome> = None;
 
     // Keyboard first, so a shortcut wins over whatever widget has
@@ -169,50 +170,50 @@ pub fn draw(ctx: &egui::Context, model: &mut TemplatesModel) -> Option<Templates
         outcome = Some(TemplatesOutcome::Save);
     }
 
-    egui::TopBottomPanel::bottom("templates_footer")
+    egui::Panel::bottom("templates_footer")
         .frame(
             egui::Frame::new()
                 .fill(theme::PANEL)
                 .inner_margin(egui::Margin::symmetric(18, 12)),
         )
         .show_separator_line(true)
-        .show(ctx, |ui| draw_footer(ui, model, &mut outcome));
+        .show(ui, |ui| draw_footer(ui, model, &mut outcome));
 
     // Declared after the footer but before the panels below, so the kind
     // list spans the full height of the window body while the variables
     // strip and preview stay in the editor's column.
-    egui::SidePanel::left("templates_kinds")
+    egui::Panel::left("templates_kinds")
         .resizable(false)
-        .exact_width(150.0)
+        .exact_size(150.0)
         .frame(
             egui::Frame::new()
                 .fill(theme::PANEL)
                 .inner_margin(egui::Margin::symmetric(12, 18)),
         )
-        .show(ctx, |ui| draw_kind_list(ui, model));
+        .show(ui, |ui| draw_kind_list(ui, model));
 
     if model.preview_open {
-        egui::TopBottomPanel::bottom("templates_preview")
+        egui::Panel::bottom("templates_preview")
             .frame(
                 egui::Frame::new()
                     .fill(theme::PANEL)
                     .inner_margin(egui::Margin::symmetric(18, 10)),
             )
             .show_separator_line(false)
-            .show(ctx, |ui| draw_preview(ui, model));
+            .show(ui, |ui| draw_preview(ui, model));
     }
 
     // Pinned below the editor rather than drawn after it, so the text
     // area can claim every remaining pixel instead of leaving a dead
     // band between a short template and the hint.
-    egui::TopBottomPanel::bottom("templates_variables")
+    egui::Panel::bottom("templates_variables")
         .frame(
             egui::Frame::new()
                 .fill(theme::PANEL)
                 .inner_margin(egui::Margin::symmetric(18, 8)),
         )
         .show_separator_line(false)
-        .show(ctx, |ui| draw_variables(ui, model));
+        .show(ui, |ui| draw_variables(ui, model));
 
     egui::CentralPanel::default()
         .frame(
@@ -220,7 +221,7 @@ pub fn draw(ctx: &egui::Context, model: &mut TemplatesModel) -> Option<Templates
                 .fill(theme::PANEL)
                 .inner_margin(egui::Margin::symmetric(18, 18)),
         )
-        .show(ctx, |ui| {
+        .show(ui, |ui| {
             draw_header(ui, model);
             draw_banners(ui, model);
             draw_source_editor(ui, model);
@@ -325,9 +326,7 @@ fn draw_kind_row(ui: &mut egui::Ui, slot: &TemplateSlot, active: bool) -> bool {
     }
 
     let name = format!("{label} template ({status})");
-    resp.widget_info(move || {
-        egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, active, &name)
-    });
+    resp.widget_info(move || egui::WidgetInfo::selected(egui::Role::Button, true, active, &name));
     resp.clicked()
 }
 
@@ -441,7 +440,7 @@ fn draw_source_editor(ui: &mut egui::Ui, model: &mut TemplatesModel) {
                 .hint_text("Template source (minijinja)");
             let resp = ui.add(edit);
             resp.widget_info(move || {
-                egui::WidgetInfo::labeled(egui::WidgetType::TextEdit, !read_only, &label)
+                egui::WidgetInfo::labeled(egui::Role::TextInput, !read_only, &label)
             });
         });
 }

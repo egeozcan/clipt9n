@@ -171,6 +171,22 @@ async fn openai_malformed_json_is_provider_error() {
 }
 
 #[tokio::test]
+async fn anthropic_skips_thinking_block_without_text_field() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/messages"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(
+            r#"{"content":[{"type":"thinking","thinking":"","signature":"sig"},{"type":"text","text":"Hallo, Welt."}]}"#,
+        ))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let p = anthropic_provider(&server);
+    assert_eq!(p.complete("system", "user").await.unwrap(), "Hallo, Welt.");
+}
+
+#[tokio::test]
 async fn anthropic_no_text_content_is_provider_error() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))

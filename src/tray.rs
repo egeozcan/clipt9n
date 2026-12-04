@@ -40,14 +40,14 @@ fn install_menu_handler(ctx: &egui::Context) {
     let _ = REPAINT_CTX.set(ctx.clone());
     let _ = MENU_QUEUE.get_or_init(unbounded);
     HANDLER_INSTALLED.get_or_init(|| {
-        MenuEvent::set_event_handler(Some(|ev: MenuEvent| {
+        MenuEvent::set_event_handler(Some(std::sync::Arc::new(|ev: MenuEvent| {
             if let Some((tx, _)) = MENU_QUEUE.get() {
                 let _ = tx.send(ev.id.0);
             }
             if let Some(ctx) = REPAINT_CTX.get() {
                 ctx.request_repaint();
             }
-        }));
+        })));
     });
 }
 
@@ -141,9 +141,10 @@ impl TrayHandle {
         let menu = Self::build_menu()?;
         let icon = TrayIconBuilder::new()
             .with_menu(Box::new(menu))
-            .with_icon(build_icon(initial_status))
+            // macOS: render with menu-bar tint (no-op on Windows/Linux; tray-icon
+            // handles the cfg internally — no platform branch needed here).
+            .with_icon_templated(build_icon(initial_status))
             .with_tooltip(initial_status.tooltip())
-            .with_icon_as_template(true) // macOS: render with menu-bar tint (no-op on Windows/Linux; tray-icon handles the cfg internally — no platform branch needed here)
             .build()
             .map_err(|e| TranslateError::Internal(format!("tray icon build failed: {e}")))?;
         Ok(Self {
@@ -259,13 +260,12 @@ impl TrayHandle {
         if status == self.last_status {
             return Ok(());
         }
-        // Use `set_icon_with_as_template` instead of `set_icon` because
-        // tray-icon 0.22.x hardcodes `icon_is_template: false` inside
-        // `set_icon`, which silently undoes the constructor's
-        // `with_icon_as_template(true)` flag and causes the menu-bar
-        // glyph to render as opaque black on every status change.
+        // Use `set_icon_templated`, not `set_icon`: the plain setter draws
+        // a non-template icon, which undoes the constructor's templated
+        // icon and renders the menu-bar glyph as opaque black on every
+        // status change.
         self.icon
-            .set_icon_with_as_template(Some(build_icon(status)), true)
+            .set_icon_templated(Some(build_icon(status)))
             .map_err(|e| TranslateError::Internal(format!("tray set_icon failed: {e}")))?;
         self.icon
             .set_tooltip(Some(status.tooltip()))

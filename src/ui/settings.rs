@@ -259,7 +259,8 @@ pub fn save_enabled(model: &SettingsModel) -> bool {
 }
 
 /// Paint the settings window. Returns at most one outcome per frame.
-pub fn draw(ctx: &egui::Context, model: &mut SettingsModel) -> Option<SettingsOutcome> {
+pub fn draw(ui: &mut egui::Ui, model: &mut SettingsModel) -> Option<SettingsOutcome> {
+    let ctx = &ui.ctx().clone();
     let mut outcome: Option<SettingsOutcome> = None;
 
     // Keyboard: Esc discards, Cmd/Ctrl+S saves. Checked before paint so
@@ -272,7 +273,7 @@ pub fn draw(ctx: &egui::Context, model: &mut SettingsModel) -> Option<SettingsOu
     });
     // A dropdown swallows its own Esc. Without this check, dismissing a
     // combo box would throw away every edit in the form.
-    let popup_open = ctx.memory(|m| m.any_popup_open());
+    let popup_open = ctx.any_popup_open();
     if esc && !popup_open {
         outcome = Some(SettingsOutcome::Cancel);
     } else if save_combo && save_enabled(model) {
@@ -281,7 +282,7 @@ pub fn draw(ctx: &egui::Context, model: &mut SettingsModel) -> Option<SettingsOu
 
     egui::CentralPanel::default()
         .frame(egui::Frame::new().fill(theme::PANEL).inner_margin(18.0))
-        .show(ctx, |ui| {
+        .show(ui, |ui| {
             ui.label(
                 RichText::new("Settings")
                     .color(theme::INK)
@@ -320,13 +321,13 @@ pub fn draw(ctx: &egui::Context, model: &mut SettingsModel) -> Option<SettingsOu
             // Footer is laid out first (bottom-up) so the tab body gets
             // whatever height is left and scrolls inside it, instead of
             // pushing the buttons off-window on the Hotkeys tab.
-            egui::TopBottomPanel::bottom("settings_footer")
+            egui::Panel::bottom("settings_footer")
                 .frame(
                     egui::Frame::new()
                         .fill(theme::PANEL)
                         .inner_margin(egui::Margin::symmetric(18, 12)),
                 )
-                .show_inside(ui, |ui| {
+                .show(ui, |ui| {
                     draw_footer(ui, model, &mut outcome);
                 });
 
@@ -386,7 +387,8 @@ fn draw_provider_tab(
                         model.provider_origin_change_confirmed = false;
                     }
                 }
-            });
+            })
+            .response
     });
 
     field_row(ui, "Model", |ui| {
@@ -394,19 +396,18 @@ fn draw_provider_tab(
             TextEdit::singleline(&mut model.cfg.provider.model)
                 .desired_width(300.0)
                 .hint_text("model id"),
-        );
+        )
     });
     field_row(ui, "Base URL", |ui| {
-        if ui
-            .add(
-                TextEdit::singleline(&mut model.cfg.provider.base_url)
-                    .desired_width(340.0)
-                    .hint_text("https://…"),
-            )
-            .changed()
-        {
+        let resp = ui.add(
+            TextEdit::singleline(&mut model.cfg.provider.base_url)
+                .desired_width(340.0)
+                .hint_text("https://…"),
+        );
+        if resp.changed() {
             model.provider_origin_change_confirmed = false;
         }
+        resp
     });
     if provider_origin_changed(model) {
         ui.checkbox(
@@ -419,7 +420,7 @@ fn draw_provider_tab(
             egui::DragValue::new(&mut model.cfg.provider.timeout_seconds)
                 .range(1..=600)
                 .suffix(" s"),
-        );
+        )
     });
 
     ui.add_space(12.0);
@@ -451,7 +452,8 @@ fn draw_provider_tab(
                         KeyStorage::File.label(),
                     );
                 });
-            });
+            })
+            .response
     });
     if !model.keychain_available && model.key_storage == KeyStorage::Keychain {
         hint(
@@ -471,7 +473,7 @@ fn draw_provider_tab(
                 ui.add(
                     TextEdit::singleline(&mut model.cfg.provider.api_key.env_var)
                         .desired_width(260.0),
-                );
+                )
             });
             hint(
                 ui,
@@ -484,7 +486,7 @@ fn draw_provider_tab(
                     TextEdit::singleline(&mut model.cfg.provider.api_key.path)
                         .desired_width(340.0)
                         .hint_text("<config dir>/api-key"),
-                );
+                )
             });
             hint(
                 ui,
@@ -496,7 +498,7 @@ fn draw_provider_tab(
                 ui.add(
                     TextEdit::singleline(&mut model.cfg.provider.api_key.account)
                         .desired_width(260.0),
-                );
+                )
             });
         }
     }
@@ -505,7 +507,7 @@ fn draw_provider_tab(
     // only accept a replacement.
     field_row(ui, "New key", |ui| {
         let key_str: &mut String = &mut model.api_key;
-        ui.add(
+        let input = ui.add(
             TextEdit::singleline(key_str)
                 .password(!model.show_key)
                 .desired_width(300.0)
@@ -522,12 +524,13 @@ fn draw_provider_tab(
             "Show key (reveal as plain text)"
         };
         let resp = ui.button(RichText::new(toggle_label).monospace().size(11.0));
-        resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, hover));
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, hover));
         let clicked = resp.clicked();
         resp.on_hover_text(hover);
         if clicked {
             model.show_key = !model.show_key;
         }
+        input
     });
 
     if model.has_stored_key {
@@ -647,7 +650,7 @@ fn draw_hotkeys_tab(ui: &mut egui::Ui, model: &mut SettingsModel) {
             egui::DragValue::new(&mut model.cfg.hotkey.selection.copy_delay_ms)
                 .range(0..=2000)
                 .suffix(" ms"),
-        );
+        )
     });
 
     hotkey_group(
@@ -666,12 +669,14 @@ fn draw_hotkeys_tab(ui: &mut egui::Ui, model: &mut SettingsModel) {
             egui::DragValue::new(&mut model.cfg.hotkey.replace.copy_delay_ms)
                 .range(0..=2000)
                 .suffix(" ms"),
-        );
+        )
     });
     field_row(ui, "Target slot", |ui| {
-        ui.add(egui::DragValue::new(&mut model.cfg.hotkey.replace.default_slot).range(1..=5));
+        let input =
+            ui.add(egui::DragValue::new(&mut model.cfg.hotkey.replace.default_slot).range(1..=5));
         let label = slot_label(&model.cfg, model.cfg.hotkey.replace.default_slot);
         ui.label(RichText::new(label).color(theme::INK_3).size(11.5));
+        input
     });
 
     ui.add_space(8.0);
@@ -695,7 +700,8 @@ fn draw_behavior_tab(ui: &mut egui::Ui, model: &mut SettingsModel) {
             .show_ui(ui, |ui| {
                 ui.selectable_value(&mut model.cfg.ui.density, "normal".into(), "Normal");
                 ui.selectable_value(&mut model.cfg.ui.density, "compact".into(), "Compact");
-            });
+            })
+            .response
     });
     ui.checkbox(&mut model.cfg.ui.show_preview, "Show clipboard preview");
     field_row(ui, "Confirm above", |ui| {
@@ -703,7 +709,7 @@ fn draw_behavior_tab(ui: &mut egui::Ui, model: &mut SettingsModel) {
             egui::DragValue::new(&mut model.cfg.ui.confirm_size_threshold)
                 .range(0..=100_000)
                 .suffix(" chars"),
-        );
+        )
     });
     hint(
         ui,
@@ -720,7 +726,7 @@ fn draw_behavior_tab(ui: &mut egui::Ui, model: &mut SettingsModel) {
             TextEdit::singleline(&mut model.cfg.glossary.file)
                 .desired_width(260.0)
                 .hint_text("glossary.toml"),
-        );
+        )
     });
     hint(ui, "Relative to the config folder.");
     ui.checkbox(
@@ -743,7 +749,8 @@ fn draw_behavior_tab(ui: &mut egui::Ui, model: &mut SettingsModel) {
                     "substring".into(),
                     "substring",
                 );
-            });
+            })
+            .response
     });
 
     ui.add_space(12.0);
@@ -756,7 +763,7 @@ fn draw_behavior_tab(ui: &mut egui::Ui, model: &mut SettingsModel) {
             egui::DragValue::new(&mut model.cfg.history.max_entries)
                 .range(1..=10_000)
                 .suffix(" entries"),
-        );
+        )
     });
     ui.checkbox(
         &mut model.cfg.history.store_text,
@@ -899,7 +906,9 @@ fn hotkey_group(
                     for m in ["cmd", "ctrl", "alt", "super"] {
                         ui.selectable_value(modifier, m.to_string(), m);
                     }
-                });
+                })
+                .response
+                .accessible_name(format!("{title} modifier key"));
             ui.checkbox(option, "Option");
             ui.checkbox(shift, "Shift");
             ui.add(
@@ -913,13 +922,19 @@ fn hotkey_group(
 }
 
 /// A labeled row: fixed-width caption on the left, widget on the right.
-fn field_row(ui: &mut egui::Ui, label: &str, add_contents: impl FnOnce(&mut egui::Ui)) {
+/// A labelled settings row. `add_contents` returns the row's input, which
+/// is linked to the visible label so screen readers announce it by name.
+fn field_row(
+    ui: &mut egui::Ui,
+    label: &str,
+    add_contents: impl FnOnce(&mut egui::Ui) -> egui::Response,
+) {
     ui.horizontal(|ui| {
-        ui.add_sized(
+        let label = ui.add_sized(
             Vec2::new(96.0, 18.0),
             egui::Label::new(RichText::new(label).color(theme::INK_2).size(12.0)),
         );
-        add_contents(ui);
+        add_contents(ui).labelled_by(label.id);
     });
     ui.add_space(4.0);
 }

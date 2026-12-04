@@ -8,8 +8,8 @@ use egui_kittest::Harness;
 
 #[test]
 fn harness_runs_one_frame_against_a_no_op_app() {
-    let mut harness = Harness::new(|ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
+    let mut harness = Harness::builder().allow_missing_glyphs().build_ui(|ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
             ui.label("hello kittest");
         });
     });

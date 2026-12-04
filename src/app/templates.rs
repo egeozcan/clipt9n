@@ -157,10 +157,11 @@ impl super::ClipApp {
 
     pub(super) fn update_showing_templates(
         &mut self,
-        ctx: &egui::Context,
+        ui: &mut egui::Ui,
         mut model: Box<TemplatesModel>,
     ) {
-        match crate::ui::templates::draw(ctx, &mut model) {
+        let ctx = &ui.ctx().clone();
+        match crate::ui::templates::draw(ui, &mut model) {
             Some(TemplatesOutcome::Close) => {
                 tracing::info!("template editor closed — no changes written");
                 self.dismiss_templates_to_idle(ctx);

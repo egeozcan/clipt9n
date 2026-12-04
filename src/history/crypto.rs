@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 use argon2::Argon2;
 use chacha20poly1305::aead::{Aead, KeyInit};
 use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
-use rand::rngs::OsRng;
-use rand::RngCore;
+use rand::rngs::SysRng;
+use rand::TryRng;
 use zeroize::Zeroizing;
 
 use crate::error::TranslateError;
@@ -20,6 +20,13 @@ use crate::error::TranslateError;
 /// plan's cross-cutting decisions §1. The 16-byte length satisfies
 /// argon2's minimum salt length.
 const ARGON2_SALT: &[u8; 16] = b"clipt9n-history\0";
+
+/// Fill `buf` from the OS generator; panics if it fails, as `OsRng` did.
+fn os_random(buf: &mut [u8]) {
+    SysRng
+        .try_fill_bytes(buf)
+        .expect("OS random number generator failed");
+}
 
 /// Derive a 32-byte ChaCha20-Poly1305 key from the keyfile secret via
 /// Argon2id with default parameters.
@@ -38,12 +45,12 @@ pub fn encrypt(
     key: &Zeroizing<[u8; 32]>,
     plaintext: &[u8],
 ) -> Result<(Vec<u8>, [u8; 12]), TranslateError> {
-    let cipher = ChaCha20Poly1305::new(Key::from_slice(key.as_slice()));
+    let cipher = ChaCha20Poly1305::new(<&Key>::from(&**key));
     let mut nonce_bytes = [0u8; 12];
-    OsRng.fill_bytes(&mut nonce_bytes);
-    let nonce = Nonce::from_slice(&nonce_bytes);
+    os_random(&mut nonce_bytes);
+    let nonce = Nonce::from(nonce_bytes);
     let ct = cipher
-        .encrypt(nonce, plaintext)
+        .encrypt(&nonce, plaintext)
         .map_err(|e| TranslateError::History(format!("encrypt: {e}")))?;
     Ok((ct, nonce_bytes))
 }
@@ -56,10 +63,10 @@ pub fn decrypt(
     ciphertext: &[u8],
     nonce: &[u8; 12],
 ) -> Result<Zeroizing<Vec<u8>>, TranslateError> {
-    let cipher = ChaCha20Poly1305::new(Key::from_slice(key.as_slice()));
-    let nonce = Nonce::from_slice(nonce);
+    let cipher = ChaCha20Poly1305::new(<&Key>::from(&**key));
+    let nonce = Nonce::from(*nonce);
     let pt = cipher
-        .decrypt(nonce, ciphertext)
+        .decrypt(&nonce, ciphertext)
         .map_err(|e| TranslateError::History(format!("decrypt: {e}")))?;
     Ok(Zeroizing::new(pt))
 }
@@ -101,7 +108,7 @@ pub fn load_or_create_keyfile(path: &Path) -> Result<Zeroizing<[u8; 32]>, Transl
         })?;
     }
     let mut secret = Zeroizing::new([0u8; 32]);
-    OsRng.fill_bytes(secret.as_mut());
+    os_random(secret.as_mut());
     crate::platform::secure_atomic_write(path, secret.as_slice()).map_err(|e| {
         TranslateError::History(format!("securely writing keyfile {}: {e}", path.display()))
     })?;
@@ -152,6 +159,29 @@ pub fn default_keyfile_path(config_dir: &Path) -> PathBuf {
 mod tests {
     use super::*;
     use tempfile::TempDir;
+
+    /// Bytes produced by argon2 0.5 + chacha20poly1305 0.10. History
+    /// already on disk must keep decrypting after any crypto-crate upgrade.
+    #[test]
+    fn decrypts_history_written_by_previous_crate_versions() {
+        fn unhex(s: &str) -> Vec<u8> {
+            (0..s.len())
+                .step_by(2)
+                .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
+                .collect()
+        }
+        let key = derive_key(&Zeroizing::new([7u8; 32])).unwrap();
+        assert_eq!(
+            key.as_slice(),
+            unhex("67a01a012d3f938b1b784e5e847b7f9486a5bda1d468881de40ea35f8d55d72a")
+        );
+        let nonce: [u8; 12] = unhex("951607af6e92aefa05b3e4ef").try_into().unwrap();
+        let ct = unhex(
+            "afb6a68ffa9d3c3dff22ae026e7d9226aac3635fd55dbe75dabbd868904b9a23d9652bae7e4c759bef30e149ef800bb86ec2",
+        );
+        let pt = decrypt(&key, &ct, &nonce).unwrap();
+        assert_eq!(&pt[..], b"history written before the upgrade");
+    }
 
     #[test]
     fn round_trip_encrypts_and_decrypts() {

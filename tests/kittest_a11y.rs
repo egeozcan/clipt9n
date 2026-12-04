@@ -37,10 +37,12 @@ fn setup_wizard_provider_cards_are_queryable_by_label() {
     }));
 
     let model_clone = Arc::clone(&model);
-    let mut harness = Harness::new(move |ctx| {
-        let mut m = model_clone.lock().unwrap();
-        let _ = draw(ctx, &mut m);
-    });
+    let mut harness = Harness::builder()
+        .allow_missing_glyphs()
+        .build_ui(move |ui| {
+            let mut m = model_clone.lock().unwrap();
+            let _ = draw(ui, &mut m);
+        });
     harness.run();
 
     // Query specifically for the Button-role node (not the inner Label node)
@@ -83,10 +85,12 @@ fn setup_wizard_provider_card_click_updates_model() {
     }));
 
     let model_clone = Arc::clone(&model);
-    let mut harness = Harness::new(move |ctx| {
-        let mut m = model_clone.lock().unwrap();
-        let _ = draw(ctx, &mut m);
-    });
+    let mut harness = Harness::builder()
+        .allow_missing_glyphs()
+        .build_ui(move |ui| {
+            let mut m = model_clone.lock().unwrap();
+            let _ = draw(ui, &mut m);
+        });
     harness.run();
 
     // Try AccessKit click first (may now work after WidgetInfo backfill).
@@ -97,13 +101,7 @@ fn setup_wizard_provider_card_click_updates_model() {
     if ak_click.is_err() {
         // Fallback: raw pixel events at the "OpenAI" label node's center.
         let label_node = harness.get(by().role(Role::Label).label("OpenAI").include_labels());
-        let bounds = label_node
-            .raw_bounds()
-            .expect("'OpenAI' label node must have raw_bounds after layout");
-        let center = egui::Pos2::new(
-            ((bounds.x0 + bounds.x1) / 2.0) as f32,
-            ((bounds.y0 + bounds.y1) / 2.0) as f32,
-        );
+        let center = label_node.rect().center();
         let modifiers = egui::Modifiers::default();
         {
             let input = harness.input_mut();
@@ -153,10 +151,12 @@ fn setup_wizard_show_hide_key_button_has_accessible_label() {
     }));
 
     let model_clone = Arc::clone(&model);
-    let mut harness = Harness::new(move |ctx| {
-        let mut m = model_clone.lock().unwrap();
-        let _ = draw(ctx, &mut m);
-    });
+    let mut harness = Harness::builder()
+        .allow_missing_glyphs()
+        .build_ui(move |ui| {
+            let mut m = model_clone.lock().unwrap();
+            let _ = draw(ui, &mut m);
+        });
     harness.run();
 
     // The button's AccessKit label is the descriptive hover text (set via
@@ -202,10 +202,12 @@ fn history_search_field_exposes_explicit_accesskit_label() {
 
     let model = Arc::new(Mutex::new(HistoryModel::default()));
     let model_clone = Arc::clone(&model);
-    let mut harness = Harness::new(move |ctx| {
-        let mut m = model_clone.lock().unwrap();
-        let _ = draw(ctx, &mut m);
-    });
+    let mut harness = Harness::builder()
+        .allow_missing_glyphs()
+        .build_ui(move |ui| {
+            let mut m = model_clone.lock().unwrap();
+            let _ = draw(ui, &mut m);
+        });
     harness.run();
 
     let probe =
@@ -231,9 +233,11 @@ fn translating_overlay_reduced_motion_renders_without_panic() {
         elapsed: Duration::from_millis(200),
         reduced_motion: true, // Exercise the static path.
     };
-    let mut harness = Harness::new(move |ctx| {
-        let _ = draw(ctx, &model);
-    });
+    let mut harness = Harness::builder()
+        .allow_missing_glyphs()
+        .build_ui(move |ui| {
+            let _ = draw(ui, &model);
+        });
     // Must not panic.
     harness.run();
 
@@ -262,9 +266,11 @@ fn translating_overlay_animated_path_renders_without_panic() {
         elapsed: Duration::from_millis(640),
         reduced_motion: false, // Exercise the animated bar path.
     };
-    let mut harness = Harness::new(move |ctx| {
-        let _ = draw(ctx, &model);
-    });
+    let mut harness = Harness::builder()
+        .allow_missing_glyphs()
+        .build_ui(move |ui| {
+            let _ = draw(ui, &model);
+        });
     // Must not panic.
     harness.run();
 }
@@ -280,9 +286,11 @@ fn size_confirm_buttons_have_accessible_labels() {
         preview: "Lorem ipsum dolor sit amet…".into(),
         action_label: "Translate to Deutsch".into(),
     };
-    let mut harness = Harness::new(move |ctx| {
-        let _ = draw(ctx, &model);
-    });
+    let mut harness = Harness::builder()
+        .allow_missing_glyphs()
+        .build_ui(move |ui| {
+            let _ = draw(ui, &model);
+        });
     harness.run();
 
     for label in ["Send", "Cancel"] {
@@ -306,9 +314,11 @@ fn tray_modal_renders_without_animation_for_reduced_motion() {
     let model = TrayHideModel {
         hotkey_display: "Cmd+Option+T".into(),
     };
-    let mut harness = Harness::new(move |ctx| {
-        let _ = draw(ctx, &model);
-    });
+    let mut harness = Harness::builder()
+        .allow_missing_glyphs()
+        .build_ui(move |ui| {
+            let _ = draw(ui, &model);
+        });
     harness.run();
 
     let probe =

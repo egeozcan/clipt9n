@@ -177,7 +177,8 @@ pub fn delete_entry(model: &mut GlossaryModel, index: usize) {
 
 /// Paint the editor. Returns an outcome iff the user asked for a
 /// transition this frame; the App routes it (`app/glossary.rs`).
-pub fn draw(ctx: &egui::Context, model: &mut GlossaryModel) -> Option<GlossaryOutcome> {
+pub fn draw(ui: &mut egui::Ui, model: &mut GlossaryModel) -> Option<GlossaryOutcome> {
+    let ctx = &ui.ctx().clone();
     let mut outcome: Option<GlossaryOutcome> = None;
 
     // Keyboard first, so a shortcut wins over whatever widget has
@@ -204,29 +205,29 @@ pub fn draw(ctx: &egui::Context, model: &mut GlossaryModel) -> Option<GlossaryOu
     // Footer and edit panel are pinned to the bottom, so the table can
     // claim whatever height is left instead of leaving a dead band
     // between a short list and the buttons.
-    egui::TopBottomPanel::bottom("glossary_footer")
+    egui::Panel::bottom("glossary_footer")
         .frame(
             egui::Frame::new()
                 .fill(theme::PANEL)
                 .inner_margin(egui::Margin::symmetric(18, 12)),
         )
         .show_separator_line(true)
-        .show(ctx, |ui| draw_footer(ui, model, &mut outcome));
+        .show(ui, |ui| draw_footer(ui, model, &mut outcome));
 
     if model.editing.is_some() {
-        egui::TopBottomPanel::bottom("glossary_edit_panel")
+        egui::Panel::bottom("glossary_edit_panel")
             .frame(
                 egui::Frame::new()
                     .fill(theme::PANEL)
                     .inner_margin(egui::Margin::symmetric(18, 10)),
             )
             .show_separator_line(false)
-            .show(ctx, |ui| draw_edit_panel(ui, model));
+            .show(ui, |ui| draw_edit_panel(ui, model));
     }
 
     egui::CentralPanel::default()
         .frame(egui::Frame::new().fill(theme::PANEL).inner_margin(18.0))
-        .show(ctx, |ui| {
+        .show(ui, |ui| {
             draw_header(ui, model);
             draw_banners(ui, model);
             draw_toolbar(ui, model);
@@ -325,7 +326,7 @@ fn draw_toolbar(ui: &mut egui::Ui, model: &mut GlossaryModel) {
             .desired_width(ui.available_width() - 120.0);
         let resp = ui.add(edit);
         resp.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::WidgetType::TextEdit, true, "Search entries")
+            egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Search entries")
         });
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -464,7 +465,7 @@ fn row_button(ui: &mut egui::Ui, action: &str, source: &str) -> egui::Response {
             .monospace()
             .size(10.5),
     );
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &label));
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
     resp
 }
 
@@ -557,9 +558,7 @@ fn field_row(ui: &mut egui::Ui, label: &str, value: &mut String, hint: &str) {
                 .desired_width(ui.available_width()),
         );
         let name = label.to_owned();
-        resp.widget_info(move || {
-            egui::WidgetInfo::labeled(egui::WidgetType::TextEdit, true, &name)
-        });
+        resp.widget_info(move || egui::WidgetInfo::labeled(egui::Role::TextInput, true, &name));
     });
 }
 

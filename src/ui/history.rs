@@ -143,12 +143,13 @@ fn matches_lc(entry: &HistoryEntry, q_lc: &str) -> bool {
 /// etc.). The caller (App) is responsible for routing the outcome,
 /// updating `model.selected` based on arrow-key navigation, and
 /// re-querying the store after any deletion / clear.
-pub fn draw(ctx: &egui::Context, model: &mut HistoryModel) -> Option<HistoryOutcome> {
+pub fn draw(ui: &mut egui::Ui, model: &mut HistoryModel) -> Option<HistoryOutcome> {
+    let ctx = &ui.ctx().clone();
     let mut outcome: Option<HistoryOutcome> = None;
     let frame = egui::CentralPanel::default()
         .frame(egui::Frame::new().fill(theme::PANEL).inner_margin(20.0));
 
-    frame.show(ctx, |ui| {
+    frame.show(ui, |ui| {
         ui.set_max_width(640.0); // 680px outer - 2 * 20px margin
         // Title row.
         ui.horizontal(|ui| {
@@ -194,7 +195,7 @@ pub fn draw(ctx: &egui::Context, model: &mut HistoryModel) -> Option<HistoryOutc
             // input discoverable by its role in the a11y tree).
             edit_resp.widget_info(|| {
                 egui::WidgetInfo::labeled(
-                    egui::WidgetType::TextEdit,
+                    egui::Role::TextInput,
                     true,
                     "Search history",
                 )
