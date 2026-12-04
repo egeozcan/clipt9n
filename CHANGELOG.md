@@ -1,7 +1,14 @@
 # Changelog
 
-## Unreleased
+## 0.1.0 - 2026-12-04
 
+- macOS builds are Developer ID signed (hardened runtime, secure
+  timestamp) both locally, when a Developer ID Application identity is
+  in the keychain, and in tagged GitHub releases. A stable signature
+  keeps the Accessibility grant across rebuilds. Builds are not yet
+  notarized.
+- Dependencies upgraded, including eframe/egui 0.38, reqwest 0.13,
+  rusqlite 0.43, keyring 4, global-hotkey 0.11, and tray-icon 0.28.
 - Prompt-template editor: **Edit prompt templates…** in the menu bar
   opens the four action templates for editing, with a per-action
   variable list and a preview rendered from sample values. Save
