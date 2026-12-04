@@ -15,18 +15,18 @@ The commands below were most recently run in the `fix/final-wave` worktree on Ap
 | Command | Result |
 |---|---|
 | `cargo fmt --all -- --check` | **PASSED** |
-| `cargo clippy --all-targets --all-features -- -D warnings` | **PASSED**; upstream `block 0.1.6` future-incompatibility warning remains visible |
+| `cargo clippy --all-targets --all-features -- -D warnings` | **PASSED** |
 | `cargo test --all-features` | **PASSED**; 454 passed, 1 intentionally ignored keychain integration test |
 | `scripts/lint-platform-discipline.sh` | **PASSED** |
 | `cargo package --allow-dirty --list` | **PASSED**; 107 entries, no prohibited secret/local paths |
 | `cargo build --release` | **PASSED** |
-| `cargo +1.88.0 check --locked` | **PASSED** on rustc 1.88.0 |
+| `cargo +1.96.0 check --locked` | MSRV gate (CI) |
 | `cargo +nightly fuzz run history_decrypt_fuzz -- -runs=100` | **PASSED**; 100 runs completed without a failing input |
 | `scripts/package-macos.sh` plus `lipo -info` | **PASSED**; bundle version 0.0.1, x86_64 + arm64; Developer ID signed (hardened runtime, timestamped) |
 
-The locked dependency graph requires Rust 1.88 (`image 0.25.10`); CI installs exactly Rust 1.88.0 and runs `cargo check --locked` as the MSRV gate.
+The locked dependency graph requires Rust 1.96 (`parlance 0.1`, via egui 0.38); CI installs exactly Rust 1.96.0 and runs `cargo check --locked` as the MSRV gate.
 
-`block 0.1.6` remains in the macOS Metal backend through `eframe 0.31.1` → `wgpu 24` → `metal 0.31`. The nearest egui updates retain `block`; removing it requires the breaking eframe/wgpu generation that uses wgpu-hal 29 or newer. That upgrade is outside this release-fix scope because the public egui interfaces are not compatible. CI therefore runs `cargo check --locked --future-incompat-report` followed by `cargo report future-incompatibilities` so the upstream warning remains visible rather than suppressed.
+The eframe/egui 0.38 upgrade removed `block 0.1.6` (previously pulled in through `eframe 0.31.1` → `wgpu 24` → `metal 0.31`), so the locked graph currently has no future-incompatibility warnings. CI still runs `cargo check --locked --future-incompat-report` and prints `cargo report future-incompatibilities` whenever a dependency reports one, so new warnings stay visible rather than suppressed.
 
 ## Environment-bound release evidence
 

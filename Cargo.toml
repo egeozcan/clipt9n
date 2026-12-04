@@ -2,7 +2,7 @@
 name = "clipt9n"
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.88"
+rust-version = "1.96"
 description = "Clipboard translation utility — global hotkey, LLM-backed"
 license = "MIT"
 repository = "https://github.com/egeozcan/clipt9n"
@@ -55,6 +55,11 @@ notify-rust = "4.19"
 crossbeam-channel = "0.5"
 anyhow = "1"
 libc = "0.2"
+
+[target.'cfg(any(target_os = "linux", target_os = "dragonfly", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))'.dependencies]
+# tray-icon 0.28 needs an explicit Linux/BSD tray backend once default
+# features are off; libappindicator matches the GTK3 stack CI installs.
+tray-icon = { version = "0.28", default-features = false, features = ["libappindicator"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.101", features = ["Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }

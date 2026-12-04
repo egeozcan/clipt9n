@@ -228,6 +228,37 @@ fn cmd_modifier_impl() -> crate::config::NativeModifier {
     crate::config::NativeModifier::Ctrl
 }
 
+/// Give a tray builder its icon. On macOS the icon is drawn as a
+/// template so the menu bar tints it; tray-icon only offers the
+/// templated setter there, so other platforms use the plain one.
+pub fn tray_builder_with_icon(
+    builder: tray_icon::TrayIconBuilder,
+    icon: tray_icon::Icon,
+) -> tray_icon::TrayIconBuilder {
+    #[cfg(target_os = "macos")]
+    {
+        builder.with_icon_templated(icon)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        builder.with_icon(icon)
+    }
+}
+
+/// Replace a live tray icon, keeping macOS template rendering. The
+/// plain setter there draws a non-template icon, which would render the
+/// menu-bar glyph as opaque black after every status change.
+pub fn set_tray_icon(tray: &tray_icon::TrayIcon, icon: tray_icon::Icon) -> tray_icon::Result<()> {
+    #[cfg(target_os = "macos")]
+    {
+        tray.set_icon_templated(Some(icon))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        tray.set_icon(Some(icon))
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[allow(dead_code)] // failure stages are constructed only by cfg(test) injection helpers
 pub(crate) enum SecureWriteFailure {

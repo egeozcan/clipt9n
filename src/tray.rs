@@ -139,11 +139,9 @@ impl TrayHandle {
         // forward to flow through our queue.
         install_menu_handler(ctx);
         let menu = Self::build_menu()?;
-        let icon = TrayIconBuilder::new()
-            .with_menu(Box::new(menu))
-            // macOS: render with menu-bar tint (no-op on Windows/Linux; tray-icon
-            // handles the cfg internally — no platform branch needed here).
-            .with_icon_templated(build_icon(initial_status))
+        let builder = TrayIconBuilder::new().with_menu(Box::new(menu));
+        // macOS: render with menu-bar tint; plain icon elsewhere.
+        let icon = crate::platform::tray_builder_with_icon(builder, build_icon(initial_status))
             .with_tooltip(initial_status.tooltip())
             .build()
             .map_err(|e| TranslateError::Internal(format!("tray icon build failed: {e}")))?;
@@ -260,12 +258,9 @@ impl TrayHandle {
         if status == self.last_status {
             return Ok(());
         }
-        // Use `set_icon_templated`, not `set_icon`: the plain setter draws
-        // a non-template icon, which undoes the constructor's templated
-        // icon and renders the menu-bar glyph as opaque black on every
-        // status change.
-        self.icon
-            .set_icon_templated(Some(build_icon(status)))
+        // Keep macOS template rendering across status changes; see
+        // `platform::set_tray_icon`.
+        crate::platform::set_tray_icon(&self.icon, build_icon(status))
             .map_err(|e| TranslateError::Internal(format!("tray set_icon failed: {e}")))?;
         self.icon
             .set_tooltip(Some(status.tooltip()))
