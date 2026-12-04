@@ -209,7 +209,9 @@ Then copy the built app into Applications:
 cp -R target/release/bundle/osx/clipt9n.app /Applications/
 ```
 
-The packaging script builds and verifies a universal app containing both Apple Silicon and Intel binaries. When a `Developer ID Application` identity is in your keychain, the script signs the app with it (hardened runtime, secure timestamp); set `CODESIGN_IDENTITY` to pick a specific identity, or `CODESIGN_IDENTITY=-` to force an ad-hoc signature. Without an identity the app is ad-hoc signed. Tagged GitHub releases are Developer ID signed from the `MACOS_CERTIFICATE_P12_BASE64` and `MACOS_CERTIFICATE_PASSWORD` repository secrets. Builds are not notarized, so macOS may ask you to confirm the first launch: right-click the app, choose **Open**, and confirm.
+The packaging script builds and verifies a universal app containing both Apple Silicon and Intel binaries. When a `Developer ID Application` identity is in your keychain, the script signs the app with it (hardened runtime, secure timestamp); set `CODESIGN_IDENTITY` to pick a specific identity, or `CODESIGN_IDENTITY=-` to force an ad-hoc signature. Without an identity the app is ad-hoc signed. Local builds are not notarized, so macOS may ask you to confirm their first launch: right-click the app, choose **Open**, and confirm.
+
+Tagged GitHub releases are Developer ID signed, notarized by Apple, and stapled, so they open without a Gatekeeper prompt. The release workflow reads the signing identity from the `MACOS_CERTIFICATE_P12_BASE64` and `MACOS_CERTIFICATE_PASSWORD` repository secrets, and the notarization credentials from `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, and `MACOS_TEAM_ID`.
 
 ## Install On Linux
 

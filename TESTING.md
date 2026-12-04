@@ -38,7 +38,7 @@ The eframe/egui 0.38 upgrade removed `block 0.1.6` (previously pulled in through
 | Windows runtime smoke | **BLOCKED** | Interactive x86_64 Windows desktop with Explorer shell tray, clipboard, notification, and global-hotkey access. |
 | Real-provider latency report | **BLOCKED** | Approved provider credentials, permission to incur API charges, network access, and a representative machine/network with conditions recorded. |
 | Developer ID signing | **CONFIGURED** | `scripts/package-macos.sh` signs with the keychain's Developer ID Application identity. The release workflow imports it from the `MACOS_CERTIFICATE_P12_BASE64` / `MACOS_CERTIFICATE_PASSWORD` secrets into a temporary keychain and fails unless the app is Developer ID signed. |
-| Apple notarization and stapling | **BLOCKED** | Apple Developer account/team, notarytool credentials, signed bundle, network access to Apple's notary service, and successful notarization/stapling verification. |
+| Apple notarization and stapling | **CONFIGURED** | The release workflow submits the signed app with `notarytool` (`APPLE_ID` / `APPLE_APP_SPECIFIC_PASSWORD` / `MACOS_TEAM_ID` secrets), fails unless the verdict is `Accepted`, then staples the ticket and checks `stapler validate` and `spctl --assess`. |
 
 ## Translation matrix
 

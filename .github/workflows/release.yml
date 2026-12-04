@@ -87,13 +87,53 @@ jobs:
         env:
           CODESIGN_IDENTITY: Developer ID Application
         run: scripts/package-macos.sh
-      - name: verify and archive universal app
+      - name: verify universal app signature
         run: |
           lipo -info target/release/bundle/osx/clipt9n.app/Contents/MacOS/clipt9n
           codesign --verify --deep --strict --verbose=2 target/release/bundle/osx/clipt9n.app
           codesign -dv --verbose=2 target/release/bundle/osx/clipt9n.app 2>&1 \
             | grep -q '^Authority=Developer ID Application: ' \
             || { echo "app is not Developer ID signed" >&2; exit 1; }
+      - name: notarize and staple universal app
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          MACOS_TEAM_ID: ${{ secrets.MACOS_TEAM_ID }}
+        run: |
+          if [ -z "$APPLE_ID" ] || [ -z "$APPLE_APP_SPECIFIC_PASSWORD" ] || [ -z "$MACOS_TEAM_ID" ]; then
+            echo "APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD and MACOS_TEAM_ID secrets are required" >&2
+            exit 1
+          fi
+          app=target/release/bundle/osx/clipt9n.app
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          profile=clipt9n-notary
+          # Keep notarization credentials in the temporary signing keychain.
+          xcrun notarytool store-credentials "$profile" --keychain "$keychain" \
+            --apple-id "$APPLE_ID" --team-id "$MACOS_TEAM_ID" \
+            --password "$APPLE_APP_SPECIFIC_PASSWORD"
+          submission="$RUNNER_TEMP/clipt9n-notarize.zip"
+          ditto -c -k --keepParent "$app" "$submission"
+          # notarytool can finish --wait with an Invalid verdict, so check the
+          # status rather than the exit code, and print Apple's log on failure.
+          result="$RUNNER_TEMP/notarize.json"
+          xcrun notarytool submit "$submission" --keychain-profile "$profile" --keychain "$keychain" \
+            --wait --timeout 1h --output-format json > "$result" || true
+          cat "$result"
+          status="$(plutil -extract status raw -o - "$result" 2>/dev/null || true)"
+          if [ "$status" != "Accepted" ]; then
+            id="$(plutil -extract id raw -o - "$result" 2>/dev/null || true)"
+            if [ -n "$id" ]; then
+              xcrun notarytool log "$id" --keychain-profile "$profile" --keychain "$keychain" || true
+            fi
+            echo "notarization failed with status: ${status:-unknown}" >&2
+            exit 1
+          fi
+          rm -f "$submission"
+          xcrun stapler staple "$app"
+          xcrun stapler validate "$app"
+          spctl --assess --type execute --verbose=4 "$app"
+      - name: archive universal app
+        run: |
           ditto -c -k --keepParent target/release/bundle/osx/clipt9n.app clipt9n-macos-universal.app.zip
           shasum -a 256 clipt9n-macos-universal.app.zip > clipt9n-macos-universal.app.zip.sha256
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
