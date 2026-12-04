@@ -33,6 +33,7 @@ fn fresh_state() -> PromptHarnessState {
             detected_lang: Some("de".into()),
             last_slot: Some(1),
             glossary_hits: vec![],
+            ..Default::default()
         },
         focused_slot: None,
         first_frame: true,

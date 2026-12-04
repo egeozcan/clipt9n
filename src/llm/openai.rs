@@ -81,6 +81,27 @@ struct OpenAiResponseMessage {
 #[async_trait]
 impl LlmProvider for OpenAiCompatibleProvider {
     async fn complete(&self, system: &str, user: &str) -> Result<String, TranslateError> {
+        self.send(system, user, &self.backoffs).await
+    }
+
+    /// One attempt and **no** token cap: o-series models reject
+    /// `max_tokens` and count reasoning tokens in its replacement, so the
+    /// tiny prompt is what keeps the reply short.
+    async fn verify_sample(&self) -> Result<String, TranslateError> {
+        let reply = self
+            .send(super::VERIFY_SYSTEM, super::VERIFY_PROMPT, &[])
+            .await?;
+        super::non_empty_reply(reply, 200)
+    }
+}
+
+impl OpenAiCompatibleProvider {
+    async fn send(
+        &self,
+        system: &str,
+        user: &str,
+        backoffs: &[Duration],
+    ) -> Result<String, TranslateError> {
         let url = self.endpoint.request_url("chat/completions");
         let body = OpenAiRequest {
             model: &self.model,
@@ -100,7 +121,7 @@ impl LlmProvider for OpenAiCompatibleProvider {
             message: format!("serialising request: {e}"),
         })?;
 
-        with_retry(&self.backoffs, || {
+        with_retry(backoffs, || {
             let body_bytes = body_bytes.clone();
             let url = url.clone();
             let api_key = self.api_key.clone();

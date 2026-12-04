@@ -307,3 +307,119 @@ async fn openai_gives_up_after_three_5xx_attempts() {
         other => panic!("expected Provider 502, got {other:?}"),
     }
 }
+
+// ---------------------------------------------------------------------
+// Setup wizard: one-shot verify_sample (plan §4.7)
+// ---------------------------------------------------------------------
+
+#[tokio::test]
+async fn anthropic_verify_sample_sends_the_fixed_prompt_with_a_16_token_cap() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/messages"))
+        .and(wiremock::matchers::body_partial_json(serde_json::json!({
+            "max_tokens": 16,
+            "messages": [{"role": "user", "content": clipt9n::llm::VERIFY_PROMPT}]
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "content": [{"type": "text", "text": "OK"}]
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let reply = anthropic_provider(&server).verify_sample().await.unwrap();
+    assert_eq!(reply, "OK");
+}
+
+#[tokio::test]
+async fn openai_verify_sample_sends_no_token_cap() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/chat/completions"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(OPENAI_SUCCESS_BODY))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    openai_provider(&server).verify_sample().await.unwrap();
+
+    let requests = server.received_requests().await.unwrap();
+    let body: serde_json::Value = serde_json::from_slice(&requests[0].body).unwrap();
+    assert!(body.get("max_tokens").is_none(), "{body}");
+    assert!(body.get("max_completion_tokens").is_none(), "{body}");
+    assert_eq!(body["messages"][1]["content"], clipt9n::llm::VERIFY_PROMPT);
+}
+
+#[tokio::test]
+async fn verify_sample_does_not_retry_a_server_error() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/chat/completions"))
+        .respond_with(ResponseTemplate::new(503))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let err = openai_provider(&server).verify_sample().await.unwrap_err();
+    assert!(
+        matches!(err, TranslateError::Provider { status: 503, .. }),
+        "{err:?}"
+    );
+}
+
+#[tokio::test]
+async fn verify_sample_flags_an_html_200_as_the_wrong_shape() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/chat/completions"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "text/html")
+                .set_body_string("<html><body>Welcome to nginx</body></html>"),
+        )
+        .mount(&server)
+        .await;
+
+    let err = openai_provider(&server).verify_sample().await.unwrap_err();
+    assert!(clipt9n::llm::is_wrong_shape(&err), "{err:?}");
+}
+
+#[tokio::test]
+async fn verify_sample_needs_non_empty_text() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/messages"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "content": [{"type": "text", "text": "   "}]
+        })))
+        .mount(&server)
+        .await;
+
+    let err = anthropic_provider(&server)
+        .verify_sample()
+        .await
+        .unwrap_err();
+    assert!(clipt9n::llm::is_wrong_shape(&err), "{err:?}");
+}
+
+#[tokio::test]
+async fn verify_sample_reports_a_rejected_key_as_401() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/messages"))
+        .and(header("x-api-key", "sk-ant-test"))
+        .respond_with(ResponseTemplate::new(401).set_body_string("invalid x-api-key"))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let err = anthropic_provider(&server)
+        .verify_sample()
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, TranslateError::Provider { status: 401, .. }),
+        "{err:?}"
+    );
+}

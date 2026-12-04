@@ -9,7 +9,7 @@
 //! through `selected_text_after_copy` unit tests in `src/app/pure.rs`.
 
 use clipt9n::config::Config;
-use clipt9n::ui::prompt::{draw, GlossaryHit, PromptModel, PromptOutcome};
+use clipt9n::ui::prompt::{draw, GlossaryHit, PromptModel, PromptOutcome, SourceKind};
 use egui::accesskit::Role;
 use egui_kittest::kittest::{by, Queryable};
 use egui_kittest::Harness;
@@ -30,6 +30,8 @@ fn state_after_selection_capture(text: &str, detected_lang: &str) -> PromptHarne
             detected_lang: Some(detected_lang.into()),
             last_slot: Some(1),
             glossary_hits: vec![],
+            source_kind: SourceKind::Selection,
+            ..Default::default()
         },
         outcome: None,
     }
@@ -56,23 +58,22 @@ fn selection_capture_prompt_shows_clipboard_text_and_language_chip() {
         });
     harness.run();
 
-    // The clipboard preview must render the text — the preview block
-    // prepends each line with a '›' marker glyph. The text itself
-    // should be findable via AccessKit label (may include the preview
-    // marker).
-    let _ = harness.get_by_label("CLIPBOARD");
+    // The source card names where the text came from — a selection,
+    // not the clipboard (the capture restored the old clipboard) — and
+    // exposes the preview text itself.
+    let _ = harness.get_by_label("Selected text");
+    assert!(harness.query_by_label("Clipboard").is_none());
+    let _ = harness.get_by_label("Guten Tag, wie geht es Ihnen?");
 
-    // Character count is rendered as "· N chars". "Guten Tag, wie geht
-    // es Ihnen?" is 29 characters.
-    let _ = harness.get_by_label("· 29 chars");
+    // Character count. "Guten Tag, wie geht es Ihnen?" is 29 characters.
+    let _ = harness.get_by_label("29 chars");
 
     // The language chip renders the uppercase ISO code.
     let _ = harness.get_by_label("DE");
 }
 
-/// When the detected language is unknown (None / "??"), the chip shows
-/// "??" — selection capture didn't yield a confident detection. The
-/// prompt must still render the clipboard text.
+/// When the detected language is unknown, no language pill is shown (a
+/// "??" chip said nothing useful). The prompt must still render the text.
 #[test]
 fn unknown_language_shows_fallback_chip_and_still_renders_text() {
     let state = Arc::new(Mutex::new(PromptHarnessState {
@@ -82,6 +83,7 @@ fn unknown_language_shows_fallback_chip_and_still_renders_text() {
             detected_lang: None, // whatlang confidence below threshold
             last_slot: None,
             glossary_hits: vec![],
+            ..Default::default()
         },
         outcome: None,
     }));
@@ -97,14 +99,14 @@ fn unknown_language_shows_fallback_chip_and_still_renders_text() {
         });
     harness.run();
 
-    // Clipboard header is always visible.
-    let _ = harness.get_by_label("CLIPBOARD");
+    // Source kind is always visible.
+    let _ = harness.get_by_label("Clipboard");
 
-    // Fallback chip: "??"
-    let _ = harness.get_by_label("??");
+    // No language pill without a confident detection.
+    assert!(harness.query_by_label("??").is_none());
 
     // Character count: "12345 !@#$%" is 11 characters.
-    let _ = harness.get_by_label("· 11 chars");
+    let _ = harness.get_by_label("11 chars");
 }
 
 /// Clicking a slot row after selection capture fires the Pick outcome.
@@ -161,10 +163,9 @@ fn clicking_slot_after_selection_capture_fires_pick() {
     );
 }
 
-/// The glossary-hit chip strip is rendered between the preview and the
-/// slot list when glossary entries match the clipboard text. After a
-/// selection capture, matched glossary terms should be visible as
-/// separate source-label and target-label nodes with an arrow between them.
+/// The glossary line is rendered between the source card and the
+/// destination row when glossary entries match the text. It says
+/// "possible" matches: they are pre-pair-scoping, not a promise.
 #[test]
 fn glossary_chips_render_after_selection_capture() {
     let hit = GlossaryHit {
@@ -178,6 +179,7 @@ fn glossary_chips_render_after_selection_capture() {
             detected_lang: Some("de".into()),
             last_slot: Some(2),
             glossary_hits: vec![hit],
+            ..Default::default()
         },
         outcome: None,
     }));
@@ -193,10 +195,5 @@ fn glossary_chips_render_after_selection_capture() {
         });
     harness.run();
 
-    // The glossary-chip strip renders the section header and individual
-    // source/target terms as separate Label nodes with an arrow separator.
-    let _ = harness.get_by_label("GLOSSARY WILL INJECT:");
-    let _ = harness.get_by_label("Welt");
-    let _ = harness.get_by_label("→");
-    let _ = harness.get_by_label("world");
+    let _ = harness.get_by_label("Possible glossary matches: Welt → world");
 }

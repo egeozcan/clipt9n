@@ -4,14 +4,15 @@
 
 use crate::platform::Platform;
 
-use egui::ViewportCommand;
 use global_hotkey::{GlobalHotKeyEvent, HotKeyState};
 
 use super::pure;
 use super::AppState;
+use crate::error::TranslateError;
+use std::path::PathBuf;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum HotkeyAction {
+pub(super) enum HotkeyAction {
     Prompt,
     History,
     Selection,
@@ -63,33 +64,7 @@ impl super::ClipApp {
             replace: self.replace_hotkey_id,
         };
         for action in drain_hotkey_actions(&self.hotkey_rx, ids) {
-            match action {
-                HotkeyAction::Prompt => {
-                    if matches!(self.app_state, AppState::Idle) {
-                        self.show_window(ctx);
-                    } else {
-                        ctx.send_viewport_cmd(ViewportCommand::Focus);
-                    }
-                }
-                // No gate here: `summon_history` owns it, so the tray
-                // menu and this path can't drift apart.
-                HotkeyAction::History => self.summon_history(ctx),
-                HotkeyAction::Selection => {
-                    if matches!(self.app_state, AppState::Idle) {
-                        self.show_window_from_selection(ctx);
-                    } else {
-                        ctx.send_viewport_cmd(ViewportCommand::Focus);
-                    }
-                }
-                HotkeyAction::Replace => {
-                    if matches!(self.app_state, AppState::Idle) {
-                        self.replace_selection_inline(ctx);
-                    }
-                }
-                HotkeyAction::Unknown(event_id) => {
-                    tracing::debug!(event_id, "ignoring hotkey event from unregistered ID");
-                }
-            }
+            self.on_hotkey(ctx, action);
         }
         // Translation results
         while let Ok(outcome) = self.result_rx.try_recv() {
@@ -103,6 +78,66 @@ impl super::ClipApp {
         if reload_requested {
             self.reload_glossary();
         }
+    }
+
+    /// Route one hotkey press. A hidden running job is re-shown by either
+    /// summon hotkey (it is always reachable); otherwise the picker opens
+    /// only from Idle and anything already open is focused.
+    pub(super) fn on_hotkey(&mut self, ctx: &egui::Context, action: HotkeyAction) {
+        match action {
+            HotkeyAction::Prompt => self.summon(ctx, |app| app.show_window(ctx)),
+            // No gate here: `summon_history` owns it, so the tray
+            // menu and this path can't drift apart.
+            HotkeyAction::History => self.summon_history(ctx),
+            HotkeyAction::Selection => self.summon(ctx, |app| app.show_window_from_selection(ctx)),
+            HotkeyAction::Replace => {
+                if matches!(self.app_state, AppState::Idle) {
+                    self.replace_selection_inline(ctx);
+                }
+            }
+            HotkeyAction::Unknown(event_id) => {
+                tracing::debug!(event_id, "ignoring hotkey event from unregistered ID");
+            }
+        }
+        self.forget_previous_app_if_replaced();
+    }
+
+    /// The glossary a commit naming `file` installs: `None` when it
+    /// resolves to the running file (nothing to switch), else the new
+    /// path with its entries, loaded and validated **before** the commit.
+    /// A switch to a file that doesn't load is refused — keeping the old
+    /// entries active under the new path would inject terms the user
+    /// switched away from (possibly to a new provider).
+    pub(super) fn glossary_for_commit(
+        &self,
+        config_dir: &std::path::Path,
+        file: &str,
+    ) -> Result<Option<(PathBuf, crate::glossary::Glossary)>, TranslateError> {
+        let path = crate::glossary::resolve_path(config_dir, file)?;
+        if path == self.glossary_path {
+            return Ok(None);
+        }
+        let glossary = crate::glossary::Glossary::load(&path).map_err(|e| {
+            TranslateError::Config(format!(
+                "the glossary file {} doesn't load ({e}); fix it or choose another file, then \
+                 Save again",
+                path.display()
+            ))
+        })?;
+        Ok(Some((path, glossary)))
+    }
+
+    /// Publish a glossary validated by [`Self::glossary_for_commit`].
+    pub(super) fn install_glossary(&mut self, path: PathBuf, glossary: crate::glossary::Glossary) {
+        let entries = glossary.len();
+        *crate::glossary::Glossary::write_shared(&self.glossary) = glossary;
+        self.glossary_path = path;
+        self.set_glossary_malformed(false);
+        tracing::info!(
+            path = %self.glossary_path.display(),
+            entries,
+            "glossary switched"
+        );
     }
 
     pub(super) fn reload_glossary(&mut self) {
@@ -151,16 +186,8 @@ impl super::ClipApp {
             return;
         }
         match id.as_str() {
-            crate::tray::ID_TRANSLATE => {
-                // Same gate as the hotkey path: only show the prompt from
-                // Idle. Otherwise, the user is mid-wizard / mid-history /
-                // mid-translate; bring focus to whatever's open.
-                if matches!(self.app_state, AppState::Idle) {
-                    self.show_window(ctx);
-                } else {
-                    ctx.send_viewport_cmd(ViewportCommand::Focus);
-                }
-            }
+            // Same gate as the hotkey path (`summon`).
+            crate::tray::ID_TRANSLATE => self.summon(ctx, |app| app.show_window(ctx)),
             crate::tray::ID_HISTORY => self.summon_history(ctx),
             crate::tray::ID_GLOSSARY_EDIT => self.dispatch_edit_glossary(ctx),
             crate::tray::ID_GLOSSARY_OPEN => self.dispatch_open_glossary(),
@@ -172,7 +199,10 @@ impl super::ClipApp {
             crate::tray::ID_ACCESSIBILITY_SETTINGS => self.dispatch_open_accessibility_settings(),
             crate::tray::ID_RERUN_WIZARD => self.dispatch_rerun_wizard(ctx),
             crate::tray::ID_HIDE => self.dispatch_hide_tray_request(ctx),
-            crate::tray::ID_QUIT => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            crate::tray::ID_QUIT => self.request_quit(ctx),
+            crate::tray::ID_JOB_SHOW => self.dispatch_show_job(ctx),
+            crate::tray::ID_JOB_CANCEL => self.dispatch_cancel_job(ctx),
+            crate::tray::ID_HELD => self.dispatch_open_held(ctx),
             other => {
                 tracing::debug!(id = %other, "tray menu event (handler not yet wired)");
             }
@@ -235,31 +265,10 @@ impl super::ClipApp {
             crate::platform::current().activate_app();
             return;
         }
-        // Refuse the states that own work this would destroy.
-        //
-        // A translation in flight has a worker whose outcome is matched
-        // against the current state; replacing it here means a normal
-        // translation never reaches the clipboard or history and an
-        // inline replacement silently never pastes. The glossary editor
-        // holds unsaved entries, and unlike the settings editor it has
-        // no stake in the provider the wizard exists to fix — so there
-        // is no reason for the wizard to win there, and every reason
-        // not to destroy the user's typing.
-        //
-        // The settings editor is deliberately *not* on this list: it
-        // edits the same provider the wizard is here to repair, so the
-        // wizard taking over is the point.
-        let busy = match &self.app_state {
-            AppState::Translating { .. } | AppState::TranslatingInline { .. } => {
-                Some("a translation is in flight")
-            }
-            AppState::ShowingGlossary { .. } => Some("the glossary editor is open"),
-            AppState::ShowingTemplates { .. } => Some("the template editor is open"),
-            _ => None,
-        };
-        if let Some(reason) = busy {
-            tracing::info!(reason, "setup wizard request ignored");
-            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        // Open work (a dirty editor, a visible Review or Custom draft, a
+        // job in flight) is focused instead. A clean settings editor gives
+        // way: it edits the same provider the wizard is here to repair.
+        if self.guard_open_work(ctx, "setup wizard") {
             return;
         }
         // Probe the platform directly — same reason as main.rs's
@@ -267,27 +276,13 @@ impl super::ClipApp {
         // always reports `false` regardless of whether the OS
         // keychain is actually reachable.
         let keychain_available = crate::secrets::keychain_probe(&self.cfg.provider.api_key.service);
-        let storage = if keychain_available {
-            crate::ui::setup::Storage::Keychain
-        } else {
-            crate::ui::setup::Storage::Env
-        };
-        let mut model = crate::ui::setup::SetupWizardModel {
-            provider: self.cfg.provider.kind.clone(),
-            keychain_available,
-            storage,
-            test_translation: keychain_available, // env-only mode skips the live test
-            ..Default::default()
-        };
+        let mut model = self.rerun_setup_model(keychain_available);
         super::setup::seed_setup_verification(&mut self.setup_verification_gen, &mut model);
-        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(
-            crate::ui::setup::SETUP_WIZARD_INNER_SIZE,
-        ));
+        self.app_state = AppState::SetupWizard { model };
         pure::reset_focus_loss_latch(&mut self.has_been_focused);
         self.set_window_visible(ctx, true);
         ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
         crate::platform::current().activate_app();
-        self.app_state = AppState::SetupWizard { model };
     }
 }
 
@@ -313,10 +308,10 @@ mod tests {
     fn rerunning_the_wizard_does_not_clobber_an_in_flight_translation() {
         let (_dir, mut app) = app_translating(AppState::Translating {
             gen: 7,
-            action_label: "Translate".into(),
-            overlay_label: "Translating…".into(),
+            job: super::super::flow_tests::job("Hello", false),
             started_at: std::time::Instant::now(),
-            preview_mode: false,
+            visible: true,
+            retry_of: None,
         });
 
         app.dispatch_rerun_wizard(&egui::Context::default());
@@ -340,6 +335,7 @@ mod tests {
             action_label: "Replace".into(),
             started_at: std::time::Instant::now(),
             target: crate::desktop_io::DesktopTarget::for_test(42, 1),
+            visible: false,
         });
 
         app.dispatch_rerun_wizard(&egui::Context::default());

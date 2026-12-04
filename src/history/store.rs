@@ -344,6 +344,13 @@ impl History {
         })
     }
 
+    /// Make every later write fail, as a locked or read-only database
+    /// would (tests of the callers' failure paths).
+    #[cfg(test)]
+    pub(crate) fn fail_writes_for_test(&self) {
+        self.integrity_failed.store(true, Ordering::Release);
+    }
+
     pub fn delete(&self, id: i64) -> Result<(), TranslateError> {
         self.with_conn(|conn| {
             ensure_writes_enabled(&self.integrity_failed)?;

@@ -1,5 +1,7 @@
+pub mod conflict;
 pub mod custom_prompt;
 pub mod glossary;
+pub mod held;
 pub mod history;
 pub mod prompt;
 pub mod result;
@@ -10,6 +12,7 @@ pub mod templates;
 pub mod theme;
 pub mod translating;
 pub mod tray_modal;
+pub mod widgets;
 
 use egui::Vec2;
 

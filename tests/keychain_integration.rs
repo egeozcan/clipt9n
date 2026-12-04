@@ -26,6 +26,8 @@ impl Drop for KeychainEntryCleanup {
 #[test]
 #[ignore = "requires an interactive OS keychain available to the test process"]
 fn keychain_round_trip() {
+    // Test binaries get an in-memory keychain unless they opt in.
+    std::env::set_var(clipt9n::secrets::ALLOW_REAL_KEYCHAIN_ENV, "1");
     let account = format!("integration-{}", std::process::id());
     let secrets = KeychainSecrets::new("clipt9n-test", &account);
     assert!(

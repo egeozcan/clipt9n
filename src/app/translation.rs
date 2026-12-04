@@ -1,46 +1,45 @@
 //! Translation worker — spawn, outcome handling, history insertion.
 //! Extracted from `app/mod.rs` Step 2 of the improvement plan.
+//!
+//! Completion follows the §5 state table: nothing a job produces is ever
+//! dropped. A visible job shows its result (Review / Problem view); a
+//! hidden one (blurred away) is copied automatically when that is safe or
+//! held — with one notification — when it isn't.
 
 use std::time::Duration;
 
+use super::held::{HeldKind, HeldWork, Job, ProblemCause};
 use super::pure;
-use crate::clipboard::{ArboardClipboard, Clipboard};
 use crate::desktop_io::{DesktopTarget, PasteDisposition};
 use crate::error::TranslateError;
 use crate::history::store::NewEntry;
 use crate::translator::{Action, Translator};
+use crate::ui::result::{CLIPBOARD_CHANGED, COPY_FAILED};
 
 /// Outcome from a translation worker. Sent from the tokio runtime to the
 /// main thread via `result_tx` / `result_rx`.
 #[derive(Debug)]
 pub(super) struct TranslationOutcome {
     pub(super) result: Result<String, TranslateError>,
-    pub(super) action_label: String,
-    pub(super) slot: u8,
     /// Dispatch-generation that produced this outcome. If `App.dispatch_gen`
     /// has advanced since dispatch, this outcome is stale (user cancelled).
     pub(super) gen: u64,
-    /// ISO-2 source language detected at dispatch time (carries into
-    /// the history row's `source_lang` column on success). `None` if
-    /// `whatlang` confidence was below the threshold.
-    pub(super) detected_source_lang: Option<String>,
-    /// The source text we fed to the translator. The history insert
-    /// path uses this to compute `char_count` and (when
-    /// `[history] store_text = true`) to encrypt as the source column.
-    pub(super) source_text: String,
-    /// Action that produced this outcome — used to fill the history
-    /// row's `action` and `target_lang` columns. Cloned at dispatch
-    /// time so the worker doesn't hold a `&Action` reference.
-    pub(super) action: Action,
+    /// The job as dispatched: source, action, labels, review flag and
+    /// clipboard mark. A failure keeps all of it so it can be retried.
+    pub(super) job: Job,
     /// Originating destination for inline replacement. Non-inline outcomes
     /// carry `None`.
     pub(super) target: Option<DesktopTarget>,
 }
 
+/// Minimum interval between consecutive dispatches, to stop rapid-fire
+/// bursts (e.g. alternating hotkey presses and dismissals).
+const MIN_TRANSLATION_INTERVAL: Duration = Duration::from_millis(500);
+/// Shown where a rate-limited send was refused.
+pub(super) const TOO_FAST: &str = "Too fast — try again.";
+
 impl super::ClipApp {
-    /// Single fork point for "we know what to translate; should we ask the
-    /// user to confirm first?". Either transitions to ConfirmingSize or
-    /// calls start_translation directly.
+    /// Picker entry: build the job for the current source and submit it.
     pub(super) fn dispatch_translate(
         &mut self,
         ctx: &egui::Context,
@@ -49,45 +48,87 @@ impl super::ClipApp {
         action_label: String,
         overlay_label: String,
     ) {
-        // Rate limit: enforce a minimum interval between consecutive
-        // translations to prevent rapid-fire dispatch bursts (e.g.,
-        // alternating hotkey presses and dismissals).
-        const MIN_TRANSLATION_INTERVAL: Duration = Duration::from_millis(500);
+        let review = std::mem::take(&mut self.pending_preview);
+        let job = self.job_for_current_source(slot, action, action_label, overlay_label, review);
+        self.submit_job(ctx, job, None, None);
+    }
+
+    /// Single fork point for "we know what to send; should we ask the user
+    /// to confirm the size first?". Fresh picks, Custom sends and held
+    /// retries all come through here, so they share the same rules.
+    pub(super) fn submit_job(
+        &mut self,
+        ctx: &egui::Context,
+        job: Job,
+        custom_draft: Option<crate::ui::custom_prompt::CustomPromptModel>,
+        retry_of: Option<Box<HeldWork>>,
+    ) {
         if let Some(last) = self.last_translation_at {
             if last.elapsed() < MIN_TRANSLATION_INTERVAL {
+                // Rate-limited: give back whatever the caller handed over
+                // rather than losing a draft or a held Problem, and say
+                // why nothing was sent. The activation was already
+                // consumed (`ClipApp::execute`): a held key can't send
+                // on a repeat once the cooldown has passed.
+                tracing::info!("dispatch rate-limited");
+                let notice = Some(TOO_FAST.to_string());
+                if let Some(mut model) = custom_draft {
+                    model.notice = notice;
+                    self.app_state = super::AppState::EnteringCustom { model };
+                } else if let Some(item) = retry_of {
+                    self.app_state = super::AppState::ShowingProblem {
+                        item: *item,
+                        status: notice,
+                    };
+                } else {
+                    self.prompt_model.notice = notice;
+                    if matches!(self.app_state, super::AppState::Idle) {
+                        self.app_state = super::AppState::Showing;
+                    }
+                }
                 return;
             }
         }
         self.last_translation_at = Some(std::time::Instant::now());
 
-        if pure::requires_size_confirm(&self.prompt_model.clipboard_text, &self.cfg) {
-            let preview =
-                crate::ui::size_confirm::format_preview(&self.prompt_model.clipboard_text);
-            let char_count = self.prompt_model.clipboard_text.chars().count();
-            // Don't consume pending_preview here — the user may still
-            // want preview mode when they confirm the size.
+        // Large sources ask first; so does a retry whose provider origin
+        // changed since it failed, whatever its size — both origins are
+        // stated before anything is resent.
+        let origin_changed =
+            super::prompt::retry_origin_change(&job, retry_of.as_deref()).is_some();
+        if pure::requires_size_confirm(&job.source_text, &self.cfg) || origin_changed {
+            let preview = crate::ui::size_confirm::format_preview(&job.source_text);
+            let char_count = job.source_text.chars().count();
+            // A new confirmation: its preview starts scrolled to the top.
+            self.size_confirm_seq = self.size_confirm_seq.wrapping_add(1);
             self.app_state = super::AppState::ConfirmingSize {
-                pending_action: action,
-                action_label,
-                overlay_label,
+                job,
                 char_count,
                 preview,
+                custom_draft,
+                retry_of,
             };
             return;
         }
-        let preview_mode = std::mem::take(&mut self.pending_preview);
-        self.start_translation(ctx, slot, action, action_label, overlay_label, preview_mode);
+        self.start_translation(ctx, job, retry_of);
     }
 
     pub(super) fn start_translation(
         &mut self,
         ctx: &egui::Context,
-        slot: u8,
-        action: Action,
-        action_label: String,
-        overlay_label: String,
-        preview_mode: bool,
+        job: Job,
+        retry_of: Option<Box<HeldWork>>,
     ) {
+        // B19: `last_slot` is recorded only here, when a send is actually
+        // dispatched — never on pick, never for a cancelled size-confirm.
+        // (`record_slot` ignores 8: Custom is never a repeatable default.)
+        if (1..=7).contains(&job.slot) {
+            self.state.record_slot(job.slot);
+            if let Err(e) = self.state.save(&self.state_path) {
+                tracing::warn!(error = %e, "state.toml save failed");
+            }
+        }
+
         self.dispatch_gen = pure::next_gen(self.dispatch_gen);
         let gen = self.dispatch_gen;
         let cfg = self.cfg.clone();
@@ -101,33 +142,41 @@ impl super::ClipApp {
             )
             .clone();
         let tx = self.result_tx.clone();
-        let source_text = self.prompt_model.clipboard_text.clone();
-
-        // Note: `state.last_slot` was recorded by the caller (`dispatch()`
-        // for slot keys 1–6, or implicitly slot=6 for the custom-prompt
-        // submit path). Don't double-write here.
 
         self.app_state = super::AppState::Translating {
             gen,
-            action_label: action_label.clone(),
-            overlay_label,
+            job: job.clone(),
             started_at: std::time::Instant::now(),
-            preview_mode,
+            visible: true,
+            retry_of,
         };
         ctx.request_repaint();
 
-        let ctx_for_repaint = ctx.clone();
-        // Worker: runs the translation. May panic (e.g., a malformed-UTF-8
-        // bug in post-processing). On panic, the JoinHandle returns Err and
-        // the watcher below converts it into a TranslationOutcome with an
-        // Internal error — guaranteeing `tx.send` always fires exactly once,
-        // so the overlay never gets stuck.
-        let label_for_panic = action_label.clone();
         let templates = self.templates.clone();
         let glossary = self.glossary.clone();
-        let detected_source = self.prompt_model.detected_lang.clone();
-        let action_for_outcome = action.clone();
-        let source_text_for_outcome = source_text.clone();
+        self.spawn_worker(ctx, cfg, provider, templates, glossary, tx, gen, job, None);
+    }
+
+    /// Spawn the worker plus its panic watcher. The watcher guarantees
+    /// `tx.send` fires exactly once, so the overlay never gets stuck; a
+    /// panic still carries the job, so the failure becomes a retryable
+    /// Problem rather than lost text.
+    #[allow(clippy::too_many_arguments)]
+    fn spawn_worker(
+        &mut self,
+        ctx: &egui::Context,
+        cfg: crate::config::Config,
+        provider: std::sync::Arc<dyn crate::llm::LlmProvider>,
+        templates: std::sync::Arc<crate::llm::templates::Templates>,
+        glossary: std::sync::Arc<std::sync::RwLock<crate::glossary::Glossary>>,
+        tx: std::sync::mpsc::Sender<TranslationOutcome>,
+        gen: u64,
+        job: Job,
+        target: Option<DesktopTarget>,
+    ) {
+        let ctx_for_repaint = ctx.clone();
+        let job_for_panic = job.clone();
+        let target_for_panic = target.clone();
         let worker = self.runtime.spawn(async move {
             // Take a read snapshot of the glossary at dispatch time. If a
             // SIGHUP-driven reload arrives mid-translation, the running
@@ -135,34 +184,32 @@ impl super::ClipApp {
             // sees the new entries.
             let g_snapshot = crate::glossary::Glossary::read_shared(&glossary).clone();
             let translator = Translator::new(&cfg, provider.as_ref(), &templates, &g_snapshot);
-            let result = translator.execute(&action, &source_text).await;
+            let result = translator.execute(&job.action, &job.source_text).await;
             TranslationOutcome {
                 result,
-                action_label,
-                slot,
                 gen,
-                detected_source_lang: detected_source,
-                source_text: source_text_for_outcome,
-                action: action_for_outcome,
-                target: None,
+                job,
+                target,
             }
         });
+        // One worker at a time: a superseded one stops, and Cancel / Quit
+        // can stop this one (`abort_job`).
+        self.abort_job();
+        self.job_abort = Some((gen, worker.abort_handle()));
         self.runtime.spawn(async move {
             let outcome = match worker.await {
                 Ok(o) => o,
+                // Cancelled on purpose: its outcome is unwanted.
+                Err(join_err) if join_err.is_cancelled() => return,
                 Err(join_err) => {
                     tracing::error!(error = %join_err, "translation worker panicked");
                     TranslationOutcome {
                         result: Err(TranslateError::Internal(format!(
                             "translation worker crashed: {join_err}"
                         ))),
-                        action_label: label_for_panic,
-                        slot,
                         gen,
-                        detected_source_lang: None,
-                        source_text: String::new(),
-                        action: Action::FixGrammar, // placeholder — never read on Err
-                        target: None,
+                        job: job_for_panic,
+                        target: target_for_panic,
                     }
                 }
             };
@@ -171,8 +218,10 @@ impl super::ClipApp {
         });
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn start_translation_inline(
         &mut self,
+        clipboard_mark: super::held::ClipboardMark,
         source_text: String,
         target: DesktopTarget,
         action: Action,
@@ -195,60 +244,41 @@ impl super::ClipApp {
             action_label: action_label.clone(),
             started_at: std::time::Instant::now(),
             target: target.clone(),
+            visible: false,
         };
         ctx.request_repaint();
 
-        let ctx_for_repaint = ctx.clone();
-        let label_for_panic = action_label.clone();
-        let templates = self.templates.clone();
-        let glossary = self.glossary.clone();
-        let detected_source = crate::glossary::detect_source_lang(&source_text)
+        let detected_source_lang = crate::glossary::detect_source_lang(&source_text)
             .as_deref()
             .and_then(crate::glossary::iso3_to_iso2)
             .map(String::from);
-        let action_for_outcome = action.clone();
-        let source_text_for_outcome = source_text.clone();
-        let target_for_outcome = target.clone();
-
-        let worker = self.runtime.spawn(async move {
-            let g_snapshot = crate::glossary::Glossary::read_shared(&glossary).clone();
-            let translator = Translator::new(&cfg, provider.as_ref(), &templates, &g_snapshot);
-            let result = translator.execute(&action, &source_text).await;
-            TranslationOutcome {
-                result,
-                action_label,
-                slot,
-                gen,
-                detected_source_lang: detected_source,
-                source_text: source_text_for_outcome,
-                action: action_for_outcome,
-                target: Some(target_for_outcome),
-            }
-        });
-
-        self.runtime.spawn(async move {
-            let outcome = match worker.await {
-                Ok(o) => o,
-                Err(join_err) => {
-                    tracing::error!(error = %join_err, "translation worker panicked");
-                    TranslationOutcome {
-                        result: Err(TranslateError::Internal(format!(
-                            "translation worker crashed: {join_err}"
-                        ))),
-                        action_label: label_for_panic,
-                        slot,
-                        gen,
-                        detected_source_lang: None,
-                        source_text: String::new(),
-                        action: Action::FixGrammar, // placeholder — never read on Err
-                        target: Some(target),
-                    }
-                }
-            };
-
-            let _ = tx.send(outcome);
-            ctx_for_repaint.request_repaint();
-        });
+        let overlay_label = action_label.clone();
+        let job = Job {
+            source_text,
+            action,
+            action_label,
+            overlay_label,
+            slot,
+            detected_source_lang,
+            review: false,
+            clipboard_mark,
+            origin: self.current_origin(),
+            connection: self.cfg.connection_id(),
+            held_id: None,
+        };
+        let templates = self.templates.clone();
+        let glossary = self.glossary.clone();
+        self.spawn_worker(
+            ctx,
+            cfg,
+            provider,
+            templates,
+            glossary,
+            tx,
+            gen,
+            job,
+            Some(target),
+        );
     }
 
     pub(super) fn handle_translation_done(
@@ -257,12 +287,12 @@ impl super::ClipApp {
         ctx: &egui::Context,
     ) {
         // Stale outcome from a cancelled translation; drop silently.
-        let (current_gen, inline_target) = match &self.app_state {
-            super::AppState::Translating { gen, .. } => (Some(*gen), None),
+        let (current_gen, inline_target, visible) = match &self.app_state {
+            super::AppState::Translating { gen, visible, .. } => (Some(*gen), None, *visible),
             super::AppState::TranslatingInline { gen, target, .. } => {
-                (Some(*gen), Some(target.clone()))
+                (Some(*gen), Some(target.clone()), false)
             }
-            _ => (None, None),
+            _ => (None, None, false),
         };
         if Some(outcome.gen) != current_gen || outcome.target != inline_target {
             tracing::debug!(
@@ -272,124 +302,207 @@ impl super::ClipApp {
             );
             return;
         }
-        match outcome.result {
-            Ok(ref translated) => {
-                if let Some(target) = inline_target {
-                    if let Err(e) = self.desktop_io.write_clipboard(translated) {
-                        tracing::error!(error = %e, "clipboard write failed");
-                    } else {
-                        match self.desktop_io.paste_if_target_current(&target) {
-                            Ok(PasteDisposition::Pasted) => {}
-                            Ok(PasteDisposition::TargetChanged | PasteDisposition::Unsupported) => {
-                                if let Err(e) =
-                                    crate::notify::inline_result_ready_for_manual_paste()
-                                {
-                                    tracing::warn!(error = %e, "notification failed");
-                                }
-                            }
-                            Err(e) => {
-                                tracing::error!(error = %e, "inline replacement paste failed");
-                            }
-                        }
-                        // History insert: best-effort, AFTER clipboard write
-                        // succeeds, NEVER blocks the user's primary outcome.
-                        self.schedule_history_insert(&outcome, translated);
-                    }
-                    tracing::info!(
-                        slot = outcome.slot,
-                        action = %outcome.action_label,
-                        "inline replacement complete"
-                    );
-                } else {
-                    // If preview mode is active, show the result window
-                    // instead of writing to clipboard directly.
-                    let preview_mode = matches!(
-                        &self.app_state,
-                        super::AppState::Translating {
-                            preview_mode: true,
-                            ..
-                        }
-                    );
-                    if preview_mode {
-                        self.app_state = super::AppState::ShowingResult {
-                            result_text: translated.clone(),
-                            source_text: outcome.source_text.clone(),
-                            action_label: outcome.action_label.clone(),
-                            detected_source_lang: outcome.detected_source_lang.clone(),
-                            action: outcome.action.clone(),
-                            slot: outcome.slot,
-                        };
-                        tracing::info!(
-                            slot = outcome.slot,
-                            action = %outcome.action_label,
-                            "translation complete — showing result preview"
-                        );
-                        return;
-                    }
+        if let Some(target) = inline_target {
+            self.finish_inline(outcome, target, ctx);
+            return;
+        }
+        // The job is settled from here on; the retried Problem (if any) is
+        // superseded by this outcome, which reuses its id.
+        self.app_state = super::AppState::Idle;
+        let TranslationOutcome { result, job, .. } = outcome;
+        match result {
+            Ok(text) => self.deliver_result(ctx, job, text, visible),
+            Err(e) => self.deliver_problem(ctx, job, &e, visible),
+        }
+    }
 
-                    let mut cb = match ArboardClipboard::new() {
-                        Ok(c) => c,
-                        Err(e) => {
-                            tracing::error!(error = %e, "clipboard open failed");
-                            self.dismiss_to_idle(ctx);
-                            return;
-                        }
-                    };
-                    if let Err(e) = cb.write_text(translated) {
-                        tracing::error!(error = %e, "clipboard write failed");
-                    } else {
-                        if let Err(e) =
-                            crate::notify::translation_copied(&outcome.action_label, translated)
-                        {
-                            tracing::warn!(error = %e, "notification failed");
-                        }
-                        // History insert: best-effort, AFTER clipboard write
-                        // succeeds, NEVER blocks the user's primary outcome.
-                        self.schedule_history_insert(&outcome, translated);
-                    }
-                    tracing::info!(
-                        slot = outcome.slot,
-                        action = %outcome.action_label,
-                        "translation complete"
-                    );
-                }
-            }
-            Err(crate::error::TranslateError::Provider { status: 401, .. }) => {
-                tracing::warn!("translation 401 — API key invalid; opening setup wizard");
-                // Best-effort flip the tray pill to KeychainStaleKey.
-                // `refresh_tray_status()` runs later in the same update()
-                // frame; once we transition to SetupWizard below it sees
-                // `SetupWizard` and overwrites back to NoApiKey, so this
-                // flip is effectively a same-frame breadcrumb for the OS
-                // tray's event log rather than a user-visible state.
-                if let Some(tray) = self.tray.as_mut() {
-                    if let Err(e) = tray.set_status(crate::tray::TrayStatus::Warn(
-                        crate::tray::WarnReason::KeychainStaleKey,
-                    )) {
-                        tracing::warn!(error = %e, "tray status flip on 401 failed");
+    /// Successful picker-path result. Visible: Review (review mode, or a
+    /// changed clipboard, or a failed copy) or copy-and-hide. Hidden:
+    /// copy + notify when safe, otherwise hold + notify.
+    fn deliver_result(&mut self, ctx: &egui::Context, job: Job, text: String, visible: bool) {
+        tracing::info!(slot = job.slot, action = %job.action_label, "translation complete");
+        let review = job.review;
+        let item = self.held_item(job, HeldKind::Result { text, reason: None });
+        if review {
+            self.present_or_hold(ctx, item, None, visible, "Result ready");
+            return;
+        }
+        match self.write_result_if_unchanged(&item) {
+            Ok(()) => {
+                if let HeldKind::Result { text, .. } = &item.kind {
+                    if let Err(e) = crate::notify::translation_copied(&item.job.action_label, text)
+                    {
+                        tracing::warn!(error = %e, "notification failed");
                     }
                 }
-                self.dispatch_rerun_wizard(ctx);
-                // Return early — dispatch_rerun_wizard sets app_state to
-                // SetupWizard; we must not overwrite it with Idle below.
-                return;
+                self.dismiss_to_idle(ctx);
             }
-            Err(e) => {
-                tracing::error!(error = %e, "translation failed");
-                if let Err(notify_err) = crate::notify::translation_failed(&e) {
-                    tracing::warn!(error = %notify_err, "notification failed");
-                }
+            Err(reason) => {
+                self.present_or_hold(ctx, item, Some(reason), visible, "Result held");
             }
+        }
+    }
+
+    /// The one automatic result write, shared by the picker path and
+    /// inline replacement: only when the clipboard still holds what it
+    /// held when the source was captured (`job.clipboard_mark`). Success
+    /// notifies and records history; otherwise the reason the result
+    /// must be held (`CLIPBOARD_CHANGED` / `COPY_FAILED`) is returned and
+    /// nothing was written.
+    fn write_result_if_unchanged(&mut self, item: &HeldWork) -> Result<(), &'static str> {
+        let HeldKind::Result { text, .. } = &item.kind else {
+            unreachable!("only results are written");
+        };
+        if !self.clipboard_unchanged(&item.job.clipboard_mark) {
+            tracing::info!("clipboard changed since capture; result held");
+            return Err(CLIPBOARD_CHANGED);
+        }
+        if let Err(e) = self.desktop_io.write_clipboard(text) {
+            tracing::error!(error = %e, "clipboard write failed; result kept");
+            return Err(COPY_FAILED);
+        }
+        // History insert: best-effort, AFTER clipboard write succeeds,
+        // NEVER blocks the user's primary outcome.
+        self.schedule_history_insert(&item.job, text);
+        Ok(())
+    }
+
+    /// Failed picker-path request: a Problem, on screen or held.
+    fn deliver_problem(
+        &mut self,
+        ctx: &egui::Context,
+        job: Job,
+        error: &TranslateError,
+        visible: bool,
+    ) {
+        // Routine log: the fixed category only. The provider body may echo
+        // the source text; it stays at debug.
+        tracing::error!(category = %error.category(), "translation failed");
+        tracing::debug!(error = %error, "translation failure detail");
+        let cause = ProblemCause::from_error(error);
+        let item = self.held_item(
+            job,
+            HeldKind::Problem {
+                cause,
+                repair_only: false,
+            },
+        );
+        self.present_or_hold(ctx, item, None, visible, "Request failed");
+    }
+
+    /// Visible job: put the item on screen. Hidden job: hold it and send
+    /// one notification — held work never steals focus.
+    fn present_or_hold(
+        &mut self,
+        ctx: &egui::Context,
+        item: HeldWork,
+        banner: Option<&str>,
+        visible: bool,
+        summary: &str,
+    ) {
+        let item = super::held::with_reason(item, banner.map(String::from));
+        if visible {
+            self.show_item(item, None);
+            return;
+        }
+        let body = match (&item.kind, banner) {
+            (_, Some(banner)) => format!("{} — {banner}", item.job.action_label),
+            (HeldKind::Problem { cause, .. }, None) => {
+                crate::notify::failure_body(&item.job.action_label, &cause.notification_category())
+            }
+            (HeldKind::Result { .. }, None) => item.job.action_label.clone(),
+        };
+        self.hold(item);
+        if let Err(e) = crate::notify::held_work(summary, &body) {
+            tracing::warn!(error = %e, "notification failed");
         }
         self.dismiss_to_idle(ctx);
     }
 
-    fn schedule_history_insert(&self, outcome: &TranslationOutcome, translated: &str) {
+    /// Inline replacement outcome. The job settles to Idle *before* any
+    /// notification, so a failure can never leave the app stuck in
+    /// `TranslatingInline` (where every other entry point refuses).
+    fn finish_inline(
+        &mut self,
+        outcome: TranslationOutcome,
+        target: DesktopTarget,
+        ctx: &egui::Context,
+    ) {
+        self.dismiss_to_idle(ctx);
+        let TranslationOutcome { result, job, .. } = outcome;
+        match result {
+            Ok(translated) => {
+                tracing::info!(
+                    slot = job.slot,
+                    action = %job.action_label,
+                    "inline replacement complete"
+                );
+                let item = self.held_item(
+                    job,
+                    HeldKind::Result {
+                        text: translated,
+                        reason: None,
+                    },
+                );
+                // Same rule as the picker path: never overwrite a copy
+                // the user made while the request ran — and with the
+                // clipboard not holding the result, nothing is pasted.
+                if let Err(reason) = self.write_result_if_unchanged(&item) {
+                    let body = format!("{} — {reason}", item.job.action_label);
+                    self.hold(super::held::with_reason(item, Some(reason.to_string())));
+                    if let Err(e) = crate::notify::held_work("Result held", &body) {
+                        tracing::warn!(error = %e, "notification failed");
+                    }
+                    return;
+                }
+                match self.desktop_io.paste_if_target_current(&target) {
+                    Ok(PasteDisposition::Pasted) => {}
+                    Ok(PasteDisposition::TargetChanged | PasteDisposition::Unsupported) => {
+                        if let Err(e) = crate::notify::inline_result_ready_for_manual_paste() {
+                            tracing::warn!(error = %e, "notification failed");
+                        }
+                    }
+                    Err(e) => {
+                        tracing::error!(error = %e, "inline replacement paste failed");
+                    }
+                }
+            }
+            Err(e) => {
+                tracing::error!(category = %e.category(), "inline translation failed");
+                tracing::debug!(error = %e, "inline translation failure detail");
+                let cause = ProblemCause::from_error(&e);
+                if cause == ProblemCause::KeyRejected {
+                    // Repair-only: a Retry would need the old paste target,
+                    // and inline never re-pastes.
+                    let item = self.held_item(
+                        job,
+                        HeldKind::Problem {
+                            cause,
+                            repair_only: true,
+                        },
+                    );
+                    self.hold(item);
+                    if let Err(e) = crate::notify::held_work(
+                        "API key rejected",
+                        "API key rejected — open Settings",
+                    ) {
+                        tracing::warn!(error = %e, "notification failed");
+                    }
+                } else if let Err(notify_err) =
+                    crate::notify::translation_failed(&job.action_label, &e)
+                {
+                    tracing::warn!(error = %notify_err, "notification failed");
+                }
+            }
+        }
+    }
+
+    pub(super) fn schedule_history_insert(&self, job: &Job, translated: &str) {
         let entry = build_history_entry(
-            &outcome.source_text,
+            &job.source_text,
             translated,
-            &outcome.action,
-            outcome.detected_source_lang.as_deref(),
+            &job.action,
+            job.detected_source_lang.as_deref(),
             self.cfg.history.store_text,
         );
         self.schedule_history_insert_from_entry(entry);
@@ -397,6 +510,13 @@ impl super::ClipApp {
 
     pub(super) fn schedule_history_insert_from_entry(&self, entry: NewEntry) {
         // Short-circuit if history is disabled (config or corruption).
+        // The *effective* setting, read at insert time: an opt-out saved
+        // in Settings (or adopted from config.toml by that save) stops
+        // recording at once, even though the store opened at startup
+        // stays open until relaunch.
+        if !self.cfg.history.enabled {
+            return;
+        }
         let Some(history) = self.history.clone() else {
             return;
         };
@@ -425,8 +545,7 @@ impl super::ClipApp {
 }
 
 /// Build a `NewEntry` for history insertion from explicit fields.
-/// Shared by `schedule_history_insert` (direct clipboard path) and
-/// `update_showing_result` (preview → Copy path).
+/// Used by `schedule_history_insert` for every successful copy.
 pub(super) fn build_history_entry(
     source_text: &str,
     result_text: &str,
@@ -455,242 +574,5 @@ pub(super) fn build_history_entry(
         } else {
             None
         },
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::config::Config;
-    use crate::desktop_io::{DesktopIo, SelectionSnapshot};
-    use crate::llm::LlmProvider;
-    use crate::state::State;
-    use async_trait::async_trait;
-    use std::path::PathBuf;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::{Arc, Mutex};
-
-    struct MockProvider;
-
-    #[async_trait]
-    impl LlmProvider for MockProvider {
-        async fn complete(&self, _system: &str, _user: &str) -> Result<String, TranslateError> {
-            Ok("Hola Mundo".to_string())
-        }
-    }
-
-    struct FakeDesktopIo {
-        written: Arc<Mutex<Option<String>>>,
-        paste_count: Arc<AtomicUsize>,
-        disposition: PasteDisposition,
-    }
-
-    struct FakeDesktopRecording {
-        written: Arc<Mutex<Option<String>>>,
-        paste_count: Arc<AtomicUsize>,
-    }
-
-    impl DesktopIo for FakeDesktopIo {
-        fn capture_selection(
-            &mut self,
-            _copy_delay: Duration,
-        ) -> Result<SelectionSnapshot, TranslateError> {
-            unreachable!("capture is not exercised by translation tests")
-        }
-
-        fn write_clipboard(&mut self, text: &str) -> Result<(), TranslateError> {
-            *self.written.lock().unwrap() = Some(text.to_string());
-            Ok(())
-        }
-
-        fn paste_if_target_current(
-            &mut self,
-            _target: &DesktopTarget,
-        ) -> Result<PasteDisposition, TranslateError> {
-            if self.disposition == PasteDisposition::Pasted {
-                self.paste_count.fetch_add(1, Ordering::Relaxed);
-            }
-            Ok(self.disposition)
-        }
-    }
-
-    fn fake_desktop_io(
-        disposition: PasteDisposition,
-    ) -> (Box<dyn DesktopIo>, FakeDesktopRecording) {
-        let recording = FakeDesktopRecording {
-            written: Arc::new(Mutex::new(None)),
-            paste_count: Arc::new(AtomicUsize::new(0)),
-        };
-        let io = FakeDesktopIo {
-            written: recording.written.clone(),
-            paste_count: recording.paste_count.clone(),
-            disposition,
-        };
-        (Box::new(io), recording)
-    }
-
-    fn test_app(desktop_io: Box<dyn DesktopIo>) -> super::super::ClipApp {
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .enable_all()
-            .build()
-            .unwrap();
-        let (result_tx, result_rx) = std::sync::mpsc::channel();
-        let (_hotkey_tx, hotkey_rx) = crossbeam_channel::unbounded();
-        let (_reload_tx, reload_rx) = crossbeam_channel::unbounded();
-        let (setup_tx, setup_rx) = std::sync::mpsc::channel();
-
-        super::super::ClipApp {
-            cfg: Config::default(),
-            cfg_path: PathBuf::from("config.toml"),
-            state_path: PathBuf::from("state.toml"),
-            state: State::default(),
-            provider: Some(Arc::new(MockProvider)),
-            templates: Arc::new(crate::llm::templates::Templates::built_in()),
-            glossary: Arc::new(std::sync::RwLock::new(crate::glossary::Glossary::empty())),
-            glossary_path: PathBuf::from("glossary.toml"),
-            glossary_malformed: std::sync::atomic::AtomicBool::new(false),
-            runtime,
-            hotkey_rx,
-            result_tx,
-            result_rx,
-            desktop_io,
-            glossary_reload_rx: reload_rx,
-            history: None,
-            history_disabled: Arc::new(std::sync::atomic::AtomicBool::new(true)),
-            history_warned: std::sync::atomic::AtomicBool::new(false),
-            secrets: Box::new(crate::secrets::EnvSecrets::new("DUMMY")),
-            tray: None,
-            tray_status_observer: None,
-            setup_check_tx: setup_tx,
-            setup_check_rx: setup_rx,
-            setup_verification_gen: 0,
-            accessibility_revoked: false,
-            hotkey_in_use: false,
-            prompt_hotkey_id: Some(0),
-            history_hotkey_id: None,
-            selection_hotkey_id: None,
-            replace_hotkey_id: None,
-            app_state: super::super::AppState::Idle,
-            prompt_model: crate::ui::prompt::PromptModel {
-                clipboard_text: String::new(),
-                detected_lang: None,
-                last_slot: None,
-                glossary_hits: vec![],
-            },
-            has_been_focused: false,
-            initial_focus_pending: false,
-            dispatch_gen: 0,
-            last_translation_at: None,
-            reduced_motion: false,
-            pending_preview: false,
-            previous_app_pid: None,
-            repaint_ctx: egui::Context::default(),
-            last_sent_visible: None,
-        }
-    }
-
-    fn inline_outcome(target: DesktopTarget) -> TranslationOutcome {
-        TranslationOutcome {
-            result: Ok("Inline Translation Result".to_string()),
-            action_label: "Translate to Spanish".to_string(),
-            slot: 1,
-            gen: 42,
-            detected_source_lang: None,
-            source_text: "Hello".to_string(),
-            action: Action::Translate {
-                code: "es".to_string(),
-            },
-            target: Some(target),
-        }
-    }
-
-    fn set_inline_state(app: &mut super::super::ClipApp, target: DesktopTarget) {
-        app.dispatch_gen = 42;
-        app.app_state = super::super::AppState::TranslatingInline {
-            gen: 42,
-            action_label: "Translate to Spanish".to_string(),
-            started_at: std::time::Instant::now(),
-            target,
-        };
-    }
-
-    #[test]
-    fn test_start_translation_inline_transitions_state_and_spawns_worker() {
-        let (desktop_io, _) = fake_desktop_io(PasteDisposition::Pasted);
-        let mut app = test_app(desktop_io);
-        app.cfg.languages.slot_1 = crate::config::LanguageSlot {
-            label: "Spanish".to_string(),
-            code: "es".to_string(),
-        };
-        let ctx = egui::Context::default();
-        let target = DesktopTarget::for_test(41, 7);
-
-        app.start_translation_inline(
-            "Hello World".to_string(),
-            target.clone(),
-            Action::Translate {
-                code: "es".to_string(),
-            },
-            "Translate to Spanish".to_string(),
-            1,
-            &ctx,
-        );
-
-        if let super::super::AppState::TranslatingInline {
-            gen,
-            action_label,
-            target: state_target,
-            ..
-        } = &app.app_state
-        {
-            assert_eq!(*gen, app.dispatch_gen);
-            assert_eq!(action_label, "Translate to Spanish");
-            assert_eq!(state_target, &target);
-        } else {
-            panic!("Expected AppState::TranslatingInline");
-        }
-
-        let outcome = app
-            .result_rx
-            .recv_timeout(Duration::from_secs(2))
-            .expect("outcome received");
-        assert_eq!(outcome.gen, app.dispatch_gen);
-        assert_eq!(outcome.slot, 1);
-        assert_eq!(outcome.target, Some(target));
-        assert_eq!(outcome.result.unwrap(), "Hola Mundo");
-    }
-
-    #[test]
-    fn test_handle_translation_done_inline_writes_clipboard_and_pastes() {
-        let (desktop_io, recording) = fake_desktop_io(PasteDisposition::Pasted);
-        let mut app = test_app(desktop_io);
-        let target = DesktopTarget::for_test(41, 7);
-        set_inline_state(&mut app, target.clone());
-
-        app.handle_translation_done(inline_outcome(target), &egui::Context::default());
-
-        assert!(matches!(app.app_state, super::super::AppState::Idle));
-        assert_eq!(
-            recording.written.lock().unwrap().as_deref(),
-            Some("Inline Translation Result")
-        );
-        assert_eq!(recording.paste_count.load(Ordering::Relaxed), 1);
-    }
-
-    #[test]
-    fn changed_target_keeps_result_on_clipboard_without_pasting() {
-        let (desktop_io, recording) = fake_desktop_io(PasteDisposition::TargetChanged);
-        let mut app = test_app(desktop_io);
-        let target = DesktopTarget::for_test(41, 7);
-        set_inline_state(&mut app, target.clone());
-
-        app.handle_translation_done(inline_outcome(target), &egui::Context::default());
-
-        assert!(matches!(app.app_state, super::super::AppState::Idle));
-        assert_eq!(
-            recording.written.lock().unwrap().as_deref(),
-            Some("Inline Translation Result")
-        );
-        assert_eq!(recording.paste_count.load(Ordering::Relaxed), 0);
     }
 }

@@ -37,6 +37,38 @@ impl DestinationIdentity {
     }
 }
 
+/// The clipboard's text, its owner and its revision, read as **one**
+/// consistent snapshot (Windows: under a single `OpenClipboard`, with the
+/// sequence number unchanged from before the read to after it). Selection
+/// capture attributes the bytes it sends with it — an owner read separately
+/// from the text can belong to a later write.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AttributedClipboardText {
+    /// The text; `None` when the clipboard holds no text format.
+    pub text: Option<String>,
+    /// Process owning the clipboard (its owner window's process).
+    pub owner: Option<u32>,
+    /// `clipboard_revision` the text and owner belong to.
+    pub revision: i64,
+}
+
+/// The clipboard before a selection capture, read as **one** snapshot
+/// (Windows: formats, text, owner and the revision *after* reading the
+/// text, under a single `OpenClipboard`). Reading delayed-rendered text
+/// makes its owner render it, which legitimately advances the revision;
+/// the baseline is that post-render revision, not a pre-read one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClipboardBaseline {
+    /// No formats, or only plain-text ones (see `clipboard_is_plain`).
+    pub plain: bool,
+    /// The text; `None` when the clipboard holds no text format.
+    pub text: Option<String>,
+    /// Process owning the clipboard.
+    pub owner: Option<u32>,
+    /// `clipboard_revision` the formats and text belong to.
+    pub revision: i64,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SelectionAutomation {
     Supported,
@@ -125,10 +157,72 @@ pub trait Platform {
         ))
     }
 
-    /// Platform clipboard generation, when available. macOS exposes
-    /// NSPasteboard.changeCount, which lets selection capture distinguish
-    /// "copy produced the same text" from "copy did nothing".
-    fn clipboard_change_count(&self) -> Option<i64> {
+    /// Platform clipboard generation, when available: macOS
+    /// `NSPasteboard.changeCount`, Windows `GetClipboardSequenceNumber`,
+    /// `None` elsewhere. Two uses: selection capture distinguishes "copy
+    /// produced the same text" from "copy did nothing", and an automatic
+    /// result write checks that nobody copied something newer since the
+    /// source was captured (best-effort — read and write aren't atomic
+    /// across processes).
+    fn clipboard_revision(&self) -> Option<i64> {
+        None
+    }
+
+    /// Whether the clipboard holds nothing a synthetic copy + restore
+    /// could degrade: `Some(true)` for a genuinely empty clipboard or a
+    /// single plain-text item, `Some(false)` for anything else **or
+    /// anything that couldn't be inspected** (fail closed). `None` means
+    /// this platform can't inspect at all and keeps the pre-check
+    /// behaviour (Linux). macOS reads `NSPasteboard.pasteboardItems`,
+    /// Windows `EnumClipboardFormats`.
+    fn clipboard_is_plain(&self) -> Option<bool> {
+        None
+    }
+
+    /// Whether one copy moves [`Self::clipboard_revision`] by exactly one,
+    /// so a larger jump across the copy delay means another app wrote
+    /// meanwhile. True on macOS (`changeCount` moves per
+    /// `clearContents`); false where a copy may bump it several times.
+    fn clipboard_revision_counts_writes(&self) -> bool {
+        false
+    }
+
+    /// Whether selection capture must attribute the copied clipboard to
+    /// the process the synthetic copy was sent to, failing closed when it
+    /// can't (Windows, where the revision can't tell a multi-format copy
+    /// from a foreign write — see `clipboard_revision_counts_writes`).
+    fn clipboard_owner_attribution(&self) -> bool {
+        false
+    }
+
+    /// Process that owns the foreground window, i.e. the one the
+    /// synthetic copy goes to. Captured before the copy. Windows:
+    /// `GetForegroundWindow` → `GetWindowThreadProcessId`.
+    fn copy_target_process(&self) -> Option<u32> {
+        None
+    }
+
+    /// Process that owns the clipboard now. Windows: `GetClipboardOwner`
+    /// → `GetWindowThreadProcessId`; `None` when the owner is unknown
+    /// (no owner window), which attribution treats as a mismatch.
+    fn clipboard_owner_process(&self) -> Option<u32> {
+        None
+    }
+
+    /// Text, owner and revision as one snapshot ([`AttributedClipboardText`]).
+    /// `None` when they can't be read consistently (the clipboard changed
+    /// during the read, couldn't be opened, or its text couldn't be read);
+    /// attribution then fails closed. Only consulted where
+    /// [`Self::clipboard_owner_attribution`] is true.
+    fn read_attributed_clipboard_text(&self) -> Option<AttributedClipboardText> {
+        None
+    }
+
+    /// The pre-copy clipboard as one snapshot ([`ClipboardBaseline`]).
+    /// `None` when it can't be read consistently; capture then fails
+    /// closed. Only consulted where [`Self::clipboard_owner_attribution`]
+    /// is true.
+    fn read_clipboard_baseline(&self) -> Option<ClipboardBaseline> {
         None
     }
 
@@ -152,6 +246,22 @@ pub trait Platform {
     /// `None` on platforms where this isn't available or when the query
     /// fails.
     fn frontmost_app_pid(&self) -> Option<i32> {
+        None
+    }
+
+    /// Usable area (excluding menu bar / Dock / taskbar) of the display
+    /// containing `point`, in the **window's** logical points with a
+    /// top-left origin — the space the window's outer rect is reported in
+    /// and outgoing position / size commands are converted from.
+    /// `point` is in the window's logical points and `window_scale` is
+    /// the window's current scale factor (physical px per logical point),
+    /// so a platform with per-monitor scales decides in physical pixels:
+    /// it picks the display there (monitor rectangles don't overlap) and
+    /// converts its physical work area with the *window's* scale, not the
+    /// display's (`monitors::work_area_containing`).
+    /// `None` where unsupported (Linux); callers then leave placement
+    /// unchanged. macOS reports one global point space for every screen.
+    fn work_area_at(&self, _point: egui::Pos2, _window_scale: f32) -> Option<egui::Rect> {
         None
     }
 
@@ -197,6 +307,8 @@ mod linux;
 #[cfg(target_os = "linux")]
 pub use linux::LinuxPlatform as ActivePlatform;
 
+#[cfg(any(target_os = "windows", test))]
+mod monitors;
 #[cfg(any(target_os = "windows", test))]
 mod windows;
 #[cfg(target_os = "windows")]

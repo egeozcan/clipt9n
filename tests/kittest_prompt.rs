@@ -37,6 +37,7 @@ fn fresh_state(text: &str) -> PromptHarnessState {
             detected_lang: Some("de".into()),
             last_slot: Some(1),
             glossary_hits: vec![],
+            ..Default::default()
         },
         picked: None,
     }
@@ -116,5 +117,54 @@ fn clicking_the_literal_slot_text_fires_pick_outcome() {
              OR the row frame lost `Sense::click()` (and the response \
              can no longer fire)."
         );
+    }
+}
+
+/// Round-8 finding: the selection-capture fallback picker offers **Use
+/// clipboard text**, fully visible above the footer in the window the
+/// picker asks for (both densities), and a click on it reports
+/// `UseClipboard`.
+#[test]
+fn the_fallback_picker_shows_a_usable_use_clipboard_text_button() {
+    let model = PromptModel {
+        notice: Some(
+            "No selected text was copied (the app didn't respond to the copy shortcut). \
+             Select the text and try again — to keep your clipboard intact, copy the text \
+             yourself (⌘C), then press ⌘⌥⇧T again. Or choose Use clipboard text to \
+             translate what it holds now."
+                .into(),
+        ),
+        clipboard_offer: true,
+        empty_hint: Some("Copy some text, or select text and press ⌘⌥⇧T.".into()),
+        ..Default::default()
+    };
+    for density in ["normal", "compact"] {
+        let mut cfg = Config::default();
+        cfg.ui.density = density.into();
+        let out = Arc::new(Mutex::new(None));
+        let out2 = Arc::clone(&out);
+        let (cfg2, model2) = (cfg.clone(), model.clone());
+        let mut harness = Harness::builder()
+            .with_context_setup(clipt9n::ui::theme::install)
+            .with_size(egui::vec2(480.0, 300.0))
+            .build_ui(move |ui| {
+                if let Some(o) = draw(ui, &cfg2, &model2, None, &mut None) {
+                    *out2.lock().unwrap() = Some(o);
+                }
+            });
+        harness.run();
+        let size = clipt9n::ui::prompt::picker_size(&harness.ctx, &cfg, &model);
+        harness.set_size(size);
+        harness.run();
+        let button = harness.get_by_label(clipt9n::ui::prompt::USE_CLIPBOARD);
+        let r = button.rect();
+        let footer_top = size.y - clipt9n::ui::widgets::footer_height(&harness.ctx);
+        assert!(
+            r.top() >= 0.0 && r.bottom() <= footer_top + 0.5 && r.right() <= size.x,
+            "{density}: button at {r:?} not fully visible in {size:?} (footer at {footer_top})"
+        );
+        button.click();
+        harness.run();
+        assert_eq!(*out.lock().unwrap(), Some(PromptOutcome::UseClipboard));
     }
 }

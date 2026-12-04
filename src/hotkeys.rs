@@ -4,7 +4,7 @@ use std::fmt;
 
 use global_hotkey::hotkey::{Code, HotKey, Modifiers};
 
-use crate::config::{Modifier, NativeModifier};
+use crate::config::{Modifier, NativeCombo};
 
 #[derive(Debug, Clone, Copy)]
 pub struct HotkeyBinding<'a> {
@@ -70,7 +70,7 @@ where
             }),
         };
     };
-    let Some(key) = letter_to_code(binding.key) else {
+    let Some(code) = letter_to_code(binding.key) else {
         return RegistrationOutcome {
             id: None,
             warning: Some(HotkeyWarning::InvalidKey {
@@ -80,19 +80,14 @@ where
         };
     };
 
-    let mut modifiers = match modifier.resolve_native() {
-        NativeModifier::Ctrl => Modifiers::CONTROL,
-        NativeModifier::Alt => Modifiers::ALT,
-        NativeModifier::Meta => Modifiers::META,
-    };
-    if binding.option {
-        modifiers |= Modifiers::ALT;
-    }
-    if binding.shift {
-        modifiers |= Modifiers::SHIFT;
-    }
-
-    let hotkey = HotKey::new(Some(modifiers), key);
+    // The same normalization conflict detection uses (`config::hotkey_conflicts`).
+    let combo = crate::config::native_combo_with(
+        modifier.resolve_native(),
+        binding.option,
+        binding.shift,
+        binding.key,
+    );
+    let hotkey = HotKey::new(Some(native_modifiers(&combo)), code);
     let id = hotkey.id();
     match register(hotkey) {
         Ok(()) => RegistrationOutcome {
@@ -107,6 +102,24 @@ where
             }),
         },
     }
+}
+
+/// `global_hotkey` modifiers for a normalized combination.
+pub fn native_modifiers(combo: &NativeCombo) -> Modifiers {
+    let mut modifiers = Modifiers::empty();
+    if combo.ctrl {
+        modifiers |= Modifiers::CONTROL;
+    }
+    if combo.alt {
+        modifiers |= Modifiers::ALT;
+    }
+    if combo.meta {
+        modifiers |= Modifiers::META;
+    }
+    if combo.shift {
+        modifiers |= Modifiers::SHIFT;
+    }
+    modifiers
 }
 
 pub fn has_registration_warnings<'a>(

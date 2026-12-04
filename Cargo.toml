@@ -1,6 +1,6 @@
 [package]
 name = "clipt9n"
-version = "0.1.1"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.96"
 description = "Clipboard translation utility — global hotkey, LLM-backed"
@@ -62,12 +62,12 @@ libc = "0.2"
 tray-icon = { version = "0.28", default-features = false, features = ["libappindicator"] }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.101", features = ["Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
 wiremock = "0.6"
 tempfile = "3"
-egui_kittest = "0.38"
+egui_kittest = { version = "0.38", features = ["wgpu", "snapshot"] }
 
 [features]
 internal-test-helpers = []

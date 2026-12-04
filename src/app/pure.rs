@@ -15,43 +15,18 @@ pub(super) enum Intent {
         action_label: String,
         overlay_label: String,
     },
-    /// Slot 6 — open the custom prompt window first, the action is built
+    /// Slot 8 — open the custom prompt window first, the action is built
     /// from user input.
     EnterCustom,
 }
 
 pub(super) fn decide_intent(slot: u8, cfg: &Config) -> Option<Intent> {
     match slot {
-        1 => Some(translate_intent(
-            Action::Translate {
-                code: cfg.languages.slot_1.code.clone(),
-            },
-            &cfg.languages.slot_1.label,
-        )),
-        2 => Some(translate_intent(
-            Action::Translate {
-                code: cfg.languages.slot_2.code.clone(),
-            },
-            &cfg.languages.slot_2.label,
-        )),
-        3 => Some(translate_intent(
-            Action::Translate {
-                code: cfg.languages.slot_3.code.clone(),
-            },
-            &cfg.languages.slot_3.label,
-        )),
-        4 => Some(translate_intent(
-            Action::Translate {
-                code: cfg.languages.slot_4.code.clone(),
-            },
-            &cfg.languages.slot_4.label,
-        )),
-        5 => Some(translate_intent(
-            Action::Translate {
-                code: cfg.languages.slot_5.code.clone(),
-            },
-            &cfg.languages.slot_5.label,
-        )),
+        1 => Some(translate_intent(&cfg.languages.slot_1)),
+        2 => Some(translate_intent(&cfg.languages.slot_2)),
+        3 => Some(translate_intent(&cfg.languages.slot_3)),
+        4 => Some(translate_intent(&cfg.languages.slot_4)),
+        5 => Some(translate_intent(&cfg.languages.slot_5)),
         6 => Some(Intent::Translate {
             action: Action::FixGrammar,
             action_label: "Fix grammar".into(),
@@ -67,11 +42,30 @@ pub(super) fn decide_intent(slot: u8, cfg: &Config) -> Option<Intent> {
     }
 }
 
-fn translate_intent(action: Action, lang_label: &str) -> Intent {
+/// The slot's own label travels with the action (B4): slots may share a
+/// code ("Deutsch" / "Deutsch (formell)"), so the code alone can't say
+/// which one the user picked.
+fn translate_intent(slot: &crate::config::LanguageSlot) -> Intent {
+    let lang_label = &slot.label;
     Intent::Translate {
-        action,
+        action: Action::Translate {
+            code: slot.code.clone(),
+            label: Some(slot.label.clone()),
+        },
         action_label: format!("Translate to {lang_label}"),
         overlay_label: format!("Translating to {lang_label}…"),
+    }
+}
+
+/// Slot the inline-replace hotkey runs: the last *inlineable* send, or the
+/// configured default. Slot 8 (Custom) is never inlineable, so a Custom
+/// send must never become the inline target — `State::record_slot` already
+/// refuses to persist 8, and this re-checks so a hand-edited `state.toml`
+/// can't break the hotkey either.
+pub(super) fn inline_slot(last_slot: Option<u8>, cfg: &Config) -> u8 {
+    match last_slot {
+        Some(slot) if (1..=7).contains(&slot) => slot,
+        _ => cfg.hotkey.replace.default_slot,
     }
 }
 
@@ -117,7 +111,10 @@ pub(super) fn overlay_label_for(action: &Action) -> String {
 
 pub(super) fn action_label_for(action: &Action, cfg: &Config) -> String {
     match action {
-        Action::Translate { code } => match cfg.label_for_code(code) {
+        Action::Translate {
+            label: Some(label), ..
+        } => format!("Translate to {label}"),
+        Action::Translate { code, label: None } => match cfg.label_for_code(code) {
             Ok(label) => format!("Translate to {label}"),
             Err(_) => format!("Translate to {code}"),
         },
@@ -144,7 +141,7 @@ pub(super) fn action_kind_str(action: &Action) -> &'static str {
 /// translate.
 pub(super) fn target_lang_for(action: &Action) -> Option<String> {
     match action {
-        Action::Translate { code } => Some(code.clone()),
+        Action::Translate { code, .. } => Some(code.clone()),
         _ => None,
     }
 }
@@ -171,7 +168,7 @@ mod tests {
         else {
             panic!("expected Intent::Translate");
         };
-        let Action::Translate { code } = action else {
+        let Action::Translate { code, .. } = action else {
             panic!("expected Action::Translate");
         };
         assert_eq!(code, "en");
@@ -191,7 +188,7 @@ mod tests {
         else {
             panic!("expected Intent::Translate");
         };
-        let Action::Translate { code } = action else {
+        let Action::Translate { code, .. } = action else {
             panic!("expected Action::Translate");
         };
         assert_eq!(code, "de");
@@ -211,12 +208,26 @@ mod tests {
         else {
             panic!("expected Intent::Translate");
         };
-        let Action::Translate { code } = action else {
+        let Action::Translate { code, .. } = action else {
             panic!("expected Action::Translate");
         };
         assert_eq!(code, "de");
         assert_eq!(action_label, "Translate to Deutsch (formell)");
         assert_eq!(overlay_label, "Translating to Deutsch (formell)…");
+    }
+
+    #[test]
+    fn slots_sharing_a_code_carry_their_own_labels() {
+        let cfg = cfg_with_threshold(2000);
+        let label_of = |slot| match decide_intent(slot, &cfg) {
+            Some(Intent::Translate {
+                action: Action::Translate { code, label },
+                ..
+            }) => (code, label),
+            other => panic!("slot {slot}: {other:?}"),
+        };
+        assert_eq!(label_of(2), ("de".into(), Some("Deutsch".into())));
+        assert_eq!(label_of(3), ("de".into(), Some("Deutsch (formell)".into())));
     }
 
     #[test]
@@ -231,7 +242,7 @@ mod tests {
         else {
             panic!("expected Intent::Translate");
         };
-        let Action::Translate { code } = action else {
+        let Action::Translate { code, .. } = action else {
             panic!("expected Action::Translate");
         };
         assert_eq!(code, "tr");
@@ -251,7 +262,7 @@ mod tests {
         else {
             panic!("expected Intent::Translate");
         };
-        let Action::Translate { code } = action else {
+        let Action::Translate { code, .. } = action else {
             panic!("expected Action::Translate");
         };
         assert_eq!(code, "tr");
@@ -308,6 +319,14 @@ mod tests {
     }
 
     #[test]
+    fn inline_slot_falls_back_when_the_last_slot_is_not_inlineable() {
+        let cfg = cfg_with_threshold(2000);
+        assert_eq!(inline_slot(Some(2), &cfg), 2);
+        assert_eq!(inline_slot(Some(8), &cfg), cfg.hotkey.replace.default_slot);
+        assert_eq!(inline_slot(None, &cfg), cfg.hotkey.replace.default_slot);
+    }
+
+    #[test]
     fn requires_size_confirm_above_threshold() {
         let cfg = cfg_with_threshold(100);
         let big = "x".repeat(150);
@@ -345,7 +364,13 @@ mod tests {
     fn action_label_for_translate_uses_label() {
         let cfg = Config::default();
         assert_eq!(
-            action_label_for(&Action::Translate { code: "de".into() }, &cfg),
+            action_label_for(
+                &Action::Translate {
+                    code: "de".into(),
+                    label: None
+                },
+                &cfg
+            ),
             "Translate to Deutsch"
         );
         assert_eq!(action_label_for(&Action::FixGrammar, &cfg), "Fix grammar");
@@ -404,7 +429,10 @@ mod tests {
     #[test]
     fn action_kind_str_maps_per_spec() {
         assert_eq!(
-            action_kind_str(&Action::Translate { code: "de".into() }),
+            action_kind_str(&Action::Translate {
+                code: "de".into(),
+                label: None
+            }),
             "translate"
         );
         assert_eq!(action_kind_str(&Action::FixGrammar), "fix_grammar");
@@ -420,7 +448,10 @@ mod tests {
     #[test]
     fn target_lang_for_only_set_on_translate() {
         assert_eq!(
-            target_lang_for(&Action::Translate { code: "de".into() }),
+            target_lang_for(&Action::Translate {
+                code: "de".into(),
+                label: None
+            }),
             Some("de".to_string())
         );
         assert_eq!(target_lang_for(&Action::FixGrammar), None);

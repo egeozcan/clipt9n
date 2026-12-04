@@ -88,7 +88,10 @@ impl Cli {
     /// (which means: launch the GUI).
     pub fn action_or_none(&self) -> Option<Action> {
         if let Some(code) = &self.translate_to {
-            Some(Action::Translate { code: code.clone() })
+            Some(Action::Translate {
+                code: code.clone(),
+                label: None,
+            })
         } else if self.fix_grammar {
             Some(Action::FixGrammar)
         } else if self.rewrite {
@@ -231,7 +234,9 @@ mod cli_tests {
     fn translate_to_parses() {
         let cli = Cli::try_parse_from(["clipt9n", "--translate-to=de"]).unwrap();
         assert_eq!(cli.translate_to.as_deref(), Some("de"));
-        assert!(matches!(cli.action_or_none(), Some(Action::Translate { code }) if code == "de"));
+        assert!(
+            matches!(cli.action_or_none(), Some(Action::Translate { code, .. }) if code == "de")
+        );
     }
 
     #[test]
@@ -275,7 +280,9 @@ mod cli_tests {
     #[test]
     fn translate_to_still_resolves_action() {
         let cli = Cli::try_parse_from(["clipt9n", "--translate-to=de"]).unwrap();
-        assert!(matches!(cli.action_or_none(), Some(Action::Translate { code }) if code == "de"));
+        assert!(
+            matches!(cli.action_or_none(), Some(Action::Translate { code, .. }) if code == "de")
+        );
     }
 
     #[test]

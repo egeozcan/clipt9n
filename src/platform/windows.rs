@@ -285,11 +285,339 @@ impl Platform for WindowsPlatform {
     fn paste_from_clipboard(&self) -> Result<(), crate::error::TranslateError> {
         send_keyboard_inputs(&paste_chord_inputs())
     }
+
+    /// `GetClipboardSequenceNumber` — bumped by every clipboard change in
+    /// this window station. It returns 0 when the process has no
+    /// `WINSTA_ACCESSCLIPBOARD` access, which says nothing about the
+    /// clipboard, so 0 maps to `None` (callers then compare text).
+    fn clipboard_revision(&self) -> Option<i64> {
+        #[cfg(target_os = "windows")]
+        {
+            // SAFETY: no arguments, no preconditions; reads a counter.
+            let sequence =
+                unsafe { windows_sys::Win32::System::DataExchange::GetClipboardSequenceNumber() };
+            (sequence != 0).then_some(i64::from(sequence))
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            None
+        }
+    }
+
+    /// `EnumClipboardFormats` under `OpenClipboard`. Fails closed: a
+    /// clipboard we can't open, or an enumeration that disagrees with
+    /// `CountClipboardFormats`, counts as not plain.
+    fn clipboard_is_plain(&self) -> Option<bool> {
+        #[cfg(target_os = "windows")]
+        {
+            Some(clipboard_formats().is_some_and(|formats| formats_are_plain(&formats)))
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            None
+        }
+    }
+
+    // `clipboard_revision_counts_writes` stays `false`: an app may bump
+    // the sequence number once per `SetClipboardData`, so "moved by more
+    // than the synthetic copy" can't be told apart from a multi-format
+    // copy. The format check above still applies, and the copy is
+    // attributed by clipboard owner instead (below).
+
+    fn clipboard_owner_attribution(&self) -> bool {
+        cfg!(target_os = "windows")
+    }
+
+    fn copy_target_process(&self) -> Option<u32> {
+        #[cfg(target_os = "windows")]
+        {
+            // SAFETY: no arguments; returns NULL when no window is
+            // foreground, which `window_process` handles.
+            let hwnd =
+                unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
+            window_process(hwnd)
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            None
+        }
+    }
+
+    fn clipboard_owner_process(&self) -> Option<u32> {
+        #[cfg(target_os = "windows")]
+        {
+            // SAFETY: no arguments; NULL when the clipboard has no owner
+            // window (e.g. written with `OpenClipboard(NULL)`).
+            let hwnd = unsafe { windows_sys::Win32::System::DataExchange::GetClipboardOwner() };
+            window_process(hwnd)
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            None
+        }
+    }
+
+    fn read_attributed_clipboard_text(&self) -> Option<super::AttributedClipboardText> {
+        #[cfg(target_os = "windows")]
+        {
+            attributed_clipboard_text()
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            None
+        }
+    }
+
+    fn read_clipboard_baseline(&self) -> Option<super::ClipboardBaseline> {
+        #[cfg(target_os = "windows")]
+        {
+            let (formats, read) = locked_clipboard_read(true)?;
+            Some(super::ClipboardBaseline {
+                plain: formats.is_some_and(|formats| formats_are_plain(&formats)),
+                text: read.text,
+                owner: read.owner,
+                revision: read.revision,
+            })
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            None
+        }
+    }
+
+    fn work_area_at(&self, point: egui::Pos2, window_scale: f32) -> Option<egui::Rect> {
+        #[cfg(target_os = "windows")]
+        {
+            work_area_containing(&monitors()?, point, window_scale)
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = (point, window_scale);
+            None
+        }
+    }
+}
+
+/// Owning process of `hwnd`; `None` for NULL or a window that's gone.
+#[cfg(target_os = "windows")]
+fn window_process(hwnd: windows_sys::Win32::Foundation::HWND) -> Option<u32> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
+    if hwnd.is_null() {
+        return None;
+    }
+    let mut pid = 0u32;
+    // SAFETY: `hwnd` is non-null (a stale handle makes the call return 0)
+    // and `pid` is a valid out-pointer for the call's duration.
+    let thread = unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
+    (thread != 0 && pid != 0).then_some(pid)
+}
+
+#[cfg(target_os = "windows")]
+use super::monitors::{work_area_containing, MonitorRects};
+
+/// Every display's rectangles in physical pixels (`EnumDisplayMonitors` +
+/// `GetMonitorInfoW`); fitting converts them with the window's own scale
+/// (`monitors::work_area_containing`).
+#[cfg(target_os = "windows")]
+fn monitors() -> Option<Vec<MonitorRects>> {
+    use windows_sys::core::BOOL;
+    use windows_sys::Win32::Foundation::{LPARAM, RECT};
+    use windows_sys::Win32::Graphics::Gdi::{
+        EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO,
+    };
+
+    unsafe extern "system" fn collect(
+        monitor: HMONITOR,
+        _hdc: HDC,
+        _clip: *mut RECT,
+        data: LPARAM,
+    ) -> BOOL {
+        // SAFETY: `data` is the `&mut Vec<MonitorRects>` passed below,
+        // alive for the whole synchronous enumeration.
+        let out = unsafe { &mut *(data as *mut Vec<MonitorRects>) };
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: `monitor` comes from the enumeration; `info` is a
+        // correctly sized, writable MONITORINFO.
+        if unsafe { GetMonitorInfoW(monitor, &mut info) } == 0 {
+            return 1; // skip this one, keep enumerating
+        }
+        let rect = |r: RECT| [r.left, r.top, r.right, r.bottom];
+        out.push(MonitorRects {
+            monitor: rect(info.rcMonitor),
+            work: rect(info.rcWork),
+        });
+        1
+    }
+
+    let mut out: Vec<MonitorRects> = Vec::new();
+    // SAFETY: NULL HDC and clip rect enumerate every display; the callback
+    // only touches `out` through the LPARAM, which outlives the call.
+    let ok = unsafe {
+        EnumDisplayMonitors(
+            std::ptr::null_mut(),
+            std::ptr::null(),
+            Some(collect),
+            &mut out as *mut Vec<MonitorRects> as LPARAM,
+        )
+    };
+    (ok != 0 && !out.is_empty()).then_some(out)
+}
+
+/// Standard text formats (and the locale tag Windows synthesizes next
+/// to `CF_TEXT`). Everything else — RTF, HTML, files, bitmaps,
+/// registered formats — means the clipboard holds more than plain text.
+const PLAIN_TEXT_FORMATS: &[u32] = &[
+    1,  // CF_TEXT
+    7,  // CF_OEMTEXT
+    13, // CF_UNICODETEXT
+    16, // CF_LOCALE
+];
+
+/// Plain = no formats at all, or only text formats.
+fn formats_are_plain(formats: &[u32]) -> bool {
+    formats.iter().all(|f| PLAIN_TEXT_FORMATS.contains(f))
+}
+
+/// `CF_UNICODETEXT` text, the owner's process and the sequence number in
+/// one `OpenClipboard` session. While it is open no other process can
+/// write; the owner is read before and after the text and must be the
+/// same window. The revision is taken *after* the text is materialized:
+/// `GetClipboardData` on a delayed-rendered format makes the owner render
+/// it (`WM_RENDERFORMAT` → `SetClipboardData`), which legitimately bumps
+/// the sequence number — that is the expected app's copy, not a foreign
+/// write. After closing, the sequence number must still be that revision
+/// (nothing written since the read), and the caller re-checks it again
+/// right before restoring. Fails closed (`None`) on any error, including
+/// text that is announced but can't be read.
+#[cfg(target_os = "windows")]
+fn attributed_clipboard_text() -> Option<super::AttributedClipboardText> {
+    locked_clipboard_read(false).map(|(_, read)| read)
+}
+
+/// [`attributed_clipboard_text`]'s locked read, optionally enumerating the
+/// formats in the same session (the pre-copy baseline: formats, text,
+/// owner and post-materialization revision as one snapshot). The outer
+/// formats `None` means they weren't requested or the enumeration
+/// disagreed with `CountClipboardFormats` (treated as not plain).
+#[cfg(target_os = "windows")]
+fn locked_clipboard_read(
+    with_formats: bool,
+) -> Option<(Option<Vec<u32>>, super::AttributedClipboardText)> {
+    use windows_sys::Win32::System::DataExchange::{
+        CloseClipboard, CountClipboardFormats, EnumClipboardFormats, GetClipboardData,
+        GetClipboardOwner, GetClipboardSequenceNumber, IsClipboardFormatAvailable, OpenClipboard,
+    };
+    use windows_sys::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
+    const CF_UNICODETEXT: u32 = 13;
+
+    /// Reads `CF_UNICODETEXT` while the clipboard is open.
+    ///
+    /// Safety: the caller holds the clipboard open.
+    unsafe fn read_unicode_text() -> Option<String> {
+        // SAFETY (whole fn): the clipboard is open (caller contract); the
+        // handle it returns stays valid until `CloseClipboard`, and is
+        // locked for the duration of the copy below.
+        unsafe {
+            let handle = GetClipboardData(CF_UNICODETEXT);
+            if handle.is_null() {
+                return None;
+            }
+            let ptr = GlobalLock(handle) as *const u16;
+            if ptr.is_null() {
+                return None;
+            }
+            let units = GlobalSize(handle) / std::mem::size_of::<u16>();
+            let slice = std::slice::from_raw_parts(ptr, units);
+            let len = slice.iter().position(|&u| u == 0).unwrap_or(units);
+            let text = String::from_utf16_lossy(&slice[..len]);
+            GlobalUnlock(handle);
+            Some(text)
+        }
+    }
+
+    // SAFETY: plain Win32 clipboard calls; the clipboard is opened with no
+    // owner window, read, and closed on every path after opening.
+    unsafe {
+        if OpenClipboard(std::ptr::null_mut()) == 0 {
+            return None;
+        }
+        let owner_window = GetClipboardOwner();
+        // Formats first: materializing a delayed format below renders an
+        // announced format, it doesn't add one.
+        let formats = with_formats.then(|| {
+            let expected = CountClipboardFormats();
+            let mut formats = Vec::new();
+            let mut format = EnumClipboardFormats(0);
+            while format != 0 {
+                formats.push(format);
+                format = EnumClipboardFormats(format);
+            }
+            (usize::try_from(expected).ok() == Some(formats.len())).then_some(formats)
+        });
+        // Outer `None`: text announced but unreadable (fail closed).
+        let text = if IsClipboardFormatAvailable(CF_UNICODETEXT) != 0 {
+            read_unicode_text().map(Some)
+        } else {
+            Some(None)
+        };
+        // Under the same lock, after materializing: rendering a delayed
+        // format keeps the owner and may advance the sequence number.
+        let same_owner = GetClipboardOwner() == owner_window;
+        let owner = window_process(owner_window);
+        let revision = GetClipboardSequenceNumber();
+        CloseClipboard();
+        if !same_owner || revision == 0 || GetClipboardSequenceNumber() != revision {
+            return None;
+        }
+        Some((
+            formats.flatten(),
+            super::AttributedClipboardText {
+                text: text?,
+                owner,
+                revision: i64::from(revision),
+            },
+        ))
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn clipboard_formats() -> Option<Vec<u32>> {
+    use windows_sys::Win32::System::DataExchange::{
+        CloseClipboard, CountClipboardFormats, EnumClipboardFormats, OpenClipboard,
+    };
+    // SAFETY: plain Win32 clipboard calls; the clipboard is opened with
+    // no owner window, enumerated, and closed on every path.
+    unsafe {
+        let expected = CountClipboardFormats();
+        if OpenClipboard(std::ptr::null_mut()) == 0 {
+            return None;
+        }
+        let mut formats = Vec::new();
+        let mut format = EnumClipboardFormats(0);
+        while format != 0 {
+            formats.push(format);
+            format = EnumClipboardFormats(format);
+        }
+        CloseClipboard();
+        (usize::try_from(expected).ok() == Some(formats.len())).then_some(formats)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_text_formats_or_none_are_plain() {
+        assert!(formats_are_plain(&[]));
+        assert!(formats_are_plain(&[13, 1, 7, 16]));
+        assert!(!formats_are_plain(&[13, 49_161])); // + registered "HTML Format"
+        assert!(!formats_are_plain(&[2])); // CF_BITMAP
+        assert!(!formats_are_plain(&[15])); // CF_HDROP
+    }
     use std::cell::{Cell, RefCell};
 
     #[test]

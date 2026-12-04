@@ -131,6 +131,11 @@ fn reset_is_disabled_when_the_slot_already_matches_the_built_in() {
 #[test]
 fn the_save_button_reports_save() {
     let model = seeded();
+    {
+        model.lock().unwrap().slots[0]
+            .source
+            .push_str("\nextra rule");
+    }
     let (mut h, outcome) = harness(Arc::clone(&model));
     h.run();
 
@@ -333,5 +338,43 @@ fn the_variable_palette_is_scoped_to_the_selected_kind() {
     assert!(
         absent,
         "translate-only variables must not be advertised here"
+    );
+}
+
+#[test]
+fn save_is_disabled_until_a_template_changed() {
+    let model = seeded();
+    let (mut h, outcome) = harness(Arc::clone(&model));
+    h.run();
+    assert!(h.get_by_label("Save").accesskit_node().is_disabled());
+    h.get_by_label("Save").click();
+    h.run();
+    assert_eq!(*outcome.lock().unwrap(), None);
+}
+
+#[test]
+fn the_list_shows_a_visible_status_label_per_kind() {
+    let model = seeded();
+    {
+        let mut m = model.lock().unwrap();
+        let i = index_of(&m, TemplateKind::Rewrite);
+        m.slots[i].source.push_str("\nmore");
+        let j = index_of(&m, TemplateKind::Custom);
+        m.slots[j].load_error = Some("reading custom.j2: permission denied".into());
+    }
+    let model2 = Arc::clone(&model);
+    let m = model2.lock().unwrap();
+    use clipt9n::ui::templates::slot_badge;
+    assert_eq!(
+        slot_badge(&m.slots[index_of(&m, TemplateKind::Rewrite)]).0,
+        "unsaved"
+    );
+    assert_eq!(
+        slot_badge(&m.slots[index_of(&m, TemplateKind::Custom)]).0,
+        "error"
+    );
+    assert_eq!(
+        slot_badge(&m.slots[index_of(&m, TemplateKind::Translate)]).0,
+        "default"
     );
 }

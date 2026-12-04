@@ -12,11 +12,16 @@ pub const ERROR_DISPLAY_MAX_CHARS: usize = 512;
 #[derive(Debug)]
 pub enum TranslateError {
     EmptyOrNonTextClipboard,
-    MissingApiKey { env_var: String },
+    MissingApiKey {
+        env_var: String,
+    },
     Config(String),
     Template(String),
     Network(String),
-    Provider { status: u16, message: String },
+    Provider {
+        status: u16,
+        message: String,
+    },
     RateLimited,
     Timeout,
     UnsupportedLanguage(String),
@@ -26,6 +31,17 @@ pub enum TranslateError {
     Glossary(String),
     History(String),
     SetupWizard(String),
+    /// A file the app was about to write or remove changed on disk since
+    /// it was loaded (`app::atomic`). Nothing was written; the payload is
+    /// the path for display.
+    FileConflict(String),
+    /// Selection capture refused before copying: the clipboard holds
+    /// more than one plain-text item (rich text, files, images, several
+    /// items), which a copy + restore could degrade.
+    ClipboardNotPlain,
+    /// Another app wrote to the clipboard while the selection was being
+    /// copied. Neither the restore nor the send happened.
+    ClipboardChangedDuringCapture,
 }
 
 impl fmt::Display for TranslateError {
@@ -54,12 +70,63 @@ impl fmt::Display for TranslateError {
             Self::Glossary(message) => format!("glossary error: {message}"),
             Self::History(message) => format!("history error: {message}"),
             Self::SetupWizard(message) => format!("setup wizard error: {message}"),
+            Self::FileConflict(path) => format!(
+                "{path} changed on disk since it was loaded; nothing was saved"
+            ),
+            Self::ClipboardNotPlain => "the clipboard holds more than plain text, so it was left untouched; copy the text yourself, then try again".to_string(),
+            Self::ClipboardChangedDuringCapture => "another app changed the clipboard while the selection was being copied; nothing was sent and the clipboard was left as is".to_string(),
         };
         f.write_str(&bounded_sanitized(&raw))
     }
 }
 
 impl std::error::Error for TranslateError {}
+
+impl TranslateError {
+    /// A fixed, content-free category for surfaces that leave the app's
+    /// own windows (OS notifications) or routine logs. Never includes a
+    /// provider response body, source/result text, or any other dynamic
+    /// payload — only the HTTP status code, which is a number.
+    pub fn category(&self) -> String {
+        match self {
+            Self::EmptyOrNonTextClipboard => "the clipboard is empty or not text".into(),
+            Self::MissingApiKey { .. } => "no API key is set".into(),
+            Self::Config(_) => "the configuration is invalid".into(),
+            Self::Template(_) => "the prompt template is invalid".into(),
+            Self::Network(_) => "the provider couldn't be reached".into(),
+            Self::Provider {
+                status: 401 | 403, ..
+            } => "the provider rejected the API key".into(),
+            Self::Provider { status: 404, .. } => {
+                "the model or endpoint was not found (404)".into()
+            }
+            Self::Provider { status: 429, .. } | Self::RateLimited => {
+                "rate limited or out of credits".into()
+            }
+            Self::Provider { status, .. } if *status >= 500 => {
+                format!("the provider had a server error ({status})")
+            }
+            Self::Provider { status, .. } => {
+                format!("the provider rejected the request ({status})")
+            }
+            Self::Timeout => "the request timed out".into(),
+            Self::UnsupportedLanguage(_) => "the language is not configured".into(),
+            Self::InvalidClipboard(_) => "the clipboard contents are invalid".into(),
+            Self::AccessibilityPermissionDenied => "Accessibility permission is not granted".into(),
+            Self::Internal(_) => "an internal error occurred".into(),
+            Self::Glossary(_) => "the glossary could not be used".into(),
+            Self::History(_) => "History could not be updated".into(),
+            Self::SetupWizard(_) => "setup could not finish".into(),
+            Self::FileConflict(_) => "a file changed on disk; nothing was saved".into(),
+            Self::ClipboardNotPlain => {
+                "the clipboard holds more than plain text, so it was left untouched".into()
+            }
+            Self::ClipboardChangedDuringCapture => {
+                "another app changed the clipboard during the copy".into()
+            }
+        }
+    }
+}
 
 fn bounded_sanitized(text: &str) -> String {
     let sanitized = text

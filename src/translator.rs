@@ -23,6 +23,12 @@ pub enum Action {
     /// Translate to the language identified by ISO code (must match a slot in config).
     Translate {
         code: String,
+        /// Display label of the slot that was picked ("Deutsch (formell)").
+        /// Several slots may share a code with different labels, and the
+        /// label is what the template tells the model to produce, so the
+        /// picker always passes it. `None` (CLI `--translate-to`) falls
+        /// back to the first slot whose code matches.
+        label: Option<String>,
     },
     FixGrammar,
     Rewrite,
@@ -99,8 +105,11 @@ impl<'a> Translator<'a> {
     ) -> Result<(TemplateKind, Option<String>, Option<String>, Option<String>), TranslateError>
     {
         Ok(match action {
-            Action::Translate { code } => {
-                let label = self.config.label_for_code(code)?.to_string();
+            Action::Translate { code, label } => {
+                let label = match label {
+                    Some(label) => label.clone(),
+                    None => self.config.label_for_code(code)?.to_string(),
+                };
                 (
                     TemplateKind::Translate,
                     Some(label),
@@ -359,13 +368,61 @@ mod tests {
         let glossary = empty_glossary();
         let t = Translator::new(&cfg, &provider, &templates, &glossary);
         let result = t
-            .execute(&Action::Translate { code: "de".into() }, "Hello, world.")
+            .execute(
+                &Action::Translate {
+                    code: "de".into(),
+                    label: None,
+                },
+                "Hello, world.",
+            )
             .await
             .unwrap();
         assert_eq!(result, "Hallo, Welt.");
         let (system, user) = provider.captured();
         assert!(system.contains("Translate the user's text into Deutsch."));
         assert_eq!(user, "Hello, world.");
+    }
+
+    /// B4: default slots 2 and 3 share `de`; picking slot 3 must run
+    /// "Deutsch (formell)", not the first `de` slot's plain label.
+    #[tokio::test]
+    async fn translate_uses_the_picked_slot_label_when_slots_share_a_code() {
+        let cfg = Config::default();
+        assert_eq!(cfg.languages.slot_2.code, cfg.languages.slot_3.code);
+        let templates = templates();
+        let glossary = empty_glossary();
+
+        let formal = CapturingProvider::new("Guten Tag.");
+        Translator::new(&cfg, &formal, &templates, &glossary)
+            .execute(
+                &Action::Translate {
+                    code: "de".into(),
+                    label: Some(cfg.languages.slot_3.label.clone()),
+                },
+                "Hello.",
+            )
+            .await
+            .unwrap();
+        let (system, _) = formal.captured();
+        assert!(
+            system.contains("Translate the user's text into Deutsch (formell)."),
+            "{system}"
+        );
+
+        let plain = CapturingProvider::new("Hallo.");
+        Translator::new(&cfg, &plain, &templates, &glossary)
+            .execute(
+                &Action::Translate {
+                    code: "de".into(),
+                    label: Some(cfg.languages.slot_2.label.clone()),
+                },
+                "Hello.",
+            )
+            .await
+            .unwrap();
+        let (system, _) = plain.captured();
+        assert!(system.contains("Translate the user's text into Deutsch."));
+        assert!(!system.contains("formell"));
     }
 
     #[tokio::test]
@@ -428,7 +485,13 @@ mod tests {
         let glossary = empty_glossary();
         let t = Translator::new(&cfg, &provider, &templates, &glossary);
         let err = t
-            .execute(&Action::Translate { code: "fr".into() }, "Hello")
+            .execute(
+                &Action::Translate {
+                    code: "fr".into(),
+                    label: None,
+                },
+                "Hello",
+            )
             .await
             .unwrap_err();
         assert!(matches!(err, TranslateError::UnsupportedLanguage(_)));
@@ -461,7 +524,13 @@ mod tests {
         let glossary = empty_glossary();
         let t = Translator::new(&cfg, &provider, &templates, &glossary);
         let result = t
-            .execute(&Action::Translate { code: "de".into() }, "Hello, world.")
+            .execute(
+                &Action::Translate {
+                    code: "de".into(),
+                    label: None,
+                },
+                "Hello, world.",
+            )
             .await
             .unwrap();
         assert_eq!(result, "Hallo, Welt."); // wrapping quotes stripped
@@ -484,7 +553,10 @@ mod tests {
         // Source contains the term.
         let _ = t
             .execute(
-                &Action::Translate { code: "de".into() },
+                &Action::Translate {
+                    code: "de".into(),
+                    label: None,
+                },
                 "We sell a Smart Table for the kitchen.",
             )
             .await
@@ -515,7 +587,10 @@ mod tests {
         // match Vorgang's de->en scope anyway.
         let _ = t
             .execute(
-                &Action::Translate { code: "de".into() },
+                &Action::Translate {
+                    code: "de".into(),
+                    label: None,
+                },
                 "There is nothing relevant in this text.",
             )
             .await

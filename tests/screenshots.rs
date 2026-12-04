@@ -1,0 +1,834 @@
+//! Renders every window to PNG for visual design review.
+//!
+//! Ignored by default. Run with:
+//!   SHOT_DIR=/some/dir cargo test --test screenshots -- --ignored --nocapture
+//!
+//! Each screen is drawn with the production theme at 2x pixel density so
+//! reviewers see what users see. Not a regression test — no images are
+//! compared; the output directory is for humans.
+//!
+//! The redesigned transient windows (picker, Custom, Translating, Review,
+//! Size confirm, Held work, Problem, Quit, tray hide) render in dark and
+//! light, each at 100% and 125% zoom (`ctx.set_zoom_factor`), at the
+//! size the app asks for. The editor windows still paint with the legacy
+//! dark constants and render dark only.
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use clipt9n::config::Config;
+use clipt9n::glossary::GlossaryEntry;
+use clipt9n::history::store::HistoryEntry;
+use clipt9n::ui;
+use clipt9n::ui::prompt::{GlossaryHit, PromptModel, SourceKind};
+use clipt9n::ui::theme::ThemePref;
+use egui::Vec2;
+use egui_kittest::Harness;
+use zeroize::Zeroizing;
+
+fn out_dir() -> PathBuf {
+    let dir = std::env::var("SHOT_DIR").unwrap_or_else(|_| "target/screenshots".into());
+    let p = PathBuf::from(dir);
+    std::fs::create_dir_all(&p).unwrap();
+    p
+}
+
+fn prompt_model(hits: Vec<GlossaryHit>) -> PromptModel {
+    PromptModel {
+        clipboard_text: "Guten Morgen. Bitte sende mir die Rechnung, sobald sie fertig ist. \
+                         Danke und viele Grüße aus Berlin! Wir sehen uns am Donnerstag im Büro."
+            .into(),
+        detected_lang: Some("de".into()),
+        last_slot: Some(1),
+        glossary_hits: hits,
+        ..Default::default()
+    }
+}
+
+/// Run `draw` in a `Ui` covering the whole harness surface (the harness
+/// otherwise wraps the closure in a margin), like the app's root `Ui`.
+fn full_window(ui: &mut egui::Ui, draw: &mut impl FnMut(&mut egui::Ui)) {
+    let rect = ui.ctx().content_rect();
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+    child.set_clip_rect(rect);
+    draw(&mut child);
+}
+
+/// Shoot a transient window in dark and light, at 100% and 125% zoom.
+/// `size` is in egui points (what the app requests); at 125% the image
+/// is correspondingly larger, as on screen.
+fn shoot_themed(name: &str, size: Vec2, draw: impl FnMut(&mut egui::Ui) + Clone + 'static) {
+    for (pref, theme_name) in [(ThemePref::Dark, "dark"), (ThemePref::Light, "light")] {
+        for zoom in [1.0_f32, 1.25] {
+            let mut draw = draw.clone();
+            let suffix = if zoom == 1.0 { "" } else { "_125" };
+            let mut h = Harness::builder()
+                .with_size(size)
+                .with_pixels_per_point(2.0)
+                .wgpu()
+                .with_context_setup(move |ctx| {
+                    ui::theme::install_with(ctx, pref);
+                    ctx.set_zoom_factor(zoom);
+                })
+                .build_ui(move |ui| {
+                    ui::theme::install_with(ui.ctx(), pref);
+                    full_window(ui, &mut draw);
+                });
+            h.set_size(size);
+            for _ in 0..5 {
+                h.run_steps(1);
+            }
+            let img = h.render().expect("render");
+            let path = out_dir().join(format!("{name}_{theme_name}{suffix}.png"));
+            img.save(&path).unwrap();
+            eprintln!(
+                "wrote {} ({}x{})",
+                path.display(),
+                img.width(),
+                img.height()
+            );
+        }
+    }
+}
+
+/// A context with the production fonts loaded, for measuring sizes.
+fn measuring_ctx() -> egui::Context {
+    let ctx = egui::Context::default();
+    ui::theme::install(&ctx);
+    ctx.run_ui(Default::default(), |_| {})
+        .textures_delta
+        .clear();
+    ctx
+}
+
+fn hist(
+    id: i64,
+    ago: i64,
+    action: &str,
+    s: Option<&str>,
+    t: Option<&str>,
+    src: &str,
+    res: &str,
+) -> HistoryEntry {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    HistoryEntry {
+        id,
+        created_at: now - ago,
+        action: action.into(),
+        source_lang: s.map(Into::into),
+        target_lang: t.map(Into::into),
+        char_count: src.chars().count() as i64,
+        source: Some(Zeroizing::new(src.into())),
+        result: Some(Zeroizing::new(res.into())),
+    }
+}
+
+fn gloss(source: &str, target: &str, langs: &[&str], note: Option<&str>) -> GlossaryEntry {
+    GlossaryEntry {
+        source: source.into(),
+        target: target.into(),
+        languages: langs.iter().map(|s| s.to_string()).collect(),
+        note: note.map(Into::into),
+    }
+}
+
+#[test]
+#[ignore]
+fn render_all_screens() {
+    render_transient_windows();
+    render_history_and_setup();
+    render_settings_glossary_templates();
+}
+
+/// History and Setup only (editor windows migrated to the palette).
+#[test]
+#[ignore]
+fn render_history_setup_screens() {
+    render_history_and_setup();
+}
+
+/// Settings, Glossary and Templates only (design plan §4.8–4.10).
+#[test]
+#[ignore]
+fn render_editor_forms() {
+    render_settings_glossary_templates();
+}
+
+fn history_entries() -> Vec<HistoryEntry> {
+    vec![
+        hist(
+            1,
+            40,
+            "translate",
+            Some("de"),
+            Some("en"),
+            "Bitte sende mir die Rechnung, sobald sie fertig ist. Danke und viele Grüße aus \
+             Berlin!",
+            "Please send me the invoice as soon as it is ready. Thanks and best regards from \
+             Berlin!",
+        ),
+        hist(
+            2,
+            60 * 14,
+            "fix_grammar",
+            Some("en"),
+            None,
+            "This are almost ready for review.",
+            "This is almost ready for review.",
+        ),
+        hist(
+            3,
+            3600 * 3,
+            "rewrite",
+            Some("en"),
+            None,
+            "Need this today pls asap thx",
+            "Could you please send this today? Thank you.",
+        ),
+        hist(
+            4,
+            86400 * 2,
+            "translate",
+            Some("en"),
+            Some("tr"),
+            "See you tomorrow at the office.",
+            "Yarın ofiste görüşürüz.",
+        ),
+        hist(
+            5,
+            86400 * 9,
+            "custom",
+            Some("en"),
+            None,
+            "We shipped the release.",
+            "The release has been shipped successfully.",
+        ),
+        hist(
+            6,
+            86400 * 12,
+            "translate",
+            Some("fr"),
+            Some("en"),
+            "Merci pour votre retour rapide.",
+            "Thank you for your quick feedback.",
+        ),
+    ]
+}
+
+fn history(model: ui::history::HistoryModel) -> impl FnMut(&mut egui::Ui) + Clone + 'static {
+    move |ui| {
+        let mut m = model.clone();
+        let _ = ui::history::draw(ui, &mut m);
+    }
+}
+
+fn setup(model: ui::setup::SetupWizardModel) -> impl FnMut(&mut egui::Ui) + Clone + 'static {
+    move |ui| {
+        let mut m = model.clone();
+        let _ = ui::setup::draw(ui, &mut m);
+    }
+}
+
+fn render_history_and_setup() {
+    let size = Vec2::new(720.0, 580.0);
+    // List with a selection.
+    shoot_themed(
+        "07_history",
+        size,
+        history(ui::history::HistoryModel {
+            entries: history_entries(),
+            selected_id: Some(1),
+            ..Default::default()
+        }),
+    );
+    // Metadata-only rows mixed in; one selected.
+    let mut entries = history_entries();
+    for e in entries.iter_mut().skip(2) {
+        e.source = None;
+        e.result = None;
+    }
+    shoot_themed(
+        "07b_history_metadata",
+        size,
+        history(ui::history::HistoryModel {
+            entries,
+            selected_id: Some(3),
+            ..Default::default()
+        }),
+    );
+    // After Copy source.
+    shoot_themed(
+        "07c_history_copied",
+        size,
+        history(ui::history::HistoryModel {
+            entries: history_entries(),
+            selected_id: Some(2),
+            status: Some(ui::history::HistoryStatus::Info("Source copied".into())),
+            ..Default::default()
+        }),
+    );
+    shoot_themed(
+        "08_history_empty",
+        size,
+        history(ui::history::HistoryModel {
+            prompt_hotkey: Config::default().hotkey_display(),
+            ..Default::default()
+        }),
+    );
+    shoot_themed(
+        "08b_history_no_matches",
+        size,
+        history(ui::history::HistoryModel {
+            entries: history_entries(),
+            query: "quarterly report".into(),
+            ..Default::default()
+        }),
+    );
+    shoot_themed(
+        "08c_history_off",
+        size,
+        history(ui::history::HistoryModel {
+            history_off: true,
+            ..Default::default()
+        }),
+    );
+    shoot_themed(
+        "08d_history_unreadable",
+        size,
+        history(ui::history::HistoryModel {
+            unreadable: true,
+            prompt_hotkey: Config::default().hotkey_display(),
+            ..Default::default()
+        }),
+    );
+    // Narrow (min width) list.
+    shoot_themed(
+        "08e_history_min",
+        Vec2::new(480.0, 420.0),
+        history(ui::history::HistoryModel {
+            entries: history_entries(),
+            selected_id: Some(1),
+            ..Default::default()
+        }),
+    );
+
+    let size = ui::setup::SETUP_WIZARD_INNER_SIZE;
+    // First run, key typed.
+    let mut m = ui::setup::SetupWizardModel::new("anthropic", true, None);
+    m.key = Zeroizing::new("sk-ant-api03-xxxxxxxx".into());
+    shoot_themed("09_setup", size, setup(m));
+    // Verifying.
+    let mut m = ui::setup::SetupWizardModel::new("openai", true, None);
+    m.key = Zeroizing::new("sk-xxxxxxxx".into());
+    m.phase = ui::setup::WizardPhase::Verifying;
+    m.check = ui::setup::CheckStatus::Running;
+    m.scroll_to_status = true;
+    shoot_themed("09b_setup_verifying", size, setup(m));
+    // Passed.
+    let mut m = ui::setup::SetupWizardModel::new("openai", true, None);
+    m.key = Zeroizing::new("sk-xxxxxxxx".into());
+    m.phase = ui::setup::WizardPhase::Done;
+    m.check = ui::setup::CheckStatus::Ok;
+    m.verification_scope = Some(ui::setup::SetupVerificationScope::capture(&m));
+    m.scroll_to_status = true;
+    shoot_themed("09c_setup_done", size, setup(m));
+    // Error with hint, Advanced open.
+    let mut m = ui::setup::SetupWizardModel::new("openai", true, None);
+    m.key = Zeroizing::new("sk-xxxxxxxx".into());
+    m.phase = ui::setup::WizardPhase::Error;
+    m.check = ui::setup::CheckStatus::Fail;
+    m.err_msg = "provider error (404): model not found".into();
+    m.err_hint = Some("Check the model name and base URL.".into());
+    m.advanced_open = true;
+    m.scroll_to_status = true;
+    shoot_themed("10_setup_error", size, setup(m));
+    // Env storage, variable unset.
+    std::env::remove_var("DEEPSEEK_API_KEY");
+    let mut m = ui::setup::SetupWizardModel::new("deepseek", true, None);
+    m.select_storage(ui::setup::Storage::Env);
+    shoot_themed("10b_setup_env_unset", size, setup(m));
+    // Re-run for the same provider: Keep current key, custom origin.
+    let mut cfg = Config::default();
+    cfg.provider.kind = "openai".into();
+    cfg.provider.base_url = "https://proxy.example.com/v1".into();
+    let mut m = ui::setup::SetupWizardModel::new(
+        "openai",
+        true,
+        Some(ui::setup::CurrentConnection::from_config(&cfg)),
+    );
+    m.advanced_open = true;
+    shoot_themed("10c_setup_rerun_keep", size, setup(m));
+    // Ollama, test declined.
+    let mut m = ui::setup::SetupWizardModel::new("ollama", true, None);
+    m.test_translation = false;
+    shoot_themed("10d_setup_ollama_untested", size, setup(m));
+}
+
+fn render_transient_windows() {
+    let mctx = measuring_ctx();
+    let hits = vec![
+        GlossaryHit {
+            source: "Rechnung".into(),
+            target: "invoice".into(),
+        },
+        GlossaryHit {
+            source: "Berlin".into(),
+            target: "Berlin".into(),
+        },
+        GlossaryHit {
+            source: "Büro".into(),
+            target: "office".into(),
+        },
+        GlossaryHit {
+            source: "Donnerstag".into(),
+            target: "Thursday".into(),
+        },
+    ];
+
+    // Picker — populated, glossary hits, focus on last-used slot.
+    let cfg = Config::default();
+    let model = prompt_model(hits.clone());
+    let size = ui::prompt::picker_size(&mctx, &cfg, &model);
+    shoot_themed("01_picker", size, picker(cfg, model, None));
+
+    // Picker — selected text over the size threshold, review on, held work.
+    let mut cfg = Config::default();
+    cfg.ui.confirm_size_threshold = 100;
+    let model = PromptModel {
+        source_kind: SourceKind::Selection,
+        review: true,
+        last_slot: Some(6),
+        ..prompt_model(vec![])
+    };
+    let size = ui::prompt::picker_size(&mctx, &cfg, &model);
+    shoot_themed(
+        "01b_picker_large_held",
+        size,
+        picker(cfg, model, Some("Held (2)")),
+    );
+
+    // Picker — custom origin (emphasized destination), compact density.
+    let mut cfg = Config::default();
+    cfg.ui.density = "compact".into();
+    cfg.provider.base_url =
+        "https://llm-gateway.platform.internal.example-corporation.com:8443/anthropic/v1".into();
+    let model = prompt_model(hits.clone());
+    let size = ui::prompt::picker_size(&mctx, &cfg, &model);
+    shoot_themed("01c_picker_custom_origin", size, picker(cfg, model, None));
+
+    // Picker — squeezed to 480pt: compression keeps all eight rows.
+    let cfg = Config::default();
+    let model = prompt_model(hits.clone());
+    shoot_themed(
+        "01d_picker_480",
+        Vec2::new(520.0, 480.0),
+        picker(cfg, model, Some("Result ready")),
+    );
+
+    // Picker — tiny layout (a stale frame at the translating size).
+    let cfg = Config::default();
+    let model = prompt_model(hits);
+    shoot_themed(
+        "01e_picker_tiny",
+        Vec2::new(520.0, 176.0),
+        picker(cfg, model, Some("Held (2)")),
+    );
+
+    // Picker — empty source, held work waiting.
+    let cfg = Config::default();
+    let model = PromptModel::default();
+    let size = ui::prompt::picker_size(&mctx, &cfg, &model);
+    shoot_themed(
+        "02_picker_empty",
+        size,
+        picker(cfg, model, Some("Result ready")),
+    );
+
+    // Custom instruction.
+    let cp = ui::custom_prompt::CustomPromptModel {
+        clipboard_text: "Guten Morgen. Bitte sende mir die Rechnung, sobald sie fertig ist. \
+                         Danke und viele Grüße aus Berlin!"
+            .into(),
+        instruction: "Make this more formal and keep it short".into(),
+        focus_textarea_next_frame: true,
+        review: false,
+        destination: "api.anthropic.com".into(),
+        notice: None,
+        ..Default::default()
+    };
+    shoot_themed("03_custom", ui::custom_prompt::SIZE, move |ui| {
+        let mut cp = cp.clone();
+        let _ = ui::custom_prompt::draw(ui, &mut cp);
+    });
+
+    // Translating.
+    let tm = ui::translating::TranslatingModel {
+        overlay_label: "Translating to English…".into(),
+        provider_model: "Anthropic · claude-sonnet-4-5".into(),
+        elapsed: Duration::from_millis(1400),
+        reduced_motion: false,
+    };
+    shoot_themed("04_translating", Vec2::new(520.0, 176.0), move |ui| {
+        let _ = ui::translating::draw(ui, &tm);
+    });
+
+    // Review result.
+    let rm = ui::result::ResultModel {
+        result_text: "Good morning. Please send me the invoice as soon as it is ready. \
+                      Thanks and best regards from Berlin!"
+            .into(),
+        action_label: "Translate to English".into(),
+        source_char_count: 98,
+        source_text: "Guten Morgen. Bitte sende mir die Rechnung, sobald sie fertig ist. \
+                      Danke und viele Grüße aus Berlin!"
+            .into(),
+        banner: None,
+        item_id: 1,
+    };
+    shoot_themed("05_review", Vec2::new(520.0, 380.0), {
+        let rm = rm.clone();
+        move |ui| {
+            let _ = ui::result::draw(ui, &rm);
+        }
+    });
+    let rm = ui::result::ResultModel {
+        banner: Some(ui::result::COPY_FAILED.into()),
+        ..rm
+    };
+    shoot_themed(
+        "05b_review_copy_failed",
+        Vec2::new(520.0, 380.0),
+        move |ui| {
+            let _ = ui::result::draw(ui, &rm);
+        },
+    );
+
+    // Size confirm.
+    let long = "Lorem ipsum dolor sit amet, consectetur adipiscing elit. ".repeat(80);
+    let sm = ui::size_confirm::SizeConfirmModel {
+        char_count: long.chars().count(),
+        preview: ui::size_confirm::format_preview(&long),
+        action_label: "Translate to English".into(),
+        destination: "api.anthropic.com".into(),
+        review: false,
+        selection: false,
+        large: true,
+        origin_change: None,
+        confirm_id: 0,
+    };
+    shoot_themed("06_size_confirm", Vec2::new(520.0, 340.0), move |ui| {
+        let _ = ui::size_confirm::draw(ui, &sm);
+    });
+
+    // Held work list.
+    let item = |id: u64, problem: bool, status: &str, action: &str, snippet: &str| {
+        ui::held::HeldItemView {
+            id,
+            status: status.into(),
+            action_label: action.into(),
+            snippet: snippet.into(),
+            is_problem: problem,
+            can_retry: problem,
+            can_open_settings: problem && status == "Key rejected",
+            destination: "sends to api.anthropic.com".into(),
+        }
+    };
+    let hl = ui::held::HeldListModel {
+        items: vec![
+            item(
+                3,
+                false,
+                "Result ready",
+                "Translate to English",
+                "Good morning. Please send me the invoice as soon as it is ready.",
+            ),
+            item(
+                2,
+                true,
+                "Key rejected",
+                "Fix grammar",
+                "This are almost ready for review.",
+            ),
+            item(
+                1,
+                true,
+                "Request failed",
+                "Rewrite",
+                "Need this today pls asap thx",
+            ),
+        ],
+        expanded: false,
+    };
+    shoot_themed("15_held_list", Vec2::new(520.0, 460.0), move |ui| {
+        let _ = ui::held::draw_list(ui, &hl);
+    });
+
+    // Problem view.
+    let pm = ui::held::ProblemModel {
+        action_label: "Translate to English".into(),
+        snippet: "Guten Morgen. Bitte sende mir die Rechnung, sobald sie fertig ist.".into(),
+        cause: "Couldn't reach api.anthropic.com".into(),
+        primary: Some(ui::held::ProblemPrimary::Retry),
+        can_retry: true,
+        retry_line: "Retry Translate to English — sends to api.anthropic.com".into(),
+        origin_change: None,
+        status: None,
+        item_id: 1,
+    };
+    shoot_themed("16_problem", Vec2::new(520.0, 380.0), move |ui| {
+        let _ = ui::held::draw_problem(ui, &pm);
+    });
+
+    // Quit with held work.
+    let qm = ui::held::QuitModel {
+        body: "Quit and discard 2 held results or failed requests?".into(),
+    };
+    shoot_themed("17_quit", ui::tray_modal::TRAY_HIDE_MODAL_SIZE, move |ui| {
+        let _ = ui::held::draw_quit(ui, &qm);
+    });
+
+    // Tray hide.
+    let tm = ui::tray_modal::TrayHideModel {
+        hotkey_display: Some("Cmd+Option+T".into()),
+    };
+    shoot_themed(
+        "14_tray_hide",
+        ui::tray_modal::TRAY_HIDE_MODAL_SIZE,
+        move |ui| {
+            let _ = ui::tray_modal::draw(ui, &tm);
+        },
+    );
+}
+
+fn picker(
+    cfg: Config,
+    model: PromptModel,
+    held: Option<&'static str>,
+) -> impl FnMut(&mut egui::Ui) + Clone + 'static {
+    let mut first = true;
+    move |ui| {
+        let ft = if first {
+            Some(model.last_slot.unwrap_or(1))
+        } else {
+            None
+        };
+        first = false;
+        let _ = ui::prompt::draw_with_held(ui, &cfg, &model, held, ft, &mut None);
+    }
+}
+
+fn shoot_editor(name: &str, size: Vec2, draw: impl FnMut(&mut egui::Ui) + Clone + 'static) {
+    shoot_themed(name, size, draw.clone());
+    for (pref, theme_name) in [(ThemePref::Dark, "dark"), (ThemePref::Light, "light")] {
+        let min = Vec2::new(480.0, 420.0);
+        let mut draw = draw.clone();
+        let mut h = Harness::builder()
+            .with_size(min)
+            .with_pixels_per_point(2.0)
+            .wgpu()
+            .with_context_setup(move |ctx| ui::theme::install_with(ctx, pref))
+            .build_ui(move |ui| {
+                ui::theme::install_with(ui.ctx(), pref);
+                full_window(ui, &mut draw);
+            });
+        h.set_size(min);
+        for _ in 0..5 {
+            h.run_steps(1);
+        }
+        let img = h.render().expect("render");
+        let path = out_dir().join(format!("{name}_{theme_name}_min.png"));
+        img.save(&path).unwrap();
+        eprintln!("wrote {}", path.display());
+    }
+}
+
+fn settings_model(tab: ui::settings::SettingsTab) -> ui::settings::SettingsModel {
+    let mut cfg = Config::default();
+    cfg.provider.api_key.source = "keychain".into();
+    ui::settings::SettingsModel {
+        original: cfg.clone(),
+        cfg,
+        tab,
+        key_storage: ui::settings::KeyStorage::Keychain,
+        keychain_available: true,
+        has_stored_key: true,
+        config_path_display: "~/Library/Application Support/dev.egecan.clipt9n/config.toml".into(),
+        ..Default::default()
+    }
+}
+
+fn glossary_entries() -> Vec<GlossaryEntry> {
+    vec![
+        gloss(
+            "Rechnung",
+            "invoice",
+            &["de->en"],
+            Some("Finance team preference"),
+        ),
+        gloss(
+            "Smart Table",
+            "Smart Table",
+            &["*"],
+            Some("Product name — never translate"),
+        ),
+        gloss("SLA", "SLA", &["*"], None),
+        gloss("Kunde", "customer", &["de->en"], None),
+        gloss("ticket", "Vorgang", &["en->de", "en->tr"], None),
+        gloss(
+            "Angebot",
+            "quote",
+            &["de->en"],
+            Some("Sales documents only"),
+        ),
+    ]
+}
+
+fn render_settings_glossary_templates() {
+    use ui::settings::SettingsTab;
+    // Settings — every page.
+    for (i, tab) in SettingsTab::all().into_iter().enumerate() {
+        let m = settings_model(tab);
+        shoot_editor(
+            &format!("11_settings_{i}_{tab:?}"),
+            ui::settings::SETTINGS_INNER_SIZE,
+            move |ui| {
+                let mut m = m.clone();
+                let _ = ui::settings::draw(ui, &mut m);
+            },
+        );
+    }
+    // Settings — dirty, with a conflict, an error and a hotkey problem.
+    let mut m = settings_model(SettingsTab::Hotkeys);
+    m.cfg.hotkey.history.modifier = m.cfg.hotkey.modifier.clone();
+    m.cfg.hotkey.history.option = m.cfg.hotkey.option;
+    m.cfg.hotkey.history.shift = m.cfg.hotkey.shift;
+    m.cfg.hotkey.history.key = m.cfg.hotkey.key.clone();
+    m.cfg.hotkey.replace.key = "F5".into();
+    shoot_editor(
+        "11_settings_5_hotkey_problems",
+        ui::settings::SETTINGS_INNER_SIZE,
+        move |ui| {
+            let mut m = m.clone();
+            let _ = ui::settings::draw(ui, &mut m);
+        },
+    );
+    let mut m = settings_model(SettingsTab::Provider);
+    m.cfg.provider.base_url = "https://proxy.example.com/v1".into();
+    m.has_stored_key = false;
+    m.err_msg = "provider error: the model id \"claude-x\" is not available for this key".into();
+    m.conflict = Some(ui::conflict::FileConflict::new(
+        Default::default(),
+        "config.toml",
+    ));
+    shoot_editor(
+        "11_settings_6_provider_conflict",
+        ui::settings::SETTINGS_INNER_SIZE,
+        move |ui| {
+            let mut m = m.clone();
+            let _ = ui::settings::draw(ui, &mut m);
+        },
+    );
+
+    // Glossary — list + editor open, list only, empty, conflict.
+    let entries = glossary_entries();
+    let mut gm = ui::glossary::GlossaryModel {
+        original: entries.clone(),
+        entries,
+        path_display: "~/Library/Application Support/dev.egecan.clipt9n/glossary.toml".into(),
+        ..Default::default()
+    };
+    shoot_editor("12_glossary_list", ui::glossary::GLOSSARY_INNER_SIZE, {
+        let gm = gm.clone();
+        move |ui| {
+            let mut gm = gm.clone();
+            let _ = ui::glossary::draw(ui, &mut gm);
+        }
+    });
+    ui::glossary::begin_editing(&mut gm, 1);
+    gm.entries[1].note = Some("Product name — never translate (edited)".into());
+    gm.note_buf = "Product name — never translate (edited)".into();
+    shoot_editor("12b_glossary_editor", ui::glossary::GLOSSARY_INNER_SIZE, {
+        let gm = gm.clone();
+        move |ui| {
+            let mut gm = gm.clone();
+            let _ = ui::glossary::draw(ui, &mut gm);
+        }
+    });
+    let empty = ui::glossary::GlossaryModel {
+        path_display: "~/Library/Application Support/dev.egecan.clipt9n/glossary.toml".into(),
+        ..Default::default()
+    };
+    shoot_editor(
+        "12c_glossary_empty",
+        ui::glossary::GLOSSARY_INNER_SIZE,
+        move |ui| {
+            let mut gm = empty.clone();
+            let _ = ui::glossary::draw(ui, &mut gm);
+        },
+    );
+    let mut conflict = gm.clone();
+    conflict.comments_will_be_dropped = true;
+    conflict.conflict = Some(ui::conflict::FileConflict::new(
+        Default::default(),
+        "glossary.toml",
+    ));
+    conflict.err_msg = "Not saved: glossary.toml changed on disk.".into();
+    shoot_editor(
+        "12d_glossary_conflict",
+        ui::glossary::GLOSSARY_INNER_SIZE,
+        move |ui| {
+            let mut gm = conflict.clone();
+            let _ = ui::glossary::draw(ui, &mut gm);
+        },
+    );
+
+    // Templates — edit, preview, conflict + partial failure.
+    let mut tpl = ui::templates::TemplatesModel {
+        dir_display: "~/Library/Application Support/dev.egecan.clipt9n/templates/".into(),
+        ..Default::default()
+    };
+    tpl.slots[1].source =
+        "Fix the grammar of the text below. Keep the tone.\n\n{{ glossary_block }}".into();
+    tpl.slots[1].original = tpl.slots[1].source.clone();
+    tpl.slots[1].override_present = true;
+    tpl.slots[0]
+        .source
+        .push_str("\nAlways keep product names in English.");
+    tpl.slots[3].load_error = Some("reading custom.j2: permission denied".into());
+    shoot_editor("13_templates_edit", ui::templates::TEMPLATES_INNER_SIZE, {
+        let tpl = tpl.clone();
+        move |ui| {
+            let mut t = tpl.clone();
+            let _ = ui::templates::draw(ui, &mut t);
+        }
+    });
+    let mut prev = tpl.clone();
+    prev.preview_open = true;
+    shoot_editor(
+        "13b_templates_preview",
+        ui::templates::TEMPLATES_INNER_SIZE,
+        move |ui| {
+            let mut t = prev.clone();
+            let _ = ui::templates::draw(ui, &mut t);
+        },
+    );
+    let mut conf = tpl.clone();
+    conf.conflict = Some((
+        clipt9n::llm::templates::TemplateKind::Translate,
+        ui::conflict::FileConflict::new(Default::default(), "translate.j2"),
+    ));
+    conf.err_msg =
+        "Rewrite failed (permission denied). Saved: Fix grammar; not saved: Translate, Rewrite."
+            .into();
+    shoot_editor(
+        "13c_templates_conflict",
+        ui::templates::TEMPLATES_INNER_SIZE,
+        move |ui| {
+            let mut t = conf.clone();
+            let _ = ui::templates::draw(ui, &mut t);
+        },
+    );
+}

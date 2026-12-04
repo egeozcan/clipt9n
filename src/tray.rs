@@ -67,6 +67,37 @@ pub const ID_SETTINGS: &str = "clipt9n.settings";
 pub const ID_OPEN_CONFIG: &str = "clipt9n.config.open";
 pub const ID_HIDE: &str = "clipt9n.hide";
 pub const ID_QUIT: &str = "clipt9n.quit";
+/// "Translating… — Show": re-show a running job's window.
+pub const ID_JOB_SHOW: &str = "clipt9n.job.show";
+/// "Cancel translation".
+pub const ID_JOB_CANCEL: &str = "clipt9n.job.cancel";
+/// "Held work (N)…": open the held-work list.
+pub const ID_HELD: &str = "clipt9n.held";
+
+/// Live work the tray mirrors at the top of its menu (plan §5): a job in
+/// flight ("Translating… — Show" / "Cancel translation") and held work
+/// ("Held work (N)…").
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct TrayActivity {
+    pub translating: bool,
+    pub held: usize,
+}
+
+impl TrayActivity {
+    /// The dynamic menu items, top to bottom: `(id, label)`. Empty when
+    /// there is nothing to mirror (the menu then starts with Translate).
+    pub fn items(&self) -> Vec<(&'static str, String)> {
+        let mut items = Vec::new();
+        if self.translating {
+            items.push((ID_JOB_SHOW, "Translating… — Show".to_string()));
+            items.push((ID_JOB_CANCEL, "Cancel translation".to_string()));
+        }
+        if self.held > 0 {
+            items.push((ID_HELD, format!("Held work ({})…", self.held)));
+        }
+        items
+    }
+}
 
 /// Status-pill state. Drives both the icon image (dot color) and the
 /// tooltip text. Mapping per spec §8 lives in `app.rs::compute_tray_status`.
@@ -126,6 +157,26 @@ pub struct TrayHandle {
     icon: TrayIcon,
     /// Last-rendered status — short-circuits a no-op `set_status` call.
     last_status: TrayStatus,
+    /// The menu (shared handle) the activity items are inserted into.
+    menu: Menu,
+    /// Activity items currently at the top of the menu (incl. their
+    /// trailing separator), in menu order.
+    activity_items: Vec<ActivityItem>,
+    last_activity: TrayActivity,
+}
+
+enum ActivityItem {
+    Item(MenuItem),
+    Separator(PredefinedMenuItem),
+}
+
+impl ActivityItem {
+    fn as_menu_item(&self) -> &dyn tray_icon::menu::IsMenuItem {
+        match self {
+            ActivityItem::Item(i) => i,
+            ActivityItem::Separator(s) => s,
+        }
+    }
 }
 
 impl TrayHandle {
@@ -139,7 +190,7 @@ impl TrayHandle {
         // forward to flow through our queue.
         install_menu_handler(ctx);
         let menu = Self::build_menu()?;
-        let builder = TrayIconBuilder::new().with_menu(Box::new(menu));
+        let builder = TrayIconBuilder::new().with_menu(Box::new(menu.clone()));
         // macOS: render with menu-bar tint; plain icon elsewhere.
         let icon = crate::platform::tray_builder_with_icon(builder, build_icon(initial_status))
             .with_tooltip(initial_status.tooltip())
@@ -148,6 +199,9 @@ impl TrayHandle {
         Ok(Self {
             icon,
             last_status: initial_status,
+            menu,
+            activity_items: Vec::new(),
+            last_activity: TrayActivity::default(),
         })
     }
 
@@ -266,6 +320,31 @@ impl TrayHandle {
             .set_tooltip(Some(status.tooltip()))
             .map_err(|e| TranslateError::Internal(format!("tray set_tooltip failed: {e}")))?;
         self.last_status = status;
+        Ok(())
+    }
+
+    /// Mirror live work at the top of the menu ([`TrayActivity::items`]).
+    /// No-op when nothing changed; best-effort like `set_status`.
+    pub fn set_activity(&mut self, activity: TrayActivity) -> Result<(), TranslateError> {
+        if activity == self.last_activity {
+            return Ok(());
+        }
+        for item in self.activity_items.drain(..) {
+            self.menu.remove(item.as_menu_item()).map_err(menu_err)?;
+        }
+        let items = activity.items();
+        let mut built: Vec<ActivityItem> = items
+            .into_iter()
+            .map(|(id, label)| ActivityItem::Item(MenuItem::with_id(id, label, true, None)))
+            .collect();
+        if !built.is_empty() {
+            built.push(ActivityItem::Separator(PredefinedMenuItem::separator()));
+        }
+        for (i, item) in built.iter().enumerate() {
+            self.menu.insert(item.as_menu_item(), i).map_err(menu_err)?;
+        }
+        self.activity_items = built;
+        self.last_activity = activity;
         Ok(())
     }
 
@@ -420,6 +499,33 @@ mod tests {
     }
 
     #[test]
+    fn activity_items_mirror_running_and_held_work() {
+        assert!(TrayActivity::default().items().is_empty());
+        let running = TrayActivity {
+            translating: true,
+            held: 0,
+        };
+        assert_eq!(
+            running.items(),
+            vec![
+                (ID_JOB_SHOW, "Translating… — Show".to_string()),
+                (ID_JOB_CANCEL, "Cancel translation".to_string()),
+            ]
+        );
+        let held = TrayActivity {
+            translating: false,
+            held: 2,
+        };
+        assert_eq!(held.items(), vec![(ID_HELD, "Held work (2)…".to_string())]);
+        let both = TrayActivity {
+            translating: true,
+            held: 1,
+        };
+        assert_eq!(both.items().len(), 3);
+        assert_eq!(both.items()[2].0, ID_HELD);
+    }
+
+    #[test]
     fn menu_ids_are_unique() {
         let ids = [
             ID_TRANSLATE,
@@ -433,6 +539,11 @@ mod tests {
             ID_RERUN_WIZARD,
             ID_HIDE,
             ID_QUIT,
+            ID_JOB_SHOW,
+            ID_JOB_CANCEL,
+            ID_HELD,
+            ID_TEMPLATES_EDIT,
+            ID_TEMPLATES_RELOAD,
         ];
         let mut sorted: Vec<&str> = ids.into_iter().collect();
         sorted.sort();

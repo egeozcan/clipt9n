@@ -1,265 +1,434 @@
-//! Translation result preview window. Shown when the user picks a
-//! translation slot while holding Shift — the result is displayed
-//! here instead of being written directly to the clipboard.
+//! Review result window (design plan §4.4). Shown when review was on
+//! (checkbox or Shift), and wherever a clipboard write failed.
 //!
-//! The window shows the translated text in a scrollable preview block
-//! with two actions: Copy (write to clipboard + dismiss) and Dismiss
-//! (discard without writing). Keyboard: Enter → Copy, Esc → Dismiss.
+//! Header "Review result · <action>", an optional banner (copy failure,
+//! "you copied something else meanwhile"), a scrollable result card in a
+//! reading style, a collapsible **Source** (collapsed by default,
+//! remembered for the session), and a footer with **Discard** (danger
+//! ghost), **Later** (secondary) and **Copy** (primary). Enter = Copy,
+//! Esc = Later — Esc is never destructive; only Discard drops a result.
 
-use egui::{RichText, Sense, Stroke, Vec2};
+use egui::{Id, Stroke};
 
-use crate::ui::theme;
+use crate::ui::theme::{self, space, text, RADIUS_CARD};
+use crate::ui::widgets::{self, Icon, Kind, Tone};
 
-/// View model for the result preview window.
-#[derive(Debug, Clone)]
+/// View model for the Review result window.
+#[derive(Debug, Clone, Default)]
 pub struct ResultModel {
-    /// The translated text to preview.
+    /// The result text.
     pub result_text: String,
-    /// Verb-form label of the action that produced the result
-    /// ("Translate to Deutsch", "Fix grammar", etc.).
+    /// The action that produced it ("Translate to Deutsch").
     pub action_label: String,
-    /// Character count of the source text (for the stats line).
+    /// Character count of the source text.
     pub source_char_count: usize,
+    /// The source text (shown under the collapsible Source).
+    pub source_text: String,
+    /// Error / notice above the result. `None` → no banner.
+    pub banner: Option<String>,
+    /// The held result shown: scroll state is keyed by it, so a new
+    /// result opens at the top and reopening this one keeps its place.
+    pub item_id: u64,
 }
+
+/// Banner text for a failed clipboard write (spec §4.4, B7).
+pub const COPY_FAILED: &str =
+    "Couldn't write to the clipboard. Try again, or select the text and copy it manually.";
+
+/// Banner text when an automatic copy was skipped because the clipboard
+/// changed after the source was captured (spec §5).
+pub const CLIPBOARD_CHANGED: &str = "You copied something else meanwhile — result held";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResultOutcome {
-    /// User wants to copy the result to clipboard and dismiss.
+    /// Copy the result to the clipboard and dismiss.
     Copy,
-    /// User wants to dismiss without copying.
-    Dismiss,
+    /// Hide without losing anything: the result goes to Held work.
+    Later,
+    /// Explicitly drop the result.
+    Discard,
 }
 
-/// Maximum height allocated to the scrollable preview area.
-const PREVIEW_MAX_HEIGHT: f32 = 280.0;
+fn source_open_id() -> Id {
+    Id::unique("clipt9n.review.source_open")
+}
+
+fn copy_enabled_id() -> Id {
+    Id::unique("clipt9n.review.copy_enabled")
+}
+
+/// Whether the last [`draw`] showed the whole Review content — banner,
+/// result card and Source row — inside the window. Until it does (the
+/// first frame can still have the previous view's smaller size), Copy and
+/// Enter→Copy stay off: the user must see what they are about to copy.
+pub fn copy_enabled(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<bool>(copy_enabled_id()))
+        .unwrap_or(false)
+}
+
+/// Height of the expanded Source block.
+const SOURCE_BLOCK: f32 = 84.0;
 
 pub fn draw(ui: &mut egui::Ui, model: &ResultModel) -> Option<ResultOutcome> {
-    let mut clicked: Option<ResultOutcome> = None;
-    theme::window_frame(ui, "Translation result", Some("clipt9n · preview"), |ui| {
-        let body_padding = egui::Margin::symmetric(18, 14);
-        egui::Frame::new()
-            .inner_margin(body_padding)
-            .show(ui, |ui| {
-                // ----- Header: action label + stats -----
-                ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new(&model.action_label)
-                            .color(theme::INK)
-                            .strong()
-                            .size(13.5),
-                    );
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(
-                            RichText::new(format!(
-                                "{} chars → {} chars",
-                                model.source_char_count,
-                                model.result_text.chars().count()
-                            ))
-                            .color(theme::INK_3)
-                            .monospace()
-                            .size(11.0),
-                        );
-                    });
+    let mut clicked = None;
+    widgets::transient_window(ui, |ui| {
+        widgets::header(ui, "Review result", Some(&model.action_label), |_| {});
+        widgets::with_footer(
+            ui,
+            &[("Enter", "copy"), ("Esc", "later")],
+            |ui| body(ui, model),
+            |ui| {
+                if widgets::button(ui, Kind::DangerGhost, "Discard", None).clicked() {
+                    clicked = Some(ResultOutcome::Discard);
+                }
+                if widgets::button(ui, Kind::Secondary, "Later", None).clicked() {
+                    clicked = Some(ResultOutcome::Later);
+                }
+                // The body is laid out first: this pass's fit is in place.
+                let copy = ui.add_enabled_ui(copy_enabled(ui.ctx()), |ui| {
+                    widgets::button(ui, Kind::Primary, "Copy", Some(Icon::Copy))
                 });
-                ui.add_space(10.0);
-
-                // ----- Result preview block -----
-                egui::Frame::new()
-                    .fill(theme::PANEL_2)
-                    .stroke(Stroke::new(1.0_f32, theme::LINE_SOFT))
-                    .corner_radius(6)
-                    .inner_margin(egui::Margin::symmetric(12, 10))
-                    .show(ui, |ui| {
-                        let available = ui.available_width();
-                        let galley = ui.painter().layout_no_wrap(
-                            model.result_text.clone(),
-                            egui::FontId::monospace(12.5),
-                            theme::INK,
-                        );
-                        let line_height = galley.size().y.max(18.0);
-                        // Estimate rows from galley width vs available width.
-                        // For simplicity, we use a ScrollArea so the text
-                        // flows naturally; multi-line is handled by wrapping
-                        // inside the scroll area.
-                        let text_height = compute_text_height(
-                            &model.result_text,
-                            available - 24.0, // inner padding
-                            line_height,
-                            ui,
-                        );
-                        let area_height = text_height.min(PREVIEW_MAX_HEIGHT);
-                        egui::ScrollArea::vertical()
-                            .max_height(area_height.max(60.0))
-                            .auto_shrink([false, true])
-                            .show(ui, |ui| {
-                                ui.set_min_width(available - 24.0);
-                                ui.label(
-                                    RichText::new(&model.result_text)
-                                        .color(theme::INK)
-                                        .monospace()
-                                        .size(12.5),
-                                );
-                            });
-                    });
-
-                ui.add_space(14.0);
-                // ----- Footer -----
-                let sep_rect = egui::Rect::from_min_size(
-                    ui.cursor().min,
-                    Vec2::new(ui.available_width(), 1.0),
-                );
-                ui.painter().hline(
-                    sep_rect.x_range(),
-                    sep_rect.center().y,
-                    Stroke::new(1.0_f32, theme::LINE_SOFT),
-                );
-                ui.add_space(10.0);
-
-                ui.horizontal(|ui| {
-                    ui.style_mut().spacing.item_spacing.x = 4.0;
-                    theme::kbd(ui, "↵");
-                    ui.label(
-                        RichText::new("copy ·")
-                            .color(theme::INK_3)
-                            .monospace()
-                            .size(11.0),
-                    );
-                    theme::kbd(ui, "Esc");
-                    ui.label(
-                        RichText::new("dismiss")
-                            .color(theme::INK_3)
-                            .monospace()
-                            .size(11.0),
-                    );
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if copy_button(ui).clicked() {
-                            clicked = Some(ResultOutcome::Copy);
-                        }
-                        ui.add_space(8.0);
-                        if dismiss_button(ui).clicked() {
-                            clicked = Some(ResultOutcome::Dismiss);
-                        }
-                    });
-                });
-            });
+                if copy.inner.clicked() {
+                    clicked = Some(ResultOutcome::Copy);
+                }
+            },
+        );
     });
     clicked
 }
 
-/// Estimate the height needed to render `text` in a monospace layout
-/// with wrapping at `max_width`. Returns the total pixel height.
-fn compute_text_height(text: &str, max_width: f32, _line_height: f32, ui: &mut egui::Ui) -> f32 {
-    let galley = ui.painter().layout(
-        text.to_string(),
-        egui::FontId::monospace(12.5),
-        theme::INK,
-        max_width,
-    );
-    galley.size().y + 24.0 // padding fudge
-}
-
-fn copy_button(ui: &mut egui::Ui) -> egui::Response {
-    let label = "Copy to clipboard";
-    let padding = Vec2::new(14.0, 7.0);
-    let galley_size = ui
-        .painter()
-        .layout_no_wrap(
-            label.into(),
-            egui::FontId::proportional(12.5),
-            theme::ACCENT_INK,
-        )
-        .size();
-    let desired = galley_size + padding * 2.0;
-    let (rect, response) = ui.allocate_exact_size(desired, Sense::click());
-    if ui.is_rect_visible(rect) {
-        let bg = if response.hovered() {
-            theme::ACCENT.gamma_multiply(0.92)
-        } else {
-            theme::ACCENT
-        };
-        ui.painter().rect_filled(rect, 6.0, bg);
-        if response.has_focus() {
-            ui.painter().rect_stroke(
-                rect,
-                6.0,
-                Stroke::new(2.0_f32, theme::ACCENT_INK),
-                egui::StrokeKind::Outside,
-            );
-        }
-        ui.painter().text(
-            rect.center(),
-            egui::Align2::CENTER_CENTER,
-            label,
-            egui::FontId::proportional(12.5),
-            theme::ACCENT_INK,
-        );
-    }
-    if response.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    response
-        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Copy to clipboard"));
-    response
-}
-
-fn dismiss_button(ui: &mut egui::Ui) -> egui::Response {
-    let label = "Dismiss";
-    let padding = Vec2::new(12.0, 5.0);
-    let galley_size = ui
-        .painter()
-        .layout_no_wrap(label.into(), egui::FontId::proportional(12.0), theme::INK_2)
-        .size();
-    let desired = galley_size + padding * 2.0;
-    let (rect, response) = ui.allocate_exact_size(desired, Sense::click());
-    if ui.is_rect_visible(rect) {
-        let bg = if response.hovered() {
-            theme::PANEL_3
-        } else {
-            theme::PANEL_2
-        };
-        ui.painter().rect_filled(rect, 6.0, bg);
-        ui.painter().rect_stroke(
-            rect,
-            6.0,
-            Stroke::new(1.0_f32, theme::LINE),
-            egui::StrokeKind::Inside,
-        );
-        if response.has_focus() {
-            ui.painter().rect_stroke(
-                rect,
-                6.0,
-                Stroke::new(2.0_f32, theme::ACCENT),
-                egui::StrokeKind::Outside,
-            );
-        }
-        ui.painter().text(
-            rect.center(),
-            egui::Align2::CENTER_CENTER,
-            label,
-            egui::FontId::proportional(12.0),
-            theme::INK_2,
-        );
-    }
-    if response.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Dismiss"));
-    response
+/// Lays out the body and records whether all of it fits inside the body
+/// rect (above the pinned footer) for [`copy_enabled`].
+fn body(ui: &mut egui::Ui, model: &ResultModel) {
+    let p = theme::palette(ui);
+    let limit = ui.max_rect();
+    let frame = egui::Frame::new()
+        .inner_margin(egui::Margin {
+            left: space::L as i8,
+            right: space::L as i8,
+            top: space::M as i8,
+            bottom: space::S as i8,
+        })
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = space::S;
+            if let Some(banner) = &model.banner {
+                widgets::banner(ui, Tone::Bad, banner);
+            }
+            let mut open = ui
+                .ctx()
+                .data(|d| d.get_temp::<bool>(source_open_id()).unwrap_or(false));
+            // Space left for the result card after the fixed rows below.
+            let below = theme::control_height(ui.ctx())
+                + space::S
+                + if open { SOURCE_BLOCK + space::S } else { 0.0 };
+            let card_h = (ui.available_height() - below).max(48.0);
+            let w = ui.available_width();
+            egui::Frame::new()
+                .fill(p.surface_2)
+                .stroke(Stroke::new(1.0, p.border_soft))
+                .corner_radius(RADIUS_CARD)
+                .inner_margin(egui::Margin::symmetric(space::M as i8, 10))
+                .show(ui, |ui| {
+                    // Inner size = outer − margins − the 1 px stroke each side.
+                    ui.set_width(w - 2.0 * space::M - 2.0);
+                    egui::ScrollArea::vertical()
+                        .id_salt(("clipt9n.review.result", model.item_id))
+                        .max_height(card_h - 22.0)
+                        .min_scrolled_height(card_h - 22.0)
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            ui.add(
+                                egui::Label::new(text::reading(&model.result_text).color(p.ink))
+                                    .wrap()
+                                    .selectable(true),
+                            );
+                        });
+                });
+            let toggle = ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = space::S;
+                let toggle = widgets::button(
+                    ui,
+                    Kind::Ghost,
+                    "Source",
+                    Some(if open {
+                        Icon::ChevronDown
+                    } else {
+                        Icon::ChevronRight
+                    }),
+                );
+                if toggle.clicked() {
+                    open = !open;
+                    ui.ctx().data_mut(|d| d.insert_temp(source_open_id(), open));
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.add(
+                        egui::Label::new(
+                            text::caption(format!(
+                                "{} → {} chars",
+                                model.source_char_count,
+                                model.result_text.chars().count()
+                            ))
+                            .color(p.ink_3),
+                        )
+                        .selectable(false),
+                    );
+                });
+                toggle.id
+            });
+            let toggle = toggle.inner;
+            let source = open.then(|| {
+                egui::ScrollArea::vertical()
+                    .id_salt(("clipt9n.review.source", model.item_id))
+                    .max_height(SOURCE_BLOCK)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        ui.add(
+                            egui::Label::new(text::body(&model.source_text).color(p.ink_2))
+                                .wrap()
+                                .selectable(true),
+                        )
+                        .id
+                    })
+                    .inner
+            });
+            // A disclosure: expose its state, and the text it reveals.
+            widgets::mark_disclosure(ui.ctx(), toggle, open);
+            if let Some(source) = source {
+                ui.ctx().accesskit_node_builder(toggle, |node| {
+                    node.push_controlled(source.accesskit_id());
+                });
+            }
+        });
+    let content = frame.response.rect;
+    let fits = content.top() >= limit.top() - 0.5 && content.bottom() <= limit.bottom() + 0.5;
+    let fits = fits && content.right() <= limit.right() + 0.5;
+    ui.ctx()
+        .data_mut(|d| d.insert_temp(copy_enabled_id(), fits));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use egui_kittest::kittest::{NodeT, Queryable};
+    use egui_kittest::Harness;
+    use std::sync::{Arc, Mutex};
+
+    fn run(model: ResultModel, button: &str) -> Option<ResultOutcome> {
+        let out = Arc::new(Mutex::new(None));
+        let out2 = Arc::clone(&out);
+        let mut harness = Harness::builder()
+            .with_context_setup(crate::ui::theme::install)
+            .with_size(egui::vec2(520.0, 380.0))
+            .build_ui(move |ui| {
+                if let Some(o) = draw(ui, &model) {
+                    *out2.lock().unwrap() = Some(o);
+                }
+            });
+        harness.run();
+        harness.get_by_label(button).click();
+        harness.run();
+        let o = *out.lock().unwrap();
+        o
+    }
+
+    /// Round-9 finding: the first Review frame can still have Translating's
+    /// 520×176 size, where the clipboard-changed banner pushes the result
+    /// into the footer clip. Copy (and Enter→Copy) stay off until the
+    /// whole content fits; at the Review size they're on.
+    #[test]
+    fn copy_waits_until_the_review_content_fits_the_window() {
+        let model = ResultModel {
+            result_text: "Good morning. Please send me the invoice.".into(),
+            action_label: "Translate to English".into(),
+            source_char_count: 40,
+            source_text: "Guten Morgen.".into(),
+            banner: Some(CLIPBOARD_CHANGED.into()),
+            item_id: 1,
+        };
+        let mut harness = Harness::builder()
+            .with_context_setup(crate::ui::theme::install)
+            .with_size(egui::vec2(520.0, 176.0))
+            .build_ui_state(
+                |ui, m: &mut ResultModel| {
+                    let _ = draw(ui, m);
+                },
+                model,
+            );
+        harness.run_steps(1);
+        let enabled =
+            |h: &Harness<'_, ResultModel>| !h.get_by_label("Copy").accesskit_node().is_disabled();
+        assert!(
+            !enabled(&harness),
+            "Copy is off while the result is clipped"
+        );
+        assert!(!copy_enabled(&harness.ctx));
+        harness.set_size(egui::vec2(520.0, 380.0));
+        harness.run_steps(2);
+        assert!(enabled(&harness), "Copy is on at the Review size");
+        assert!(copy_enabled(&harness.ctx));
+        harness.get_by_label("Source").click();
+        harness.run_steps(2);
+        assert!(enabled(&harness), "an expanded Source still fits");
+    }
+
+    /// Round-8 finding: one scroll id served every result, so a new long
+    /// result opened deep in the previous one's offset. Keyed by the held
+    /// id: a new result starts at the top, the same one keeps its place.
+    #[test]
+    fn scroll_state_is_per_result() {
+        let long = "Lorem ipsum dolor sit amet, consectetur adipiscing elit. ".repeat(120);
+        let mut harness = Harness::builder()
+            .with_context_setup(crate::ui::theme::install)
+            .with_size(egui::vec2(520.0, 380.0))
+            .build_ui_state(
+                |ui, m: &mut ResultModel| {
+                    let _ = draw(ui, m);
+                },
+                ResultModel {
+                    result_text: long,
+                    action_label: "Translate to English".into(),
+                    item_id: 1,
+                    ..Default::default()
+                },
+            );
+        harness.run();
+        let text = |h: &Harness<'_, ResultModel>| h.get_by_label_contains("Lorem ipsum").rect();
+        let top0 = text(&harness);
+        harness.hover_at(top0.left_top() + egui::vec2(20.0, 20.0));
+        for _ in 0..10 {
+            harness.event(egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, -200.0),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
+                modifiers: egui::Modifiers::NONE,
+            });
+            harness.run();
+        }
+        let scrolled = text(&harness);
+        assert!(scrolled.top() < top0.top() - 100.0, "the result scrolled");
+
+        harness.state_mut().item_id = 2;
+        harness.run();
+        assert_eq!(
+            text(&harness).top(),
+            top0.top(),
+            "a new result opens at the top"
+        );
+
+        harness.state_mut().item_id = 1;
+        harness.run();
+        assert_eq!(
+            text(&harness).top(),
+            scrolled.top(),
+            "reopening keeps its place"
+        );
+    }
+
+    fn model(banner: Option<&str>) -> ResultModel {
+        ResultModel {
+            result_text: "Hallo".into(),
+            action_label: "Translate to Deutsch".into(),
+            source_char_count: 5,
+            source_text: "Hello".into(),
+            banner: banner.map(String::from),
+            item_id: 1,
+        }
+    }
 
     #[test]
-    fn result_model_constructs_with_fields() {
-        let m = ResultModel {
-            result_text: "Bonjour".into(),
-            action_label: "Translate to Français".into(),
-            source_char_count: 5,
-        };
-        assert_eq!(m.result_text, "Bonjour");
-        assert_eq!(m.action_label, "Translate to Français");
-        assert_eq!(m.source_char_count, 5);
+    fn review_offers_discard_later_and_copy() {
+        assert_eq!(run(model(None), "Copy"), Some(ResultOutcome::Copy));
+        assert_eq!(run(model(None), "Later"), Some(ResultOutcome::Later));
+        assert_eq!(run(model(None), "Discard"), Some(ResultOutcome::Discard));
+    }
+
+    #[test]
+    fn copy_failure_banner_keeps_copy_enabled() {
+        let out = Arc::new(Mutex::new(None));
+        let out2 = Arc::clone(&out);
+        let m = model(Some(COPY_FAILED));
+        let mut harness = Harness::builder()
+            .with_context_setup(crate::ui::theme::install)
+            .with_size(egui::vec2(520.0, 380.0))
+            .build_ui(move |ui| {
+                if let Some(o) = draw(ui, &m) {
+                    *out2.lock().unwrap() = Some(o);
+                }
+            });
+        harness.run();
+        harness.get_by_label(COPY_FAILED);
+        harness.get_by_label("5 → 5 chars");
+        harness.get_by_label("Copy").click();
+        harness.run();
+        assert_eq!(*out.lock().unwrap(), Some(ResultOutcome::Copy));
+    }
+
+    #[test]
+    fn source_is_collapsed_by_default_and_expands() {
+        let m = model(None);
+        let mut harness = Harness::builder()
+            .with_context_setup(crate::ui::theme::install)
+            .with_size(egui::vec2(520.0, 380.0))
+            .build_ui(move |ui| {
+                let _ = draw(ui, &m);
+            });
+        harness.run();
+        assert!(harness.query_by_label("Hello").is_none());
+        harness.get_by_label("Source").click();
+        harness.run();
+        harness.get_by_label("Hello");
+    }
+
+    /// Round-4 finding: with Discard focused the footer still said
+    /// "↵ copy", but Enter discards. The hint follows the focused control.
+    #[test]
+    fn the_enter_hint_follows_the_focused_button() {
+        let m = model(None);
+        let mut harness = Harness::builder()
+            .with_context_setup(crate::ui::theme::install)
+            .with_size(egui::vec2(520.0, 380.0))
+            .build_ui(move |ui| {
+                let _ = draw(ui, &m);
+            });
+        harness.run();
+        assert!(harness.query_by_label("copy").is_some(), "default: ↵ copy");
+        harness.get_by_label("Discard").focus();
+        harness.run();
+        harness.run();
+        assert!(harness.query_by_label("copy").is_none(), "no longer ↵ copy");
+        assert!(harness.query_by_label("discard").is_some(), "↵ discard");
+        harness.get_by_label("Later").focus();
+        harness.run();
+        harness.run();
+        assert_eq!(
+            harness.query_all_by_label("later").count(),
+            2,
+            "↵ later next to Esc later"
+        );
+    }
+
+    /// Review round 6: the Source disclosure changed its chevron but
+    /// exposed no expanded/collapsed state to assistive tech.
+    #[test]
+    fn the_source_disclosure_exposes_its_expanded_state_and_region() {
+        use egui_kittest::kittest::NodeT;
+        let m = model(None);
+        let mut harness = Harness::builder()
+            .with_context_setup(crate::ui::theme::install)
+            .with_size(egui::vec2(520.0, 380.0))
+            .build_ui(move |ui| {
+                let _ = draw(ui, &m);
+            });
+        harness.run();
+        let node = harness.get_by_label("Source");
+        assert_eq!(node.accesskit_node().data().is_expanded(), Some(false));
+        node.click();
+        harness.run();
+        let node = harness.get_by_label("Source");
+        assert_eq!(node.accesskit_node().data().is_expanded(), Some(true));
+        let controlled = node.accesskit_node().data().controls().to_vec();
+        let region = harness.get_by_label("Hello");
+        assert_eq!(controlled, vec![region.accesskit_node().locate().0]);
     }
 }

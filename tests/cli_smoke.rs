@@ -61,6 +61,12 @@ timeout_seconds = 5
 [provider.api_key]
 source = "env"
 env_var = "CLIPT9N_E2E_KEY"
+service = "clipt9n-test-isolated"
+
+# Never touch the user's real keychain from a test: history off, and a
+# service name no real install uses.
+[history]
+enabled = false
 "#,
         server.uri()
     )
@@ -112,6 +118,12 @@ base_url = "{}"
 [provider.api_key]
 source = "env"
 env_var = "CLIPT9N_E2E_MISSING_KEY"
+service = "clipt9n-test-isolated"
+
+# Never touch the user's real keychain from a test: history off, and a
+# service name no real install uses.
+[history]
+enabled = false
 "#,
         server.uri()
     )

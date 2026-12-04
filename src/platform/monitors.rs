@@ -1,0 +1,156 @@
+//! Display geometry for work-area fitting, kept pure and cross-platform
+//! so the mixed-DPI math is tested on every host (the Windows backend
+//! only enumerates the monitors).
+
+/// One display: monitor and work rectangles in **physical** pixels
+/// (virtual-screen coordinates, `[left, top, right, bottom]`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct MonitorRects {
+    pub(crate) monitor: [i32; 4],
+    pub(crate) work: [i32; 4],
+}
+
+/// The work area of the monitor under `point`, in the **window's**
+/// logical points — the space the window's own outer rect is reported in
+/// and the one egui-winit converts outgoing position / size commands
+/// from (both at the window's current scale).
+///
+/// `point` is in the window's logical points (physical / `window_scale`).
+/// Everything is decided in physical pixels: the monitor is found there
+/// (scaled monitor rectangles overlap at mixed DPI, physical ones don't),
+/// and its physical `rcWork` is brought into the window's points with
+/// the **window's** scale, not the monitor's — a window still at 100%
+/// whose centre already lies on a 150% display is fitted against that
+/// display's physical work area, and the position egui-winit applies at
+/// 100% lands inside it. Falls back to the first monitor.
+pub(crate) fn work_area_containing(
+    monitors: &[MonitorRects],
+    point: egui::Pos2,
+    window_scale: f32,
+) -> Option<egui::Rect> {
+    let scale = if window_scale > 0.0 {
+        window_scale
+    } else {
+        1.0
+    };
+    let physical = point * scale;
+    let rect = |r: [i32; 4]| {
+        egui::Rect::from_min_max(
+            egui::pos2(r[0] as f32, r[1] as f32),
+            egui::pos2(r[2] as f32, r[3] as f32),
+        )
+    };
+    let m = monitors
+        .iter()
+        .find(|m| {
+            let r = rect(m.monitor);
+            // Half-open, so a point on a shared edge has one owner.
+            physical.x >= r.min.x
+                && physical.x < r.max.x
+                && physical.y >= r.min.y
+                && physical.y < r.max.y
+        })
+        .or_else(|| monitors.first())?;
+    let work = rect(m.work);
+    Some(egui::Rect::from_min_max(work.min / scale, work.max / scale))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn work_area_is_found_per_monitor_in_the_windows_points() {
+        // Primary 2560×1440 @150% with a 72px taskbar; a 100% monitor to
+        // its right (physical x 2560..).
+        let monitors = [
+            MonitorRects {
+                monitor: [0, 0, 2560, 1440],
+                work: [0, 0, 2560, 1368],
+            },
+            MonitorRects {
+                monitor: [2560, 0, 4480, 1080],
+                work: [2560, 0, 4480, 1040],
+            },
+        ];
+        let primary = work_area_containing(&monitors, egui::pos2(800.0, 400.0), 1.5).unwrap();
+        assert_eq!(primary.max, egui::pos2(2560.0 / 1.5, 1368.0 / 1.5));
+        let second = work_area_containing(&monitors, egui::pos2(3000.0, 500.0), 1.0).unwrap();
+        assert_eq!(second.max.y, 1040.0);
+        // Nowhere → the first monitor.
+        let fallback = work_area_containing(&monitors, egui::pos2(-50.0, -50.0), 1.5).unwrap();
+        assert_eq!(fallback, primary);
+        assert!(work_area_containing(&[], egui::pos2(0.0, 0.0), 1.0).is_none());
+    }
+
+    /// 1920px 100% primary, 150% display from physical x=1920. A window
+    /// centred at physical x=2400 (on the 150% display) is at logical
+    /// x=1600 at 150% — inside *both* scaled rectangles.
+    #[test]
+    fn mixed_dpi_picks_the_monitor_in_physical_pixels() {
+        let monitors = staggered();
+        let center = egui::pos2(2400.0 / 1.5, 300.0);
+        let wa = work_area_containing(&monitors, center, 1.5).unwrap();
+        assert_eq!(wa.min.x, 1920.0 / 1.5, "the 150% display, not the primary");
+        assert_eq!(wa.max.y, (300.0 + 1560.0) / 1.5);
+        let wa = work_area_containing(&monitors, egui::pos2(1600.0, 300.0), 1.0).unwrap();
+        assert_eq!(wa.max, egui::pos2(1920.0, 1040.0));
+    }
+
+    /// Staggered 100% / 150% displays: the 150% one starts at physical
+    /// x=1920 and sits 300px lower.
+    pub(crate) fn staggered() -> [MonitorRects; 2] {
+        [
+            MonitorRects {
+                monitor: [0, 0, 1920, 1080],
+                work: [0, 0, 1920, 1040],
+            },
+            MonitorRects {
+                monitor: [1920, 300, 1920 + 2880, 300 + 1620],
+                work: [1920, 300, 1920 + 2880, 300 + 1560],
+            },
+        ]
+    }
+
+    /// Fit `outer` (window points) the way `app::window::fit_to_work_area`
+    /// does (clamp the size, then move inside an 8pt margin) and return
+    /// the physical rect egui-winit makes of the commands at `scale`.
+    fn fit_physical(monitors: &[MonitorRects], outer: egui::Rect, scale: f32) -> egui::Rect {
+        let wa = work_area_containing(monitors, outer.center(), scale).unwrap();
+        let usable = wa.shrink(8.0);
+        let size = outer.size().min(usable.size());
+        let mut pos = outer.min;
+        pos.x = pos.x.min(usable.right() - size.x).max(usable.left());
+        pos.y = pos.y.min(usable.bottom() - size.y).max(usable.top());
+        egui::Rect::from_min_size(pos * scale, size * scale)
+    }
+
+    /// Round-5 finding: a window still at 100% whose centre lies on the
+    /// 150% display got that display's work area divided by 1.5 while its
+    /// own rect was at 1.0 — the fitted editor stayed partly outside
+    /// (here: across the left edge, on the primary).
+    #[test]
+    fn a_window_at_100_percent_on_the_150_percent_display_lands_inside_it() {
+        let monitors = staggered();
+        let work = egui::Rect::from_min_max(egui::pos2(1920.0, 300.0), egui::pos2(4800.0, 1860.0));
+        let size = egui::vec2(800.0, 600.0);
+        // At 100% (window points = physical): straddling the left edge,
+        // and hanging off the bottom.
+        for min in [egui::pos2(1800.0, 400.0), egui::pos2(2200.0, 1500.0)] {
+            let physical = fit_physical(&monitors, egui::Rect::from_min_size(min, size), 1.0);
+            assert!(
+                work.contains_rect(physical),
+                "{physical:?} outside {work:?}"
+            );
+        }
+        // At 150% (after Windows rescaled it).
+        for min in [egui::pos2(1800.0, 400.0), egui::pos2(2200.0, 1400.0)] {
+            let outer = egui::Rect::from_min_size(min / 1.5, size);
+            let physical = fit_physical(&monitors, outer, 1.5);
+            assert!(
+                work.contains_rect(physical),
+                "{physical:?} outside {work:?}"
+            );
+        }
+    }
+}

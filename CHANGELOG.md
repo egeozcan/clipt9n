@@ -1,5 +1,64 @@
 # Changelog
 
+## 0.2.0 - 2026-12-04
+
+- **Redesigned UI.** A new visual system (Inter / JetBrains Mono, light and
+  dark themes that follow the system, consistent components and focus rings)
+  across every window. The picker shows all eight actions at once, says where
+  the text will be sent, and offers **Review before copying** (or hold Shift).
+  Settings, History, Glossary, Templates and Setup are normal resizable
+  windows with native title bars on macOS and Windows.
+- **Nothing is lost silently.** Switching apps no longer drops a running job
+  or a result under review; results that can't be copied (clipboard changed,
+  write failed) and failed requests are kept as *held work* you can copy,
+  retry or discard. A rejected API key opens Settings for the connection that
+  failed instead of a busy wizard.
+- **Safer edits.** Settings, Setup, Glossary and Templates refuse to overwrite
+  a file that changed on disk since it was loaded and offer reload / overwrite
+  / copy-my-version; unsaved changes ask before closing. Saving that would send
+  your key or text to a different provider address asks for confirmation.
+- **Keyboard.** A held key can no longer trigger a chain of actions across
+  windows; History gets search-first navigation and undoable delete; slot
+  labels are honoured when two slots share a language code.
+- **Setup** asks where the key is stored before the key, keeps your model and
+  base URL on re-run, and verifies with one short test request.
+- Selected-text capture refuses to run when the clipboard holds rich content
+  it could not restore, and never restores over a copy made meanwhile.
+- **Inline replacement** follows the same rule: if you copy something else
+  while it runs, the result is held (not copied, not pasted) with a
+  notification. A running inline job shows its progress with **Cancel** when
+  you press a picker shortcut or choose **Show** in the tray menu, and the
+  tray's **Cancel translation** stops it.
+- On Linux, editor windows no longer stay on top of other apps, and a title
+  strip along their top edge moves them.
+- **Migration:** `[provider]` values written explicitly in config.toml
+  are no longer rewritten on load. Previously a `base_url`, `model` or
+  `api_key.account` equal to *another* provider's default was silently
+  replaced with this provider's default — which also redirected a
+  deliberate choice (the OpenAI-compatible adapter pointed at
+  DeepSeek's endpoint came back as api.openai.com, with the DeepSeek
+  key). Provider defaults now fill in only fields the file leaves out.
+  If you changed `type` by hand and left the old provider's values in
+  place, update them (a mismatched local URL now fails to load with a
+  clear error instead of switching hosts).
+- **Migration:** an explicit `model` is also kept when it is a default
+  an earlier release shipped (for example `gpt-4o-mini` or
+  `claude-haiku-4-5-20251001`). Earlier builds silently replaced such a
+  model with the provider's current default on every load, so a model
+  you had verified in Setup could come back as a different one after a
+  restart. If you were relying on that upgrade, pick the new default in
+  **Settings → Model**.
+- Fixed: a language slot 3 set to `Türkçe` / `tr` no longer changes to
+  `Deutsch (formell)` / `de` after a restart. The one-time migration of
+  the original three-slot defaults now runs only when the whole
+  `[languages]` table is exactly those old defaults (English, Deutsch,
+  Türkçe with no `slot_4`/`slot_5`); a slot you chose is never rewritten.
+- Key-file storage is per provider: a blank key-file path now resolves to
+  `<config dir>/api-key-<provider>` (also used by the Keychain write
+  fallback), and switching provider in Settings never reuses or
+  overwrites the previous provider's key file. Existing configs keep
+  the path they name.
+
 ## 0.1.1 - 2026-12-04
 
 - macOS release builds are notarized by Apple and stapled, so the

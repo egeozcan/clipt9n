@@ -68,6 +68,128 @@ impl Secrets for EnvSecrets {
     }
 }
 
+// ---------------------------------------------------------------------
+// The single door to the OS keychain
+// ---------------------------------------------------------------------
+
+/// Env var that lets a test binary reach the real OS keychain (the
+/// opt-in, `#[ignore]`d keychain integration tests set it).
+pub const ALLOW_REAL_KEYCHAIN_ENV: &str = "CLIPT9N_ALLOW_REAL_KEYCHAIN";
+
+/// Whether this process is a cargo test binary: unit tests (`cfg(test)`)
+/// and integration tests under `tests/`, which link the library without
+/// `cfg(test)` but always run from `target/<profile>/deps/`.
+fn is_test_binary() -> bool {
+    static TEST_BINARY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    cfg!(test)
+        || *TEST_BINARY.get_or_init(|| {
+            std::env::current_exe()
+                .ok()
+                .and_then(|exe| {
+                    exe.parent()
+                        .and_then(|d| d.file_name())
+                        .map(|n| n == "deps")
+                })
+                .unwrap_or(false)
+        })
+}
+
+/// Whether keychain entries go to the real OS keychain. Test binaries get
+/// a process-local in-memory keychain instead — so no test can read the
+/// user's real item (each rebuilt binary has a new code signature, and
+/// macOS would prompt for the keychain password every time) — unless
+/// they opt in explicitly.
+pub fn real_keychain_enabled() -> bool {
+    if !is_test_binary() {
+        return true;
+    }
+    let opted_in = |var: &str| std::env::var(var).is_ok_and(|v| !v.is_empty() && v != "0");
+    opted_in(ALLOW_REAL_KEYCHAIN_ENV) || opted_in("CLIPT9N_KEYCHAIN_INTEGRATION")
+}
+
+type MemoryKeychain = std::collections::HashMap<(String, String), Vec<u8>>;
+
+fn memory_keychain() -> std::sync::MutexGuard<'static, MemoryKeychain> {
+    static STORE: std::sync::OnceLock<std::sync::Mutex<MemoryKeychain>> =
+        std::sync::OnceLock::new();
+    STORE
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+}
+
+/// One keychain item. Every keychain access in the crate goes through
+/// this type (`tests/ui_lint.rs` forbids `keyring::Entry::new` anywhere
+/// else), so the test-binary switch above can't be bypassed.
+pub(crate) enum KeyEntry {
+    Real(keyring::Entry),
+    Memory { service: String, account: String },
+}
+
+impl KeyEntry {
+    pub(crate) fn new(service: &str, account: &str) -> Result<Self, keyring::Error> {
+        if real_keychain_enabled() {
+            keyring::Entry::new(service, account).map(Self::Real)
+        } else {
+            Ok(Self::Memory {
+                service: service.to_owned(),
+                account: account.to_owned(),
+            })
+        }
+    }
+
+    fn key(service: &str, account: &str) -> (String, String) {
+        (service.to_owned(), account.to_owned())
+    }
+
+    pub(crate) fn get_secret(&self) -> Result<Vec<u8>, keyring::Error> {
+        match self {
+            Self::Real(e) => e.get_secret(),
+            Self::Memory { service, account } => memory_keychain()
+                .get(&Self::key(service, account))
+                .cloned()
+                .ok_or(keyring::Error::NoEntry),
+        }
+    }
+
+    pub(crate) fn set_secret(&self, bytes: &[u8]) -> Result<(), keyring::Error> {
+        match self {
+            Self::Real(e) => e.set_secret(bytes),
+            Self::Memory { service, account } => {
+                memory_keychain().insert(Self::key(service, account), bytes.to_vec());
+                Ok(())
+            }
+        }
+    }
+
+    pub(crate) fn get_password(&self) -> Result<String, keyring::Error> {
+        match self {
+            Self::Real(e) => e.get_password(),
+            Self::Memory { .. } => {
+                let bytes = self.get_secret()?;
+                String::from_utf8(bytes).map_err(|e| keyring::Error::BadEncoding(e.into_bytes()))
+            }
+        }
+    }
+
+    pub(crate) fn set_password(&self, value: &str) -> Result<(), keyring::Error> {
+        match self {
+            Self::Real(e) => e.set_password(value),
+            Self::Memory { .. } => self.set_secret(value.as_bytes()),
+        }
+    }
+
+    pub(crate) fn delete_credential(&self) -> Result<(), keyring::Error> {
+        match self {
+            Self::Real(e) => e.delete_credential(),
+            Self::Memory { service, account } => memory_keychain()
+                .remove(&Self::key(service, account))
+                .map(|_| ())
+                .ok_or(keyring::Error::NoEntry),
+        }
+    }
+}
+
 /// Reads / writes the API key from the OS keychain via the `keyring`
 /// crate. Cross-platform: macOS Keychain Services, Windows Credential
 /// Manager, Linux Secret Service. Service + account are configured in
@@ -85,8 +207,8 @@ impl KeychainSecrets {
         }
     }
 
-    fn entry(&self) -> Result<keyring::Entry, TranslateError> {
-        keyring::Entry::new(&self.service, &self.account).map_err(|e| {
+    fn entry(&self) -> Result<KeyEntry, TranslateError> {
+        KeyEntry::new(&self.service, &self.account).map_err(|e| {
             TranslateError::SetupWizard(format!(
                 "keychain entry construction failed for service={} account={}: {e}",
                 self.service, self.account
@@ -152,7 +274,7 @@ impl Secrets for KeychainSecrets {
         // existent entry returns `Err(NoEntry)` on a healthy keychain;
         // any other error means the platform's keychain is actually
         // unreachable (e.g., Linux without Secret Service).
-        let probe = match keyring::Entry::new(&self.service, "_clipt9n_probe") {
+        let probe = match KeyEntry::new(&self.service, "_clipt9n_probe") {
             Ok(e) => e,
             Err(_) => return false,
         };
@@ -190,8 +312,8 @@ struct KeyringHistoryKeyStore {
 }
 
 impl KeyringHistoryKeyStore {
-    fn entry(&self) -> Result<keyring::Entry, TranslateError> {
-        keyring::Entry::new(&self.service, &self.account).map_err(|e| {
+    fn entry(&self) -> Result<KeyEntry, TranslateError> {
+        KeyEntry::new(&self.service, &self.account).map_err(|e| {
             TranslateError::SetupWizard(format!("history keychain entry construction failed: {e}"))
         })
     }
@@ -355,7 +477,7 @@ pub fn history_secret_from_keychain(
     service: &str,
     account: &str,
 ) -> Result<Option<Zeroizing<[u8; 32]>>, TranslateError> {
-    let entry = keyring::Entry::new(service, account).map_err(|e| {
+    let entry = KeyEntry::new(service, account).map_err(|e| {
         TranslateError::SetupWizard(format!(
             "keychain entry construction failed for service={service} account={account}: {e}"
         ))
@@ -408,9 +530,26 @@ impl FileSecrets {
         Self { path }
     }
 
-    /// Standard keyfile path under the given config dir.
-    pub fn keyfile_path(config_dir: &std::path::Path) -> std::path::PathBuf {
-        config_dir.join("api-key")
+    /// Standard keyfile path for `provider` under the given config dir.
+    ///
+    /// The path is part of a file-backed credential's identity
+    /// ([`crate::config::ConnectionId`]): each provider gets its own
+    /// file, so switching provider (or the Keychain write fallback for
+    /// another provider) can never read — or overwrite — a key that was
+    /// stored for a different one.
+    pub fn keyfile_path(config_dir: &std::path::Path, provider: &str) -> std::path::PathBuf {
+        let provider: String = provider
+            .trim()
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        config_dir.join(format!("api-key-{provider}"))
     }
 
     fn write_key(
@@ -482,7 +621,7 @@ impl Secrets for FileSecrets {
 /// offer Keychain storage. Probes with a disposable account name to
 /// avoid reading any real key material.
 pub fn keychain_probe(service: &str) -> bool {
-    let probe = match keyring::Entry::new(service, "_clipt9n_probe") {
+    let probe = match KeyEntry::new(service, "_clipt9n_probe") {
         Ok(e) => e,
         Err(e) => {
             tracing::warn!(error = %e, service, "keychain probe: Entry::new failed — wizard will report keychain unavailable");
@@ -888,6 +1027,28 @@ mod tests {
     // unsigned binaries (SecItemAdd returns success, the item is
     // never findable). The environmental constraint is the same as
     // tests/keychain_integration.rs.
+    /// Unit-test binaries never reach the real OS keychain (no password
+    /// prompts, no reading the user's item): the default service and
+    /// account resolve against the in-memory store.
+    #[test]
+    fn test_binaries_use_the_in_memory_keychain() {
+        if std::env::var(ALLOW_REAL_KEYCHAIN_ENV).is_ok()
+            || std::env::var("CLIPT9N_KEYCHAIN_INTEGRATION").is_ok()
+        {
+            return;
+        }
+        assert!(!real_keychain_enabled());
+        let account = format!("memory-{}", std::process::id());
+        let entry = KeyEntry::new("clipboard-translator", &account).unwrap();
+        assert!(matches!(entry, KeyEntry::Memory { .. }));
+        let s = KeychainSecrets::new("clipboard-translator", account.as_str());
+        assert!(s.get_api_key().is_err());
+        s.set_api_key(Zeroizing::new("sk-mem".into())).unwrap();
+        assert_eq!(&*s.get_api_key().unwrap(), "sk-mem");
+        entry.delete_credential().unwrap();
+        assert!(s.get_api_key().is_err());
+    }
+
     #[test]
     fn keychain_round_trip_when_opted_in() {
         if std::env::var("CLIPT9N_KEYCHAIN_INTEGRATION").is_err() {
@@ -901,7 +1062,7 @@ mod tests {
         struct Cleanup<'a>(&'a str);
         impl Drop for Cleanup<'_> {
             fn drop(&mut self) {
-                if let Ok(entry) = keyring::Entry::new("clipt9n-test", self.0) {
+                if let Ok(entry) = KeyEntry::new("clipt9n-test", self.0) {
                     let _ = entry.delete_credential();
                 }
             }

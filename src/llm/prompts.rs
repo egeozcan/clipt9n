@@ -12,7 +12,7 @@
 //!   - `target_language` — human-readable name ("German", "Türkçe", ...)
 //!
 //! Custom-specific:
-//!   - `user_instruction` — the text the user typed in slot 6
+//!   - `user_instruction` — the text the user typed in slot 8
 
 pub const TRANSLATE: &str = r#"You are a translation engine. Translate the user's text into {{ target_language }}.
 

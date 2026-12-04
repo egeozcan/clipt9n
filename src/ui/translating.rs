@@ -1,33 +1,29 @@
-//! In-flight translation overlay. Renders the design's `TranslatingWindow`
-//! (animated lime sweep bar + elapsed-time counter + Cancel button), or a
-//! static label when reduced motion is enabled. Pure render layer; key
-//! handling (Esc → Cancel) lives in `App::update`.
+//! In-flight request window (design plan §4.3, 520×176): header naming
+//! the action, a stock spinner in `accent_text` next to "Working…"
+//! (static label under reduced motion), muted `provider · model ·
+//! elapsed`, and a footer with Esc / Cancel. Pure render layer; Esc is
+//! handled by the app.
 
 use std::time::Duration;
 
-use egui::{Color32, RichText, Sense, Stroke, Vec2};
+use egui::{Align, Layout};
 
-use crate::ui::theme;
+use crate::ui::theme::{self, space, text};
+use crate::ui::widgets::{self, Kind};
 
-/// Number of cells in the animated sweep bar. Matches the design's
-/// `cells = 16`.
-pub const BAR_CELLS: usize = 16;
-
-/// Animation tick interval. Matches the design's `setInterval(80ms)`.
+/// Repaint cadence while a request runs (elapsed counter, spinner).
 pub const TICK_MS: u64 = 80;
 
-/// Mutable state of the translating overlay. Owned by `App`; constructed
-/// at dispatch time and dropped on outcome / cancel.
+/// What the window shows.
 #[derive(Debug, Clone)]
 pub struct TranslatingModel {
-    /// Verb-form label per design ("Translating to Deutsch…", "Fixing
-    /// grammar…", "Rewriting for clarity…", "Running custom prompt…").
+    /// Verb-form label ("Translating to Deutsch…", "Fixing grammar…").
     pub overlay_label: String,
-    /// Provider model identifier, shown in the title-bar subtitle.
+    /// `provider · model` ("Anthropic · claude-sonnet-4-5").
     pub provider_model: String,
-    /// Elapsed wall-time since dispatch.
+    /// Wall time since dispatch.
     pub elapsed: Duration,
-    /// User has reduced motion enabled at OS level.
+    /// OS reduced-motion preference: no spinner, static label.
     pub reduced_motion: bool,
 }
 
@@ -37,187 +33,101 @@ pub enum TranslatingOutcome {
     Cancel,
 }
 
-/// Compute the per-cell opacities for the sweep bar at a given elapsed time.
-/// The "head" of the sweep cycles through cells; cells within 4 of the head
-/// are progressively dimmer. Returns one `f32 ∈ [0.15, 1.0]` per cell.
-pub fn compute_bar_opacities(elapsed: Duration, cells: usize) -> Vec<f32> {
-    let tick = (elapsed.as_millis() as u64 / TICK_MS) as usize;
-    let head = tick % cells.max(1);
-    (0..cells)
-        .map(|i| {
-            let dist = (i + cells - head) % cells;
-            let intensity = if dist < 4 {
-                (4 - dist) as f32 / 4.0
-            } else {
-                0.0
-            };
-            0.15 + intensity * 0.85
-        })
-        .collect()
-}
-
-/// Format elapsed time as the design's `(tick * 80 / 1000).toFixed(1)` —
-/// e.g., "0.4s", "1.2s".
+/// Elapsed time with one decimal ("0.4s", "12.3s").
 pub fn format_elapsed(elapsed: Duration) -> String {
     let secs = elapsed.as_millis() as f32 / 1000.0;
     format!("{secs:.1}s")
 }
 
-/// Render the overlay. Returns `Some(TranslatingOutcome::Cancel)` if the
-/// user clicked Cancel; `None` otherwise.
+/// Human name of a provider kind ("openai" → "OpenAI").
+pub fn provider_display(kind: &str) -> String {
+    match kind {
+        "anthropic" => "Anthropic".into(),
+        "openai" => "OpenAI".into(),
+        "gemini" => "Gemini".into(),
+        "ollama" => "Ollama".into(),
+        "deepseek" => "DeepSeek".into(),
+        other => other.to_owned(),
+    }
+}
+
+/// The window title for an overlay label: "Translating to English…" →
+/// "Translating to English".
+pub fn title_for(overlay_label: &str) -> &str {
+    overlay_label.trim_end_matches('…').trim_end_matches("...")
+}
+
+/// Render the window. Returns `Some(Cancel)` when Cancel was clicked.
 pub fn draw(ui: &mut egui::Ui, model: &TranslatingModel) -> Option<TranslatingOutcome> {
-    let mut clicked: Option<TranslatingOutcome> = None;
-    theme::window_frame(
-        ui,
-        &model.overlay_label,
-        Some(&model.provider_model),
-        |ui| {
-            let body_padding = egui::Margin::symmetric(18, 16);
-            egui::Frame::new()
-                .inner_margin(body_padding)
-                .show(ui, |ui| {
-                    if model.reduced_motion {
-                        // Static fallback per WCAG 2.3.3 (animation suppression).
-                        // The widget_info call gives the label an AccessKit
-                        // identity so screen readers announce "Translation in
-                        // progress" — without it, reduced-motion users get
-                        // zero feedback that an action is running (WCAG 4.1.3).
-                        ui.add_space(8.0);
-                        let resp =
-                            ui.label(RichText::new("Translating…").color(theme::INK).size(13.5));
-                        resp.widget_info(|| {
-                            egui::WidgetInfo::labeled(
-                                egui::Role::Label,
-                                true,
-                                "Translation in progress",
-                            )
-                        });
-                        ui.add_space(8.0);
-                    } else {
-                        draw_animated_bar(ui, model);
-                    }
-
-                    // Meta row: endpoint + elapsed.
-                    // TODO(M3 wiring): replace placeholder with the actual
-                    // provider endpoint host (e.g., "api.anthropic.com")
-                    // when the overlay is integrated in Task 10.
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            RichText::new("request → api endpoint")
-                                .color(theme::INK_3)
-                                .monospace()
-                                .size(11.0),
-                        );
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.label(
-                                RichText::new(format_elapsed(model.elapsed))
-                                    .color(theme::INK_3)
-                                    .monospace()
-                                    .size(11.0),
-                            );
-                        });
+    let mut clicked = None;
+    widgets::transient_window(ui, |ui| {
+        widgets::header(ui, title_for(&model.overlay_label), None, |_| {});
+        widgets::with_footer(
+            ui,
+            &[("Esc", "cancel")],
+            |ui| {
+                let p = theme::palette(ui);
+                egui::ScrollArea::vertical()
+                    .id_salt("clipt9n.translating.body")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        egui::Frame::new()
+                            .inner_margin(egui::Margin::symmetric(space::L as i8, space::M as i8))
+                            .show(ui, |ui| {
+                                ui.spacing_mut().item_spacing.y = space::XS;
+                                let status = ui
+                                    .horizontal(|ui| {
+                                        ui.spacing_mut().item_spacing.x = space::S;
+                                        if !model.reduced_motion {
+                                            ui.add(
+                                                egui::Spinner::new()
+                                                    .size(16.0)
+                                                    .color(p.accent_text),
+                                            );
+                                        }
+                                        ui.add(
+                                            egui::Label::new(
+                                                text::body_strong("Working…").color(p.ink),
+                                            )
+                                            .selectable(false),
+                                        )
+                                    })
+                                    .inner;
+                                // Screen readers hear what's going on, with
+                                // or without the animation (WCAG 4.1.3).
+                                status.widget_info(|| {
+                                    egui::WidgetInfo::labeled(
+                                        egui::Role::Label,
+                                        true,
+                                        "Translation in progress",
+                                    )
+                                });
+                                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                                    ui.add_space(if model.reduced_motion { 0.0 } else { 24.0 });
+                                    ui.add(
+                                        egui::Label::new(
+                                            text::small(format!(
+                                                "{} · {}",
+                                                model.provider_model,
+                                                format_elapsed(model.elapsed)
+                                            ))
+                                            .color(p.ink_3),
+                                        )
+                                        .truncate()
+                                        .selectable(false),
+                                    );
+                                });
+                            });
                     });
-
-                    ui.add_space(14.0);
-                    let sep_rect = egui::Rect::from_min_size(
-                        ui.cursor().min,
-                        Vec2::new(ui.available_width(), 1.0),
-                    );
-                    ui.painter().hline(
-                        sep_rect.x_range(),
-                        sep_rect.center().y,
-                        Stroke::new(1.0_f32, theme::LINE_SOFT),
-                    );
-                    ui.add_space(10.0);
-
-                    // Footer: hint + Cancel button.
-                    ui.horizontal(|ui| {
-                        // Override window_frame's item_spacing.x=0 so the
-                        // kbd cap doesn't visually touch "cancel".
-                        ui.style_mut().spacing.item_spacing.x = 4.0;
-                        theme::kbd(ui, "Esc");
-                        ui.label(
-                            RichText::new("cancel")
-                                .color(theme::INK_3)
-                                .monospace()
-                                .size(11.0),
-                        );
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if cancel_button(ui).clicked() {
-                                clicked = Some(TranslatingOutcome::Cancel);
-                            }
-                        });
-                    });
-                });
-        },
-    );
+            },
+            |ui| {
+                if widgets::button(ui, Kind::Secondary, "Cancel", None).clicked() {
+                    clicked = Some(TranslatingOutcome::Cancel);
+                }
+            },
+        );
+    });
     clicked
-}
-
-fn draw_animated_bar(ui: &mut egui::Ui, model: &TranslatingModel) {
-    let opacities = compute_bar_opacities(model.elapsed, BAR_CELLS);
-    let bar_height = 16.0;
-    let total = ui.available_width();
-    let gap = 3.0;
-    let cell_w = (total - gap * (BAR_CELLS as f32 - 1.0)) / BAR_CELLS as f32;
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(total, bar_height), Sense::hover());
-    if ui.is_rect_visible(rect) {
-        for (i, op) in opacities.iter().enumerate() {
-            let x = rect.left() + (cell_w + gap) * i as f32;
-            let cell_rect =
-                egui::Rect::from_min_size(egui::pos2(x, rect.top()), Vec2::new(cell_w, bar_height));
-            let alpha = (op * 255.0).clamp(0.0, 255.0) as u8;
-            let color = Color32::from_rgba_unmultiplied(0xc8, 0xff, 0x5e, alpha);
-            ui.painter().rect_filled(cell_rect, 2.0, color);
-        }
-    }
-    ui.add_space(12.0);
-}
-
-fn cancel_button(ui: &mut egui::Ui) -> egui::Response {
-    let label = "Cancel";
-    let padding = Vec2::new(12.0, 5.0);
-    let galley_size = ui
-        .painter()
-        .layout_no_wrap(label.into(), egui::FontId::proportional(12.0), theme::INK_2)
-        .size();
-    let desired = galley_size + padding * 2.0;
-    let (rect, response) = ui.allocate_exact_size(desired, Sense::click());
-    if ui.is_rect_visible(rect) {
-        let bg = if response.hovered() {
-            theme::PANEL_3
-        } else {
-            theme::PANEL_2
-        };
-        ui.painter().rect_filled(rect, 6.0, bg);
-        ui.painter().rect_stroke(
-            rect,
-            6.0,
-            Stroke::new(1.0_f32, theme::LINE),
-            egui::StrokeKind::Inside,
-        );
-        if response.has_focus() {
-            ui.painter().rect_stroke(
-                rect,
-                6.0,
-                Stroke::new(2.0_f32, theme::ACCENT),
-                egui::StrokeKind::Outside,
-            );
-        }
-        ui.painter().text(
-            rect.center(),
-            egui::Align2::CENTER_CENTER,
-            label,
-            egui::FontId::proportional(12.0),
-            theme::INK_2,
-        );
-    }
-    if response.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    response
-        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Cancel translation"));
-    response
 }
 
 #[cfg(test)]
@@ -225,80 +135,54 @@ mod tests {
     use super::*;
 
     #[test]
-    fn opacities_have_correct_length() {
-        let v = compute_bar_opacities(Duration::from_millis(0), BAR_CELLS);
-        assert_eq!(v.len(), BAR_CELLS);
-    }
-
-    #[test]
-    fn opacities_are_clamped_in_range() {
-        for ms in [0, 80, 240, 1280, 5000] {
-            let v = compute_bar_opacities(Duration::from_millis(ms), BAR_CELLS);
-            for o in v {
-                assert!((0.15..=1.0).contains(&o), "opacity {o} out of range");
-            }
-        }
-    }
-
-    #[test]
-    fn opacities_have_a_bright_head_at_t0() {
-        let v = compute_bar_opacities(Duration::from_millis(0), BAR_CELLS);
-        // At tick=0 the head is at index 0; cell 0 should be the brightest.
-        assert!(
-            (v[0] - 1.0).abs() < 0.01,
-            "expected head at index 0 to be 1.0, got {}",
-            v[0]
-        );
-        // Cells far from head should be at minimum (0.15).
-        assert!((v[8] - 0.15).abs() < 0.01);
-    }
-
-    #[test]
-    fn head_advances_with_time() {
-        let t0 = compute_bar_opacities(Duration::from_millis(0), BAR_CELLS);
-        let t1 = compute_bar_opacities(Duration::from_millis(TICK_MS), BAR_CELLS);
-        // The head moved one cell, so the brightest cell index shifted.
-        let bright = |v: &[f32]| {
-            v.iter()
-                .enumerate()
-                .max_by(|a, b| a.1.partial_cmp(b.1).unwrap())
-                .map(|(i, _)| i)
-                .unwrap()
-        };
-        assert_eq!(bright(&t0), 0);
-        assert_eq!(bright(&t1), 1);
-    }
-
-    #[test]
-    fn head_wraps_at_cell_boundary() {
-        // The modular `(i + cells - head) % cells` distance formula must
-        // wrap cleanly: head=15 at t=15·TICK_MS, then head=0 at t=16·TICK_MS.
-        let v_15 = compute_bar_opacities(Duration::from_millis(TICK_MS * 15), BAR_CELLS);
-        let v_16 = compute_bar_opacities(Duration::from_millis(TICK_MS * 16), BAR_CELLS);
-        let bright = |v: &[f32]| {
-            v.iter()
-                .enumerate()
-                .max_by(|a, b| a.1.partial_cmp(b.1).unwrap())
-                .map(|(i, _)| i)
-                .unwrap()
-        };
-        assert_eq!(bright(&v_15), 15);
-        assert_eq!(
-            bright(&v_16),
-            0,
-            "head should wrap from cell 15 back to cell 0"
-        );
-    }
-
-    #[test]
     fn format_elapsed_renders_one_decimal() {
         assert_eq!(format_elapsed(Duration::from_millis(0)), "0.0s");
-        // 450ms → 0.45_f32. f32 cannot represent 0.45 exactly; the nearest
-        // value is ≈0.4499998807, so {:.1} rounds DOWN to "0.4s" rather than
-        // up to "0.5s". The display behavior is correct (matches design's
-        // toFixed(1)) — the precision quirk is just a property of f32.
+        // 0.45_f32 is ≈0.4499998807, so {:.1} rounds down.
         assert_eq!(format_elapsed(Duration::from_millis(450)), "0.4s");
         assert_eq!(format_elapsed(Duration::from_secs(2)), "2.0s");
         assert_eq!(format_elapsed(Duration::from_millis(12345)), "12.3s");
+    }
+
+    #[test]
+    fn titles_drop_the_trailing_ellipsis() {
+        assert_eq!(
+            title_for("Translating to English…"),
+            "Translating to English"
+        );
+        assert_eq!(title_for("Fixing grammar..."), "Fixing grammar");
+        assert_eq!(title_for("Rewriting"), "Rewriting");
+    }
+
+    #[test]
+    fn provider_names() {
+        assert_eq!(provider_display("openai"), "OpenAI");
+        assert_eq!(provider_display("custom"), "custom");
+    }
+
+    #[test]
+    fn cancel_button_cancels() {
+        use egui_kittest::kittest::Queryable;
+        let out = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let o2 = std::sync::Arc::clone(&out);
+        let model = TranslatingModel {
+            overlay_label: "Translating to English…".into(),
+            provider_model: "Anthropic · claude".into(),
+            elapsed: Duration::from_millis(1400),
+            reduced_motion: true,
+        };
+        let mut h = egui_kittest::Harness::builder()
+            .with_context_setup(crate::ui::theme::install)
+            .with_size(egui::vec2(520.0, 176.0))
+            .build_ui(move |ui| {
+                if let Some(o) = draw(ui, &model) {
+                    *o2.lock().unwrap() = Some(o);
+                }
+            });
+        h.run();
+        h.get_by_label("Translating to English");
+        h.get_by_label("Anthropic · claude · 1.4s");
+        h.get_by_label("Cancel").click();
+        h.run();
+        assert_eq!(*out.lock().unwrap(), Some(TranslatingOutcome::Cancel));
     }
 }

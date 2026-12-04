@@ -6,7 +6,10 @@ Copy some text, press `Cmd+Option+T`, choose what you want, and clipt9n replaces
 
 You can also select text in another app and press `Cmd+Option+Y` to use that selection as the source text. clipt9n still copies only the result to your clipboard; it does not paste or replace text for you.
 
-![clipt9n prompt window](docs/images/prompt.png)
+<p>
+  <img src="docs/images/prompt.png" width="520" alt="clipt9n picker, dark theme">
+  <img src="docs/images/prompt-light.png" width="520" alt="clipt9n picker, light theme">
+</p>
 
 ## What You Can Do With It
 
@@ -22,23 +25,29 @@ You can also select text in another app and press `Cmd+Option+Y` to use that sel
 
 1. Copy text from any app.
 2. Press `Cmd+Option+T`.
-3. Pick one of the numbered actions.
+3. Pick one of the numbered actions: press its number, or move with the arrow keys and press Enter.
 4. The result is copied back to your clipboard.
 5. Paste it wherever you need it.
 
-By default, slots `1`, `2`, and `3` translate to English, Deutsch, and Turkish. Slot `4` fixes grammar, slot `5` rewrites for clarity, and slot `6` lets you type a custom instruction.
+All eight actions are always visible. By default, slots `1`–`5` translate (English, Deutsch, Deutsch formal, Türkçe, Türkçe formal), slot `6` fixes grammar, slot `7` rewrites for clarity, and slot `8` opens an editor for a custom instruction. The picker also shows where your text will be sent (for example `Sends to api.anthropic.com`) before you choose.
 
-While clipt9n is working, it shows an in-progress view with a cancel button.
+Tick **Review before copying**, or hold `Shift` while you pick, to see the result before it reaches your clipboard. The review window offers **Copy**, **Later** and **Discard**.
 
-![clipt9n translating view](docs/images/translating.png)
+![clipt9n review window](docs/images/review.png)
+
+Nothing you asked for is lost silently. If you switch apps while a translation runs, it keeps going in the background. If you copy something else in the meantime, if writing to the clipboard fails, or if a request fails (for example, a rejected API key or a network error), the result or the failed request is kept as **held work**. The picker then shows a `Held` button that lets you copy, retry, open Settings or discard each item. Held work lives in memory only and is gone when you quit; clipt9n asks before quitting while anything is held.
+
+While clipt9n is working, it shows an in-progress view with a cancel button. Cancelling stops the request, including any pending retries.
+
+<img src="docs/images/translating.png" width="520" alt="clipt9n translating view">
 
 When the request finishes, clipt9n shows a metadata-only completion notification and copies the result to your clipboard.
 
 ## First Launch
 
-On first launch, clipt9n opens a setup wizard. Choose a provider, paste your API key, decide where the key should be stored, and optionally verify that the provider works.
+On first launch, clipt9n opens a setup wizard. Choose a provider, choose where the key should be stored (Keychain or an environment variable), paste your API key, and optionally send one short test request to confirm the provider answers. Model and base URL live under **Advanced**; sending your key to a non-default address asks for explicit confirmation.
 
-![clipt9n setup wizard](docs/images/setup-wizard.png)
+<img src="docs/images/setup-wizard.png" width="600" alt="clipt9n setup wizard">
 
 Supported providers:
 
@@ -75,7 +84,9 @@ clipt9n --show-tray
 
 clipt9n keeps a local history so you can reopen, search, copy, delete, or clear past results.
 
-![clipt9n history window](docs/images/history.png)
+Keyboard: type to search, `↑`/`↓` to move, `Enter` copies the result, `Shift+Enter` copies the source, `Cmd+F` jumps to search and `Esc` clears the search, then closes. Deleting an entry (the **Delete** button, or `Delete` while a row has focus) can be undone for a few seconds from the toast that appears.
+
+<img src="docs/images/history.png" width="720" alt="clipt9n history window">
 
 History is designed to stay private:
 
@@ -168,7 +179,7 @@ variables:
 | `{{ glossary_block }}` | all | Matching glossary terms, or empty |
 | `{{ source_language }}` | all | Detected source language |
 | `{{ target_language }}` | translate | The language you picked |
-| `{{ user_instruction }}` | custom | What you typed in slot 6 |
+| `{{ user_instruction }}` | custom | What you typed in slot 8 |
 
 A file that is missing means "use the built-in", so you only need the
 templates you actually changed.
@@ -249,7 +260,24 @@ slots, all four hotkeys, and the prompt/glossary/history behavior.
 Saving applies immediately — the provider is rebuilt in place, so a new
 key or model takes effect on the next translation. Two changes need a
 relaunch and say so in the window: hotkey edits (registered once at
-startup) and turning history on or off.
+startup) and turning history on. Turning history off stops recording at once.
+
+**Appearance.** clipt9n follows your system's light or dark appearance by
+default; choose **Settings › Appearance › Theme** (`[ui] theme = "system" |
+"dark" | "light"`) to pin one.
+
+Settings, History, Glossary, Templates and the setup wizard open as normal
+windows you can move, resize and close (macOS and Windows; on Linux they keep
+the borderless style with a Close button). Closing a window with unsaved
+changes asks first.
+
+If `config.toml`, the glossary or a template file is changed on disk while
+its editor is open, clipt9n will not overwrite it silently: it shows the
+conflict and lets you reload, overwrite or copy your version.
+
+Right-to-left scripts (Arabic, Hebrew) display, but the UI toolkit does not
+apply full bidirectional layout, so mixed-direction lines may read out of
+order.
 
 If the menu bar icon is hidden, reach the settings, glossary, and
 template windows with:

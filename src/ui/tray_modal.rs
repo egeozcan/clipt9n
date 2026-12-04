@@ -1,20 +1,27 @@
-//! Hide-icon confirmation modal. Rendered when
-//! `AppState::ConfirmingTrayHide` is active. On Confirm, the App
-//! persists `state.tray.visible = false` and drops the tray; on
-//! Cancel, returns to Idle. Mirrors the shape of `ui/size_confirm.rs`
-//! (M3).
+//! Hide-icon confirmation (design plan §4.11). Rendered when
+//! `AppState::ConfirmingTrayHide` is active. On Confirm the app persists
+//! `state.tray.visible = false` and drops the tray; on Cancel it returns
+//! to Idle. Esc cancels, Enter confirms.
 
-use egui::{Align2, Color32, RichText, Vec2};
+use egui::{vec2, Vec2};
 
-use crate::ui::theme;
+use crate::ui::theme::{self, space, text};
+use crate::ui::widgets::{self, Icon, Kind};
 
-/// Per-frame model. The hotkey display is the active configured prompt
-/// hotkey (e.g. "Cmd+Option+T"), surfaced from `cfg.hotkey_display()` at the
-/// transition into this state.
+/// What the confirmation states about reaching clipt9n without the icon.
 #[derive(Debug, Clone)]
 pub struct TrayHideModel {
-    pub hotkey_display: String,
+    /// A picker shortcut that is registered in this process right now
+    /// ("Cmd+Option+T"). `None` when no picker shortcut registered (off,
+    /// invalid, or owned by another app): hiding is then refused — the
+    /// icon would be the only way back to held work.
+    pub hotkey_display: Option<String>,
 }
+
+/// Why Hide is unavailable when no picker shortcut is registered.
+pub const NO_SHORTCUT_TEXT: &str = "No clipt9n shortcut is active right now, so the menu bar \
+     icon is the only way to reach clipt9n and any held work. Enable or fix a shortcut in \
+     Settings, then restart clipt9n to hide the icon.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrayHideOutcome {
@@ -22,94 +29,125 @@ pub enum TrayHideOutcome {
     Cancel,
 }
 
-/// Default modal size. Smaller than the prompt window — this is a
-/// pure confirmation dialog.
-pub const TRAY_HIDE_MODAL_SIZE: Vec2 = Vec2::new(440.0, 220.0);
+/// Window size of this confirmation (also used by "Quit and discard?").
+pub const TRAY_HIDE_MODAL_SIZE: Vec2 = Vec2::new(440.0, 230.0);
 
-/// Paint the modal. Returns at most one outcome per frame (the user
-/// either pressed a button or did not).
+/// The command that brings the icon back.
+pub const SHOW_TRAY_COMMAND: &str = "clipt9n --show-tray";
+
+/// Paint the confirmation. Returns at most one outcome per frame.
 pub fn draw(ui: &mut egui::Ui, model: &TrayHideModel) -> Option<TrayHideOutcome> {
-    let ctx = &ui.ctx().clone();
-    let mut outcome: Option<TrayHideOutcome> = None;
-
-    egui::Window::new("hide-icon-confirm")
-        .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
-        .resizable(false)
-        .collapsible(false)
-        .title_bar(false)
-        // Reduced-motion: egui::Window's default `fade_in: true` (via Area)
-        // would alpha-fade the modal in over ctx.style().animation_time.
-        // The fade adds nothing here (the dimmed backdrop signals modal
-        // appearance instantly) and creates an inconsistency vs. the other
-        // modals which have no animation. Always-suppress.
-        .fade_in(false)
-        .frame(
-            egui::Frame::new()
-                .fill(theme::PANEL)
-                .inner_margin(20.0)
-                .stroke(egui::Stroke::new(1.0_f32, theme::LINE_SOFT))
-                .corner_radius(10.0),
-        )
-        .show(ctx, |ui| {
-            ui.set_max_width(400.0);
-            ui.label(
-                RichText::new("Hide tray icon?")
-                    .color(theme::INK)
-                    .strong()
-                    .size(15.0),
-            );
-            ui.add_space(8.0);
-            ui.label(
-                RichText::new(format!(
-                    "You can still summon clipt9n with {}.",
-                    model.hotkey_display
-                ))
-                .color(theme::INK_2)
-                .size(13.0),
-            );
-            ui.add_space(4.0);
-            ui.label(
-                RichText::new("To show the icon again, run with --show-tray or edit state.toml.")
-                    .color(theme::INK_3)
-                    .size(11.5),
-            );
-
-            ui.add_space(20.0);
-            ui.horizontal(|ui| {
-                let cancel = ui.add(
-                    egui::Button::new(RichText::new("Cancel").color(theme::INK).size(13.0))
-                        .min_size(Vec2::new(110.0, 32.0))
-                        .fill(theme::PANEL_2)
-                        .stroke(egui::Stroke::new(1.0_f32, theme::LINE_SOFT)),
-                );
-                if cancel.clicked() {
+    let ctx = ui.ctx().clone();
+    let mut outcome = None;
+    widgets::transient_window(ui, |ui| {
+        widgets::header(ui, "Hide tray icon?", None, |_| {});
+        widgets::with_footer(
+            ui,
+            &[("Esc", "cancel")],
+            |ui| {
+                let p = theme::palette(ui);
+                egui::ScrollArea::vertical()
+                    .id_salt("clipt9n.tray_hide.body")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        egui::Frame::new()
+                            .inner_margin(egui::Margin::symmetric(space::L as i8, space::M as i8))
+                            .show(ui, |ui| {
+                                ui.horizontal_top(|ui| {
+                                    ui.spacing_mut().item_spacing.x = space::M;
+                                    let (r, _) = ui.allocate_exact_size(
+                                        vec2(32.0, 32.0),
+                                        egui::Sense::hover(),
+                                    );
+                                    ui.painter().circle_filled(r.center(), 16.0, p.surface_3);
+                                    widgets::paint_icon(
+                                        ui.painter(),
+                                        Icon::EyeOff,
+                                        egui::Rect::from_center_size(r.center(), vec2(16.0, 16.0)),
+                                        p.ink_2,
+                                    );
+                                    ui.vertical(|ui| {
+                                        ui.spacing_mut().item_spacing.y = space::XS + 2.0;
+                                        let Some(hotkey) = &model.hotkey_display else {
+                                            ui.add(
+                                                egui::Label::new(
+                                                    text::body(NO_SHORTCUT_TEXT).color(p.ink),
+                                                )
+                                                .wrap()
+                                                .selectable(false),
+                                            );
+                                            return;
+                                        };
+                                        ui.add(
+                                            egui::Label::new(
+                                                text::body(format!(
+                                                    "You can still summon clipt9n with {hotkey}."
+                                                ))
+                                                .color(p.ink),
+                                            )
+                                            .wrap()
+                                            .selectable(false),
+                                        );
+                                        ui.add(
+                                            egui::Label::new(
+                                                text::small("To show the icon again, run")
+                                                    .color(p.ink_3),
+                                            )
+                                            .selectable(false),
+                                        );
+                                        ui.horizontal(|ui| {
+                                            ui.spacing_mut().item_spacing.x = 6.0;
+                                            code_pill(ui, SHOW_TRAY_COMMAND);
+                                            ui.add(
+                                                egui::Label::new(
+                                                    text::small("or edit state.toml.")
+                                                        .color(p.ink_3),
+                                                )
+                                                .selectable(false),
+                                            );
+                                        });
+                                    });
+                                });
+                            });
+                    });
+            },
+            |ui| {
+                if widgets::button(ui, Kind::Secondary, "Cancel", None).clicked() {
                     outcome = Some(TrayHideOutcome::Cancel);
                 }
-                ui.add_space(8.0);
-                let confirm = ui.add(
-                    egui::Button::new(
-                        RichText::new("Hide")
-                            .color(Color32::from_rgb(0xFF, 0x76, 0x76))
-                            .strong()
-                            .size(13.0),
-                    )
-                    .min_size(Vec2::new(110.0, 32.0))
-                    .fill(theme::PANEL_2)
-                    .stroke(egui::Stroke::new(1.0_f32, theme::LINE_SOFT)),
-                );
-                if confirm.clicked() {
+                let can_hide = model.hotkey_display.is_some();
+                let hide = ui
+                    .add_enabled_ui(can_hide, |ui| {
+                        widgets::button(ui, Kind::Primary, "Hide icon", None)
+                    })
+                    .inner
+                    .on_disabled_hover_text(NO_SHORTCUT_TEXT);
+                if can_hide && hide.clicked() {
                     outcome = Some(TrayHideOutcome::Confirm);
                 }
-            });
-        });
+            },
+        );
+    });
 
-    // Esc cancels, Enter confirms.
     if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
         outcome = Some(TrayHideOutcome::Cancel);
     }
-    if ctx.input(|i| i.key_pressed(egui::Key::Enter)) {
+    // A focused button owns Enter (Cancel must stay Cancel).
+    if outcome.is_none() && model.hotkey_display.is_some() && widgets::unowned_enter(&ctx) {
         outcome = Some(TrayHideOutcome::Confirm);
     }
-
     outcome
+}
+
+/// Monospace command in a subtle rounded chip (selectable, so it can be
+/// copied).
+fn code_pill(ui: &mut egui::Ui, code: &str) {
+    let p = theme::palette(ui);
+    egui::Frame::new()
+        .fill(p.surface_3)
+        .corner_radius(4)
+        .inner_margin(egui::Margin::symmetric(6, 2))
+        .show(ui, |ui| {
+            ui.add(egui::Label::new(text::mono(code).color(p.ink)));
+        });
 }

@@ -238,26 +238,22 @@ fn main() -> anyhow::Result<()> {
         match probe {
             Err(clipt9n::error::TranslateError::MissingApiKey { .. }) if keychain_avail => {
                 tracing::info!("setup wizard: no API key found; opening first-launch wizard");
-                Some(clipt9n::ui::setup::SetupWizardModel {
-                    provider: cfg.provider.kind.clone(),
-                    keychain_available: true,
-                    storage: clipt9n::ui::setup::Storage::Keychain,
-                    test_translation: true,
-                    ..Default::default()
-                })
+                Some(clipt9n::ui::setup::SetupWizardModel::new(
+                    &cfg.provider.kind,
+                    true,
+                    None,
+                ))
             }
             Err(clipt9n::error::TranslateError::MissingApiKey { .. }) => {
                 tracing::warn!(
                     "no API key and keychain unavailable; opening wizard in \
                      env-only mode — user must set env var before next launch"
                 );
-                Some(clipt9n::ui::setup::SetupWizardModel {
-                    provider: cfg.provider.kind.clone(),
-                    keychain_available: false,
-                    storage: clipt9n::ui::setup::Storage::Env,
-                    test_translation: false,
-                    ..Default::default()
-                })
+                Some(clipt9n::ui::setup::SetupWizardModel::new(
+                    &cfg.provider.kind,
+                    false,
+                    None,
+                ))
             }
             _ => None,
         }
@@ -266,7 +262,13 @@ fn main() -> anyhow::Result<()> {
     // M7: Determine tray visibility before entering the eframe closure.
     // We need to load state here (before state_path moves into the closure).
     let tray_state_visible = clipt9n::state::State::load(&state_path).tray.visible;
-    let tray_should_show = tray_state_visible || cli.show_tray;
+    // A hidden icon needs a registered picker shortcut to reach the app;
+    // without one, show the icon this run (not persisted).
+    let no_picker_shortcut = prompt_hotkey_id.is_none() && selection_hotkey_id.is_none();
+    if !tray_state_visible && !cli.show_tray && no_picker_shortcut {
+        tracing::warn!("tray icon hidden but no picker shortcut registered; showing it this run");
+    }
+    let tray_should_show = tray_state_visible || cli.show_tray || no_picker_shortcut;
     // --show-tray side effect: persist tray.visible=true so subsequent
     // launches continue showing the tray without the flag.
     if cli.show_tray && !tray_state_visible {
@@ -371,7 +373,7 @@ fn main() -> anyhow::Result<()> {
             // from, so first-run setup has to come first.
             let app = match initial_setup_wizard {
                 Some(model) => {
-                    app.with_initial_state(clipt9n::app::InitialState::SetupWizard(model))
+                    app.with_initial_state(clipt9n::app::InitialState::SetupWizard(Box::new(model)))
                 }
                 None if cli.settings => {
                     app.with_initial_state(clipt9n::app::InitialState::Settings)

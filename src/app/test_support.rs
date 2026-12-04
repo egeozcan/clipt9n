@@ -4,7 +4,8 @@
 //! several places.
 
 use std::path::PathBuf;
-use std::sync::{mpsc, Arc, RwLock};
+use std::sync::{mpsc, Arc, Mutex, RwLock};
+use std::time::Duration;
 
 use async_trait::async_trait;
 
@@ -21,6 +22,287 @@ impl crate::llm::LlmProvider for NoopProvider {
     ) -> Result<String, crate::error::TranslateError> {
         Ok(String::new())
     }
+}
+
+/// In-memory desktop: clipboard text + revision, scripted failures, and
+/// a record of writes and pastes. Shared with the test through `Arc`.
+#[derive(Debug)]
+pub(super) struct FakeDesktop {
+    /// `None` → reading fails (non-text / unreadable).
+    pub(super) text: Option<String>,
+    /// `None` → platform without a revision (text comparison instead).
+    pub(super) revision: Option<i64>,
+    pub(super) fail_writes: bool,
+    pub(super) writes: Vec<String>,
+    pub(super) pastes: usize,
+    pub(super) disposition: crate::desktop_io::PasteDisposition,
+    /// What the synthetic copy of a selection puts on the clipboard
+    /// (`None` → the copy does nothing, so capture fails).
+    pub(super) selection: Option<String>,
+    /// What format inspection reports (`Platform::clipboard_is_plain`).
+    pub(super) plain: Option<bool>,
+    /// Another app's write landing during the copy delay
+    /// (`Some(None)` → a non-text write).
+    pub(super) concurrent_write: Option<Option<String>>,
+    /// Clipboard restores done by selection capture.
+    pub(super) restores: usize,
+    /// Windows-shaped platform: the revision doesn't count writes, and
+    /// capture attributes the copy by clipboard owner instead.
+    pub(super) owner_attribution: bool,
+    /// Process owning the foreground window (the copy target).
+    pub(super) foreground_pid: Option<u32>,
+    /// Process owning the clipboard.
+    pub(super) owner_pid: Option<u32>,
+    /// The copied-from app's copy lands late: only after the first
+    /// clipboard read following the synthetic copy (so a concurrent
+    /// foreign write is what that read sees).
+    pub(super) late_selection: bool,
+    /// The late copy, waiting for that first read.
+    pub(super) pending_selection: Option<String>,
+    /// Text/owner/revision can't be read as one snapshot (e.g. the
+    /// sequence number moved during the read).
+    pub(super) torn_read: bool,
+    /// The copied-from app renders its text lazily: reading it (Windows
+    /// `GetClipboardData` → `WM_RENDERFORMAT`) advances the revision, and
+    /// the platform reports the revision *after* that render.
+    pub(super) delayed_render: bool,
+    /// The clipboard *before* the copy holds delayed-rendered text: the
+    /// first read of it renders it and advances the revision once.
+    pub(super) initial_delayed_render: bool,
+}
+
+impl Default for FakeDesktop {
+    fn default() -> Self {
+        Self {
+            text: Some(String::new()),
+            revision: Some(1),
+            fail_writes: false,
+            writes: Vec::new(),
+            pastes: 0,
+            disposition: crate::desktop_io::PasteDisposition::Pasted,
+            selection: None,
+            plain: Some(true),
+            concurrent_write: None,
+            restores: 0,
+            owner_attribution: false,
+            foreground_pid: Some(41),
+            owner_pid: None,
+            late_selection: false,
+            pending_selection: None,
+            torn_read: false,
+            delayed_render: false,
+            initial_delayed_render: false,
+        }
+    }
+}
+
+impl FakeDesktop {
+    /// Another app copied something: new text, revision bumped.
+    pub(super) fn external_copy(&mut self, text: &str) {
+        self.text = Some(text.to_string());
+        self.revision = self.revision.map(|r| r + 1);
+    }
+
+    /// A late copy by the copied-from app lands now.
+    fn land_late_selection(&mut self) {
+        if let Some(selection) = self.pending_selection.take() {
+            self.external_copy(&selection);
+            self.owner_pid = self.foreground_pid;
+        }
+    }
+}
+
+pub(super) struct FakeDesktopIo(pub(super) Arc<Mutex<FakeDesktop>>);
+
+/// Clipboard + platform view of a [`FakeDesktop`] for
+/// `desktop_io::capture_selection_with`.
+struct FakeCapture(Arc<Mutex<FakeDesktop>>);
+
+impl FakeDesktop {
+    /// Reading the pre-copy text renders it once if it was delayed.
+    fn materialize_initial(&mut self) {
+        if std::mem::take(&mut self.initial_delayed_render) {
+            self.revision = self.revision.map(|r| r + 1);
+        }
+    }
+}
+
+impl crate::desktop_io::DesktopClipboard for FakeCapture {
+    fn snapshot(
+        &mut self,
+    ) -> Result<crate::desktop_io::ClipboardContents, crate::error::TranslateError> {
+        let mut d = self.0.lock().unwrap();
+        d.materialize_initial();
+        Ok(match d.text.clone() {
+            Some(text) => crate::desktop_io::ClipboardContents::Text(text),
+            None => crate::desktop_io::ClipboardContents::Empty,
+        })
+    }
+
+    fn read_copied_text(&mut self) -> Result<String, crate::error::TranslateError> {
+        let mut d = self.0.lock().unwrap();
+        let read = d
+            .text
+            .clone()
+            .ok_or(crate::error::TranslateError::EmptyOrNonTextClipboard);
+        d.land_late_selection();
+        read
+    }
+
+    fn restore(
+        &mut self,
+        contents: crate::desktop_io::ClipboardContents,
+    ) -> Result<(), crate::error::TranslateError> {
+        let mut d = self.0.lock().unwrap();
+        d.restores += 1;
+        let text = match contents {
+            crate::desktop_io::ClipboardContents::Text(text) => Some(text),
+            _ => None,
+        };
+        d.text = text;
+        d.revision = d.revision.map(|r| r + 1);
+        Ok(())
+    }
+
+    fn write_text(&mut self, text: &str) -> Result<(), crate::error::TranslateError> {
+        self.0.lock().unwrap().external_copy(text);
+        Ok(())
+    }
+}
+
+impl crate::platform::Platform for FakeCapture {
+    fn copy_selection_to_clipboard(&self) -> Result<(), crate::error::TranslateError> {
+        let mut d = self.0.lock().unwrap();
+        if d.late_selection {
+            d.pending_selection = d.selection.clone();
+        } else if let Some(selection) = d.selection.clone() {
+            d.external_copy(&selection);
+            d.owner_pid = d.foreground_pid;
+        }
+        if let Some(write) = d.concurrent_write.clone() {
+            d.owner_pid = Some(999);
+            match write {
+                Some(text) => d.external_copy(&text),
+                None => {
+                    d.text = None;
+                    d.revision = d.revision.map(|r| r + 1);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn clipboard_revision(&self) -> Option<i64> {
+        self.0.lock().unwrap().revision
+    }
+
+    fn clipboard_is_plain(&self) -> Option<bool> {
+        self.0.lock().unwrap().plain
+    }
+
+    fn clipboard_revision_counts_writes(&self) -> bool {
+        !self.0.lock().unwrap().owner_attribution
+    }
+
+    fn clipboard_owner_attribution(&self) -> bool {
+        self.0.lock().unwrap().owner_attribution
+    }
+
+    fn copy_target_process(&self) -> Option<u32> {
+        self.0.lock().unwrap().foreground_pid
+    }
+
+    fn clipboard_owner_process(&self) -> Option<u32> {
+        self.0.lock().unwrap().owner_pid
+    }
+
+    fn read_attributed_clipboard_text(&self) -> Option<crate::platform::AttributedClipboardText> {
+        let mut d = self.0.lock().unwrap();
+        if d.delayed_render {
+            d.revision = d.revision.map(|r| r + 1);
+        }
+        let snapshot = (!d.torn_read).then(|| crate::platform::AttributedClipboardText {
+            text: d.text.clone(),
+            owner: d.owner_pid,
+            revision: d.revision.unwrap_or_default(),
+        });
+        d.land_late_selection();
+        snapshot
+    }
+
+    fn read_clipboard_baseline(&self) -> Option<crate::platform::ClipboardBaseline> {
+        let mut d = self.0.lock().unwrap();
+        // One locked snapshot: the revision is the one after rendering.
+        d.materialize_initial();
+        (!d.torn_read).then(|| crate::platform::ClipboardBaseline {
+            plain: d.plain != Some(false),
+            text: d.text.clone(),
+            owner: d.owner_pid,
+            revision: d.revision.unwrap_or_default(),
+        })
+    }
+
+    fn active_destination_identity(&self) -> Option<crate::platform::DestinationIdentity> {
+        Some(crate::platform::DestinationIdentity::for_test(41, 7))
+    }
+}
+
+impl crate::desktop_io::DesktopIo for FakeDesktopIo {
+    fn capture_selection(
+        &mut self,
+        copy_delay: Duration,
+    ) -> Result<crate::desktop_io::SelectionSnapshot, crate::error::TranslateError> {
+        // The production capture logic, over the in-memory clipboard.
+        let shared = FakeCapture(Arc::clone(&self.0));
+        let mut clipboard = FakeCapture(Arc::clone(&self.0));
+        crate::desktop_io::capture_selection_with(&mut clipboard, &shared, copy_delay)
+    }
+
+    fn write_clipboard(&mut self, text: &str) -> Result<(), crate::error::TranslateError> {
+        let mut d = self.0.lock().unwrap();
+        if d.fail_writes {
+            return Err(crate::error::TranslateError::InvalidClipboard(
+                "writing text to clipboard: denied".into(),
+            ));
+        }
+        d.writes.push(text.to_string());
+        d.external_copy(text);
+        Ok(())
+    }
+
+    fn read_clipboard_text(&mut self) -> Result<String, crate::error::TranslateError> {
+        self.0
+            .lock()
+            .unwrap()
+            .text
+            .clone()
+            .ok_or(crate::error::TranslateError::EmptyOrNonTextClipboard)
+    }
+
+    fn clipboard_revision(&self) -> Option<i64> {
+        self.0.lock().unwrap().revision
+    }
+
+    fn paste_if_target_current(
+        &mut self,
+        _target: &crate::desktop_io::DesktopTarget,
+    ) -> Result<crate::desktop_io::PasteDisposition, crate::error::TranslateError> {
+        let mut d = self.0.lock().unwrap();
+        if d.disposition == crate::desktop_io::PasteDisposition::Pasted {
+            d.pastes += 1;
+        }
+        Ok(d.disposition)
+    }
+}
+
+/// `test_app` with a [`FakeDesktop`] installed; returns the shared handle.
+pub(super) fn test_app_with_desktop(
+    glossary_path: PathBuf,
+) -> (super::ClipApp, Arc<Mutex<FakeDesktop>>) {
+    let desktop = Arc::new(Mutex::new(FakeDesktop::default()));
+    let mut app = test_app(glossary_path);
+    app.desktop_io = Box::new(FakeDesktopIo(Arc::clone(&desktop)));
+    (app, desktop)
 }
 
 /// A `ClipApp` wired to inert doubles, with its glossary rooted at
@@ -44,6 +326,7 @@ pub(super) fn test_app(glossary_path: PathBuf) -> super::ClipApp {
         state: crate::state::State::default(),
         provider: Some(Arc::new(NoopProvider)),
         templates: Arc::new(crate::llm::templates::Templates::built_in()),
+        job_abort: None,
         glossary: Arc::new(RwLock::new(crate::glossary::Glossary::empty())),
         glossary_path,
         glossary_malformed: std::sync::atomic::AtomicBool::new(true),
@@ -51,10 +334,12 @@ pub(super) fn test_app(glossary_path: PathBuf) -> super::ClipApp {
         hotkey_rx,
         result_tx,
         result_rx,
-        desktop_io: Box::new(crate::desktop_io::SystemDesktopIo),
+        // Never the real clipboard in tests.
+        desktop_io: Box::new(FakeDesktopIo(Arc::new(Mutex::new(FakeDesktop::default())))),
         glossary_reload_rx,
         history: None,
         history_disabled: Arc::new(std::sync::atomic::AtomicBool::new(true)),
+        startup_hotkeys: crate::config::HotkeyConfig::default(),
         history_warned: std::sync::atomic::AtomicBool::new(false),
         secrets: Box::new(crate::secrets::EnvSecrets::new("CLIPT9N_TEST_KEY")),
         tray: None,
@@ -69,20 +354,35 @@ pub(super) fn test_app(glossary_path: PathBuf) -> super::ClipApp {
         selection_hotkey_id: None,
         replace_hotkey_id: None,
         app_state: AppState::Idle,
-        prompt_model: crate::ui::prompt::PromptModel {
-            clipboard_text: String::new(),
-            detected_lang: None,
-            last_slot: None,
-            glossary_hits: Vec::new(),
-        },
+        prompt_model: crate::ui::prompt::PromptModel::default(),
         has_been_focused: false,
         initial_focus_pending: false,
+        picker_focus: None,
         dispatch_gen: 0,
         last_translation_at: None,
+        size_confirm_seq: 0,
         reduced_motion: false,
         pending_preview: false,
         previous_app_pid: None,
+        activated_pids: Vec::new(),
         repaint_ctx: egui::Context::default(),
         last_sent_visible: None,
+        last_sent_on_top: Some(true),
+        last_sent_size: None,
+        last_chrome: None,
+        frame_insets: None,
+        fullscreen_exit_at: None,
+        quitting: false,
+        native_close_pending: false,
+        held: Vec::new(),
+        next_held_id: 0,
+        source_mark: super::held::ClipboardMark::default(),
+        key_arming: super::keys::KeyArming::default(),
+        pending_commands: Vec::new(),
+        input_view: None,
+        last_focus: super::keys::FocusKind::Other,
+        applied_theme: "system".into(),
+        history_pending_delete: None,
+        history_failed_delete: None,
     }
 }

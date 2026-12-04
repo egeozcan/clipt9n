@@ -229,6 +229,27 @@ impl Templates {
         })
     }
 
+    /// Install one kind's source after validating it — how the template
+    /// editor activates each saved file individually, so one broken,
+    /// untouched override elsewhere can't block the kinds that saved.
+    pub fn with_source(
+        &self,
+        kind: TemplateKind,
+        source: &str,
+        path: &Path,
+    ) -> Result<Self, TranslateError> {
+        validate_template_source(source, path, kind)?;
+        let mut next = self.clone();
+        let slot = match kind {
+            TemplateKind::Translate => &mut next.translate,
+            TemplateKind::FixGrammar => &mut next.fix_grammar,
+            TemplateKind::Rewrite => &mut next.rewrite,
+            TemplateKind::Custom => &mut next.custom,
+        };
+        *slot = source.to_string();
+        Ok(next)
+    }
+
     fn source(&self, kind: TemplateKind) -> &str {
         match kind {
             TemplateKind::Translate => &self.translate,

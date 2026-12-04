@@ -1,26 +1,51 @@
-//! Pre-dispatch confirmation modal for oversized clipboards. Renders inside
-//! the existing viewport (no new viewport spawned). Pure render layer; key
-//! handling (Esc → Cancel, Enter → Confirm) lives in `App::update`.
+//! Size confirmation before sending a large source (design plan §4.5).
+//! Pure render layer; Enter / Esc are handled by the app.
+//!
+//! Warning banner with the size, one sentence naming the action and the
+//! destination, a 3-line preview, and what happens to the result (copied
+//! vs. reviewed — fixed at this point, not editable here).
 
-use egui::{RichText, Sense, Stroke, Vec2};
+use egui::text::{LayoutJob, TextFormat, TextWrapping};
+use egui::{pos2, vec2, Align, FontId, Layout, Rect, Sense, Stroke, StrokeKind, UiBuilder};
 
-use crate::ui::theme;
+use crate::ui::theme::{self, size, space, text, RADIUS_CARD};
+use crate::ui::widgets::{self, Icon, Kind, Tone};
 
-/// Maximum source-text length rendered in the modal preview before
-/// truncation with ellipsis.
+/// Maximum source-text length passed as the preview.
 const PREVIEW_MAX_CHARS: usize = 300;
 
-/// Mutable view state.
-#[derive(Debug, Clone)]
+/// What the window shows.
+#[derive(Debug, Clone, Default)]
 pub struct SizeConfirmModel {
-    /// Character count of the pending clipboard text.
+    /// Character count of the pending source.
     pub char_count: usize,
-    /// Truncated preview of the source — caller passes the result of
-    /// `format_preview`, not the raw clipboard.
+    /// Truncated preview (`format_preview`), not the raw source.
     pub preview: String,
-    /// Verb-form label of the action that will run on confirm
-    /// ("Translate to Deutsch", "Run custom prompt", etc).
+    /// The action that runs on Send ("Translate to Deutsch").
     pub action_label: String,
+    /// Provider origin the text goes to ("api.anthropic.com").
+    pub destination: String,
+    /// The result will be reviewed before it's copied.
+    pub review: bool,
+    /// The source is selected text (vs. the clipboard).
+    pub selection: bool,
+    /// Over the size threshold (the "Large …" banner). A retry whose
+    /// origin changed asks even when it isn't.
+    pub large: bool,
+    /// A retry whose connection (provider, base URL or key) differs from
+    /// the failed request's: `(previous, now)`, stated before Send.
+    pub origin_change: Option<(String, String)>,
+    /// Identity of this confirmation: salts the preview's scroll state,
+    /// so a new confirmation never inherits an earlier one's offset.
+    pub confirm_id: u64,
+}
+
+/// Warning for a retry whose connection changed since it failed.
+pub fn origin_change_text(previous: &str, now: &str) -> String {
+    format!(
+        "The provider connection changed. This request went to {previous}; Send retries it at \
+         {now} (your text and API key go there)."
+    )
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,8 +54,7 @@ pub enum SizeConfirmOutcome {
     Cancel,
 }
 
-/// Truncate the preview to ≤`PREVIEW_MAX_CHARS` chars with an ellipsis. The
-/// modal body shows up to two lines; longer source is implied via the count.
+/// Truncate the preview to ≤`PREVIEW_MAX_CHARS` chars with an ellipsis.
 pub fn format_preview(text: &str) -> String {
     if text.chars().count() <= PREVIEW_MAX_CHARS {
         text.to_string()
@@ -41,197 +65,257 @@ pub fn format_preview(text: &str) -> String {
     }
 }
 
-pub fn draw(ui: &mut egui::Ui, model: &SizeConfirmModel) -> Option<SizeConfirmOutcome> {
-    let mut clicked: Option<SizeConfirmOutcome> = None;
-    theme::window_frame(
-        ui,
-        "Confirm send",
-        Some("clipt9n · large clipboard"),
-        |ui| {
-            let body_padding = egui::Margin::symmetric(18, 14);
-            egui::Frame::new()
-                .inner_margin(body_padding)
-                .show(ui, |ui| {
-                    ui.label(
-                        RichText::new(format!("{} characters", model.char_count))
-                            .color(theme::WARN)
-                            .strong()
-                            .size(14.0),
-                    );
-                    ui.add_space(4.0);
-                    ui.label(
-                        RichText::new(format!(
-                            "Sending this clipboard to the API for: {}.",
-                            model.action_label
-                        ))
-                        .color(theme::INK)
-                        .size(12.5),
-                    );
-                    ui.add_space(12.0);
+/// `4560` → `"4,560"`.
+pub fn thousands(n: usize) -> String {
+    let s = n.to_string();
+    let mut out = String::new();
+    for (i, c) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
 
-                    ui.label(
-                        RichText::new("PREVIEW")
-                            .color(theme::INK_3)
-                            .size(11.0)
-                            .strong(),
-                    );
-                    ui.add_space(4.0);
-                    egui::Frame::new()
-                        .fill(theme::PANEL_2)
-                        .stroke(Stroke::new(1.0_f32, theme::LINE_SOFT))
-                        .corner_radius(6)
-                        .inner_margin(egui::Margin::symmetric(10, 8))
-                        .show(ui, |ui| {
-                            ui.label(
-                                RichText::new(if model.preview.is_empty() {
-                                    "\u{00A0}"
-                                } else {
-                                    &model.preview
-                                })
-                                .color(theme::INK_2)
-                                .monospace()
-                                .size(12.0),
-                            );
-                        });
-
-                    ui.add_space(14.0);
-                    let sep_rect = egui::Rect::from_min_size(
-                        ui.cursor().min,
-                        Vec2::new(ui.available_width(), 1.0),
-                    );
-                    ui.painter().hline(
-                        sep_rect.x_range(),
-                        sep_rect.center().y,
-                        Stroke::new(1.0_f32, theme::LINE_SOFT),
-                    );
-                    ui.add_space(10.0);
-
-                    ui.horizontal(|ui| {
-                        // Override window_frame's item_spacing.x=0 so kbd
-                        // caps don't visually touch their adjacent labels.
-                        ui.style_mut().spacing.item_spacing.x = 4.0;
-                        theme::kbd(ui, "↵");
-                        ui.label(
-                            RichText::new("send ·")
-                                .color(theme::INK_3)
-                                .monospace()
-                                .size(11.0),
-                        );
-                        theme::kbd(ui, "Esc");
-                        ui.label(
-                            RichText::new("cancel")
-                                .color(theme::INK_3)
-                                .monospace()
-                                .size(11.0),
-                        );
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if confirm_button(ui).clicked() {
-                                clicked = Some(SizeConfirmOutcome::Confirm);
-                            }
-                            ui.add_space(8.0);
-                            if cancel_button(ui).clicked() {
-                                clicked = Some(SizeConfirmOutcome::Cancel);
-                            }
-                        });
-                    });
-                });
+/// Banner text ("Large clipboard — 4,560 characters").
+pub fn banner_text(model: &SizeConfirmModel) -> String {
+    format!(
+        "Large {} — {} characters",
+        if model.selection {
+            "selection"
+        } else {
+            "clipboard"
         },
-    );
+        thousands(model.char_count)
+    )
+}
+
+/// Result line under the actions.
+pub fn result_line(review: bool) -> &'static str {
+    if review {
+        "You'll review the result before it's copied"
+    } else {
+        "Result is copied to your clipboard"
+    }
+}
+
+/// What the last frame of confirmation `confirm_id` measured.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+struct Measured {
+    /// The destination sentence was entirely inside the visible body.
+    destination_visible: bool,
+    /// Inner window height that shows every part without scrolling.
+    needed_height: f32,
+}
+
+fn measured_id(confirm_id: u64) -> egui::Id {
+    egui::Id::unique(("clipt9n.size_confirm.measured", confirm_id))
+}
+
+fn measured(ctx: &egui::Context, confirm_id: u64) -> Measured {
+    ctx.data(|d| d.get_temp::<Measured>(measured_id(confirm_id)))
+        .unwrap_or_default()
+}
+
+/// Whether confirmation `confirm_id`'s destination sentence was fully in
+/// view when last drawn. Send — by click *or* Enter — needs it: the user
+/// must be able to read where the text and key go.
+pub fn destination_visible(ctx: &egui::Context, confirm_id: u64) -> bool {
+    measured(ctx, confirm_id).destination_visible
+}
+
+/// Inner height confirmation `confirm_id` needs to show its warnings,
+/// destination and preview without scrolling (0 before its first frame).
+/// The window grows to it, within the work area.
+pub fn needed_height(ctx: &egui::Context, confirm_id: u64) -> f32 {
+    measured(ctx, confirm_id).needed_height
+}
+
+pub fn draw(ui: &mut egui::Ui, model: &SizeConfirmModel) -> Option<SizeConfirmOutcome> {
+    let mut clicked = None;
+    widgets::transient_window(ui, |ui| {
+        widgets::header(ui, "Confirm send", None, |_| {});
+        // The body is drawn before the footer: its answer gates Send.
+        let dest_visible = std::cell::Cell::new(false);
+        widgets::with_footer(
+            ui,
+            &[("Enter", "send"), ("Esc", "cancel")],
+            |ui| dest_visible.set(body(ui, model)),
+            |ui| {
+                if widgets::button(ui, Kind::Secondary, "Cancel", None).clicked() {
+                    clicked = Some(SizeConfirmOutcome::Cancel);
+                }
+                let send = ui
+                    .add_enabled_ui(dest_visible.get(), |ui| {
+                        widgets::button(ui, Kind::Primary, "Send", None)
+                    })
+                    .inner;
+                if send.clicked() {
+                    clicked = Some(SizeConfirmOutcome::Confirm);
+                }
+            },
+        );
+    });
     clicked
 }
 
-fn confirm_button(ui: &mut egui::Ui) -> egui::Response {
-    let label = "Send →";
-    let padding = Vec2::new(14.0, 7.0);
-    let galley_size = ui
-        .painter()
-        .layout_no_wrap(
-            label.into(),
-            egui::FontId::proportional(12.5),
-            theme::ACCENT_INK,
-        )
-        .size();
-    let desired = galley_size + padding * 2.0;
-    let (rect, response) = ui.allocate_exact_size(desired, Sense::click());
-    if ui.is_rect_visible(rect) {
-        let bg = if response.hovered() {
-            theme::ACCENT.gamma_multiply(0.92)
-        } else {
-            theme::ACCENT
-        };
-        ui.painter().rect_filled(rect, 6.0, bg);
-        if response.has_focus() {
-            // Focus stroke uses ACCENT_INK (very dark) on the ACCENT
-            // background — high contrast for keyboard users. ACCENT-on-ACCENT
-            // would be nearly invisible.
-            ui.painter().rect_stroke(
-                rect,
-                6.0,
-                Stroke::new(2.0_f32, theme::ACCENT_INK),
-                egui::StrokeKind::Outside,
+/// Returns whether the destination sentence is fully visible.
+fn body(ui: &mut egui::Ui, model: &SizeConfirmModel) -> bool {
+    let p = theme::palette(ui);
+    let full = ui.max_rect();
+    // The result line is pinned to the bottom of the body, right-aligned
+    // under the Send button. The warnings and the destination sentence
+    // are pinned to the top — never scrolled out of view while Send is
+    // clickable; only the preview below them scrolls if space is short.
+    let line_h = 24.0;
+    let line = Rect::from_min_max(pos2(full.left(), full.bottom() - line_h), full.max);
+    let rest = Rect::from_min_max(full.min, pos2(full.right(), line.top()));
+    let mut top = ui.new_child(
+        UiBuilder::new()
+            .max_rect(rest)
+            .layout(Layout::top_down(Align::Min)),
+    );
+    top.shrink_clip_rect(rest);
+    // The pinned part scrolls on its own when it can't fit (long tenant
+    // URLs in a short window): the preview's scroll can never reveal it.
+    let mut dest_rect = Rect::NOTHING;
+    let pinned_out = egui::ScrollArea::vertical()
+        .id_salt(("clipt9n.size_confirm.pinned", model.confirm_id))
+        .max_height(rest.height())
+        .auto_shrink([false, true])
+        .show(&mut top, |ui| {
+            egui::Frame::new()
+                .inner_margin(egui::Margin {
+                    left: space::L as i8,
+                    right: space::L as i8,
+                    top: space::M as i8,
+                    bottom: 0,
+                })
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = space::S + 2.0;
+                    if let Some((previous, now)) = &model.origin_change {
+                        widgets::banner(ui, Tone::Warn, &origin_change_text(previous, now));
+                    }
+                    if model.large {
+                        widgets::banner(ui, Tone::Warn, &banner_text(model));
+                    }
+                    // "**Translate to English** sends this text to **origin**."
+                    let strong = theme::strong_font(ui.ctx(), size::BODY);
+                    let plain = FontId::proportional(size::BODY);
+                    let mut job = LayoutJob::default();
+                    job.append(
+                        &model.action_label,
+                        0.0,
+                        TextFormat::simple(strong.clone(), p.ink),
+                    );
+                    job.append(
+                        " sends this text to ",
+                        0.0,
+                        TextFormat::simple(plain.clone(), p.ink_2),
+                    );
+                    job.append(&model.destination, 0.0, TextFormat::simple(strong, p.ink));
+                    job.append(".", 0.0, TextFormat::simple(plain, p.ink_2));
+                    job.wrap.max_width = ui.available_width();
+                    dest_rect = ui.add(egui::Label::new(job).selectable(false)).rect;
+                });
+        });
+    // `inner_rect` is the space offered; the area shrinks to its content.
+    let pinned = Rect::from_min_size(
+        pinned_out.inner_rect.min,
+        vec2(
+            pinned_out.inner_rect.width(),
+            pinned_out
+                .inner_rect
+                .height()
+                .min(pinned_out.content_size.y),
+        ),
+    );
+    let dest_visible = dest_rect.is_positive() && pinned.contains_rect(dest_rect);
+    let preview_rect = Rect::from_min_max(
+        pos2(rest.left(), pinned.bottom().min(rest.bottom())),
+        rest.max,
+    );
+    let mut sui = ui.new_child(UiBuilder::new().max_rect(preview_rect));
+    sui.shrink_clip_rect(preview_rect);
+    let preview_out = egui::ScrollArea::vertical()
+        .id_salt(("clipt9n.size_confirm.preview", model.confirm_id))
+        .auto_shrink([false, false])
+        .show(&mut sui, |ui| {
+            egui::Frame::new()
+                .inner_margin(egui::Margin {
+                    left: space::L as i8,
+                    right: space::L as i8,
+                    top: (space::S + 2.0) as i8,
+                    bottom: space::XS as i8,
+                })
+                .show(ui, |ui| preview_card(ui, &model.preview));
+        });
+    // Everything outside this body (header, footer) plus what the body
+    // needs to show pinned part, preview and result line unscrolled.
+    let content = ui.ctx().content_rect();
+    let chrome =
+        (full.top() - content.top()).max(0.0) + (content.bottom() - full.bottom()).max(0.0);
+    let needed = chrome + pinned_out.content_size.y + preview_out.content_size.y + line_h;
+    let now = Measured {
+        destination_visible: dest_visible,
+        needed_height: needed.ceil(),
+    };
+    let id = measured_id(model.confirm_id);
+    let before = ui.ctx().data(|d| d.get_temp::<Measured>(id));
+    if before != Some(now) {
+        ui.ctx().data_mut(|d| d.insert_temp(id, now));
+        // The window size and Send both follow this; settle next frame.
+        ui.ctx().request_repaint();
+    }
+    ui.scope_builder(
+        UiBuilder::new()
+            .max_rect(line.shrink2(vec2(space::L, 0.0)))
+            .layout(Layout::right_to_left(Align::Center)),
+        |ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            ui.add(
+                egui::Label::new(text::small(result_line(model.review)).color(p.ink_3))
+                    .selectable(false),
             );
-        }
-        ui.painter().text(
-            rect.center(),
-            egui::Align2::CENTER_CENTER,
-            label,
-            egui::FontId::proportional(12.5),
-            theme::ACCENT_INK,
-        );
-    }
-    if response.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Send"));
-    response
+            widgets::icon(
+                ui,
+                if model.review { Icon::Eye } else { Icon::Copy },
+                14.0,
+                p.ink_3,
+            );
+        },
+    );
+    dest_visible
 }
 
-fn cancel_button(ui: &mut egui::Ui) -> egui::Response {
-    let label = "Cancel";
-    let padding = Vec2::new(12.0, 5.0);
-    let galley_size = ui
-        .painter()
-        .layout_no_wrap(label.into(), egui::FontId::proportional(12.0), theme::INK_2)
-        .size();
-    let desired = galley_size + padding * 2.0;
-    let (rect, response) = ui.allocate_exact_size(desired, Sense::click());
-    if ui.is_rect_visible(rect) {
-        let bg = if response.hovered() {
-            theme::PANEL_3
-        } else {
-            theme::PANEL_2
-        };
-        ui.painter().rect_filled(rect, 6.0, bg);
-        ui.painter().rect_stroke(
-            rect,
-            6.0,
-            Stroke::new(1.0_f32, theme::LINE),
-            egui::StrokeKind::Inside,
-        );
-        if response.has_focus() {
-            // ACCENT stroke on the dark PANEL_2/3 background is high-contrast
-            // and keyboard-visible. Without this, Tab landing on Cancel gives
-            // no visual feedback.
-            ui.painter().rect_stroke(
-                rect,
-                6.0,
-                Stroke::new(2.0_f32, theme::ACCENT),
-                egui::StrokeKind::Outside,
-            );
-        }
-        ui.painter().text(
-            rect.center(),
-            egui::Align2::CENTER_CENTER,
-            label,
-            egui::FontId::proportional(12.0),
-            theme::INK_2,
-        );
-    }
-    if response.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Cancel"));
-    response
+fn preview_card(ui: &mut egui::Ui, preview: &str) {
+    let p = theme::palette(ui);
+    let w = ui.available_width();
+    let flat = preview.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut job = LayoutJob::single_section(
+        flat.clone(),
+        TextFormat::simple(FontId::proportional(size::BODY), p.ink_2),
+    );
+    job.wrap = TextWrapping {
+        max_width: w - 2.0 * space::M,
+        max_rows: 3,
+        break_anywhere: false,
+        overflow_character: Some('…'),
+    };
+    let galley = ui.painter().layout_job(job);
+    let h = galley.size().y.max(18.0) + 20.0;
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
+    ui.painter().rect(
+        rect,
+        RADIUS_CARD,
+        p.surface_2,
+        Stroke::new(1.0, p.border_soft),
+        StrokeKind::Inside,
+    );
+    ui.painter()
+        .galley(rect.min + vec2(space::M, 10.0), galley, p.ink_2);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &flat));
 }
 
 #[cfg(test)]
@@ -248,7 +332,216 @@ mod tests {
     fn preview_over_limit_truncates_with_ellipsis() {
         let s = "x".repeat(PREVIEW_MAX_CHARS + 100);
         let p = format_preview(&s);
-        assert_eq!(p.chars().count(), PREVIEW_MAX_CHARS + 1); // truncated + ellipsis
+        assert_eq!(p.chars().count(), PREVIEW_MAX_CHARS + 1);
         assert!(p.ends_with('…'));
+    }
+
+    #[test]
+    fn thousands_separators() {
+        assert_eq!(thousands(7), "7");
+        assert_eq!(thousands(999), "999");
+        assert_eq!(thousands(4560), "4,560");
+        assert_eq!(thousands(1234567), "1,234,567");
+    }
+
+    #[test]
+    fn banner_and_result_lines() {
+        let mut m = SizeConfirmModel {
+            char_count: 4560,
+            ..Default::default()
+        };
+        assert_eq!(banner_text(&m), "Large clipboard — 4,560 characters");
+        m.selection = true;
+        assert_eq!(banner_text(&m), "Large selection — 4,560 characters");
+        assert_eq!(result_line(false), "Result is copied to your clipboard");
+        assert_eq!(
+            result_line(true),
+            "You'll review the result before it's copied"
+        );
+    }
+
+    #[test]
+    fn the_enter_hint_follows_the_focused_button() {
+        use egui_kittest::kittest::Queryable;
+        let m = SizeConfirmModel {
+            char_count: 10,
+            preview: "hello".into(),
+            action_label: "Translate to English".into(),
+            destination: "api.anthropic.com".into(),
+            review: false,
+            selection: false,
+            large: true,
+            origin_change: None,
+            confirm_id: 0,
+        };
+        let mut harness = egui_kittest::Harness::builder()
+            .with_context_setup(crate::ui::theme::install)
+            .with_size(egui::vec2(520.0, 340.0))
+            .build_ui(move |ui| {
+                let _ = draw(ui, &m);
+            });
+        harness.run();
+        assert!(harness.query_by_label("send").is_some());
+        harness.get_by_label("Cancel").focus();
+        harness.run();
+        harness.run();
+        assert!(harness.query_by_label("send").is_none());
+        assert_eq!(
+            harness.query_all_by_label("cancel").count(),
+            2,
+            "↵ cancel next to Esc cancel"
+        );
+    }
+
+    /// Review round 6: a retry confirmation reopened with the previous
+    /// one's scroll offset, the connection warning above the clip while
+    /// Send stayed clickable. The warnings and destination are pinned
+    /// outside the scrolling preview, whose scroll state is per
+    /// confirmation.
+    #[test]
+    fn warnings_stay_pinned_and_each_confirmation_starts_unscrolled() {
+        use egui_kittest::kittest::Queryable;
+        let long = "Lorem ipsum dolor sit amet, consectetur adipiscing elit. ".repeat(20);
+        let model = SizeConfirmModel {
+            char_count: long.len(),
+            preview: format_preview(&long),
+            action_label: "Translate to English".into(),
+            destination: "gateway.example.com/tenant-b".into(),
+            large: true,
+            origin_change: Some((
+                "gateway.example.com/tenant-a".into(),
+                "gateway.example.com/tenant-b".into(),
+            )),
+            confirm_id: 1,
+            ..Default::default()
+        };
+        let mut harness = egui_kittest::Harness::builder()
+            .with_context_setup(crate::ui::theme::install)
+            .with_size(egui::vec2(520.0, HEIGHT))
+            .build_ui_state(
+                |ui, m: &mut SizeConfirmModel| {
+                    let _ = draw(ui, m);
+                },
+                model,
+            );
+        harness.run();
+        let warning = |h: &egui_kittest::Harness<'_, SizeConfirmModel>| {
+            h.get_by_label_contains("The provider connection changed")
+                .rect()
+        };
+        let preview = |h: &egui_kittest::Harness<'_, SizeConfirmModel>| {
+            h.get_by_label_contains("Lorem ipsum").rect()
+        };
+        let warning0 = warning(&harness);
+        let preview0 = preview(&harness);
+        harness.hover_at(preview0.left_top() + egui::vec2(20.0, -4.0));
+        for _ in 0..10 {
+            harness.event(egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, -200.0),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
+                modifiers: egui::Modifiers::NONE,
+            });
+            harness.run();
+        }
+        let scrolled = preview(&harness);
+        assert!(
+            scrolled.top() < preview0.top() - 1.0,
+            "the preview scrolled"
+        );
+        assert_eq!(warning(&harness), warning0, "the warning is pinned");
+        assert!(warning0.top() >= 0.0);
+
+        // Cancel, then another confirmation: no inherited offset.
+        harness.state_mut().confirm_id = 2;
+        harness.run();
+        assert_eq!(preview(&harness).top(), preview0.top());
+    }
+
+    const HEIGHT: f32 = 300.0;
+
+    /// Review round 7: at the standard 520×400 retry size, two long tenant
+    /// URLs pushed the destination sentence below the pinned region's clip
+    /// — unreachable by scrolling the preview — while Send stayed
+    /// clickable. Send is now enabled only while the destination sentence
+    /// is fully in view, and the pinned region scrolls to reveal it.
+    #[test]
+    fn send_needs_the_destination_in_view_with_long_tenant_urls() {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let a = format!(
+            "https://gateway.example-enterprise.com/v1/tenants/{}-a",
+            "x".repeat(140)
+        );
+        let b = format!(
+            "https://gateway.example-enterprise.com/v1/tenants/{}-b",
+            "y".repeat(140)
+        );
+        let long = "Lorem ipsum dolor sit amet, consectetur adipiscing elit. ".repeat(20);
+        let model = SizeConfirmModel {
+            char_count: long.len(),
+            preview: format_preview(&long),
+            action_label: "Translate to English".into(),
+            destination: b.clone(),
+            large: true,
+            origin_change: Some((a, b)),
+            confirm_id: 7,
+            ..Default::default()
+        };
+        let clicked = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let sink = std::sync::Arc::clone(&clicked);
+        let mut harness = egui_kittest::Harness::builder()
+            .with_context_setup(crate::ui::theme::install)
+            .with_size(egui::vec2(520.0, 400.0))
+            .build_ui(move |ui| {
+                if let Some(o) = draw(ui, &model) {
+                    *sink.lock().unwrap() = Some(o);
+                }
+            });
+        harness.run_steps(4);
+        let visible_bottom = |h: &egui_kittest::Harness<'_>| {
+            h.get_by_label("Result is copied to your clipboard")
+                .rect()
+                .top()
+        };
+        let dest =
+            |h: &egui_kittest::Harness<'_>| h.get_by_label_contains("sends this text to").rect();
+        let send_enabled =
+            |h: &egui_kittest::Harness<'_>| !h.get_by_label("Send").accesskit_node().is_disabled();
+        let in_view = |h: &egui_kittest::Harness<'_>| {
+            let r = dest(h);
+            r.top() >= 0.0 && r.bottom() <= visible_bottom(h)
+        };
+        assert!(
+            !in_view(&harness),
+            "fixture: the destination starts out of view at 520×400"
+        );
+        assert!(
+            !send_enabled(&harness),
+            "Send while the destination is hidden"
+        );
+        harness.get_by_label("Send").click();
+        harness.run();
+        assert_eq!(
+            *clicked.lock().unwrap(),
+            None,
+            "a disabled Send does nothing"
+        );
+
+        // The pinned region scrolls on its own to reveal the destination.
+        harness.hover_at(egui::pos2(260.0, 120.0));
+        for _ in 0..20 {
+            harness.event(egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, -200.0),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
+                modifiers: egui::Modifiers::NONE,
+            });
+            harness.run();
+        }
+        assert!(in_view(&harness), "scrolling reveals the destination");
+        assert!(send_enabled(&harness));
+        assert!(destination_visible(&harness.ctx, 7));
     }
 }

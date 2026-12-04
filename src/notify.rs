@@ -22,14 +22,38 @@ pub fn translation_copied(action_label: &str, translated: &str) -> Result<(), Tr
     )
 }
 
-/// Show a translation-failure toast.
-pub fn translation_failed(err: &TranslateError) -> Result<(), TranslateError> {
-    show("Translation failed", &error_presentation(err), 4000)
+/// Show a translation-failure toast: the action plus a fixed error
+/// category — never the provider's response body, which may echo the
+/// source text back.
+pub fn translation_failed(action_label: &str, err: &TranslateError) -> Result<(), TranslateError> {
+    show(
+        "Translation failed",
+        &failure_body(action_label, &err.category()),
+        4000,
+    )
+}
+
+/// "<action> failed — <category>": the only shape a failure notification
+/// body takes. `category` must be fixed text (`TranslateError::category`
+/// or `ProblemCause::notification_category`), never dynamic content.
+pub(crate) fn failure_body(action_label: &str, category: &str) -> String {
+    error_presentation_text(&format!("{action_label} failed — {category}"))
+}
+
+/// Tell the user a hidden job's result or failure is waiting as held work
+/// (one notification per hidden completion that needs action). The body
+/// names the action, never the text.
+pub fn held_work(summary: &str, body: &str) -> Result<(), TranslateError> {
+    show(summary, body, 4000)
 }
 
 /// Show a selected-text capture failure toast.
 pub fn selection_capture_failed(err: &TranslateError) -> Result<(), TranslateError> {
-    show("No selected text copied", &error_presentation(err), 3000)
+    show(
+        "No selected text copied",
+        &capitalize(&err.category()),
+        3000,
+    )
 }
 
 /// Tell the user an inline result is ready but its original target could not
@@ -75,9 +99,20 @@ fn translation_copied_body(
     action_label.to_string()
 }
 
-fn error_presentation(err: &TranslateError) -> String {
-    let sanitized = err
-        .to_string()
+fn capitalize(text: &str) -> String {
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
+}
+
+pub(crate) fn error_presentation(err: &TranslateError) -> String {
+    error_presentation_text(&err.to_string())
+}
+
+fn error_presentation_text(text: &str) -> String {
+    let sanitized = text
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect::<String>()
@@ -151,6 +186,24 @@ mod tests {
         assert!(!presented
             .chars()
             .any(|c| c.is_control() && !c.is_whitespace()));
+    }
+
+    /// A 422 from an OpenAI-compatible gateway that echoes the request
+    /// must never reach a notification: only the action and the status.
+    #[test]
+    fn failure_notification_never_includes_provider_body() {
+        let err = crate::error::TranslateError::Provider {
+            status: 422,
+            message: r#"{"detail":"invalid input: 'my private diagnosis text'"}"#.into(),
+        };
+        let body = super::failure_body("Translate to English", &err.category());
+        assert_eq!(
+            body,
+            "Translate to English failed — the provider rejected the request (422)"
+        );
+        assert!(!body.contains("private"));
+        let selection = super::capitalize(&err.category());
+        assert!(!selection.contains("private"));
     }
 
     #[test]

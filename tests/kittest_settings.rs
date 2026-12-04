@@ -7,12 +7,15 @@
 
 use clipt9n::config::Config;
 use clipt9n::ui::settings::{draw, KeyStorage, SettingsModel, SettingsOutcome, SettingsTab};
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::Harness;
 use std::sync::{Arc, Mutex};
 
 fn model_on(tab: SettingsTab) -> SettingsModel {
-    let cfg = Config::default();
+    let mut cfg = Config::default();
+    // The fixture stores the key in the keychain; keep `original` in
+    // agreement so a fresh model is clean.
+    cfg.provider.api_key.source = "keychain".into();
     SettingsModel {
         original: cfg.clone(),
         cfg,
@@ -66,7 +69,9 @@ fn cancel_button_dispatches_cancel_outcome() {
 
 #[test]
 fn save_button_dispatches_save_outcome() {
-    let (mut harness, _model, outcome) = harness_for(model_on(SettingsTab::Provider));
+    let mut m = model_on(SettingsTab::Provider);
+    m.cfg.provider.model = "edited-model".into();
+    let (mut harness, _model, outcome) = harness_for(m);
     harness.run();
     harness.get_by_label("Save").click();
     harness.run();
@@ -111,13 +116,14 @@ fn clicking_a_tab_switches_the_visible_body() {
     harness.run();
     // The Provider tab owns the base-URL row; Languages owns the slot rows.
     assert!(label_exists(&harness, "Base URL"));
-    assert!(!label_exists(&harness, "Slot 1"));
+    assert!(!label_exists(&harness, "Slot 1 label"));
 
     harness.get_by_label("Languages").click();
     harness.run();
 
     assert_eq!(model.lock().unwrap().tab, SettingsTab::Languages);
-    assert!(label_exists(&harness, "Slot 1"));
+    assert!(label_exists(&harness, "Slot 1 label"));
+    assert!(label_exists(&harness, "Slot 1 code"));
     assert!(!label_exists(&harness, "Base URL"));
 }
 
@@ -203,4 +209,220 @@ fn missing_key_is_called_out_on_the_provider_tab() {
         &harness,
         "No key resolves for the current settings — enter one before saving."
     ));
+}
+
+#[test]
+fn escape_on_a_dirty_form_asks_before_discarding() {
+    let mut m = model_on(SettingsTab::Provider);
+    m.cfg.provider.model = "edited-model".into();
+    let (mut harness, model, outcome) = harness_for(m);
+    harness.run();
+    harness.key_press(egui::Key::Escape);
+    harness.run();
+    assert_eq!(
+        *outcome.lock().unwrap(),
+        None,
+        "a dirty form doesn't close on Esc"
+    );
+    assert!(model.lock().unwrap().confirm_discard);
+    assert!(label_exists(&harness, "Discard unsaved changes?"));
+    assert!(label_exists(&harness, "Keep editing"));
+    harness.get_by_label("Discard").click();
+    harness.run();
+    assert_eq!(*outcome.lock().unwrap(), Some(SettingsOutcome::Cancel));
+}
+
+#[test]
+fn save_is_disabled_on_a_clean_form() {
+    use egui_kittest::kittest::NodeT;
+    let (mut harness, _model, outcome) = harness_for(model_on(SettingsTab::Provider));
+    harness.run();
+    assert!(harness.get_by_label("Save").accesskit_node().is_disabled());
+    assert!(!label_exists(&harness, "Unsaved changes"));
+    harness.get_by_label("Save").click();
+    harness.run();
+    assert_eq!(*outcome.lock().unwrap(), None);
+}
+
+#[test]
+fn a_dirty_form_shows_the_unsaved_pill() {
+    let mut m = model_on(SettingsTab::Appearance);
+    m.cfg.ui.theme = "light".into();
+    let (mut harness, _model, _outcome) = harness_for(m);
+    harness.run();
+    assert!(label_exists(&harness, "Unsaved changes"));
+}
+
+#[test]
+fn the_replace_card_states_where_the_selection_goes() {
+    let (mut harness, _model, _outcome) = harness_for(model_on(SettingsTab::Hotkeys));
+    harness.run();
+    assert!(label_exists(
+        &harness,
+        "Sends the selection to api.anthropic.com, then pastes the result over it."
+    ));
+}
+
+#[test]
+fn a_narrow_window_swaps_the_nav_for_a_page_selector() {
+    let model = Arc::new(Mutex::new(model_on(SettingsTab::Provider)));
+    let model_clone = Arc::clone(&model);
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(480.0, 420.0))
+        .allow_missing_glyphs()
+        .build_ui(move |ui| {
+            let mut m = model_clone.lock().unwrap();
+            let _ = draw(ui, &mut m);
+        });
+    harness.run();
+    assert!(label_exists(&harness, "Settings page"));
+    // The footer stays inside the window at the minimum size.
+    let save = harness.get_by_label("Save");
+    let r = save.rect();
+    assert!(r.max.y <= 420.0 && r.max.x <= 480.0, "Save at {r:?}");
+}
+
+/// Finding: with config.toml pointing at another origin than the running
+/// one, a save from a non-Provider page switched origins unconfirmed. The
+/// confirmation is shown on every page, and Save waits for it.
+#[test]
+fn an_origin_change_is_confirmed_from_any_page() {
+    let mut model = model_on(SettingsTab::Appearance);
+    model.origin_anchor = Some(model.cfg.clone());
+    model.cfg.provider.base_url = "https://proxy.example.com/v1".into();
+    model.original = model.cfg.clone();
+    model.cfg.ui.theme = "light".into();
+    let (mut harness, model, _outcome) = harness_for(model);
+    harness.run();
+    let confirm = "I confirm sending API credentials and text to this new provider origin";
+    assert!(label_exists(&harness, confirm));
+    assert!(
+        harness.get_by_label("Save").accesskit_node().is_disabled(),
+        "Save waits for the confirmation"
+    );
+    harness.get_by_label(confirm).click();
+    harness.run();
+    assert!(model.lock().unwrap().provider_origin_change_confirmed);
+}
+
+/// Round-7 finding: a key typed for one keychain account became an undo
+/// checkpoint; after switching account (which clears the draft), Cmd+Z in
+/// **New key** restored it into the other account's draft.
+#[test]
+fn undo_in_new_key_cannot_restore_a_key_typed_for_another_connection() {
+    let mut m = model_on(SettingsTab::Provider);
+    m.focus_key_field = true;
+    let (mut harness, model, _outcome) = harness_for(m);
+    harness.run();
+    harness.event(egui::Event::Text("sk-typed-for-old".into()));
+    // Let the typed text settle into an undo checkpoint.
+    harness.run_steps(12);
+    assert_eq!(model.lock().unwrap().api_key.as_str(), "sk-typed-for-old");
+
+    model.lock().unwrap().cfg.provider.api_key.account = "another-account".into();
+    harness.run_steps(2);
+    assert!(model.lock().unwrap().api_key.is_empty(), "draft dropped");
+
+    model.lock().unwrap().focus_key_field = true;
+    harness.run_steps(2);
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+    harness.run_steps(2);
+    assert!(
+        model.lock().unwrap().api_key.is_empty(),
+        "undo restored {:?} into the new account's draft",
+        model.lock().unwrap().api_key.as_str()
+    );
+}
+
+/// Round-7 finding: in a 700×480 repair window **New key** got keyboard
+/// focus below the pinned footer; typing went into a field the user could
+/// not see. Programmatic focus now scrolls the field, focus ring included,
+/// into the visible body.
+#[test]
+fn repair_focus_scrolls_the_new_key_field_into_view() {
+    let mut m = model_on(SettingsTab::Provider);
+    m.repair_banner = clipt9n::ui::settings::key_rejected_banner(
+        "https://api.anthropic.com",
+        KeyStorage::Keychain,
+        "",
+    );
+    m.focus_key_field = true;
+    let model = Arc::new(Mutex::new(m));
+    let model_clone = Arc::clone(&model);
+    let size = egui::vec2(700.0, 480.0);
+    let mut harness = Harness::builder()
+        .with_context_setup(clipt9n::ui::theme::install)
+        .allow_missing_glyphs()
+        .with_size(size)
+        .build_ui(move |ui| {
+            let rect = ui.ctx().content_rect();
+            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+            child.set_clip_rect(rect);
+            let _ = draw(&mut child, &mut model_clone.lock().unwrap());
+        });
+    harness.run_steps(30);
+    let field = harness
+        .query_all(egui_kittest::kittest::by().role(egui::accesskit::Role::PasswordInput))
+        .next()
+        .expect("New key field");
+    assert!(field.is_focused(), "New key has keyboard focus");
+    let ring = field.rect().expand(4.0);
+    let footer_top = harness.get_by_label("Save").rect().min.y;
+    assert!(
+        ring.min.y >= 0.0 && ring.max.y <= footer_top - 4.0,
+        "field + ring {ring:?} not inside the body above the footer (Save at y={footer_top})"
+    );
+}
+
+/// Round-10 audit: Settings fields had positional (auto) ids, so a
+/// reopened form shared each field's undo history with the last session:
+/// Undo in a fresh Slot 1 label recalled text typed in a discarded one.
+/// Fields are keyed by session and field now.
+#[test]
+fn undo_never_recalls_a_discarded_sessions_text() {
+    let (mut harness, model, _) = harness_for(model_on(SettingsTab::Languages));
+    harness.run();
+    let original = model.lock().unwrap().cfg.languages.slot_1.label.clone();
+    harness.get_by_label("Slot 1 label").click();
+    harness.run();
+    harness.key_press(egui::Key::End);
+    for word in [" discarded", " draft"] {
+        harness.event(egui::Event::Text(word.into()));
+        harness.run_steps(12);
+    }
+    assert_eq!(
+        model.lock().unwrap().cfg.languages.slot_1.label,
+        format!("{original} discarded draft")
+    );
+
+    // Discard; open the form again.
+    *model.lock().unwrap() = model_on(SettingsTab::Languages);
+    harness.run();
+    harness.get_by_label("Slot 1 label").click();
+    harness.run();
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+    harness.run();
+    assert_eq!(
+        model.lock().unwrap().cfg.languages.slot_1.label,
+        original,
+        "nothing recalled"
+    );
+}
+
+/// Round-10 audit (Setup P2, same rule here): a revealed key field is
+/// re-masked whenever the credential storage changes, so the next key
+/// pasted never appears in plain text.
+#[test]
+fn switching_key_storage_re_masks_the_key_field() {
+    let mut m = model_on(SettingsTab::Provider);
+    m.show_key = true;
+    let (mut harness, model, _) = harness_for(m);
+    harness.run();
+    harness.get_by_value("System keychain").click();
+    harness.run();
+    harness.get_by_label("Environment variable").click();
+    harness.run();
+    let m = model.lock().unwrap();
+    assert_eq!(m.key_storage, KeyStorage::Env, "fixture: storage switched");
+    assert!(!m.show_key, "re-masked");
 }

@@ -221,11 +221,98 @@ impl ProviderEndpoint {
             .expect("provider request paths are valid URL path segments")
     }
 
+    /// The full origin — scheme, host and non-default port
+    /// ("https://api.anthropic.com", "http://localhost:11434"). Held work
+    /// records it, so a retry can state an origin change exactly.
+    pub fn origin_full(&self) -> String {
+        self.url.origin().ascii_serialization()
+    }
+
+    /// Origin for display: the host, plus the port when it isn't the
+    /// scheme's default ("api.anthropic.com", "localhost:11434").
+    pub fn origin_display(&self) -> String {
+        let host = self.url.host_str().unwrap_or_default();
+        match self.url.port() {
+            Some(port) => format!("{host}:{port}"),
+            None => host.to_string(),
+        }
+    }
+
+    /// Whether this is `provider_kind`'s default origin.
+    pub fn is_provider_default(&self, provider_kind: &str) -> bool {
+        crate::llm::profiles::provider_profile(provider_kind)
+            .ok()
+            .and_then(|p| Self::parse(p.default_base_url, p.allow_loopback_http).ok())
+            .is_some_and(|default| default.same_origin(self))
+    }
+
+    /// The origin as shown wherever a destination is disclosed: host-only
+    /// for the provider's own default origin ("api.anthropic.com"), the
+    /// canonical full origin with scheme for anything else
+    /// ("http://localhost:11434" vs "https://localhost:11434" — different
+    /// transports for the user's text and key).
+    pub fn origin_label(&self, provider_kind: &str) -> String {
+        if self.is_provider_default(provider_kind) {
+            self.origin_display()
+        } else {
+            self.origin_full()
+        }
+    }
+
+    /// Whether the host is `localhost` or a loopback IP.
+    pub fn is_loopback(&self) -> bool {
+        let host = self.url.host_str().unwrap_or_default();
+        let bare = host
+            .strip_prefix('[')
+            .and_then(|h| h.strip_suffix(']'))
+            .unwrap_or(host);
+        host.eq_ignore_ascii_case("localhost")
+            || bare
+                .parse::<std::net::IpAddr>()
+                .is_ok_and(|address| address.is_loopback())
+    }
+
     pub fn same_origin(&self, other: &Self) -> bool {
         self.url.scheme() == other.url.scheme()
             && self.url.host_str().map(str::to_ascii_lowercase)
                 == other.url.host_str().map(str::to_ascii_lowercase)
             && self.url.port_or_known_default() == other.url.port_or_known_default()
+    }
+}
+
+/// Which connection a credential belongs to: provider kind, normalized
+/// base URL (not just its origin — two tenants on one gateway differ by
+/// path), and where the key is read from (storage + account / variable /
+/// file). A typed key, or a 401 repair, is valid only for the connection
+/// it was entered for or failed on; any mismatch means it is not.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+pub struct ConnectionId {
+    pub provider: String,
+    pub base_url: String,
+    pub storage: String,
+    pub credential: String,
+}
+
+impl ConnectionId {
+    /// `storage` is passed separately so an editor can bind a draft to the
+    /// storage it shows before that is written into the config.
+    pub fn new(provider: &ProviderConfig, storage: &str) -> Self {
+        let raw = provider.base_url.trim();
+        let base_url = reqwest::Url::parse(raw)
+            .map(|url| url.as_str().trim_end_matches('/').to_string())
+            .unwrap_or_else(|_| raw.trim_end_matches('/').to_string());
+        let key = &provider.api_key;
+        let credential = match storage {
+            "keychain" => format!("{}/{}", key.service.trim(), key.account.trim()),
+            "file" => key.path.trim().to_string(),
+            _ => key.env_var.trim().to_string(),
+        };
+        Self {
+            provider: provider.kind.trim().to_string(),
+            base_url,
+            storage: storage.to_string(),
+            credential,
+        }
     }
 }
 
@@ -268,7 +355,7 @@ impl Default for ProviderConfig {
     }
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ApiKeyConfig {
     /// "keychain" | "env" | "file" | "prompt". M1 only honored "env"; M6
@@ -279,7 +366,7 @@ pub struct ApiKeyConfig {
     pub account: String,
     pub env_var: String,
     /// Path to the keyfile when `source = "file"`. Empty by default;
-    /// the setup wizard fills this in with `<config_dir>/api-key` when
+    /// the setup wizard fills this in with `<config_dir>/api-key-<provider>` when
     /// the keychain readback fails and the file fallback engages.
     #[serde(default)]
     pub path: String,
@@ -463,6 +550,9 @@ pub struct UiConfig {
     /// Above this character count, dispatch shows a confirm modal before
     /// sending the clipboard to the API. Spec §6 default is 2000.
     pub confirm_size_threshold: usize,
+    /// "system" (follow the OS appearance), "dark" or "light". Unknown
+    /// values follow the OS (see `ui::theme::ThemePref::from_config`).
+    pub theme: String,
 }
 
 impl Default for UiConfig {
@@ -471,6 +561,7 @@ impl Default for UiConfig {
             density: "normal".into(),
             show_preview: true,
             confirm_size_threshold: 2000,
+            theme: "system".into(),
         }
     }
 }
@@ -566,9 +657,17 @@ impl Config {
         }
         let contents = std::fs::read_to_string(path)
             .map_err(|e| TranslateError::Config(format!("reading {}: {e}", path.display())))?;
-        let mut cfg: Self = toml::from_str(&contents)
+        Self::from_toml_str(&contents, path)
+    }
+
+    /// Parse, normalize and validate config text exactly as [`Self::load`]
+    /// does; `path` only labels errors. Used by editors that read the
+    /// bytes themselves so the baseline matches what they parsed.
+    pub fn from_toml_str(contents: &str, path: &Path) -> Result<Self, TranslateError> {
+        let mut cfg: Self = toml::from_str(contents)
             .map_err(|e| TranslateError::Config(format!("parsing {}: {e}", path.display())))?;
-        cfg.normalize();
+        let present = ProviderFieldsPresent::scan(contents);
+        cfg.normalize(&present);
         cfg.validate()?;
         Ok(cfg)
     }
@@ -607,76 +706,88 @@ impl Config {
         Ok(())
     }
 
+    /// The one gate every commit of an edited config passes — Settings'
+    /// Save, Overwrite and "Replace with these settings", and the setup
+    /// wizard (all through `ConfigCommitter::commit`): everything
+    /// [`Self::validate`] checks, plus the Settings form's hotkey rules,
+    /// so no path can write a binding the next launch can't register.
+    ///
+    /// Loading stays lenient about hotkeys (a hand-edited bad binding is
+    /// disabled with a warning at launch rather than refusing to start).
+    pub fn validate_for_commit(&self) -> Result<(), TranslateError> {
+        self.validate()?;
+        let problems: Vec<String> = hotkey_conflicts(self)
+            .into_iter()
+            .chain(unsupported_hotkey_keys(self))
+            .collect();
+        if !problems.is_empty() {
+            return Err(TranslateError::Config(format!(
+                "shortcuts can't be saved: {}",
+                problems.join("; ")
+            )));
+        }
+        Ok(())
+    }
+
     pub fn provider_endpoint(&self) -> Result<ProviderEndpoint, TranslateError> {
         let profile = crate::llm::profiles::provider_profile(&self.provider.kind)?;
         ProviderEndpoint::parse(&self.provider.base_url, profile.allow_loopback_http)
     }
 
-    /// Auto-correct stale provider defaults when the user changes `type`
-    /// but leaves the previous provider's model / base_url / account
-    /// untouched. Only fires when the value matches another provider's
-    /// hardcoded default exactly — custom values are never overwritten.
-    fn normalize(&mut self) {
+    /// The connection a credential belongs to (see [`ConnectionId`]).
+    pub fn connection_id(&self) -> ConnectionId {
+        ConnectionId::new(&self.provider, &self.provider.api_key.source)
+    }
+
+    /// Fill provider fields the file leaves out with the defaults of the
+    /// file's own provider `type`.
+    ///
+    /// Values the file states explicitly are never replaced — including a
+    /// `model` that was once a shipped default: Setup may have verified
+    /// exactly that model against a gateway, so swapping in a newer
+    /// default on load could break the next request. Migration
+    /// note: before 0.2 a `base_url`, `model` or `api_key.account` that
+    /// equalled *another* provider's default was silently rewritten to
+    /// this provider's default. That also rewrote deliberate choices
+    /// (the OpenAI-compatible adapter pointed at DeepSeek's endpoint
+    /// came back as api.openai.com and sent the DeepSeek key there), so
+    /// explicit values are now kept; a stale endpoint left behind by a
+    /// hand-edited `type` either fails validation or must be fixed by
+    /// the user — never redirected to a host they did not name.
+    fn normalize(&mut self, present: &ProviderFieldsPresent) {
         let kind = self.provider.kind.as_str();
         let Ok(profile) = crate::llm::profiles::provider_profile(kind) else {
             return;
         };
-        let default_model = profile.default_model;
-        let default_url = profile.default_base_url;
-        let default_account = profile.account;
-
-        // Detect if the model matches the default for a DIFFERENT provider,
-        // or a default any provider has since retired (never user-chosen).
-        let model_is_stale = self.provider.model != default_model
-            && crate::llm::profiles::PROVIDER_PROFILES
-                .iter()
-                .any(|candidate| {
-                    (candidate.id != kind && self.provider.model == candidate.default_model)
-                        || candidate
-                            .previous_default_models
-                            .contains(&self.provider.model.as_str())
-                });
-        if model_is_stale {
-            self.provider.model = default_model.to_string();
+        if !present.model {
+            self.provider.model = profile.default_model.to_string();
+        }
+        if !present.base_url {
+            self.provider.base_url = profile.default_base_url.to_string();
+        }
+        if !present.account {
+            self.provider.api_key.account = profile.account.to_string();
+        }
+        if !present.env_var {
+            self.provider.api_key.env_var = profile.env_var.to_string();
         }
 
-        // Same heuristic for base_url.
-        let url_is_stale = self.provider.base_url != default_url
-            && crate::llm::profiles::PROVIDER_PROFILES
-                .iter()
-                .any(|candidate| {
-                    candidate.id != kind && self.provider.base_url == candidate.default_base_url
-                });
-        if url_is_stale {
-            self.provider.base_url = default_url.to_string();
+        if present.legacy_language_defaults {
+            self.migrate_legacy_languages();
         }
-
-        // Same for the API key account name.
-        if self.provider.api_key.account != default_account
-            && crate::llm::profiles::PROVIDER_PROFILES
-                .iter()
-                .any(|candidate| candidate.account == self.provider.api_key.account)
-        {
-            self.provider.api_key.account = default_account.to_string();
-        }
-
-        self.normalize_languages();
     }
 
-    /// Auto-correct stale language slot defaults. When a slot's saved value
-    /// matches a previously-shipped default that has since been replaced,
-    /// reset it to the current default. Custom user values are preserved.
-    fn normalize_languages(&mut self) {
-        // (slot index, prior default label, prior default code)
-        // Pre-3c08cfb, slot_3 shipped as Türkçe/tr. Now it defaults to
-        // Deutsch (formell)/de; reset only when the saved value still
-        // matches the prior default verbatim.
-        let stale_slot_3 =
-            self.languages.slot_3.label == "Türkçe" && self.languages.slot_3.code == "tr";
-        if stale_slot_3 {
-            let default = LanguagesConfig::default();
-            self.languages.slot_3 = default.slot_3;
-        }
+    /// One-time migration of the pre-3c08cfb three-slot defaults
+    /// (English/en, Deutsch/de, Türkçe/tr — and no `slot_4`/`slot_5`,
+    /// which is what marks the file as written by that version): slot 3
+    /// becomes the current default; Türkçe moves to the new slot 4 default.
+    ///
+    /// It runs only when the file's whole `[languages]` table is exactly
+    /// that legacy set (`ProviderFieldsPresent::scan`). Any file written
+    /// since carries all five slots, so a slot the user set to
+    /// Türkçe/tr is never rewritten on a later load.
+    fn migrate_legacy_languages(&mut self) {
+        self.languages.slot_3 = LanguagesConfig::default().slot_3;
     }
 
     /// Look up a target-language label by ISO code from configured slots.
@@ -706,6 +817,64 @@ impl Config {
         use crate::config_commit::AtomicConfigStore;
         crate::config_commit::DiskAtomicConfig::new(path).replace(self)
     }
+}
+
+/// Which provider fields a config file states explicitly. Absent fields
+/// take the defaults of the file's own provider `type`; present ones are
+/// the user's choice and are kept verbatim.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct ProviderFieldsPresent {
+    model: bool,
+    base_url: bool,
+    account: bool,
+    env_var: bool,
+    /// `[languages]` is exactly the pre-3c08cfb default table (three
+    /// slots: English/en, Deutsch/de, Türkçe/tr).
+    legacy_language_defaults: bool,
+}
+
+impl ProviderFieldsPresent {
+    /// Only called after `contents` deserialized successfully.
+    fn scan(contents: &str) -> Self {
+        let Ok(table) = contents.parse::<toml::Table>() else {
+            return Self::default();
+        };
+        let provider = table.get("provider").and_then(|v| v.as_table());
+        let api_key = provider
+            .and_then(|p| p.get("api_key"))
+            .and_then(|v| v.as_table());
+        let has = |t: Option<&toml::Table>, k: &str| t.is_some_and(|t| t.contains_key(k));
+        Self {
+            model: has(provider, "model"),
+            base_url: has(provider, "base_url"),
+            account: has(api_key, "account"),
+            env_var: has(api_key, "env_var"),
+            legacy_language_defaults: table
+                .get("languages")
+                .and_then(|v| v.as_table())
+                .is_some_and(is_legacy_language_table),
+        }
+    }
+}
+
+/// The exact `[languages]` table the pre-3c08cfb app wrote by default.
+fn is_legacy_language_table(languages: &toml::Table) -> bool {
+    const LEGACY: [(&str, &str, &str); 3] = [
+        ("slot_1", "English", "en"),
+        ("slot_2", "Deutsch", "de"),
+        ("slot_3", "Türkçe", "tr"),
+    ];
+    languages.len() == LEGACY.len()
+        && LEGACY.iter().all(|(slot, label, code)| {
+            languages
+                .get(*slot)
+                .and_then(|v| v.as_table())
+                .is_some_and(|t| {
+                    t.len() == 2
+                        && t.get("label").and_then(|v| v.as_str()) == Some(*label)
+                        && t.get("code").and_then(|v| v.as_str()) == Some(*code)
+                })
+        })
 }
 
 /// Logical hotkey modifier as authored by the user. Mapped to the
@@ -791,6 +960,150 @@ pub fn hotkey_combo_display(modifier: &str, option: bool, shift: bool, key: &str
     }
     parts.push(key.to_string());
     parts.join("+")
+}
+
+/// The native key combination a binding registers as: the modifier
+/// resolved for this OS (`Cmd` ≡ `Super` on macOS, `Cmd` ≡ `Ctrl`
+/// elsewhere), Option/Shift folded in (`Alt` + Option is just Alt), and
+/// the key upper-cased. Registration (`hotkeys::register_binding`) and
+/// conflict detection both use it, so two labels that register as the
+/// same keys are always caught as a conflict.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct NativeCombo {
+    pub ctrl: bool,
+    pub alt: bool,
+    pub meta: bool,
+    pub shift: bool,
+    pub key: String,
+}
+
+pub fn native_combo_with(
+    native: NativeModifier,
+    option: bool,
+    shift: bool,
+    key: &str,
+) -> NativeCombo {
+    NativeCombo {
+        ctrl: native == NativeModifier::Ctrl,
+        alt: native == NativeModifier::Alt || option,
+        meta: native == NativeModifier::Meta,
+        shift,
+        key: key.trim().to_ascii_uppercase(),
+    }
+}
+
+/// Enabled hotkeys that resolve to the same physical combination.
+/// Returned as human-readable pairs ("Prompt and History both use
+/// Cmd+Option+T"); the OS would otherwise silently refuse the second
+/// registration at next launch.
+pub fn hotkey_conflicts(cfg: &Config) -> Vec<String> {
+    hotkey_conflicts_with(cfg, Modifier::resolve_native)
+}
+
+/// [`hotkey_conflicts`] with an explicit modifier resolution, so tests can
+/// check every OS's mapping from one host.
+pub fn hotkey_conflicts_with(
+    cfg: &Config,
+    resolve: impl Fn(Modifier) -> NativeModifier,
+) -> Vec<String> {
+    let h = &cfg.hotkey;
+    let bindings: [(&str, bool, &str, bool, bool, &str); 4] = [
+        ("Prompt", h.enabled, &h.modifier, h.option, h.shift, &h.key),
+        (
+            "History",
+            h.history.enabled,
+            &h.history.modifier,
+            h.history.option,
+            h.history.shift,
+            &h.history.key,
+        ),
+        (
+            "Selection",
+            h.selection.enabled,
+            &h.selection.modifier,
+            h.selection.option,
+            h.selection.shift,
+            &h.selection.key,
+        ),
+        (
+            "Replace",
+            h.replace.enabled,
+            &h.replace.modifier,
+            h.replace.option,
+            h.replace.shift,
+            &h.replace.key,
+        ),
+    ];
+    let combos: Vec<(&str, bool, String, Option<NativeCombo>)> = bindings
+        .iter()
+        .map(|&(name, on, modifier, option, shift, key)| {
+            let native = Modifier::parse(modifier)
+                .map(|m| native_combo_with(resolve(m), option, shift, key));
+            (
+                name,
+                on,
+                hotkey_combo_display(modifier, option, shift, key),
+                native,
+            )
+        })
+        .collect();
+    let mut conflicts = Vec::new();
+    for i in 0..combos.len() {
+        for j in (i + 1)..combos.len() {
+            let (a_name, a_on, a_combo, a_native) = &combos[i];
+            let (b_name, b_on, b_combo, b_native) = &combos[j];
+            if !(*a_on && *b_on) {
+                continue;
+            }
+            let same = match (a_native, b_native) {
+                (Some(a), Some(b)) => a == b,
+                _ => a_combo.eq_ignore_ascii_case(b_combo),
+            };
+            if !same {
+                continue;
+            }
+            if a_combo.eq_ignore_ascii_case(b_combo) {
+                conflicts.push(format!("{a_name} and {b_name} both use {a_combo}"));
+            } else {
+                conflicts.push(format!(
+                    "{a_name} and {b_name} both use {a_combo} ({b_combo} is the same keys \
+                     on this system)"
+                ));
+            }
+        }
+    }
+    conflicts
+}
+
+/// Hotkeys whose key name the app cannot register.
+///
+/// This is a hard Save blocker, not a warning: an unregisterable *prompt*
+/// key aborts the next launch outright (`main.rs` treats it as fatal
+/// before it even checks `enabled`), which would leave the user with no
+/// window and no tray icon to fix it from.
+pub fn unsupported_hotkey_keys(cfg: &Config) -> Vec<String> {
+    let h = &cfg.hotkey;
+    [
+        ("Prompt", &h.key),
+        ("History", &h.history.key),
+        ("Selection", &h.selection.key),
+        ("Replace", &h.replace.key),
+    ]
+    .into_iter()
+    .filter(|(_, key)| !hotkey_key_is_supported(key))
+    .map(|(name, key)| format!("{name} key \"{key}\" is not a single letter A–Z"))
+    .chain(
+        [
+            ("Prompt", &h.modifier),
+            ("History", &h.history.modifier),
+            ("Selection", &h.selection.modifier),
+            ("Replace", &h.replace.modifier),
+        ]
+        .into_iter()
+        .filter(|(_, m)| Modifier::parse(m).is_none())
+        .map(|(name, m)| format!("{name} modifier \"{m}\" is not one of cmd, ctrl, alt or super")),
+    )
+    .collect()
 }
 
 impl Config {
@@ -913,6 +1226,10 @@ confirm_size_threshold = 5000
         .unwrap();
         let cfg = Config::load(f.path()).unwrap();
         assert_eq!(cfg.ui.confirm_size_threshold, 5000);
+        assert_eq!(
+            cfg.ui.theme, "system",
+            "absent theme key defaults to system"
+        );
     }
 
     #[test]
@@ -1275,7 +1592,10 @@ default_slot = 3
     }
 
     #[test]
-    fn load_normalizes_stale_ollama_url_after_switch_to_openai() {
+    fn load_keeps_explicit_loopback_url_instead_of_redirecting_to_openai() {
+        // A hand-edited `type` that leaves Ollama's URL behind used to be
+        // rewritten to api.openai.com. Explicit endpoints are now kept, so
+        // this fails validation loudly instead of silently changing host.
         let mut file = NamedTempFile::new().unwrap();
         writeln!(
             file,
@@ -1291,12 +1611,74 @@ account = "ollama"
         )
         .unwrap();
 
-        let cfg = Config::load(file.path()).unwrap();
+        let err = Config::load(file.path()).unwrap_err();
+        assert!(
+            err.to_string().contains("local provider profiles"),
+            "error: {err}"
+        );
+    }
 
-        assert_eq!(cfg.provider.kind, "openai");
-        assert_eq!(cfg.provider.model, "gpt-6-luna");
-        assert_eq!(cfg.provider.base_url, "https://api.openai.com/v1");
-        assert_eq!(cfg.provider.api_key.account, "openai");
+    /// Review round 6: config validation accepted (and round-tripped) a
+    /// Prompt key `F2` that the Settings form rejects, so the conflict
+    /// banner's Replace persisted it. Commit validation now applies the
+    /// form's rules; loading stays lenient.
+    #[test]
+    fn commit_validation_rejects_bindings_the_form_rejects() {
+        let mut cfg = Config::default();
+        cfg.hotkey.key = "F2".into();
+        cfg.validate().expect("loading stays lenient");
+        let err = cfg.validate_for_commit().unwrap_err().to_string();
+        assert!(err.contains("Prompt key \"F2\""), "{err}");
+
+        let mut cfg = Config::default();
+        cfg.hotkey.history.key = cfg.hotkey.key.clone();
+        cfg.hotkey.history.modifier = cfg.hotkey.modifier.clone();
+        cfg.hotkey.history.option = cfg.hotkey.option;
+        cfg.hotkey.history.shift = cfg.hotkey.shift;
+        cfg.hotkey.history.enabled = true;
+        let err = cfg.validate_for_commit().unwrap_err().to_string();
+        assert!(err.contains("Prompt and History both use"), "{err}");
+
+        let mut cfg = Config::default();
+        cfg.hotkey.replace.modifier = "hyper".into();
+        let err = cfg.validate_for_commit().unwrap_err().to_string();
+        assert!(err.contains("Replace modifier"), "{err}");
+
+        Config::default().validate_for_commit().unwrap();
+    }
+
+    #[test]
+    fn explicit_provider_endpoint_survives_round_trip() {
+        // Review round 6: the OpenAI-compatible adapter pointed at
+        // DeepSeek's exact default URL came back as api.openai.com after
+        // a save/load round-trip, sending the DeepSeek key there.
+        let mut cfg = Config::default();
+        cfg.provider.kind = "openai".into();
+        cfg.provider.base_url = "https://api.deepseek.com/v1".into();
+        cfg.provider.model = "deepseek-flash".into();
+        cfg.provider.api_key.account = "deepseek".into();
+        cfg.provider.api_key.env_var = "DEEPSEEK_API_KEY".into();
+        let text = toml::to_string(&cfg).unwrap();
+        let loaded = Config::from_toml_str(&text, Path::new("config.toml")).unwrap();
+        assert_eq!(loaded.provider.kind, "openai");
+        assert_eq!(loaded.provider.base_url, "https://api.deepseek.com/v1");
+        assert_eq!(loaded.provider.model, "deepseek-flash");
+        assert_eq!(loaded.provider.api_key.account, "deepseek");
+        assert_eq!(loaded.provider.api_key.env_var, "DEEPSEEK_API_KEY");
+    }
+
+    #[test]
+    fn absent_provider_fields_take_the_files_own_provider_defaults() {
+        let toml = r#"
+[provider]
+type = "deepseek"
+"#;
+        let cfg = Config::from_toml_str(toml, Path::new("config.toml")).unwrap();
+        assert_eq!(cfg.provider.kind, "deepseek");
+        assert_eq!(cfg.provider.model, "deepseek-flash");
+        assert_eq!(cfg.provider.base_url, "https://api.deepseek.com/v1");
+        assert_eq!(cfg.provider.api_key.account, "deepseek");
+        assert_eq!(cfg.provider.api_key.env_var, "DEEPSEEK_API_KEY");
     }
 
     #[test]
@@ -1320,9 +1702,9 @@ base_url = "http://localhost:9999/custom"
     }
 
     #[test]
-    fn normalize_fixes_stale_model_when_type_changes() {
-        // Simulate: user had Anthropic, then changed type to "deepseek"
-        // without updating model or base_url.
+    fn normalize_keeps_explicit_values_of_another_provider() {
+        // Explicit values are the user's choice even when they equal
+        // another provider's defaults; only absent fields are filled.
         let toml = r#"
 [provider]
 type = "deepseek"
@@ -1335,35 +1717,37 @@ source = "file"
 account = "anthropic"
 "#;
         let mut cfg: Config = toml::from_str(toml).unwrap();
-        cfg.normalize();
+        cfg.normalize(&ProviderFieldsPresent::scan(toml));
         assert_eq!(cfg.provider.kind, "deepseek");
-        assert_eq!(cfg.provider.model, "deepseek-flash");
-        assert_eq!(cfg.provider.base_url, "https://api.deepseek.com/v1");
-        assert_eq!(cfg.provider.api_key.account, "deepseek");
+        assert_eq!(cfg.provider.model, "claude-haiku-5-5");
+        assert_eq!(cfg.provider.base_url, "https://api.anthropic.com/v1");
+        assert_eq!(cfg.provider.api_key.account, "anthropic");
+        assert_eq!(cfg.provider.api_key.env_var, "DEEPSEEK_API_KEY");
     }
 
     #[test]
-    fn normalize_upgrades_retired_default_models() {
-        for (kind, retired, current) in [
-            ("anthropic", "claude-haiku-4-5-20251001", "claude-haiku-5-5"),
-            ("openai", "gpt-4o-mini", "gpt-6-luna"),
-            ("gemini", "gemini-2.0-flash", "gemini-3.5-flash-lite"),
-            ("deepseek", "deepseek-v4-flash", "deepseek-flash"),
+    fn explicit_model_survives_load_even_if_it_was_a_former_default() {
+        // Setup verified `gpt-4o-mini` against a gateway and saved it; the
+        // reloaded config must ask for the same model, not a newer default
+        // the gateway may reject.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        for (kind, model) in [
+            ("anthropic", "claude-haiku-4-5-20251001"),
+            ("openai", "gpt-4o-mini"),
+            ("gemini", "gemini-2.0-flash"),
+            ("deepseek", "deepseek-v4-flash"),
         ] {
             let profile = crate::llm::profiles::provider_profile(kind).unwrap();
-            let mut provider = ProviderConfig {
-                kind: kind.into(),
-                model: retired.into(),
-                base_url: profile.default_base_url.into(),
-                ..ProviderConfig::default()
-            };
-            provider.api_key.account = profile.account.into();
-            let mut cfg = Config {
-                provider,
-                ..Config::default()
-            };
-            cfg.normalize();
-            assert_eq!(cfg.provider.model, current, "{kind}");
+            let mut cfg = Config::default();
+            cfg.provider.kind = kind.into();
+            cfg.provider.model = model.into();
+            cfg.provider.base_url = profile.default_base_url.into();
+            cfg.provider.api_key.account = profile.account.into();
+            cfg.provider.api_key.env_var = profile.env_var.into();
+            cfg.persist(&path).unwrap();
+            let loaded = Config::load(&path).unwrap();
+            assert_eq!(loaded.provider.model, model, "{kind}");
         }
     }
 
@@ -1382,7 +1766,7 @@ source = "file"
 account = "deepseek"
 "#;
         let mut cfg: Config = toml::from_str(toml).unwrap();
-        cfg.normalize();
+        cfg.normalize(&ProviderFieldsPresent::scan(toml));
         assert_eq!(cfg.provider.model, "deepseek-v4-pro");
         assert_eq!(cfg.provider.base_url, "https://api.deepseek.com/v1");
         assert_eq!(cfg.provider.api_key.account, "deepseek");
@@ -1402,7 +1786,7 @@ source = "file"
 account = "anthropic"
 "#;
         let mut cfg: Config = toml::from_str(toml).unwrap();
-        cfg.normalize();
+        cfg.normalize(&ProviderFieldsPresent::scan(toml));
         assert_eq!(cfg.provider.model, "claude-haiku-5-5");
         assert_eq!(cfg.provider.base_url, "https://api.anthropic.com/v1");
         assert_eq!(cfg.provider.api_key.account, "anthropic");
@@ -1433,12 +1817,48 @@ label = "Türkçe"
 code = "tr"
 "#;
         let mut cfg: Config = toml::from_str(toml).unwrap();
-        cfg.normalize();
+        cfg.normalize(&ProviderFieldsPresent::scan(toml));
         assert_eq!(cfg.languages.slot_3.label, "Deutsch (formell)");
         assert_eq!(cfg.languages.slot_3.code, "de");
         // Slots 4 and 5 fall back to defaults (Türkçe / Türkçe (resmî)).
         assert_eq!(cfg.languages.slot_4.label, "Türkçe");
         assert_eq!(cfg.languages.slot_5.label, "Türkçe (resmî)");
+    }
+
+    /// Round-9 finding: a user's explicit Türkçe/tr in slot 3, saved by
+    /// this version (all five slots written), must round-trip unchanged.
+    #[test]
+    fn an_explicit_turkish_slot_3_round_trips_through_save_and_load() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let mut cfg = Config::default();
+        cfg.languages.slot_3 = LanguageSlot {
+            label: "Türkçe".into(),
+            code: "tr".into(),
+        };
+        std::fs::write(&path, toml::to_string_pretty(&cfg).unwrap()).unwrap();
+        let loaded = Config::load(&path).unwrap();
+        assert_eq!(loaded.languages.slot_3.label, "Türkçe");
+        assert_eq!(loaded.languages.slot_3.code, "tr");
+
+        // Even a three-slot table is only migrated when it is exactly the
+        // legacy defaults: a changed slot 1 keeps the user's slot 3.
+        let toml = r#"
+[languages.slot_1]
+label = "Français"
+code = "fr"
+
+[languages.slot_2]
+label = "Deutsch"
+code = "de"
+
+[languages.slot_3]
+label = "Türkçe"
+code = "tr"
+"#;
+        let mut cfg: Config = toml::from_str(toml).unwrap();
+        cfg.normalize(&ProviderFieldsPresent::scan(toml));
+        assert_eq!(cfg.languages.slot_3.code, "tr");
     }
 
     #[test]
@@ -1456,7 +1876,7 @@ label = "Français"
 code = "fr"
 "#;
         let mut cfg: Config = toml::from_str(toml).unwrap();
-        cfg.normalize();
+        cfg.normalize(&ProviderFieldsPresent::scan(toml));
         assert_eq!(cfg.languages.slot_3.label, "Français");
         assert_eq!(cfg.languages.slot_3.code, "fr");
     }
@@ -1509,6 +1929,16 @@ code = "fr"
                 "endpoint should be rejected: {endpoint}"
             );
         }
+    }
+
+    #[test]
+    fn origin_display_shows_host_and_only_non_default_ports() {
+        let remote = ProviderEndpoint::parse("https://api.example.com/v1", false).unwrap();
+        assert_eq!(remote.origin_display(), "api.example.com");
+        let local = ProviderEndpoint::parse("http://localhost:11434/v1", true).unwrap();
+        assert_eq!(local.origin_display(), "localhost:11434");
+        assert_eq!(remote.origin_full(), "https://api.example.com");
+        assert_eq!(local.origin_full(), "http://localhost:11434");
     }
 
     #[test]

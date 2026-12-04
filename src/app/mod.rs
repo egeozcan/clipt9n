@@ -3,10 +3,14 @@
 //! prompt-window state machine. All UI is paint-only (`src/ui/prompt.rs`);
 //! input handling lives in the sub-modules.
 
-mod atomic;
+pub(crate) mod atomic;
 mod channels;
+#[cfg(test)]
+mod flow_tests;
 mod glossary;
+mod held;
 mod history;
+mod keys;
 mod prompt;
 mod pure;
 mod settings;
@@ -16,6 +20,7 @@ mod templates;
 mod test_support;
 mod translation;
 mod tray;
+mod window;
 
 use std::path::PathBuf;
 use std::sync::mpsc;
@@ -26,7 +31,6 @@ use egui::ViewportCommand;
 use global_hotkey::GlobalHotKeyEvent;
 use tokio::runtime::Runtime;
 
-use crate::clipboard::{ArboardClipboard, Clipboard};
 use crate::config::Config;
 use crate::desktop_io::{DesktopIo, DesktopTarget, SystemDesktopIo};
 use crate::error::TranslateError;
@@ -34,7 +38,6 @@ use crate::llm::LlmProvider;
 use crate::platform::Platform;
 use crate::secrets::Secrets;
 use crate::state::State;
-use crate::translator::Action;
 use crate::ui::{custom_prompt as prompt_custom, theme};
 
 /// Initial state override passed by `main.rs` to ClipApp at construction.
@@ -42,7 +45,7 @@ use crate::ui::{custom_prompt as prompt_custom, theme};
 /// the default Idle state.
 pub enum InitialState {
     Idle,
-    SetupWizard(crate::ui::setup::SetupWizardModel),
+    SetupWizard(Box<crate::ui::setup::SetupWizardModel>),
     /// `--settings`: land in the editor instead of Idle. The model is
     /// built from the app's own config, so unlike `SetupWizard` there's
     /// nothing for the caller to seed.
@@ -62,50 +65,62 @@ enum AppState {
     Idle,
     /// Window visible; user is choosing an action.
     Showing,
-    /// User picked slot 6; the custom prompt window is visible. The
+    /// User picked slot 8; the custom prompt window is visible. The
     /// `CustomPromptModel` carries instruction state across frames.
     EnteringCustom {
         model: prompt_custom::CustomPromptModel,
     },
-    /// Pre-flight size confirmation. Confirm → transition to `Translating`
-    /// with the carried `pending_action`; Cancel → `Idle`.
+    /// Pre-flight size confirmation. Confirm → `Translating` with the
+    /// carried job; Cancel → back to where the send came from.
     ConfirmingSize {
-        pending_action: Action,
-        action_label: String,
-        overlay_label: String,
+        job: held::Job,
         char_count: usize,
         preview: String,
+        /// Set when the send came from Custom: Cancel returns to the
+        /// editor with the draft, blur doesn't dismiss, and the guard
+        /// treats it as the user's open draft.
+        custom_draft: Option<prompt_custom::CustomPromptModel>,
+        /// Set when the send retries a held Problem: Cancel / blur put the
+        /// Problem back into held work.
+        retry_of: Option<Box<held::HeldWork>>,
     },
-    /// Translation in flight. The overlay window is visible.
+    /// Translation in flight. `visible` is false after a blur hid the
+    /// window: the job keeps running and summoning re-shows it.
     Translating {
         gen: u64,
-        action_label: String,
-        overlay_label: String,
+        job: held::Job,
         started_at: std::time::Instant,
-        /// Whether the user held Shift when picking the slot —
-        /// result will be shown in a preview window instead of
-        /// written directly to the clipboard.
-        preview_mode: bool,
+        visible: bool,
+        /// The held Problem this job retries; restored on Cancel.
+        retry_of: Option<Box<held::HeldWork>>,
     },
-    /// Background translation for inline replacement. The window remains hidden.
+    /// Background translation for inline replacement. Runs hidden; a
+    /// summon (either picker hotkey, tray Show, the open-work guard)
+    /// shows its progress with Cancel (`visible`) — never re-arming the
+    /// paste, which stays bound to `target` and its own checks.
     TranslatingInline {
         gen: u64,
-        #[allow(dead_code)]
         action_label: String,
-        #[allow(dead_code)]
         started_at: std::time::Instant,
         target: DesktopTarget,
+        visible: bool,
     },
-    /// Translation completed in preview mode. The result is
-    /// displayed with Copy and Dismiss actions.
+    /// Review result: a finished result with Discard / Later / Copy. Also
+    /// where every copy failure lands (`banner` = the error).
     ShowingResult {
-        result_text: String,
-        source_text: String,
-        action_label: String,
-        detected_source_lang: Option<String>,
-        action: crate::translator::Action,
-        slot: u8,
+        item: held::HeldWork,
+        banner: Option<String>,
     },
+    /// Problem view for one failed request.
+    ShowingProblem {
+        item: held::HeldWork,
+        /// Feedback line (e.g. "Original text copied.").
+        status: Option<String>,
+    },
+    /// Held work list. `from_picker`: Back returns to the picker session.
+    ShowingHeld { expanded: bool, from_picker: bool },
+    /// "Quit and discard …?" — asked once when held work exists.
+    ConfirmingQuit { model: crate::ui::held::QuitModel },
     /// Encrypted history viewer is open. The model holds the
     /// most-recent query results plus search/selection state.
     ShowingHistory {
@@ -150,6 +165,21 @@ enum AppState {
 impl AppState {
     /// Stable snake_case name for logs. Kept next to the variants so a
     /// new state can't silently log as something else.
+    /// A modal or confirmation is up in this view. It owns the keyboard:
+    /// window shortcuts are stripped before any widget sees them
+    /// (`ClipApp::preprocess_input`).
+    fn has_modal(&self) -> bool {
+        match self {
+            AppState::ShowingGlossary { model } => model.has_modal(),
+            AppState::ShowingTemplates { model } => model.has_modal(),
+            AppState::Settings { model } => model.has_modal(),
+            AppState::SetupWizard { model } => model.has_modal(),
+            AppState::ShowingHistory { model } => model.has_modal(),
+            AppState::ConfirmingQuit { .. } | AppState::ConfirmingTrayHide { .. } => true,
+            _ => false,
+        }
+    }
+
     fn label(&self) -> &'static str {
         match self {
             AppState::Idle => "idle",
@@ -165,6 +195,9 @@ impl AppState {
             AppState::SetupWizard { .. } => "setup_wizard",
             AppState::Settings { .. } => "settings",
             AppState::ConfirmingTrayHide { .. } => "confirming_tray_hide",
+            AppState::ShowingProblem { .. } => "showing_problem",
+            AppState::ShowingHeld { .. } => "showing_held",
+            AppState::ConfirmingQuit { .. } => "confirming_quit",
         }
     }
 }
@@ -210,6 +243,14 @@ pub struct ClipApp {
     /// Arc at dispatch, so a request already in flight finishes against
     /// the templates it started with.
     templates: std::sync::Arc<crate::llm::templates::Templates>,
+
+    /// The running translation worker (its generation and abort handle).
+    /// Cancel, Esc and Quit abort it, which drops its future at the next
+    /// await: a pending Retry-After / backoff sleep never wakes to send the
+    /// text again, and a request in flight is dropped (its connection
+    /// closed) — though one the provider already received can't be
+    /// recalled. A superseded job is aborted too.
+    job_abort: Option<(u64, tokio::task::AbortHandle)>,
 
     /// Glossary loaded from `<config_dir>/<cfg.glossary.file>`. Wrapped
     /// in `Arc<RwLock<_>>` so a SIGHUP handler (Task 10) can swap it
@@ -327,6 +368,9 @@ pub struct ClipApp {
     /// (or slot 1 if no last slot). After consume, egui's normal Tab
     /// navigation takes over.
     initial_focus_pending: bool,
+    /// The slot row that last held keyboard focus in this picker session
+    /// — where focus returns after Held work's Back (`None` → last used).
+    picker_focus: Option<u8>,
 
     /// Monotonically-increasing dispatch counter. Each translation captures
     /// this value at dispatch time; outcomes whose gen ≠ current are dropped
@@ -336,6 +380,8 @@ pub struct ClipApp {
     /// Timestamp of the most recent translation dispatch. Used to enforce
     /// a minimum interval between consecutive translations (rate limiting).
     last_translation_at: Option<std::time::Instant>,
+    /// Bumped per size confirmation; salts its preview scroll state.
+    size_confirm_seq: u64,
 
     /// Whether the user has reduced motion enabled at OS level. Queried
     /// once at construction; the translating overlay reads this to decide
@@ -353,6 +399,9 @@ pub struct ClipApp {
     /// restored in `dismiss_to_idle` so the user lands back in their
     /// previous app after the translation completes or is cancelled.
     previous_app_pid: Option<i32>,
+    /// PIDs `dismiss_to_idle` re-activated (tests observe focus returns).
+    #[cfg(test)]
+    activated_pids: Vec<i32>,
 
     /// Context clone used to wake the event loop from background threads.
     ///
@@ -375,6 +424,66 @@ pub struct ClipApp {
     /// already hidden; profiling an idle build showed ~57% of on-CPU time
     /// inside `orderOut:` alone, for ~28% total CPU while doing nothing.
     last_sent_visible: Option<bool>,
+
+    /// Last always-on-top state sent (`ViewportCommand::WindowLevel`).
+    /// The window is built always-on-top; Custom drops it while unfocused.
+    last_sent_on_top: Option<bool>,
+
+    /// Last transient window size requested (`app/window.rs`), before
+    /// work-area clamping; `None` after an editor sized the window.
+    last_sent_size: Option<egui::Vec2>,
+
+    /// Window chrome last applied (`app/window.rs`): native editor window
+    /// or chromeless transient. `None` = as built in `main.rs`.
+    last_chrome: Option<window::Chrome>,
+    /// The native editor frame as last measured (`window::FrameInsets`).
+    frame_insets: Option<window::FrameInsets>,
+    /// When leaving a fullscreen editor for a transient view asked the
+    /// window to exit fullscreen (`window::fullscreen_gate`): chrome and
+    /// geometry wait for the native transition, bounded.
+    fullscreen_exit_at: Option<std::time::Instant>,
+
+    /// Set by `quit_now`: the next native close request exits instead of
+    /// being cancelled and routed to the editor's Esc path.
+    quitting: bool,
+    /// A native close arrived for the open editor and waits for its update
+    /// loop (`window::intercept_native_close`). Never outlives a pass.
+    native_close_pending: bool,
+
+    /// Results and failed requests waiting for the user, oldest first.
+    /// In memory only; never capped, replaced or dropped implicitly (see
+    /// `app/held.rs`).
+    held: Vec<held::HeldWork>,
+    /// Source of `HeldWork::id`s (monotonic).
+    next_held_id: u64,
+    /// Clipboard state when the current picker source was captured; jobs
+    /// copy it so completion can tell whether the user copied something
+    /// newer meanwhile.
+    source_mark: held::ClipboardMark,
+    /// One command per key press (`keys::KeyArming`, B14).
+    key_arming: keys::KeyArming,
+    /// Window commands routed out of the raw input, tagged with the view
+    /// that accepted them.
+    pending_commands: Vec<(keys::ViewId, keys::Command)>,
+    /// The view the raw-input hook saw this frame's events in. A view
+    /// change before the UI pass (a completion drained in `logic`) means
+    /// the events were meant for the old view: the pass drops them.
+    input_view: Option<keys::ViewId>,
+    /// Focus at the end of the previous pass, for `keys::route_keys`.
+    last_focus: keys::FocusKind,
+    /// The `[ui] theme` value last installed, so a Settings save that
+    /// changes it re-themes the running app.
+    applied_theme: String,
+    /// A History entry deleted but still undoable (plan §4.6): hidden from
+    /// the viewer, committed to the store when its toast expires, another
+    /// entry is deleted, History closes, or the app quits.
+    history_pending_delete: Option<history::PendingDelete>,
+    /// A History delete the store refused while the viewer was open, with
+    /// the error: the viewer puts the row back and shows the reason.
+    history_failed_delete: Option<(history::PendingDelete, String)>,
+    /// The hotkeys registered at startup — what is live until relaunch,
+    /// whatever later Settings saves put in `cfg` (restart notices).
+    startup_hotkeys: crate::config::HotkeyConfig,
 }
 
 impl ClipApp {
@@ -400,7 +509,9 @@ impl ClipApp {
         accessibility_revoked: bool,
         hotkey_in_use: bool,
     ) -> Self {
-        theme::install(&cc.egui_ctx);
+        theme::install_with(&cc.egui_ctx, theme::ThemePref::from_config(&cfg.ui.theme));
+        let applied_theme = cfg.ui.theme.clone();
+        let cfg_hotkeys = cfg.hotkey.clone();
 
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
@@ -419,10 +530,8 @@ impl ClipApp {
 
         Self {
             prompt_model: crate::ui::prompt::PromptModel {
-                clipboard_text: String::new(),
-                detected_lang: None,
                 last_slot: state.last_slot,
-                glossary_hits: vec![],
+                ..Default::default()
             },
             cfg,
             cfg_path,
@@ -430,6 +539,7 @@ impl ClipApp {
             state,
             provider: Some(provider),
             templates,
+            job_abort: None,
             glossary,
             glossary_path,
             glossary_malformed: std::sync::atomic::AtomicBool::new(false),
@@ -460,14 +570,70 @@ impl ClipApp {
             app_state: AppState::Idle,
             has_been_focused: false,
             initial_focus_pending: false,
+            picker_focus: None,
             dispatch_gen: 0,
             last_translation_at: None,
+            size_confirm_seq: 0,
             reduced_motion,
             pending_preview: false,
             previous_app_pid: None,
+            #[cfg(test)]
+            activated_pids: Vec::new(),
             repaint_ctx: cc.egui_ctx.clone(),
             last_sent_visible: None,
+            last_sent_on_top: Some(true),
+            last_sent_size: None,
+            last_chrome: None,
+            frame_insets: None,
+            fullscreen_exit_at: None,
+            quitting: false,
+            native_close_pending: false,
+            held: Vec::new(),
+            next_held_id: 0,
+            source_mark: held::ClipboardMark::default(),
+            key_arming: keys::KeyArming::default(),
+            pending_commands: Vec::new(),
+            input_view: None,
+            last_focus: keys::FocusKind::Other,
+            applied_theme,
+            history_pending_delete: None,
+            history_failed_delete: None,
+            startup_hotkeys: cfg_hotkeys,
         }
+    }
+
+    /// The one choke point every command passes through before its side
+    /// effects: disarms the commit keys that are down (so a held key
+    /// can't fire again here or in the next view) and collapses
+    /// same-frame duplicates — `false` means another command already ran
+    /// this pass and the caller must drop this one.
+    pub(crate) fn execute(&mut self, ctx: &egui::Context) -> bool {
+        self.key_arming.execute(ctx.cumulative_pass_nr())
+    }
+
+    /// `raw_input_hook` body: arm/disarm, then route window commands.
+    pub(crate) fn preprocess_input(&mut self, raw_input: &mut egui::RawInput) {
+        self.input_view = Some(self.app_state.label());
+        self.key_arming.filter(&mut raw_input.events);
+        if self.app_state.has_modal() {
+            keys::strip_window_shortcuts(&mut raw_input.events);
+        }
+        let routed = keys::route_keys(
+            self.app_state.label(),
+            self.last_focus,
+            self.key_arming.ime_preedit(),
+            &mut raw_input.events,
+        );
+        self.pending_commands.extend(routed);
+    }
+
+    /// Commands queued for the view being rendered (`render` already
+    /// dropped those accepted by another view).
+    fn take_commands(&mut self) -> Vec<keys::Command> {
+        std::mem::take(&mut self.pending_commands)
+            .into_iter()
+            .map(|(_, c)| c)
+            .collect()
     }
 
     /// Send `ViewportCommand::Visible` only when the value actually
@@ -477,6 +643,10 @@ impl ClipApp {
     pub(super) fn set_window_visible(&mut self, ctx: &egui::Context, visible: bool) {
         if self.last_sent_visible == Some(visible) {
             return;
+        }
+        if visible {
+            // Size first, so the window never appears at a stale size.
+            self.apply_window_size(ctx);
         }
         self.last_sent_visible = Some(visible);
         ctx.send_viewport_cmd(ViewportCommand::Visible(visible));
@@ -497,12 +667,8 @@ impl ClipApp {
     /// Read the system clipboard (text only). Returns the text or empty
     /// string if non-text/unreadable. Errors are swallowed so the prompt
     /// window can still show its empty state.
-    fn snapshot_clipboard(&self) -> String {
-        let mut cb = match ArboardClipboard::new() {
-            Ok(c) => c,
-            Err(_) => return String::new(),
-        };
-        cb.read_text().unwrap_or_default()
+    fn snapshot_clipboard(&mut self) -> String {
+        self.desktop_io.read_clipboard_text().unwrap_or_default()
     }
 
     /// Route a slot-pick to the correct intent. Pure logic (slot→action
@@ -513,13 +679,9 @@ impl ClipApp {
             tracing::info!(slot, "invalid slot ignored");
             return;
         };
-        // Record the slot press immediately. Single source of truth for
-        // last-action persistence; downstream functions never re-record.
-        // Matches M2 semantic: "press = recorded, even if cancelled later."
-        self.state.record_slot(slot);
-        if let Err(e) = self.state.save(&self.state_path) {
-            tracing::warn!(error = %e, "state.toml save failed");
-        }
+        // `last_slot` is recorded in `start_translation`, i.e. only when a
+        // send is actually dispatched (B19): a size-confirm the user
+        // cancels must not become the next default.
         match intent {
             pure::Intent::Translate {
                 action,
@@ -534,6 +696,13 @@ impl ClipApp {
                         clipboard_text: self.prompt_model.clipboard_text.clone(),
                         instruction: String::new(),
                         focus_textarea_next_frame: true,
+                        // Checkbox value, or on when Shift was held on 8.
+                        review: std::mem::take(&mut self.pending_preview),
+                        destination: self.current_origin(),
+                        notice: None,
+                        // A new entry: nothing from an earlier one is
+                        // recalled, not even through Undo.
+                        session: Default::default(),
                     },
                 };
                 tracing::info!(slot, "entering custom prompt mode");
@@ -575,13 +744,7 @@ impl ClipApp {
     /// Normal launches are hidden — only a hotkey summons the prompt —
     /// but the wizard and `--settings` both open a window immediately.
     pub fn startup_window_size(&self) -> Option<egui::Vec2> {
-        match self.app_state {
-            AppState::SetupWizard { .. } => Some(crate::ui::setup::SETUP_WIZARD_INNER_SIZE),
-            AppState::Settings { .. } => Some(crate::ui::settings::SETTINGS_INNER_SIZE),
-            AppState::ShowingGlossary { .. } => Some(crate::ui::glossary::GLOSSARY_INNER_SIZE),
-            AppState::ShowingTemplates { .. } => Some(crate::ui::templates::TEMPLATES_INNER_SIZE),
-            _ => None,
-        }
+        window::EditorKind::of(&self.app_state).map(window::EditorKind::initial_size)
     }
 
     /// Override the initial AppState. Used by main.rs to land in
@@ -589,7 +752,9 @@ impl ClipApp {
     pub fn with_initial_state(mut self, state_kind: InitialState) -> Self {
         match state_kind {
             InitialState::Idle => {} // already the default
-            InitialState::SetupWizard(mut model) => {
+            InitialState::SetupWizard(model) => {
+                let mut model = *model;
+                self.seed_setup_file(&mut model);
                 setup::seed_setup_verification(&mut self.setup_verification_gen, &mut model);
                 self.app_state = AppState::SetupWizard { model };
             }
@@ -615,34 +780,66 @@ impl ClipApp {
     /// Dismiss the current overlay and return to `Idle` (window hidden).
     /// Restores focus to the user's previous application.
     fn dismiss_to_idle(&mut self, ctx: &egui::Context) {
+        // Only the picker family returns focus: an inline job (or an
+        // editor) never re-activates the app a picker was summoned from.
+        self.forget_previous_app_if_replaced();
         self.app_state = AppState::Idle;
         self.set_window_visible(ctx, false);
         // Restore focus to the application the user was in before
         // clipt9n summoned its window (e.g. after a translation
         // completes or the user cancels).
         if let Some(pid) = self.previous_app_pid.take() {
+            #[cfg(test)]
+            self.activated_pids.push(pid);
             crate::platform::current().activate_pid(pid);
         }
     }
 
-    fn copy_to_clipboard(&self, text: &str) -> Result<(), TranslateError> {
-        let mut cb = ArboardClipboard::new()?;
-        cb.write_text(text)
+    /// The stored previous-app PID belongs to a picker session. Once
+    /// another view replaced the picker (an editor, an inline job), it is
+    /// stale: activating it later would yank focus to an unrelated app
+    /// (and could skip an inline paste).
+    pub(super) fn forget_previous_app_if_replaced(&mut self) {
+        if !owns_previous_app(&self.app_state) {
+            self.previous_app_pid = None;
+        }
+    }
+
+    /// Stop the running translation worker, if any (see `job_abort`).
+    pub(super) fn abort_job(&mut self) {
+        if let Some((gen, handle)) = self.job_abort.take() {
+            handle.abort();
+            tracing::info!(gen, "translation worker aborted");
+        }
+    }
+
+    fn copy_to_clipboard(&mut self, text: &str) -> Result<(), TranslateError> {
+        self.desktop_io.write_clipboard(text)
     }
 }
 
-fn dismiss_on_blur(state: &AppState) -> bool {
+/// States that belong to a picker session and hand focus back to the app
+/// it was summoned from when they end. `Idle` keeps whatever is stored
+/// until the next summon overwrites it.
+fn owns_previous_app(state: &AppState) -> bool {
     !matches!(
         state,
-        AppState::Settings { .. }
-            | AppState::SetupWizard { .. }
+        AppState::TranslatingInline { .. }
+            | AppState::ShowingHistory { .. }
             | AppState::ShowingGlossary { .. }
             | AppState::ShowingTemplates { .. }
+            | AppState::SetupWizard { .. }
+            | AppState::Settings { .. }
     )
 }
 
 fn wants_window(state: &AppState) -> bool {
-    !matches!(state, AppState::Idle | AppState::TranslatingInline { .. })
+    !matches!(
+        state,
+        AppState::Idle
+            | AppState::TranslatingInline { visible: false, .. }
+            | AppState::Translating { visible: false, .. }
+    )
 }
 
 impl eframe::App for ClipApp {
@@ -652,6 +849,10 @@ impl eframe::App for ClipApp {
     /// translation outcomes, the window-visibility switch itself) lives
     /// here rather than in `ui`.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if self.cfg.ui.theme != self.applied_theme {
+            theme::install_with(ctx, theme::ThemePref::from_config(&self.cfg.ui.theme));
+            self.applied_theme = self.cfg.ui.theme.clone();
+        }
         // No periodic repaint here on purpose: the event loop sleeps until
         // woken. Every channel drained below has a producer that calls
         // `request_repaint()` after sending (hotkeys via
@@ -659,108 +860,179 @@ impl eframe::App for ClipApp {
         // outcomes via `translation.rs`, setup checks and SIGHUP reloads
         // via `repaint_ctx`). Add a wake alongside any new producer rather
         // than reinstating a poll — see `repaint_ctx`.
+        self.settle_history_delete(std::time::Instant::now());
+        // Every native close is decided here first — this also runs while
+        // the window is hidden or occluded, when no UI pass would.
+        self.native_close_pending = false;
+        self.intercept_native_close(ctx);
+        // Blur first: a completion drained below must already see a
+        // hidden job's `previous_app_pid` cleared (plan §5).
+        self.handle_focus_change(ctx);
         self.drain_channels(ctx);
         self.drain_tray_events(ctx);
+        self.forget_previous_app_if_replaced();
         // Refresh even when the window remains hidden. Tray actions (notably
         // glossary reload) must update their status in this same cycle.
         self.refresh_tray_status();
 
         let want_visible = wants_window(&self.app_state);
+        if !want_visible || !ctx.input(|i| i.focused) {
+            // No focused window, no composition in it.
+            self.key_arming.reset_ime();
+        }
+        if want_visible {
+            self.apply_window_size(ctx);
+        }
         self.set_window_visible(ctx, want_visible);
     }
 
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        self.preprocess_input(raw_input);
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        let ctx = &ui.ctx().clone();
+        self.render(ui);
+    }
+}
+
+impl ClipApp {
+    /// One UI pass (eframe's `ui`, minus the frame, so tests can drive it
+    /// with `Context::run_ui`).
+    pub(crate) fn render(&mut self, ui: &mut egui::Ui) {
+        // Native close, for passes that didn't go through `logic` (tests);
+        // idempotent when `logic` already handled it.
+        self.intercept_native_close(ui.ctx());
+        let view_before = self.app_state.label();
+        // Commands accepted by another view (it changed between the
+        // raw-input hook and this pass) are dropped.
+        self.pending_commands
+            .retain(|(view, _)| *view == view_before);
+        // The same for the pass's own key, text and activation events: a
+        // view that replaced the one they were typed in (e.g. Review
+        // replacing Translating) never acts on them — and their keys
+        // count as spent, so a held key doesn't act on its repeats either.
+        if self
+            .input_view
+            .take()
+            .is_some_and(|view| view != view_before)
+        {
+            ui.ctx()
+                .input_mut(|i| i.events.retain(|e| !keys::is_view_input(e)));
+            let _ = self.execute(ui.ctx());
+        }
+        self.render_state(ui);
+        // History closed (or was replaced) this pass: its pending delete
+        // is final now, not at the next `logic`.
+        self.settle_history_delete(std::time::Instant::now());
+        if self.app_state.label() != view_before {
+            // A view change is an executed command: a key still held from
+            // it must not act on the next view (B14).
+            let _ = self.execute(ui.ctx());
+        }
+        // Queued commands never outlive the pass for their view.
+        self.pending_commands.clear();
+        self.native_close_pending = false;
+        // An IME composition belongs to the field it started in.
+        let window_focused = ui.ctx().input(|i| i.focused);
+        let focused = ui.ctx().memory(|m| m.focused());
+        self.key_arming.sync_ime_owner(
+            focused,
+            window_focused,
+            self.app_state.label() != view_before,
+        );
+        let control_focused = focused.is_some() && !ui.ctx().text_edit_focused();
+        self.key_arming.set_control_focused(control_focused);
+        self.last_focus = match &self.app_state {
+            AppState::ShowingHistory { model } => keys::FocusKind::History(model.focus),
+            _ => keys::FocusKind::Other,
+        };
+    }
+
+    fn render_state(&mut self, ui: &mut egui::Ui) {
         if !wants_window(&self.app_state) {
             // Idle: paint clean chrome.
             egui::CentralPanel::default()
-                .frame(egui::Frame::new().fill(theme::PANEL))
+                .frame(egui::Frame::new().fill(theme::palette(ui).surface))
                 .show(ui, |_| {});
             return;
         }
 
-        // Auto-dismiss on focus loss (Spotlight-style).
-        // No `dispatch_gen` bump needed here: if we were translating, the
-        // transition to Idle leaves `current_gen = None` in
-        // `handle_translation_done`, so any in-flight outcome is detected
-        // as stale (`Some(outcome.gen) != None`) and dropped silently.
-        //
-        // Clear `previous_app_pid` before dismissing — the user deliberately
-        // clicked away to another app, so we must not yank them back.
-        //
-        // Settings and SetupWizard opt out: they are forms, not Spotlight
-        // overlays. Users routinely tab away mid-edit (to a password
-        // manager for an API key, or to check a model id), and dismissing
-        // would throw away everything they typed. They close explicitly.
-        let focused = ctx.input(|i| i.focused);
-        let dismiss_on_blur = dismiss_on_blur(&self.app_state);
-        if dismiss_on_blur && pure::update_focus_loss_latch(focused, &mut self.has_been_focused) {
-            self.previous_app_pid = None;
-            self.dismiss_to_idle(ctx);
-            return;
-        }
+        // Focus loss is handled in `logic()` (`handle_focus_change`), per
+        // the §5 state table: pickers dismiss, editors and Custom stay, a
+        // running job hides and keeps going, a Review/Problem goes "Later".
 
-        // Render the active state and process keyboard.
+        // An editor without a native title bar (Linux) gets a drag strip
+        // along its top edge, so it can be moved out of the way.
+        if let Some(title) =
+            window::drag_strip_title(&self.app_state, window::native_editor_chrome())
+        {
+            let full = ui.available_rect_before_wrap();
+            let split = (full.top() + crate::ui::widgets::DRAG_STRIP_HEIGHT).min(full.bottom());
+            let strip = egui::Rect::from_min_max(full.min, egui::pos2(full.right(), split));
+            let below = egui::Rect::from_min_max(egui::pos2(full.left(), split), full.max);
+            crate::ui::widgets::drag_strip(
+                &mut ui.new_child(egui::UiBuilder::new().max_rect(strip)),
+                title,
+            );
+            let mut body = ui.new_child(egui::UiBuilder::new().max_rect(below));
+            self.render_view(&mut body);
+            ui.advance_cursor_after_rect(full);
+        } else {
+            self.render_view(ui);
+        }
+        // A transition this frame resizes in this frame.
+        if wants_window(&self.app_state) {
+            self.apply_window_size(ui.ctx());
+        }
+    }
+
+    /// Render the active state and process keyboard.
+    fn render_view(&mut self, ui: &mut egui::Ui) {
         match std::mem::replace(&mut self.app_state, AppState::Idle) {
-            AppState::Idle => unreachable!("handled above"),
-            AppState::TranslatingInline { .. } => unreachable!("handled above"),
+            AppState::Idle => {}
+            AppState::TranslatingInline {
+                gen,
+                action_label,
+                started_at,
+                target,
+                visible,
+            } => self.update_translating_inline(ui, gen, action_label, started_at, target, visible),
             AppState::Showing => self.update_showing(ui),
             AppState::EnteringCustom { model } => self.update_entering_custom(ui, model),
             AppState::ConfirmingSize {
-                pending_action,
-                action_label,
-                overlay_label,
+                job,
                 char_count,
                 preview,
+                custom_draft,
+                retry_of,
             } => {
-                self.update_confirming_size(
-                    ui,
-                    pending_action,
-                    action_label,
-                    overlay_label,
-                    char_count,
-                    preview,
-                );
+                self.update_confirming_size(ui, job, char_count, preview, custom_draft, retry_of);
             }
             AppState::Translating {
                 gen,
-                action_label,
-                overlay_label,
+                job,
                 started_at,
-                preview_mode,
+                visible,
+                retry_of,
             } => {
-                self.update_translating(
-                    ui,
-                    gen,
-                    action_label,
-                    overlay_label,
-                    started_at,
-                    preview_mode,
-                );
+                self.update_translating(ui, gen, job, started_at, visible, retry_of);
             }
             AppState::ShowingHistory { model } => self.update_showing_history(ui, model),
             AppState::ShowingGlossary { model } => self.update_showing_glossary(ui, model),
             AppState::ShowingTemplates { model } => self.update_showing_templates(ui, model),
             AppState::SetupWizard { model } => self.update_setup_wizard(ui, model),
             AppState::Settings { model } => self.update_settings(ui, model),
-            AppState::ShowingResult {
-                result_text,
-                source_text,
-                action_label,
-                detected_source_lang,
-                action,
-                slot,
-            } => {
-                self.update_showing_result(
-                    ui,
-                    result_text,
-                    source_text,
-                    action_label,
-                    detected_source_lang,
-                    action,
-                    slot,
-                );
+            AppState::ShowingResult { item, banner } => {
+                self.update_showing_result(ui, item, banner);
             }
+            AppState::ShowingProblem { item, status } => {
+                self.update_showing_problem(ui, item, status);
+            }
+            AppState::ShowingHeld {
+                expanded,
+                from_picker,
+            } => self.update_showing_held(ui, expanded, from_picker),
+            AppState::ConfirmingQuit { model } => self.update_confirming_quit(ui, model),
             AppState::ConfirmingTrayHide { model } => {
                 self.update_confirming_tray_hide(ui, model);
             }
@@ -770,6 +1042,7 @@ impl eframe::App for ClipApp {
 
 #[cfg(test)]
 mod focus_dismiss_tests {
+    use super::held::{blur_action, BlurAction};
     use super::*;
 
     #[test]
@@ -783,22 +1056,22 @@ mod focus_dismiss_tests {
         let glossary = AppState::ShowingGlossary {
             model: crate::ui::glossary::GlossaryModel::default(),
         };
-        assert!(!dismiss_on_blur(&setup));
-        assert!(!dismiss_on_blur(&settings));
         let templates = AppState::ShowingTemplates {
             model: Box::new(crate::ui::templates::TemplatesModel::default()),
         };
-        assert!(
-            !dismiss_on_blur(&glossary),
-            "the glossary editor holds typed work; blur must not discard it"
+        let history = AppState::ShowingHistory {
+            model: crate::ui::history::HistoryModel::default(),
+        };
+        for state in [&setup, &settings, &glossary, &templates, &history] {
+            assert_eq!(blur_action(state), BlurAction::Stay, "{}", state.label());
+        }
+        assert_eq!(
+            blur_action(&AppState::EnteringCustom {
+                model: crate::ui::custom_prompt::CustomPromptModel::default(),
+            }),
+            BlurAction::Stay,
+            "Custom is an editor: blur must not discard the draft"
         );
-        assert!(
-            !dismiss_on_blur(&templates),
-            "the template editor holds typed work; blur must not discard it"
-        );
-        assert!(dismiss_on_blur(&AppState::Showing));
-        assert!(dismiss_on_blur(&AppState::EnteringCustom {
-            model: crate::ui::custom_prompt::CustomPromptModel::default(),
-        }));
+        assert_eq!(blur_action(&AppState::Showing), BlurAction::Dismiss);
     }
 }

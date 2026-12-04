@@ -4,22 +4,13 @@
 
 use clipt9n::ui::setup::{draw, SetupOutcome, SetupWizardModel, Storage, WizardPhase};
 use egui::accesskit::Role;
-use egui_kittest::kittest::{by, Queryable};
+use egui_kittest::kittest::{by, NodeT, Queryable};
 use egui_kittest::Harness;
 use std::sync::{Arc, Mutex};
 use zeroize::Zeroizing;
 
 fn entry_model() -> SetupWizardModel {
-    SetupWizardModel {
-        provider: "anthropic".into(),
-        key: Zeroizing::new(String::new()),
-        show_key: false,
-        storage: Storage::Keychain,
-        test_translation: true,
-        phase: WizardPhase::Entry,
-        keychain_available: true,
-        ..Default::default()
-    }
+    SetupWizardModel::new("anthropic", true, None)
 }
 
 /// Verify that the env-var hint label under the Env storage radio reflects
@@ -54,6 +45,7 @@ fn switching_provider_updates_env_var_hint_under_env_radio() {
 
     let model_clone = Arc::clone(&model);
     let mut harness = Harness::builder()
+        .with_context_setup(clipt9n::ui::theme::install)
         .allow_missing_glyphs()
         .build_ui(move |ui| {
             let mut m = model_clone.lock().unwrap();
@@ -130,7 +122,11 @@ fn show_hide_toggle_flips_show_key_flag() {
     }));
 
     let model_clone = Arc::clone(&model);
+    // The wizard's own size: the key row is in view, not under the
+    // pinned test strip (a pointer click lands on what's on top).
     let mut harness = Harness::builder()
+        .with_context_setup(clipt9n::ui::theme::install)
+        .with_size(clipt9n::ui::setup::SETUP_WIZARD_INNER_SIZE)
         .allow_missing_glyphs()
         .build_ui(move |ui| {
             let mut m = model_clone.lock().unwrap();
@@ -195,48 +191,71 @@ fn show_hide_toggle_flips_show_key_flag() {
     }
 }
 
-/// Verify that the sample-translation checkbox toggles the visibility
-/// of the second check row.
+/// Declining the test turns the Primary into `Finish without testing`
+/// and says the key and model weren't tested.
 #[test]
-fn sample_translation_checkbox_toggles_second_check_row_visibility() {
+fn declining_the_test_request_offers_finish_without_testing() {
     let model = Arc::new(Mutex::new(SetupWizardModel {
-        test_translation: true,
+        key: Zeroizing::new("sk-ant-test".into()),
         ..entry_model()
     }));
 
     let model_clone = Arc::clone(&model);
     let mut harness = Harness::builder()
-        .allow_missing_glyphs()
+        .with_context_setup(clipt9n::ui::theme::install)
+        .with_size(clipt9n::ui::setup::SETUP_WIZARD_INNER_SIZE)
         .build_ui(move |ui| {
             let mut m = model_clone.lock().unwrap();
             let _ = draw(ui, &mut m);
         });
 
     harness.run();
-    let row_present = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        harness.get_by_label("Sample translation")
-    }))
-    .is_ok();
-    assert!(
-        row_present,
-        "second check row visible when test_translation=true"
-    );
+    let _ = harness.get_by_label("Verify");
+    let _ = harness.get_by_label("Send a test request");
 
-    // Flip the checkbox by setting test_translation to false.
-    {
-        let mut m = model.lock().unwrap();
-        m.test_translation = false;
-    }
+    model.lock().unwrap().test_translation = false;
     harness.run();
 
-    let row_absent = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        harness.get_by_label("Sample translation")
+    let _ = harness.get_by_label("Finish without testing");
+    let _ = harness.get_by_label("Key and model not tested.");
+    let verify_absent = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        harness.get_by_label("Verify")
     }))
     .is_err();
-    assert!(
-        row_absent,
-        "second check row hidden when test_translation=false"
+    assert!(verify_absent, "Verify yields to Finish without testing");
+}
+
+/// Env storage has no key field; its status row names the variable and
+/// Verify stays disabled while it is unset (B11).
+#[test]
+fn env_storage_shows_a_status_row_instead_of_a_key_field() {
+    std::env::remove_var("DEEPSEEK_API_KEY");
+    let mut m = SetupWizardModel::new("deepseek", true, None);
+    m.select_storage(Storage::Env);
+    let model = Arc::new(Mutex::new(m));
+    let model_clone = Arc::clone(&model);
+    let mut harness = Harness::builder()
+        .with_context_setup(clipt9n::ui::theme::install)
+        .with_size(clipt9n::ui::setup::SETUP_WIZARD_INNER_SIZE)
+        .build_ui(move |ui| {
+            let mut m = model_clone.lock().unwrap();
+            let _ = draw(ui, &mut m);
+        });
+    harness.run();
+
+    let key_field_absent = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        harness.get_by_label("API key")
+    }))
+    .is_err();
+    assert!(key_field_absent, "no key field under Env storage");
+    let _ = harness.get_by_label(
+        "$DEEPSEEK_API_KEY isn't set in clipt9n's environment. Set it where clipt9n is \
+         launched from, then relaunch clipt9n.",
     );
+    assert!(harness
+        .get_by_label("Verify")
+        .accesskit_node()
+        .is_disabled());
 }
 
 /// Verify that the Save-and-start button is only visible and the Verify
@@ -250,6 +269,7 @@ fn save_and_start_button_only_visible_in_done_phase() {
 
     let model_clone = Arc::clone(&model);
     let mut harness = Harness::builder()
+        .with_context_setup(clipt9n::ui::theme::install)
         .allow_missing_glyphs()
         .build_ui(move |ui| {
             let mut m = model_clone.lock().unwrap();
@@ -259,7 +279,7 @@ fn save_and_start_button_only_visible_in_done_phase() {
     harness.run();
     // Phase is Entry — only Verify button is visible.
     let verify_present = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        harness.get_by_label("Verify →")
+        harness.get_by_label("Verify")
     }))
     .is_ok();
     assert!(
@@ -268,7 +288,7 @@ fn save_and_start_button_only_visible_in_done_phase() {
     );
 
     let save_absent = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        harness.get_by_label("Save and start ✓")
+        harness.get_by_label("Save & finish")
     }))
     .is_err();
     assert!(save_absent, "Save button must be absent in Entry phase");
@@ -284,19 +304,19 @@ fn save_and_start_button_only_visible_in_done_phase() {
     harness.run();
 
     let verify_absent = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        harness.get_by_label("Verify →")
+        harness.get_by_label("Verify")
     }))
     .is_err();
     assert!(verify_absent, "Verify must yield to Save in Done phase");
 
     let save_present = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        harness.get_by_label("Save and start ✓")
+        harness.get_by_label("Save & finish")
     }))
     .is_ok();
     assert!(save_present, "Save button must be visible in Done phase");
 }
 
-/// Verify that clicking "Verify →" emits `SetupOutcome::Verify`.
+/// Verify that clicking "Verify" emits `SetupOutcome::Verify`.
 ///
 /// kittest 0.31.1 adaptations:
 /// - `Harness::new_state` / `harness.state()` don't exist — we use
@@ -320,6 +340,7 @@ fn verify_button_click_does_not_panic_when_check_handler_is_absent() {
     // Render at the real wizard window size: at kittest's 800x600 default
     // the Verify button lays out just below the viewport.
     let mut harness = Harness::builder()
+        .with_context_setup(clipt9n::ui::theme::install)
         .allow_missing_glyphs()
         .with_size(clipt9n::ui::setup::SETUP_WIZARD_INNER_SIZE)
         .build_ui(move |ui| {
@@ -334,12 +355,12 @@ fn verify_button_click_does_not_panic_when_check_handler_is_absent() {
 
     // Try AccessKit .click() first.
     let click_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        harness.get_by_label("Verify →").click();
+        harness.get_by_label("Verify").click();
     }));
 
     if click_result.is_err() {
         // Fallback: raw pixel events at the Verify button's bounds center.
-        let label_node = harness.get(by().role(Role::Label).label("Verify →").include_labels());
+        let label_node = harness.get(by().role(Role::Label).label("Verify").include_labels());
         let center = label_node.rect().center();
         let modifiers = egui::Modifiers::default();
         {
@@ -384,6 +405,7 @@ fn provider_key_link_emits_url_outcome_for_selected_provider() {
     let model_clone = Arc::clone(&model);
     let outcome_clone = Arc::clone(&outcome);
     let mut harness = Harness::builder()
+        .with_context_setup(clipt9n::ui::theme::install)
         .allow_missing_glyphs()
         .build_ui(move |ui| {
             let mut m = model_clone.lock().unwrap();
@@ -393,14 +415,10 @@ fn provider_key_link_emits_url_outcome_for_selected_provider() {
         });
     harness.run();
 
-    // The link is rendered via `ui.link(...)`. Locate the node by its
-    // visible label and inject a raw pointer click — matches the
-    // existing pattern in this file because AccessKit-targeted clicks
-    // do not route through egui's hit-test for non-Button widgets.
-    let link_node = harness.get(
-        by().label("Get your API key from the provider dashboard")
-            .include_labels(),
-    );
+    // The link is a `Link`-role label named without its decorative ↗.
+    // Inject a raw pointer click at it — the existing pattern in this
+    // file.
+    let link_node = harness.get(by().role(Role::Link).label("Get an API key"));
     let center = link_node.rect().center();
     let modifiers = egui::Modifiers::default();
     {
@@ -429,4 +447,181 @@ fn provider_key_link_emits_url_outcome_for_selected_provider() {
         )),
         "Gemini provider should produce the Gemini dashboard URL outcome"
     );
+}
+
+/// Finding: at a short height the Test section (the disclosure and the
+/// opt-out) scrolled below the fold while the enabled Verify was pinned,
+/// so the test request could be sent without seeing where it goes. Both
+/// are pinned right above the footer — at the 480×420 minimum and at
+/// 125% zoom (the same window in 1.25× larger points).
+#[test]
+fn the_test_disclosure_and_opt_out_stay_next_to_verify_at_min_size_and_zoom() {
+    for size in [
+        egui::vec2(480.0, 420.0),
+        egui::vec2(480.0 / 1.25, 420.0 / 1.25),
+    ] {
+        let model = Arc::new(Mutex::new(SetupWizardModel {
+            key: Zeroizing::new("sk-ant-test".into()),
+            ..entry_model()
+        }));
+        let m = Arc::clone(&model);
+        let mut harness = Harness::builder()
+            .with_context_setup(clipt9n::ui::theme::install)
+            .with_size(size)
+            .allow_missing_glyphs()
+            .build_ui(move |ui| {
+                let _ = draw(ui, &mut m.lock().unwrap());
+            });
+        harness.run();
+        harness.run();
+        let window = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+        let verify = harness.get_by_label("Verify").rect();
+        let disclosure = harness
+            .get(
+                by().label_contains("Sends one short test request to")
+                    .include_labels(),
+            )
+            .rect();
+        let opt_out = harness.get_by_label("Send a test request").rect();
+        for (name, r) in [("disclosure", disclosure), ("opt-out", opt_out)] {
+            assert!(window.contains_rect(r), "{size:?}: {name} at {r:?}");
+            assert!(
+                r.bottom() <= verify.top() + 0.5,
+                "{size:?}: {name} {r:?} is above Verify {verify:?}"
+            );
+            assert!(
+                verify.top() - r.bottom() < 120.0,
+                "{size:?}: {name} sits next to the footer, not up in the body"
+            );
+        }
+        let _ = harness.get(
+            by().label_contains("test request to claude")
+                .label_contains("api.anthropic.com")
+                .include_labels(),
+        );
+    }
+}
+
+/// Sibling of the review-round-6 Source finding: the Advanced disclosure
+/// exposes its expanded/collapsed state, not just a chevron.
+#[test]
+fn the_advanced_disclosure_exposes_its_expanded_state() {
+    let model = Arc::new(Mutex::new(entry_model()));
+    let model_clone = Arc::clone(&model);
+    let mut harness = Harness::builder()
+        .with_context_setup(clipt9n::ui::theme::install)
+        .with_size(clipt9n::ui::setup::SETUP_WIZARD_INNER_SIZE)
+        .allow_missing_glyphs()
+        .build_ui(move |ui| {
+            let mut m = model_clone.lock().unwrap();
+            let _ = draw(ui, &mut m);
+        });
+    harness.run();
+    let expanded = |h: &Harness<'_>| {
+        h.get_by_label("Advanced")
+            .accesskit_node()
+            .data()
+            .is_expanded()
+    };
+    assert_eq!(expanded(&harness), Some(false));
+    model.lock().unwrap().advanced_open = true;
+    harness.run();
+    assert_eq!(expanded(&harness), Some(true));
+}
+
+/// Round-7 finding (Setup sibling): undo in the key field must not restore
+/// a key typed for the previous provider after a provider switch cleared it.
+#[test]
+fn undo_in_the_key_field_cannot_restore_another_providers_key() {
+    let model = Arc::new(Mutex::new(entry_model()));
+    let model_clone = Arc::clone(&model);
+    let mut harness = Harness::builder()
+        .with_context_setup(clipt9n::ui::theme::install)
+        .allow_missing_glyphs()
+        .with_size(egui::vec2(720.0, 900.0))
+        .build_ui(move |ui| {
+            let mut m = model_clone.lock().unwrap();
+            let _ = draw(ui, &mut m);
+        });
+    harness.run();
+    key_field(&harness).focus();
+    harness.run_steps(2);
+    harness.event(egui::Event::Text("sk-ant-typed".into()));
+    harness.run_steps(12);
+    assert_eq!(model.lock().unwrap().key.as_str(), "sk-ant-typed");
+
+    model.lock().unwrap().select_provider("openai");
+    harness.run_steps(2);
+    assert!(model.lock().unwrap().key.is_empty());
+    key_field(&harness).focus();
+    harness.run_steps(2);
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+    harness.run_steps(2);
+    assert!(
+        model.lock().unwrap().key.is_empty(),
+        "undo restored {:?} for OpenAI",
+        model.lock().unwrap().key.as_str()
+    );
+}
+
+fn key_field<'a>(harness: &'a Harness<'static>) -> egui_kittest::Node<'a> {
+    harness
+        .query_all(by().label("API key"))
+        .find(|n| n.accesskit_node().role() != Role::Label)
+        .expect("the key field")
+}
+
+/// Round-9 finding: at 600×480 Tab reached the API key field while it sat
+/// below the pinned test strip. Every control focused by keyboard must be
+/// scrolled into the body's clip rect, focus ring included.
+#[test]
+fn tab_focus_scrolls_each_control_into_the_body_clip_rect() {
+    let size = egui::vec2(600.0, 480.0);
+    let model = Arc::new(Mutex::new(entry_model()));
+    let m = Arc::clone(&model);
+    let mut harness = Harness::builder()
+        .with_context_setup(clipt9n::ui::theme::install)
+        .with_size(size)
+        .allow_missing_glyphs()
+        .build_ui(move |ui| {
+            let _ = draw(ui, &mut m.lock().unwrap());
+        });
+    harness.run();
+    harness.run();
+    // The pinned strip starts at the test disclosure's top.
+    let strip_top = harness
+        .get(
+            by().label_contains("Sends one short test request to")
+                .include_labels(),
+        )
+        .rect()
+        .top()
+        .min(harness.get_by_label("Send a test request").rect().top());
+    // The pinned strip and footer controls (fixed; visible by construction).
+    let pinned: Vec<egui::Rect> = ["Send a test request", "Verify", "Cancel"]
+        .iter()
+        .filter_map(|l| harness.query_by_label(l).map(|n| n.rect()))
+        .collect();
+    let mut reached_key = false;
+    for _ in 0..30 {
+        harness.key_press(egui::Key::Tab);
+        harness.run_steps(4);
+        let focused = harness.ctx.memory(|m| m.focused());
+        let Some(id) = focused else { continue };
+        let Some(resp) = harness.ctx.read_response(id) else {
+            continue;
+        };
+        let rect = resp.rect.expand(clipt9n::ui::widgets::FOCUS_RING_OUTSET);
+        if pinned.contains(&resp.rect) {
+            continue;
+        }
+        assert!(
+            rect.top() >= -0.5 && rect.bottom() <= strip_top + 0.5,
+            "focused {id:?} at {rect:?} is outside the body (strip at {strip_top})"
+        );
+        if key_field(&harness).rect() == resp.rect {
+            reached_key = true;
+        }
+    }
+    assert!(reached_key, "Tab never reached the API key field");
 }

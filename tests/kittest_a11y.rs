@@ -55,11 +55,11 @@ fn setup_wizard_provider_cards_are_queryable_by_label() {
         "Ollama (local)",
     ] {
         let found = std::panic::catch_unwind(AssertUnwindSafe(|| {
-            harness.get(by().role(Role::Button).label(label))
+            harness.get(by().role(Role::RadioButton).label(label))
         }));
         assert!(
             found.is_ok(),
-            "provider card '{label}' should expose Role::Button in AccessKit tree after M7.B \
+            "provider card '{label}' should expose Role::RadioButton in AccessKit tree after M7.B \
              WidgetInfo::labeled backfill — Frame+interact did not carry a WidgetType::Button \
              identity before this fix"
         );
@@ -264,15 +264,16 @@ fn translating_overlay_animated_path_renders_without_panic() {
         overlay_label: "Rewriting for clarity…".into(),
         provider_model: "gpt-4o".into(),
         elapsed: Duration::from_millis(640),
-        reduced_motion: false, // Exercise the animated bar path.
+        reduced_motion: false, // Exercise the spinner path.
     };
     let mut harness = Harness::builder()
         .allow_missing_glyphs()
         .build_ui(move |ui| {
             let _ = draw(ui, &model);
         });
-    // Must not panic.
-    harness.run();
+    // Must not panic. The spinner repaints forever, so step, don't settle.
+    harness.run_steps(3);
+    harness.get_by_label("Translation in progress");
 }
 
 /// The size-confirm modal's Cancel and Send buttons must carry
@@ -285,6 +286,9 @@ fn size_confirm_buttons_have_accessible_labels() {
         char_count: 5_000,
         preview: "Lorem ipsum dolor sit amet…".into(),
         action_label: "Translate to Deutsch".into(),
+        destination: "api.anthropic.com".into(),
+        large: true,
+        ..Default::default()
     };
     let mut harness = Harness::builder()
         .allow_missing_glyphs()
@@ -312,7 +316,7 @@ fn tray_modal_renders_without_animation_for_reduced_motion() {
     use clipt9n::ui::tray_modal::{draw, TrayHideModel};
 
     let model = TrayHideModel {
-        hotkey_display: "Cmd+Option+T".into(),
+        hotkey_display: Some("Cmd+Option+T".into()),
     };
     let mut harness = Harness::builder()
         .allow_missing_glyphs()

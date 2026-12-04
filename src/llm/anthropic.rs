@@ -77,10 +77,30 @@ struct AnthropicContent {
 #[async_trait]
 impl LlmProvider for AnthropicProvider {
     async fn complete(&self, system: &str, user: &str) -> Result<String, TranslateError> {
+        self.send(system, user, 4096, &self.backoffs).await
+    }
+
+    /// One attempt, `max_tokens: 16` (required by the Messages API).
+    async fn verify_sample(&self) -> Result<String, TranslateError> {
+        let reply = self
+            .send(super::VERIFY_SYSTEM, super::VERIFY_PROMPT, 16, &[])
+            .await?;
+        super::non_empty_reply(reply, 200)
+    }
+}
+
+impl AnthropicProvider {
+    async fn send(
+        &self,
+        system: &str,
+        user: &str,
+        max_tokens: u32,
+        backoffs: &[Duration],
+    ) -> Result<String, TranslateError> {
         let url = self.endpoint.request_url("messages");
         let body = AnthropicRequest {
             model: &self.model,
-            max_tokens: 4096,
+            max_tokens,
             system,
             messages: vec![AnthropicMessage {
                 role: "user",
@@ -92,7 +112,7 @@ impl LlmProvider for AnthropicProvider {
             message: format!("serialising request: {e}"),
         })?;
 
-        with_retry(&self.backoffs, || {
+        with_retry(backoffs, || {
             let body_bytes = body_bytes.clone();
             let url = url.clone();
             let api_key = self.api_key.clone();

@@ -75,6 +75,10 @@ extern "C" {
     // signature at the call site (the standard Rust idiom for
     // direct objc FFI without the `objc2` crate).
     fn objc_msgSend();
+    fn objc_autoreleasePoolPush() -> *mut c_void;
+    fn objc_autoreleasePoolPop(pool: *mut c_void);
+    #[cfg(not(target_arch = "aarch64"))]
+    fn objc_msgSend_stret();
 }
 
 #[derive(Default)]
@@ -145,8 +149,18 @@ impl Platform for MacOsPlatform {
         post_cmd_v()
     }
 
-    fn clipboard_change_count(&self) -> Option<i64> {
+    fn clipboard_revision(&self) -> Option<i64> {
         unsafe { pasteboard_change_count() }
+    }
+
+    fn clipboard_is_plain(&self) -> Option<bool> {
+        // Fail closed: anything we can't inspect counts as "not plain".
+        Some(unsafe { pasteboard_types() }.is_some_and(|items| pasteboard_is_plain(&items)))
+    }
+
+    fn clipboard_revision_counts_writes(&self) -> bool {
+        // `changeCount` moves once per `clearContents`, i.e. once per copy.
+        true
     }
 
     fn active_destination_identity(&self) -> Option<DestinationIdentity> {
@@ -164,6 +178,104 @@ impl Platform for MacOsPlatform {
 
     fn activate_pid(&self, pid: i32) {
         unsafe { activate_running_application(pid) };
+    }
+
+    fn work_area_at(&self, point: egui::Pos2, _window_scale: f32) -> Option<egui::Rect> {
+        // Cocoa screen frames are already in the same points as `point`
+        // on every display; no physical-pixel step needed.
+        // SAFETY: NSScreen class methods are main-thread only; the app
+        // calls this from `eframe::App::logic` / `ui`, i.e. the main thread.
+        let screens = unsafe { screen_frames() }?;
+        work_area_containing(&screens, point)
+    }
+}
+
+/// `frame` and `visibleFrame` of one `NSScreen`, in Cocoa coordinates
+/// (bottom-left origin at the primary screen's bottom-left).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct ScreenFrames {
+    frame: CgRect,
+    visible: CgRect,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+struct CgRect {
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+}
+
+/// Map Cocoa screen frames to a top-left-origin work area containing
+/// `point` (falling back to the primary screen when no screen does).
+fn work_area_containing(screens: &[ScreenFrames], point: egui::Pos2) -> Option<egui::Rect> {
+    let primary_h = screens.first()?.frame.h;
+    let flip = |r: CgRect| {
+        egui::Rect::from_min_size(
+            egui::pos2(r.x as f32, (primary_h - (r.y + r.h)) as f32),
+            egui::vec2(r.w as f32, r.h as f32),
+        )
+    };
+    let screen = screens
+        .iter()
+        .find(|s| flip(s.frame).contains(point))
+        .or_else(|| screens.first())?;
+    Some(flip(screen.visible))
+}
+
+/// `[[NSScreen screens] ...]` frames, primary first.
+///
+/// Safety: main thread only.
+unsafe fn screen_frames() -> Option<Vec<ScreenFrames>> {
+    let cls: Class = objc_getClass(c"NSScreen".as_ptr());
+    if cls.is_null() {
+        return None;
+    }
+    let screens_sel: Sel = sel_registerName(c"screens".as_ptr());
+    let screens_fn: extern "C" fn(Class, Sel) -> Id =
+        std::mem::transmute(objc_msgSend as *const ());
+    let array = screens_fn(cls, screens_sel);
+    if array.is_null() {
+        return None;
+    }
+    let count_sel: Sel = sel_registerName(c"count".as_ptr());
+    let count_fn: extern "C" fn(Id, Sel) -> usize = std::mem::transmute(objc_msgSend as *const ());
+    let at_sel: Sel = sel_registerName(c"objectAtIndex:".as_ptr());
+    let at_fn: extern "C" fn(Id, Sel, usize) -> Id = std::mem::transmute(objc_msgSend as *const ());
+    let frame_sel: Sel = sel_registerName(c"frame".as_ptr());
+    let visible_sel: Sel = sel_registerName(c"visibleFrame".as_ptr());
+    let n = count_fn(array, count_sel);
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        let screen = at_fn(array, at_sel, i);
+        if screen.is_null() {
+            continue;
+        }
+        out.push(ScreenFrames {
+            frame: rect_msg(screen, frame_sel),
+            visible: rect_msg(screen, visible_sel),
+        });
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+/// Send a message returning an `NSRect`. On arm64 a 4×f64 struct comes
+/// back in registers through plain `objc_msgSend`; on x86_64 it needs
+/// the `_stret` variant.
+unsafe fn rect_msg(obj: Id, sel: Sel) -> CgRect {
+    #[cfg(target_arch = "aarch64")]
+    {
+        let f: extern "C" fn(Id, Sel) -> CgRect = std::mem::transmute(objc_msgSend as *const ());
+        f(obj, sel)
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    {
+        let mut r = CgRect::default();
+        let f: extern "C" fn(*mut CgRect, Id, Sel) =
+            std::mem::transmute(objc_msgSend_stret as *const ());
+        f(&mut r, obj, sel);
+        r
     }
 }
 
@@ -337,6 +449,84 @@ unsafe fn pasteboard_change_count() -> Option<i64> {
     let change_count: extern "C" fn(Id, Sel) -> c_long =
         std::mem::transmute(objc_msgSend as *const ());
     Some(change_count(pasteboard, change_count_sel) as i64)
+}
+
+/// UTIs (and legacy names) that carry nothing but plain text. Rich text,
+/// HTML, files, images, `org.nspasteboard.*` markers (concealed,
+/// transient) and anything unknown are not on this list.
+const PLAIN_TEXT_TYPES: &[&str] = &[
+    "public.utf8-plain-text",
+    "public.utf16-plain-text",
+    "public.utf16-external-plain-text",
+    "public.plain-text",
+    "public.text",
+    "NSStringPboardType",
+];
+
+/// Plain means a genuinely empty pasteboard (zero items) or exactly one
+/// item whose types are all plain-text representations.
+fn pasteboard_is_plain(items: &[Vec<String>]) -> bool {
+    match items {
+        [] => true,
+        [types] => {
+            !types.is_empty() && types.iter().all(|t| PLAIN_TEXT_TYPES.contains(&t.as_str()))
+        }
+        _ => false,
+    }
+}
+
+/// `[NSPasteboard generalPasteboard].pasteboardItems`, as each item's
+/// type identifiers. `None` when anything along the way is nil.
+unsafe fn pasteboard_types() -> Option<Vec<Vec<String>>> {
+    let pool = objc_autoreleasePoolPush();
+    let result = (|| {
+        let cls: Class = objc_getClass(c"NSPasteboard".as_ptr());
+        if cls.is_null() {
+            return None;
+        }
+        let send_id: extern "C" fn(Id, Sel) -> Id = std::mem::transmute(objc_msgSend as *const ());
+        let send_count: extern "C" fn(Id, Sel) -> usize =
+            std::mem::transmute(objc_msgSend as *const ());
+        let send_index: extern "C" fn(Id, Sel, usize) -> Id =
+            std::mem::transmute(objc_msgSend as *const ());
+        let send_utf8: extern "C" fn(Id, Sel) -> *const c_char =
+            std::mem::transmute(objc_msgSend as *const ());
+        let pasteboard = send_id(cls, sel_registerName(c"generalPasteboard".as_ptr()));
+        if pasteboard.is_null() {
+            return None;
+        }
+        let count_sel = sel_registerName(c"count".as_ptr());
+        let index_sel = sel_registerName(c"objectAtIndex:".as_ptr());
+        let items = send_id(pasteboard, sel_registerName(c"pasteboardItems".as_ptr()));
+        if items.is_null() {
+            return None;
+        }
+        let mut out = Vec::new();
+        for i in 0..send_count(items, count_sel) {
+            let item = send_index(items, index_sel, i);
+            let types = send_id(item, sel_registerName(c"types".as_ptr()));
+            if item.is_null() || types.is_null() {
+                return None;
+            }
+            let mut names = Vec::new();
+            for j in 0..send_count(types, count_sel) {
+                let name = send_index(types, index_sel, j);
+                let utf8 = send_utf8(name, sel_registerName(c"UTF8String".as_ptr()));
+                if utf8.is_null() {
+                    return None;
+                }
+                names.push(
+                    std::ffi::CStr::from_ptr(utf8)
+                        .to_string_lossy()
+                        .into_owned(),
+                );
+            }
+            out.push(names);
+        }
+        Some(out)
+    })();
+    objc_autoreleasePoolPop(pool);
+    result
 }
 
 /// Call `[[NSApplication sharedApplication] setActivationPolicy: policy]`.
@@ -562,6 +752,52 @@ mod tests {
     // Shells out to `defaults` on macOS; <50ms on real hardware but may slow
     // or fail in sandboxed CI environments. Mark `#[ignore]` if that happens.
     #[test]
+    fn work_area_flips_cocoa_coordinates_and_picks_the_screen_under_the_point() {
+        let primary = ScreenFrames {
+            frame: CgRect {
+                x: 0.0,
+                y: 0.0,
+                w: 1440.0,
+                h: 900.0,
+            },
+            visible: CgRect {
+                x: 0.0,
+                y: 70.0,
+                w: 1440.0,
+                h: 805.0,
+            },
+        };
+        // A second display above-right of the primary.
+        let second = ScreenFrames {
+            frame: CgRect {
+                x: 1440.0,
+                y: 900.0,
+                w: 1920.0,
+                h: 1080.0,
+            },
+            visible: CgRect {
+                x: 1440.0,
+                y: 900.0,
+                w: 1920.0,
+                h: 1055.0,
+            },
+        };
+        let screens = [primary, second];
+        let wa = work_area_containing(&screens, egui::pos2(100.0, 100.0)).unwrap();
+        // Menu bar (25pt) on top, Dock (70pt) at the bottom.
+        assert_eq!(
+            wa,
+            egui::Rect::from_min_size(egui::pos2(0.0, 25.0), egui::vec2(1440.0, 805.0))
+        );
+        let wa = work_area_containing(&screens, egui::pos2(2000.0, -500.0)).unwrap();
+        assert_eq!(wa.min, egui::pos2(1440.0, -1055.0));
+        // Off every screen → primary.
+        let wa = work_area_containing(&screens, egui::pos2(-5000.0, 0.0)).unwrap();
+        assert_eq!(wa.min.y, 25.0);
+        assert!(work_area_containing(&[], egui::pos2(0.0, 0.0)).is_none());
+    }
+
+    #[test]
     fn macos_reduced_motion_does_not_panic() {
         let _ = MacOsPlatform.reduced_motion();
     }
@@ -571,5 +807,34 @@ mod tests {
         if let Some(identity) = MacOsPlatform.active_destination_identity() {
             assert_eq!(identity, identity.clone());
         }
+    }
+
+    #[test]
+    fn only_a_single_plain_text_item_or_an_empty_pasteboard_is_plain() {
+        let v = |types: &[&str]| types.iter().map(|t| t.to_string()).collect::<Vec<_>>();
+        assert!(pasteboard_is_plain(&[]));
+        assert!(pasteboard_is_plain(&[v(&[
+            "public.utf8-plain-text",
+            "NSStringPboardType"
+        ])]));
+        assert!(!pasteboard_is_plain(&[v(&[
+            "public.utf8-plain-text",
+            "public.rtf"
+        ])]));
+        assert!(!pasteboard_is_plain(&[v(&["public.png"])]));
+        assert!(!pasteboard_is_plain(&[
+            v(&["public.utf8-plain-text"]),
+            v(&["public.utf8-plain-text"])
+        ]));
+        assert!(!pasteboard_is_plain(&[v(&[
+            "public.utf8-plain-text",
+            "org.nspasteboard.ConcealedType"
+        ])]));
+        assert!(!pasteboard_is_plain(&[v(&[])]));
+    }
+
+    #[test]
+    fn clipboard_inspection_does_not_panic() {
+        let _ = MacOsPlatform.clipboard_is_plain();
     }
 }

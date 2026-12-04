@@ -4,13 +4,13 @@
 //! body for state inspection between frames.
 
 use clipt9n::ui::tray_modal::{draw, TrayHideModel, TrayHideOutcome};
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::Harness;
 use std::sync::{Arc, Mutex};
 
 fn entry_model() -> TrayHideModel {
     TrayHideModel {
-        hotkey_display: "Cmd+Option+T".into(),
+        hotkey_display: Some("Cmd+Option+T".into()),
     }
 }
 
@@ -54,7 +54,7 @@ fn hide_button_dispatches_confirm_outcome() {
         });
 
     harness.run();
-    let hide_btn = harness.get_by_label("Hide");
+    let hide_btn = harness.get_by_label("Hide icon");
     hide_btn.click();
     harness.run();
 
@@ -65,7 +65,7 @@ fn hide_button_dispatches_confirm_outcome() {
 #[test]
 fn modal_displays_configured_hotkey() {
     let model = TrayHideModel {
-        hotkey_display: "Ctrl+Shift+Z".into(),
+        hotkey_display: Some("Ctrl+Shift+Z".into()),
     };
     let mut harness = Harness::builder()
         .allow_missing_glyphs()
@@ -120,4 +120,38 @@ fn esc_key_dispatches_cancel() {
 
     let recorded = outcome.lock().unwrap();
     assert_eq!(*recorded, Some(TrayHideOutcome::Cancel));
+}
+
+/// Review round 6: without a registered picker shortcut the icon is the
+/// only way back to held work — Hide is disabled, says why, and Enter
+/// does not confirm.
+#[test]
+fn hide_is_disabled_and_explained_without_a_registered_shortcut() {
+    let outcome: Arc<Mutex<Option<TrayHideOutcome>>> = Arc::new(Mutex::new(None));
+    let model = TrayHideModel {
+        hotkey_display: None,
+    };
+    let outcome_clone = Arc::clone(&outcome);
+    let mut harness = Harness::builder()
+        .allow_missing_glyphs()
+        .build_ui(move |ui| {
+            if let Some(o) = draw(ui, &model) {
+                *outcome_clone.lock().unwrap() = Some(o);
+            }
+        });
+    harness.run();
+    assert!(harness
+        .get_by_label("Hide icon")
+        .accesskit_node()
+        .is_disabled());
+    assert!(harness
+        .query_by_label_contains("No clipt9n shortcut is active")
+        .is_some());
+    assert!(harness
+        .query_by_label_contains("You can still summon")
+        .is_none());
+    harness.get_by_label("Hide icon").click();
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+    assert_eq!(*outcome.lock().unwrap(), None);
 }

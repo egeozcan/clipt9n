@@ -1,12 +1,10 @@
 //! Transactional configuration and credential commit flow.
 
-use std::fs::{File, OpenOptions};
-use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use zeroize::Zeroizing;
 
+use crate::app::atomic::{commit, read_with_baseline, CommitError, CommitOp, FileBaseline};
 use crate::config::Config;
 use crate::error::TranslateError;
 use crate::platform::Platform;
@@ -54,14 +52,19 @@ where
         Self { fs, credentials }
     }
 
+    /// The file store, e.g. to read back the baseline it committed.
+    pub fn store(&self) -> &F {
+        &self.fs
+    }
+
     pub fn commit(
         &self,
         mut candidate: Config,
         credential: Credential,
     ) -> Result<CommittedConfig, TranslateError> {
-        candidate.validate()?;
+        candidate.validate_for_commit()?;
         let rollback = self.credentials.store(&mut candidate, credential)?;
-        if let Err(validation_error) = candidate.validate() {
+        if let Err(validation_error) = candidate.validate_for_commit() {
             return match self.credentials.rollback(rollback) {
                 Ok(()) => Err(validation_error),
                 Err(rollback_error) => Err(TranslateError::Config(format!(
@@ -81,14 +84,40 @@ where
     }
 }
 
-#[derive(Debug, Clone)]
+/// Disk-backed config store. With a baseline (`guarded`) every write is an
+/// `app::atomic::commit` that refuses to replace a file edited since the
+/// baseline was captured; without one (`new`, CLI `persist`) it writes over
+/// whatever is there.
+#[derive(Debug)]
 pub struct DiskAtomicConfig {
     path: PathBuf,
+    baseline: Option<FileBaseline>,
+    /// Baseline of the bytes this store last committed, for the editor's
+    /// next save.
+    committed: std::sync::Mutex<Option<FileBaseline>>,
 }
 
 impl DiskAtomicConfig {
     pub fn new(path: impl Into<PathBuf>) -> Self {
-        Self { path: path.into() }
+        Self {
+            path: path.into(),
+            baseline: None,
+            committed: std::sync::Mutex::new(None),
+        }
+    }
+
+    /// Only replace the file while it still matches `baseline` — the bytes
+    /// the editor loaded or last committed.
+    pub fn guarded(path: impl Into<PathBuf>, baseline: FileBaseline) -> Self {
+        Self {
+            baseline: Some(baseline),
+            ..Self::new(path)
+        }
+    }
+
+    /// Baseline of the last successful write, if any.
+    pub fn committed_baseline(&self) -> Option<FileBaseline> {
+        *self.committed.lock().unwrap_or_else(|p| p.into_inner())
     }
 
     fn replace_with_platform<P: Platform + ?Sized>(
@@ -98,166 +127,56 @@ impl DiskAtomicConfig {
     ) -> Result<(), TranslateError> {
         let contents = toml::to_string_pretty(candidate)
             .map_err(|e| TranslateError::Config(format!("serializing config: {e}")))?;
-        let parent = self
-            .path
-            .parent()
-            .ok_or_else(|| TranslateError::Config("config path has no parent".into()))?;
-        std::fs::create_dir_all(parent)
-            .map_err(|e| TranslateError::Config(format!("creating {}: {e}", parent.display())))?;
-
-        let previous = match std::fs::read(&self.path) {
-            Ok(bytes) => Some(bytes),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-            Err(error) => {
-                return Err(TranslateError::Config(format!(
-                    "snapshotting existing config {}: {error}",
-                    self.path.display()
-                )))
-            }
-        };
-        let (temp_path, mut temp) = create_same_directory_temp(parent, &self.path)?;
-        let staged = (|| {
-            temp.write_all(contents.as_bytes()).map_err(|e| {
-                TranslateError::Config(format!("writing {}: {e}", temp_path.display()))
-            })?;
-            temp.flush().map_err(|e| {
-                TranslateError::Config(format!("flushing {}: {e}", temp_path.display()))
-            })?;
-            temp.sync_all().map_err(|e| {
-                TranslateError::Config(format!("syncing {}: {e}", temp_path.display()))
-            })?;
-            platform.replace_file(&temp_path, &self.path).map_err(|e| {
-                TranslateError::Config(format!(
-                    "replacing {} with {}: {e}",
-                    self.path.display(),
-                    temp_path.display()
-                ))
-            })?;
-            if let Err(sync_error) = platform.sync_parent_directory(parent) {
-                return match restore_visible_config(
-                    platform,
-                    parent,
-                    &self.path,
-                    previous.as_deref(),
-                ) {
-                    Ok(()) => Err(TranslateError::Config(format!(
-                        "syncing config directory {}: {sync_error}; previous config was restored",
-                        parent.display()
-                    ))),
-                    Err(restore_error) => Err(TranslateError::Config(format!(
-                        "syncing config directory {}: {sync_error}; restoring the previous config also failed ({restore_error})",
-                        parent.display()
-                    ))),
-                };
-            }
-            Ok(())
-        })();
-        if staged.is_err() {
-            let _ = std::fs::remove_file(&temp_path);
+        let (previous, disk) = read_with_baseline(&self.path).map_err(|e| {
+            TranslateError::Config(format!(
+                "snapshotting existing config {}: {e}",
+                self.path.display()
+            ))
+        })?;
+        // Unguarded writes adopt whatever is there now as the baseline.
+        let baseline = self.baseline.unwrap_or(disk);
+        if !baseline.same_content(&disk) {
+            return Err(TranslateError::FileConflict(
+                self.path.display().to_string(),
+            ));
         }
-        staged
+        let committed = commit(
+            &self.path,
+            &baseline,
+            CommitOp::Write(contents.as_bytes()),
+            platform,
+        )
+        .map_err(|e| e.into_translate(&self.path, TranslateError::Config))?;
+        if let Err(sync_error) = committed.dir_sync {
+            let parent = self.path.parent().unwrap_or(&self.path).display();
+            // Roll back through the same guarded commit, over the bytes just
+            // written: if another program saved the file in the meantime,
+            // its version stays and we only report.
+            let restore = match previous.as_deref() {
+                Some(bytes) => CommitOp::Write(bytes),
+                None => CommitOp::Remove,
+            };
+            return match commit(&self.path, &committed.baseline, restore, platform) {
+                Ok(_) => Err(TranslateError::Config(format!(
+                    "syncing config directory {parent}: {sync_error}; previous config was restored"
+                ))),
+                Err(CommitError::Conflict { .. }) => Err(TranslateError::Config(format!(
+                    "syncing config directory {parent}: {sync_error}; config.toml was changed by another program meanwhile, so it was left as is — check it before saving again"
+                ))),
+                Err(CommitError::Io(restore_error)) => Err(TranslateError::Config(format!(
+                    "syncing config directory {parent}: {sync_error}; restoring the previous config also failed ({restore_error})"
+                ))),
+            };
+        }
+        *self.committed.lock().unwrap_or_else(|p| p.into_inner()) = Some(committed.baseline);
+        Ok(())
     }
 }
-
-static TEMP_FILE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 impl AtomicConfigStore for DiskAtomicConfig {
     fn replace(&self, candidate: &Config) -> Result<(), TranslateError> {
         self.replace_with_platform(candidate, &crate::platform::current())
     }
-}
-
-fn restore_visible_config<P: Platform + ?Sized>(
-    platform: &P,
-    parent: &Path,
-    destination: &Path,
-    previous: Option<&[u8]>,
-) -> Result<(), TranslateError> {
-    let Some(previous) = previous else {
-        std::fs::remove_file(destination).map_err(|error| {
-            TranslateError::Config(format!(
-                "removing newly-created config {} during rollback: {error}",
-                destination.display()
-            ))
-        })?;
-        return platform.sync_parent_directory(parent).map_err(|error| {
-            TranslateError::Config(format!(
-                "syncing config directory {} after rollback: {error}",
-                parent.display()
-            ))
-        });
-    };
-
-    let (temp_path, mut temp) = create_same_directory_temp(parent, destination)?;
-    let restored = (|| {
-        temp.write_all(previous).map_err(|error| {
-            TranslateError::Config(format!(
-                "writing config rollback {}: {error}",
-                temp_path.display()
-            ))
-        })?;
-        temp.flush().map_err(|error| {
-            TranslateError::Config(format!(
-                "flushing config rollback {}: {error}",
-                temp_path.display()
-            ))
-        })?;
-        temp.sync_all().map_err(|error| {
-            TranslateError::Config(format!(
-                "syncing config rollback {}: {error}",
-                temp_path.display()
-            ))
-        })?;
-        platform
-            .replace_file(&temp_path, destination)
-            .map_err(|error| {
-                TranslateError::Config(format!(
-                    "restoring previous config {}: {error}",
-                    destination.display()
-                ))
-            })?;
-        platform.sync_parent_directory(parent).map_err(|error| {
-            TranslateError::Config(format!(
-                "syncing config directory {} after rollback: {error}",
-                parent.display()
-            ))
-        })
-    })();
-    if restored.is_err() {
-        let _ = std::fs::remove_file(&temp_path);
-    }
-    restored
-}
-
-fn create_same_directory_temp(
-    parent: &Path,
-    destination: &Path,
-) -> Result<(PathBuf, File), TranslateError> {
-    let file_name = destination
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("config.toml");
-    for _ in 0..32 {
-        let sequence = TEMP_FILE_SEQUENCE.fetch_add(1, Ordering::Relaxed);
-        let path = parent.join(format!(
-            ".{file_name}.{}.{}.tmp",
-            std::process::id(),
-            sequence
-        ));
-        match OpenOptions::new().write(true).create_new(true).open(&path) {
-            Ok(file) => return Ok((path, file)),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => {
-                return Err(TranslateError::Config(format!(
-                    "creating temporary config {}: {e}",
-                    path.display()
-                )))
-            }
-        }
-    }
-    Err(TranslateError::Config(
-        "could not allocate a unique temporary config file".into(),
-    ))
 }
 
 #[derive(Debug, Clone)]
@@ -364,7 +283,10 @@ impl CredentialStore for SystemCredentialStore {
                 let entry = crate::secrets::KeychainSecrets::new(&service, &account);
                 let previous = entry.snapshot_api_key()?;
                 let fallback = if crate::platform::secure_file_storage_supported() {
-                    let path = crate::secrets::FileSecrets::keyfile_path(&self.config_dir);
+                    let path = crate::secrets::FileSecrets::keyfile_path(
+                        &self.config_dir,
+                        &candidate.provider.kind,
+                    );
                     let previous = snapshot_secret_file(&path)?;
                     Some((path, previous))
                 } else {
@@ -388,7 +310,10 @@ impl CredentialStore for SystemCredentialStore {
                                 "keychain write did not persist and secure file fallback is unavailable on this platform".into(),
                             ));
                         }
-                        let keyfile = crate::secrets::FileSecrets::keyfile_path(&self.config_dir);
+                        let keyfile = crate::secrets::FileSecrets::keyfile_path(
+                            &self.config_dir,
+                            &candidate.provider.kind,
+                        );
                         crate::secrets::FileSecrets::new(keyfile.clone()).set_api_key(key)?;
                         candidate.provider.api_key.source = "file".into();
                         candidate.provider.api_key.path = keyfile.to_string_lossy().into_owned();
@@ -678,6 +603,61 @@ mod tests {
         assert!(error.to_string().contains("syncing config directory"));
         assert_eq!(std::fs::read_to_string(&path).unwrap(), old_toml);
         assert_eq!(platform.replacements.get(), 2);
+    }
+
+    #[test]
+    fn an_external_save_between_write_and_rollback_is_left_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "[provider]\ntype = \"anthropic\"\n").unwrap();
+        let theirs = "# saved by another editor\n";
+        let hook_path = path.clone();
+        let platform = crate::app::atomic::tests::HookPlatform {
+            fail_sync: true,
+            ..Default::default()
+        };
+        let fired = std::cell::Cell::new(false);
+        *platform.on_sync.borrow_mut() = Some(Box::new(move || {
+            if !fired.replace(true) {
+                std::fs::write(&hook_path, theirs).unwrap();
+            }
+        }));
+
+        let error = DiskAtomicConfig::new(&path)
+            .replace_with_platform(&candidate(), &platform)
+            .unwrap_err();
+
+        assert!(error.to_string().contains("left as is"), "{error}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), theirs);
+    }
+
+    #[test]
+    fn a_guarded_store_refuses_a_file_edited_since_its_baseline() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "[provider]\ntype = \"anthropic\"\n").unwrap();
+        let (_, loaded) = crate::app::atomic::read_with_baseline(&path).unwrap();
+        std::fs::write(&path, "[ui]\ndensity = \"compact\"\n").unwrap();
+
+        let store = DiskAtomicConfig::guarded(&path, loaded);
+        let error = store.replace(&candidate()).unwrap_err();
+
+        assert!(
+            matches!(error, TranslateError::FileConflict(_)),
+            "{error:?}"
+        );
+        assert!(std::fs::read_to_string(&path).unwrap().contains("compact"));
+        assert!(store.committed_baseline().is_none());
+    }
+
+    #[test]
+    fn a_guarded_store_reports_the_baseline_it_committed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let store = DiskAtomicConfig::guarded(&path, crate::app::atomic::FileBaseline::absent());
+        store.replace(&candidate()).unwrap();
+        let committed = store.committed_baseline().unwrap();
+        assert!(committed.matches_bytes(Some(&std::fs::read(&path).unwrap())));
     }
 
     #[test]

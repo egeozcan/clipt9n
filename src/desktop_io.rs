@@ -49,6 +49,13 @@ pub trait DesktopIo: Send {
 
     fn write_clipboard(&mut self, text: &str) -> Result<(), TranslateError>;
 
+    /// Current clipboard text. Errors (non-text, unreadable) are the
+    /// caller's to interpret.
+    fn read_clipboard_text(&mut self) -> Result<String, TranslateError>;
+
+    /// Platform clipboard revision (see `Platform::clipboard_revision`).
+    fn clipboard_revision(&self) -> Option<i64>;
+
     fn paste_if_target_current(
         &mut self,
         target: &DesktopTarget,
@@ -73,6 +80,14 @@ impl DesktopIo for SystemDesktopIo {
         ArboardDesktopClipboard::new()?.write_text(text)
     }
 
+    fn read_clipboard_text(&mut self) -> Result<String, TranslateError> {
+        ArboardDesktopClipboard::new()?.read_copied_text()
+    }
+
+    fn clipboard_revision(&self) -> Option<i64> {
+        crate::platform::current().clipboard_revision()
+    }
+
     fn paste_if_target_current(
         &mut self,
         target: &DesktopTarget,
@@ -85,7 +100,7 @@ impl DesktopIo for SystemDesktopIo {
 }
 
 #[derive(Debug, Clone)]
-enum ClipboardContents {
+pub(crate) enum ClipboardContents {
     Empty,
     Text(String),
     Image {
@@ -95,7 +110,7 @@ enum ClipboardContents {
     },
 }
 
-trait DesktopClipboard {
+pub(crate) trait DesktopClipboard {
     fn snapshot(&mut self) -> Result<ClipboardContents, TranslateError>;
     fn read_copied_text(&mut self) -> Result<String, TranslateError>;
     fn restore(&mut self, contents: ClipboardContents) -> Result<(), TranslateError>;
@@ -187,6 +202,11 @@ impl<'a, C: DesktopClipboard> ClipboardRestoreGuard<'a, C> {
         }
     }
 
+    /// Leave the clipboard as it is now (someone else wrote to it).
+    fn disarm(mut self) {
+        self.original = None;
+    }
+
     fn restore_now(mut self) -> Result<(), TranslateError> {
         let original = self.original.take().expect("restore guard is armed");
         self.clipboard.restore(original)
@@ -212,7 +232,26 @@ fn selection_probe_text() -> String {
     format!("clipt9n-selection-probe-{suffix}")
 }
 
-fn capture_selection_with<C: DesktopClipboard, P: Platform>(
+/// Selected-text capture: snapshot, synthetic copy, read, restore.
+///
+/// Guards (B21, best-effort):
+/// - Where the platform can inspect formats, a clipboard holding more
+///   than one plain-text item (or anything it can't inspect) is refused
+///   *before* the copy — restoring it through text/image snapshots would
+///   degrade it. The inspection and the snapshot must see the same
+///   revision, else the capture is refused too.
+/// - Where one copy moves the revision by exactly one, a larger jump
+///   across the copy delay means another app wrote meanwhile: the
+///   restore *and* the send are skipped (success and error paths alike),
+///   so that write isn't clobbered. A revision can't say *who* wrote — a
+///   no-op copy plus one foreign write looks like a copy — so no
+///   attribution is claimed (backlog §9).
+/// - Where the revision can't count writes but the platform can name the
+///   clipboard owner (Windows), the copy is attributed instead: the owner
+///   after the delay must be the process that owned the foreground window
+///   before the copy. A mismatch or an unknown owner fails closed the same
+///   way (no restore, no send).
+pub(crate) fn capture_selection_with<C: DesktopClipboard, P: Platform + ?Sized>(
     clipboard: &mut C,
     platform: &P,
     copy_delay: Duration,
@@ -220,26 +259,102 @@ fn capture_selection_with<C: DesktopClipboard, P: Platform>(
     // Destination identity must be captured before Copy: Copy itself can
     // trigger focus changes in applications with custom clipboard handling.
     let target = DesktopTarget::from_identity(platform.active_destination_identity());
-    let original = clipboard.snapshot()?;
-    let before_change_count = platform.clipboard_change_count();
+    let attribute = platform.clipboard_owner_attribution();
+    let copy_target = if attribute {
+        platform.copy_target_process()
+    } else {
+        None
+    };
+    let (before_change_count, original) = if attribute {
+        // Windows: formats, contents and the revision come from one
+        // locked snapshot. Reading delayed-rendered text materializes it
+        // (the owner renders it on demand), which legitimately advances
+        // the revision; the baseline is the revision after that render,
+        // exactly as the post-copy reader accounts for it.
+        let Some(baseline) = platform.read_clipboard_baseline() else {
+            return Err(TranslateError::ClipboardChangedDuringCapture);
+        };
+        if !baseline.plain {
+            return Err(TranslateError::ClipboardNotPlain);
+        }
+        let original = match baseline.text {
+            Some(text) => ClipboardContents::Text(text),
+            None => ClipboardContents::Empty,
+        };
+        (Some(baseline.revision), original)
+    } else {
+        let before_change_count = platform.clipboard_revision();
+        if platform.clipboard_is_plain() == Some(false) {
+            return Err(TranslateError::ClipboardNotPlain);
+        }
+        let original = clipboard.snapshot()?;
+        if platform.clipboard_revision() != before_change_count {
+            // The inspection and the snapshot saw different clipboards.
+            return Err(TranslateError::ClipboardChangedDuringCapture);
+        }
+        (before_change_count, original)
+    };
     let restore = ClipboardRestoreGuard::new(clipboard, original);
-    // Linux and Windows do not expose a clipboard generation through the
-    // current platform seam. Put a unique non-secret probe on the clipboard
+    // Linux does not expose a clipboard generation through the platform
+    // seam (and Windows can report none without clipboard access). Put a unique non-secret probe on the clipboard
     // before Copy so a no-op gesture is distinguishable even when the selected
     // text happens to equal the user's original clipboard. The restore guard
     // puts text, image, or empty contents back on every exit path.
     let probe = if before_change_count.is_none() {
         let probe = selection_probe_text();
-        restore.clipboard.write_text(&probe)?;
+        if let Err(e) = restore.clipboard.write_text(&probe) {
+            // Nothing of ours reached the clipboard: leave it alone.
+            restore.disarm();
+            return Err(e);
+        }
         Some(probe)
     } else {
         None
     };
 
-    platform.copy_selection_to_clipboard()?;
+    if let Err(e) = platform.copy_selection_to_clipboard() {
+        // The gesture failed (e.g. Windows timed out waiting for the
+        // hotkey modifiers). Another app may have written meanwhile:
+        // restore only when the clipboard provably still holds what we
+        // left there — never over a newer copy.
+        if clipboard_still_ours(
+            restore.clipboard,
+            platform,
+            before_change_count,
+            probe.as_deref(),
+        ) {
+            restore.restore_now()?;
+        } else {
+            tracing::warn!("clipboard changed while the copy gesture failed; skipping restore");
+            restore.disarm();
+        }
+        return Err(e);
+    }
     std::thread::sleep(copy_delay);
-    let selected_text = restore.clipboard.read_copied_text()?;
-    let after_change_count = platform.clipboard_change_count();
+    if attribute {
+        return finish_attributed_capture(
+            restore,
+            platform,
+            before_change_count,
+            copy_target,
+            probe,
+            target,
+        );
+    }
+    let read = restore.clipboard.read_copied_text();
+    let after_change_count = platform.clipboard_revision();
+    if let (Some(before), Some(after)) = (before_change_count, after_change_count) {
+        if platform.clipboard_revision_counts_writes() && after - before > 1 {
+            tracing::warn!(
+                before,
+                after,
+                "clipboard written by another app during selection capture; skipping restore and send"
+            );
+            restore.disarm();
+            return Err(TranslateError::ClipboardChangedDuringCapture);
+        }
+    }
+    let selected_text = read?;
     let copy_changed = match (before_change_count, after_change_count) {
         (Some(before), Some(after)) => after != before,
         _ => probe.as_deref() != Some(selected_text.as_str()),
@@ -253,6 +368,101 @@ fn capture_selection_with<C: DesktopClipboard, P: Platform>(
         selected_text,
         target,
     })
+}
+
+/// Whether the clipboard provably still holds what the capture left there
+/// before the copy gesture: the same revision as the snapshot where the
+/// platform has one, otherwise our probe text (and, where the platform can
+/// name the owner, our process owning it). Anything unprovable is `false`.
+fn clipboard_still_ours<C: DesktopClipboard, P: Platform + ?Sized>(
+    clipboard: &mut C,
+    platform: &P,
+    before: Option<i64>,
+    probe: Option<&str>,
+) -> bool {
+    if let Some(before) = before {
+        return platform.clipboard_revision() == Some(before);
+    }
+    let Some(probe) = probe else {
+        return false;
+    };
+    if platform.clipboard_owner_attribution() {
+        match platform.clipboard_owner_process() {
+            Some(owner) if owner != std::process::id() => return false,
+            _ => {}
+        }
+    }
+    clipboard.read_copied_text().ok().as_deref() == Some(probe)
+}
+
+/// The attributed end of a capture (Windows), where a revision jump can't
+/// reveal a foreign write. The text that would be sent, its owner and its
+/// revision come from **one** snapshot (`read_attributed_clipboard_text`):
+/// the bytes must have been written by the process the copy was sent to
+/// (the foreground process captured before the copy), and the clipboard
+/// must still be at that revision when it is restored. An unchanged
+/// revision means nothing was written (restoring is harmless); our own
+/// ownership means only the probe is there. Anything else — an
+/// inconsistent read, another owner, an unknown owner, a later write —
+/// skips both the restore and the send.
+fn finish_attributed_capture<C: DesktopClipboard, P: Platform + ?Sized>(
+    restore: ClipboardRestoreGuard<'_, C>,
+    platform: &P,
+    before: Option<i64>,
+    copy_target: Option<u32>,
+    probe: Option<String>,
+    target: DesktopTarget,
+) -> Result<SelectionSnapshot, TranslateError> {
+    let fail_closed = |restore: ClipboardRestoreGuard<'_, C>, why: &str| {
+        tracing::warn!(?copy_target, why, "skipping clipboard restore and send");
+        restore.disarm();
+        Err(TranslateError::ClipboardChangedDuringCapture)
+    };
+    let Some(snapshot) = platform.read_attributed_clipboard_text() else {
+        return fail_closed(
+            restore,
+            "clipboard text, owner and revision not read consistently",
+        );
+    };
+    let written = before != Some(snapshot.revision);
+    let ours = snapshot.owner == Some(std::process::id());
+    if written
+        && !(ours && probe.is_some())
+        && (copy_target.is_none() || snapshot.owner != copy_target)
+    {
+        return fail_closed(restore, "clipboard owner isn't the copied-from app");
+    }
+    let selected = match snapshot.text {
+        None => Err(TranslateError::EmptyOrNonTextClipboard),
+        Some(text) => {
+            let copy_changed = if probe.is_some() {
+                probe.as_deref() != Some(text.as_str())
+            } else {
+                written
+            };
+            if text.trim().is_empty() || !copy_changed {
+                Err(TranslateError::EmptyOrNonTextClipboard)
+            } else {
+                Ok(text)
+            }
+        }
+    };
+    // Restore only over exactly what was read: a write since the snapshot
+    // (even by the copied-from app) is left alone, and nothing is sent.
+    if platform.clipboard_revision() != Some(snapshot.revision) {
+        return fail_closed(restore, "clipboard changed after the attributed read");
+    }
+    match selected {
+        Ok(selected_text) => {
+            restore.restore_now()?;
+            Ok(SelectionSnapshot {
+                selected_text,
+                target,
+            })
+        }
+        // Nothing usable was copied: the guard puts the original back.
+        Err(e) => Err(e),
+    }
 }
 
 fn paste_if_target_current_with<P: Platform>(
@@ -369,6 +579,14 @@ mod tests {
         change_count: Cell<i64>,
         suppress_copy_change: Cell<bool>,
         generation_available: Cell<bool>,
+        /// What `clipboard_is_plain` reports.
+        plain: Cell<Option<bool>>,
+        /// Extra revision bumps another app makes during the copy delay.
+        foreign_writes: Cell<i64>,
+        /// Bump the revision while the clipboard is being inspected.
+        write_during_inspection: Cell<bool>,
+        /// Fail the copy gesture (after any foreign writes landed).
+        fail_copy: Cell<bool>,
     }
 
     impl Platform for FakePlatform {
@@ -376,7 +594,23 @@ mod tests {
             if !self.suppress_copy_change.get() {
                 self.change_count.set(self.change_count.get() + 1);
             }
+            self.change_count
+                .set(self.change_count.get() + self.foreign_writes.get());
+            if self.fail_copy.get() {
+                return Err(TranslateError::Internal("modifiers held".into()));
+            }
             Ok(())
+        }
+
+        fn clipboard_is_plain(&self) -> Option<bool> {
+            if self.write_during_inspection.get() {
+                self.change_count.set(self.change_count.get() + 1);
+            }
+            self.plain.get()
+        }
+
+        fn clipboard_revision_counts_writes(&self) -> bool {
+            true
         }
 
         fn paste_from_clipboard(&self) -> Result<(), TranslateError> {
@@ -388,7 +622,7 @@ mod tests {
             self.current_destination.borrow().clone()
         }
 
-        fn clipboard_change_count(&self) -> Option<i64> {
+        fn clipboard_revision(&self) -> Option<i64> {
             self.generation_available
                 .get()
                 .then(|| self.change_count.get())
@@ -462,6 +696,60 @@ mod tests {
         assert_eq!(clipboard.restore_count, 1);
     }
 
+    /// Round-4 finding: a failed gesture (`?` before the revision check)
+    /// restored the snapshot over a copy another app made meanwhile.
+    #[test]
+    fn a_failed_gesture_never_restores_over_a_foreign_write() {
+        let mut clipboard = FakeClipboard::with_text("saved");
+        let platform = FakePlatform {
+            generation_available: Cell::new(true),
+            suppress_copy_change: Cell::new(true),
+            foreign_writes: Cell::new(1),
+            fail_copy: Cell::new(true),
+            ..Default::default()
+        };
+        clipboard.contents = FakeContents::Text("newer copy".into());
+        let result = capture_selection_with(&mut clipboard, &platform, Duration::ZERO);
+        assert!(matches!(result, Err(TranslateError::Internal(_))));
+        assert_eq!(clipboard.restore_count, 0);
+        assert_eq!(clipboard.contents, FakeContents::Text("newer copy".into()));
+    }
+
+    #[test]
+    fn a_failed_gesture_restores_an_unchanged_revision() {
+        let mut clipboard = FakeClipboard::with_text("saved");
+        let platform = FakePlatform {
+            generation_available: Cell::new(true),
+            suppress_copy_change: Cell::new(true),
+            fail_copy: Cell::new(true),
+            ..Default::default()
+        };
+        let result = capture_selection_with(&mut clipboard, &platform, Duration::ZERO);
+        assert!(result.is_err());
+        assert_eq!(clipboard.restore_count, 1);
+        assert_eq!(clipboard.contents, FakeContents::Text("saved".into()));
+    }
+
+    #[test]
+    fn a_failed_gesture_without_revisions_restores_only_over_our_probe() {
+        // Probe still there → put the original back.
+        let mut clipboard = FakeClipboard::with_text("saved");
+        clipboard.read_current_contents = true;
+        let platform = FakePlatform {
+            fail_copy: Cell::new(true),
+            ..Default::default()
+        };
+        assert!(capture_selection_with(&mut clipboard, &platform, Duration::ZERO).is_err());
+        assert_eq!(clipboard.restore_count, 1);
+        assert_eq!(clipboard.contents, FakeContents::Text("saved".into()));
+
+        // Something else replaced the probe → leave it.
+        let mut clipboard = FakeClipboard::with_text("saved");
+        clipboard.copy_result = Ok("someone else's copy".into());
+        assert!(capture_selection_with(&mut clipboard, &platform, Duration::ZERO).is_err());
+        assert_eq!(clipboard.restore_count, 0);
+    }
+
     #[test]
     fn capture_returns_text_and_originating_target() {
         let mut clipboard = FakeClipboard::with_text("saved");
@@ -504,6 +792,95 @@ mod tests {
 
         assert_eq!(snapshot.selected_text, "same text");
         assert_eq!(clipboard.contents, FakeContents::Text("same text".into()));
+    }
+
+    fn counting_platform() -> FakePlatform {
+        FakePlatform {
+            generation_available: Cell::new(true),
+            plain: Cell::new(Some(true)),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_rich_clipboard_is_refused_before_anything_is_copied() {
+        let mut clipboard = FakeClipboard::with_text("saved");
+        let platform = counting_platform();
+        platform.plain.set(Some(false));
+
+        let result = capture_selection_with(&mut clipboard, &platform, Duration::ZERO);
+
+        assert!(matches!(result, Err(TranslateError::ClipboardNotPlain)));
+        assert_eq!(platform.change_count.get(), 0, "no copy was sent");
+        assert_eq!(clipboard.restore_count, 0);
+    }
+
+    #[test]
+    fn an_uninspectable_platform_keeps_capturing() {
+        let mut clipboard = FakeClipboard::with_text("saved");
+        let platform = counting_platform();
+        platform.plain.set(None);
+
+        let snapshot = capture_selection_with(&mut clipboard, &platform, Duration::ZERO).unwrap();
+
+        assert_eq!(snapshot.selected_text, "selected");
+    }
+
+    #[test]
+    fn inspection_and_snapshot_must_share_a_revision() {
+        let mut clipboard = FakeClipboard::with_text("saved");
+        let platform = counting_platform();
+        platform.write_during_inspection.set(true);
+
+        let result = capture_selection_with(&mut clipboard, &platform, Duration::ZERO);
+
+        assert!(matches!(
+            result,
+            Err(TranslateError::ClipboardChangedDuringCapture)
+        ));
+        assert_eq!(clipboard.restore_count, 0);
+    }
+
+    #[test]
+    fn a_foreign_write_during_the_copy_delay_skips_the_restore_on_success() {
+        let mut clipboard = FakeClipboard::with_text("saved");
+        let platform = counting_platform();
+        platform.foreign_writes.set(1);
+
+        let result = capture_selection_with(&mut clipboard, &platform, Duration::ZERO);
+
+        assert!(matches!(
+            result,
+            Err(TranslateError::ClipboardChangedDuringCapture)
+        ));
+        assert_eq!(clipboard.restore_count, 0, "the other app's write stays");
+    }
+
+    #[test]
+    fn a_foreign_write_during_the_copy_delay_skips_the_restore_on_error() {
+        let mut clipboard = FakeClipboard::with_text("saved");
+        clipboard.copy_result = Err(TranslateError::EmptyOrNonTextClipboard);
+        let platform = counting_platform();
+        platform.foreign_writes.set(1);
+
+        let result = capture_selection_with(&mut clipboard, &platform, Duration::ZERO);
+
+        assert!(matches!(
+            result,
+            Err(TranslateError::ClipboardChangedDuringCapture)
+        ));
+        assert_eq!(clipboard.restore_count, 0);
+    }
+
+    #[test]
+    fn a_single_copy_still_restores() {
+        let mut clipboard = FakeClipboard::with_text("saved");
+        let platform = counting_platform();
+
+        let snapshot = capture_selection_with(&mut clipboard, &platform, Duration::ZERO).unwrap();
+
+        assert_eq!(snapshot.selected_text, "selected");
+        assert_eq!(clipboard.restore_count, 1);
     }
 
     #[test]

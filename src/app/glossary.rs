@@ -4,8 +4,7 @@
 use crate::error::TranslateError;
 use crate::glossary::Glossary;
 use crate::platform::Platform;
-use crate::ui::glossary::{GlossaryModel, GlossaryOutcome, GLOSSARY_INNER_SIZE};
-use crate::ui::prompt_default_inner_size;
+use crate::ui::glossary::{GlossaryModel, GlossaryOutcome};
 
 impl super::ClipApp {
     /// Open the structured glossary editor seeded from the file on
@@ -20,34 +19,18 @@ impl super::ClipApp {
             return;
         }
 
-        // Same guard as `dispatch_open_settings`, for the same reason:
-        // these states own work that replacing them would destroy — an
-        // in-flight translation whose outcome is matched against the
-        // current state, or wizard verification checks with no working
-        // provider behind them.
-        let busy = match &self.app_state {
-            super::AppState::Translating { .. } | super::AppState::TranslatingInline { .. } => {
-                Some("a translation is in flight")
-            }
-            super::AppState::SetupWizard { .. } => Some("the setup wizard is open"),
-            super::AppState::Settings { .. } => Some("the settings editor is open"),
-            super::AppState::ShowingTemplates { .. } => Some("the template editor is open"),
-            _ => None,
-        };
-        if let Some(reason) = busy {
-            tracing::info!(reason, "glossary editor request ignored");
-            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        // Open work is focused instead of replaced (`guard_open_work`).
+        if self.guard_open_work(ctx, "glossary editor") {
             return;
         }
 
         let model = self.build_glossary_model();
 
-        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(GLOSSARY_INNER_SIZE));
+        self.app_state = super::AppState::ShowingGlossary { model };
         super::pure::reset_focus_loss_latch(&mut self.has_been_focused);
         self.set_window_visible(ctx, true);
         ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
         crate::platform::current().activate_app();
-        self.app_state = super::AppState::ShowingGlossary { model };
     }
 
     /// Seed the editor from the *file*, not from the live in-memory
@@ -62,17 +45,39 @@ impl super::ClipApp {
     /// tray warning points at exactly that state.
     pub(super) fn build_glossary_model(&self) -> GlossaryModel {
         let path_display = self.glossary_path.display().to_string();
-        let raw = match std::fs::read_to_string(&self.glossary_path) {
-            Ok(text) => text,
+        // Bytes and baseline come from the same read, so Save refuses to
+        // replace anything but exactly what this editor shows.
+        let (bytes, baseline) = match super::atomic::read_with_baseline(&self.glossary_path) {
             // A missing file is the normal first-run case: the editor
             // opens empty and Save creates it.
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Ok(read) => read,
             Err(e) => {
                 return GlossaryModel {
                     path_display,
                     load_error: Some(format!("reading {}: {e}", self.glossary_path.display())),
+                    // Unknown disk state: any save conflicts until reload.
+                    baseline: super::atomic::FileBaseline::of_bytes(b"\0unreadable", None),
                     ..Default::default()
-                }
+                };
+            }
+        };
+        // Strict, like the runtime loader: bytes that aren't UTF-8 (a
+        // legacy encoding from another editor) go to the recovery banner
+        // instead of being "fixed" with U+FFFD and saved back damaged.
+        let raw = match String::from_utf8(bytes.unwrap_or_default()) {
+            Ok(raw) => raw,
+            Err(e) => {
+                return GlossaryModel {
+                    path_display,
+                    load_error: Some(format!(
+                        "{} isn't valid UTF-8 (invalid byte at offset {}); save it as UTF-8 \
+                         in a text editor, or replace it with the entries below",
+                        self.glossary_path.display(),
+                        e.utf8_error().valid_up_to()
+                    )),
+                    baseline,
+                    ..Default::default()
+                };
             }
         };
 
@@ -85,6 +90,7 @@ impl super::ClipApp {
                     entries,
                     path_display,
                     comments_will_be_dropped,
+                    baseline,
                     ..Default::default()
                 }
             }
@@ -94,6 +100,7 @@ impl super::ClipApp {
                 // replaced wholesale either way, and the load error
                 // banner already says so. Two banners would bury it.
                 load_error: Some(e.to_string()),
+                baseline,
                 ..Default::default()
             },
         }
@@ -101,23 +108,102 @@ impl super::ClipApp {
 
     pub(super) fn update_showing_glossary(&mut self, ui: &mut egui::Ui, mut model: GlossaryModel) {
         let ctx = &ui.ctx().clone();
-        match crate::ui::glossary::draw(ui, &mut model) {
+        let native_close = self.take_native_close(ctx);
+        let mut outcome = crate::ui::glossary::draw(ui, &mut model);
+        if native_close && outcome.is_none() {
+            // Same rule as Esc: a dirty form asks first. A close while the
+            // question is open keeps it open — only Discard drops edits.
+            if !model.dirty() {
+                outcome = Some(GlossaryOutcome::Close);
+            } else {
+                model.confirm_discard = true;
+            }
+        }
+        // Every activation goes through the choke point — including those
+        // that keep this view (Overwrite, Copy my version, a failed Save):
+        // the key that fired it is disarmed until released, so a repeat
+        // can't answer a *refreshed* conflict it never saw.
+        let outcome = outcome.filter(|_| self.execute(ctx));
+        match outcome {
             Some(GlossaryOutcome::Close) => {
                 tracing::info!("glossary editor closed — no changes written");
                 self.dismiss_glossary_to_idle(ctx);
             }
-            Some(GlossaryOutcome::Save) => match self.apply_glossary(&model) {
-                Ok(count) => {
-                    tracing::info!(entries = count, "glossary saved");
-                    self.dismiss_glossary_to_idle(ctx);
+            Some(GlossaryOutcome::Delete(index)) => {
+                // Already through the choke point: the Space/Enter that
+                // pressed the trash button is disarmed, so its repeats
+                // can't reach the row that slides into its place.
+                crate::ui::glossary::delete_entry(&mut model, index);
+                self.app_state = super::AppState::ShowingGlossary { model };
+            }
+            Some(GlossaryOutcome::Save) => self.save_glossary(ctx, model, None),
+            Some(GlossaryOutcome::Conflict(action)) => {
+                use crate::ui::conflict::ConflictAction;
+                match action {
+                    ConflictAction::Reload => {
+                        let fresh = self.build_glossary_model();
+                        self.app_state = super::AppState::ShowingGlossary { model: fresh };
+                    }
+                    ConflictAction::Overwrite => {
+                        let over = model.conflict.as_ref().map(|c| c.disk);
+                        self.save_glossary(ctx, model, over);
+                    }
+                    // Only offered for an unparseable config.toml.
+                    ConflictAction::OpenFile => {
+                        self.app_state = super::AppState::ShowingGlossary { model };
+                    }
+                    ConflictAction::CopyMine => {
+                        let draft =
+                            Glossary::from_entries(model.entries.clone()).and_then(|g| g.to_toml());
+                        let note = match draft {
+                            Ok(text) => match self.copy_to_clipboard(&text) {
+                                Ok(()) => "Your version was copied to the clipboard.".to_string(),
+                                Err(e) => format!("Couldn't copy: {e}"),
+                            },
+                            Err(e) => format!("Couldn't copy: {e}"),
+                        };
+                        if let Some(c) = model.conflict.as_mut() {
+                            c.note = Some(note);
+                        }
+                        self.app_state = super::AppState::ShowingGlossary { model };
+                    }
                 }
-                Err(e) => {
-                    tracing::warn!(error = %e, "glossary save rejected");
-                    model.err_msg = e.to_string();
-                    self.app_state = super::AppState::ShowingGlossary { model };
-                }
-            },
+            }
             None => {
+                self.app_state = super::AppState::ShowingGlossary { model };
+            }
+        }
+    }
+
+    /// Save and route the result: close on success, a conflict banner on
+    /// an external edit, an error line otherwise. `over` is the disk
+    /// version an explicit Overwrite was confirmed against.
+    fn save_glossary(
+        &mut self,
+        ctx: &egui::Context,
+        mut model: GlossaryModel,
+        over: Option<super::atomic::FileBaseline>,
+    ) {
+        match self.apply_glossary(&mut model, over) {
+            Ok(count) => {
+                tracing::info!(entries = count, "glossary saved");
+                self.dismiss_glossary_to_idle(ctx);
+            }
+            Err(TranslateError::FileConflict(_)) => {
+                tracing::warn!("glossary save refused: file changed on disk");
+                let disk = super::atomic::current_baseline(&self.glossary_path).unwrap_or_default();
+                let label = self
+                    .glossary_path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "glossary.toml".into());
+                model.err_msg.clear();
+                model.conflict = Some(crate::ui::conflict::FileConflict::new(disk, label));
+                self.app_state = super::AppState::ShowingGlossary { model };
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "glossary save rejected");
+                model.err_msg = e.to_string();
                 self.app_state = super::AppState::ShowingGlossary { model };
             }
         }
@@ -128,20 +214,28 @@ impl super::ClipApp {
     /// Ordering matters exactly as it does in `apply_settings` —
     /// everything that can fail runs against a *candidate* glossary
     /// before a byte is written, so a rejected save leaves both the
-    /// file and the running glossary untouched. Returns the entry count
-    /// on success.
-    fn apply_glossary(&mut self, model: &GlossaryModel) -> Result<usize, TranslateError> {
+    /// file and the running glossary untouched. The write itself only
+    /// replaces the bytes the editor loaded (or, for `over`, the disk
+    /// version the conflict banner showed). Returns the entry count.
+    fn apply_glossary(
+        &mut self,
+        model: &mut GlossaryModel,
+        over: Option<super::atomic::FileBaseline>,
+    ) -> Result<usize, TranslateError> {
         // Validates by the same path the loader uses, so anything this
         // accepts is something `Glossary::load` will accept on the next
         // startup.
         let candidate = Glossary::from_entries(model.entries.clone())?;
         let contents = candidate.to_toml()?;
 
-        super::atomic::write_text_atomically(
+        let baseline = over.unwrap_or(model.baseline);
+        model.baseline = super::atomic::commit_text(
             &self.glossary_path,
-            &contents,
+            &baseline,
+            super::atomic::CommitOp::Write(contents.as_bytes()),
             TranslateError::Glossary,
         )?;
+        model.conflict = None;
 
         // Re-read rather than installing `candidate` directly: this is
         // the one path that proves the bytes we just wrote parse back,
@@ -152,9 +246,9 @@ impl super::ClipApp {
     }
 
     fn dismiss_glossary_to_idle(&mut self, ctx: &egui::Context) {
-        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(prompt_default_inner_size(
-            &self.cfg.ui,
-        )));
+        // No resize here: the editor keeps its (user-resized) size while
+        // hidden; the next transient state sends its own size and chrome
+        // (`app/window.rs`).
         self.app_state = super::AppState::Idle;
         self.set_window_visible(ctx, false);
     }
@@ -173,6 +267,26 @@ mod tests {
             languages: vec!["*".into()],
             note: None,
         }
+    }
+
+    /// Round-4 finding: a legacy-encoded value was decoded lossily (U+FFFD)
+    /// and the next Save wrote the damage back with no recovery prompt.
+    #[test]
+    fn invalid_utf8_opens_on_the_recovery_banner_not_a_lossy_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("glossary.toml");
+        // "Müller" in Latin-1.
+        std::fs::write(
+            &path,
+            b"[[entry]]\nsource = \"M\xfcller\"\ntarget = \"Miller\"\n",
+        )
+        .unwrap();
+        let app = test_app(path);
+        let model = app.build_glossary_model();
+        let err = model.load_error.as_deref().expect("recovery banner");
+        assert!(err.contains("UTF-8"), "{err}");
+        assert!(model.entries.is_empty(), "no lossy entries loaded");
+        assert!(model.original.is_empty());
     }
 
     #[test]
@@ -287,12 +401,12 @@ languages = ["de->en"]
     #[test]
     fn saving_writes_the_file_and_swaps_the_live_glossary() {
         let (_dir, mut app, path) = app_with_glossary(Some(""));
-        let model = crate::ui::glossary::GlossaryModel {
+        let mut model = crate::ui::glossary::GlossaryModel {
             entries: vec![entry("Smart Table", "Smart Table")],
-            ..Default::default()
+            ..app.build_glossary_model()
         };
 
-        let count = app.apply_glossary(&model).unwrap();
+        let count = app.apply_glossary(&mut model, None).unwrap();
         assert_eq!(count, 1);
 
         let on_disk = std::fs::read_to_string(&path).unwrap();
@@ -311,11 +425,11 @@ languages = ["de->en"]
                 .load(std::sync::atomic::Ordering::Relaxed),
             "fixture starts in the malformed state"
         );
-        let model = crate::ui::glossary::GlossaryModel {
+        let mut model = crate::ui::glossary::GlossaryModel {
             entries: vec![entry("a", "b")],
-            ..Default::default()
+            ..app.build_glossary_model()
         };
-        app.apply_glossary(&model).unwrap();
+        app.apply_glossary(&mut model, None).unwrap();
         assert!(!app
             .glossary_malformed
             .load(std::sync::atomic::Ordering::Relaxed));
@@ -327,12 +441,12 @@ languages = ["de->en"]
         let (_dir, mut app, path) = app_with_glossary(Some(original));
         let mut bad = entry("Vorgang", "case");
         bad.languages = vec!["german->english".into()];
-        let model = crate::ui::glossary::GlossaryModel {
+        let mut model = crate::ui::glossary::GlossaryModel {
             entries: vec![bad],
-            ..Default::default()
+            ..app.build_glossary_model()
         };
 
-        assert!(app.apply_glossary(&model).is_err());
+        assert!(app.apply_glossary(&mut model, None).is_err());
         assert_eq!(
             std::fs::read_to_string(&path).unwrap(),
             original,
@@ -395,10 +509,103 @@ languages = ["de->en"]
     fn saving_an_empty_table_writes_an_empty_glossary() {
         let (_dir, mut app, path) =
             app_with_glossary(Some("[[entry]]\nsource = \"gone\"\ntarget = \"gone\"\n"));
-        let model = crate::ui::glossary::GlossaryModel::default();
+        let mut model = crate::ui::glossary::GlossaryModel {
+            entries: Vec::new(),
+            ..app.build_glossary_model()
+        };
 
-        assert_eq!(app.apply_glossary(&model).unwrap(), 0);
+        assert_eq!(app.apply_glossary(&mut model, None).unwrap(), 0);
         assert!(!std::fs::read_to_string(&path).unwrap().contains("gone"));
         assert!(crate::glossary::Glossary::read_shared(&app.glossary).is_empty());
+    }
+
+    // -----------------------------------------------------------------
+    // B18 — external edits are never silently overwritten
+    // -----------------------------------------------------------------
+
+    fn ctx() -> egui::Context {
+        egui::Context::default()
+    }
+
+    #[test]
+    fn an_external_edit_before_open_is_what_the_editor_shows_and_saves_over() {
+        let (_dir, mut app, path) = app_with_glossary(Some(""));
+        // Edited on disk after startup but before the window opened.
+        std::fs::write(&path, "[[entry]]\nsource = \"theirs\"\ntarget = \"x\"\n").unwrap();
+        let mut model = app.build_glossary_model();
+        assert_eq!(
+            model.entries[0].source, "theirs",
+            "seeded from disk at open"
+        );
+        model.entries.push(entry("mine", "y"));
+        app.apply_glossary(&mut model, None).unwrap();
+        let on_disk = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            on_disk.contains("theirs") && on_disk.contains("mine"),
+            "{on_disk}"
+        );
+    }
+
+    #[test]
+    fn an_external_edit_after_open_blocks_save_and_keeps_the_draft() {
+        let (_dir, mut app, path) = app_with_glossary(Some(""));
+        let mut model = app.build_glossary_model();
+        model.entries.push(entry("mine", "y"));
+        let theirs = "[[entry]]\nsource = \"theirs\"\ntarget = \"x\"\n";
+        std::fs::write(&path, theirs).unwrap();
+
+        app.save_glossary(&ctx(), model, None);
+
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            theirs,
+            "nothing written"
+        );
+        let crate::app::AppState::ShowingGlossary { model } = &app.app_state else {
+            panic!("the editor must stay open on a conflict");
+        };
+        assert_eq!(model.entries.last().unwrap().source, "mine", "draft kept");
+        let conflict = model.conflict.as_ref().expect("conflict banner");
+        assert!(conflict.disk.matches_bytes(Some(theirs.as_bytes())));
+    }
+
+    #[test]
+    fn overwrite_replaces_only_the_disk_version_the_banner_showed() {
+        let (_dir, mut app, path) = app_with_glossary(Some(""));
+        let mut model = app.build_glossary_model();
+        model.entries.push(entry("mine", "y"));
+        std::fs::write(&path, "# theirs v1\n").unwrap();
+        app.save_glossary(&ctx(), model, None);
+        let crate::app::AppState::ShowingGlossary { model } =
+            std::mem::replace(&mut app.app_state, crate::app::AppState::Idle)
+        else {
+            panic!("conflict expected");
+        };
+        let seen = model.conflict.as_ref().unwrap().disk;
+
+        // Edited again after the banner appeared: Overwrite must refuse.
+        std::fs::write(&path, "# theirs v2\n").unwrap();
+        app.save_glossary(&ctx(), model, Some(seen));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "# theirs v2\n");
+        let crate::app::AppState::ShowingGlossary { model } =
+            std::mem::replace(&mut app.app_state, crate::app::AppState::Idle)
+        else {
+            panic!("conflict expected");
+        };
+        let seen = model.conflict.as_ref().unwrap().disk;
+        app.save_glossary(&ctx(), model, Some(seen));
+        assert!(std::fs::read_to_string(&path).unwrap().contains("mine"));
+        assert!(matches!(app.app_state, crate::app::AppState::Idle));
+    }
+
+    #[test]
+    fn a_second_save_in_the_same_session_uses_the_committed_baseline() {
+        let (_dir, mut app, path) = app_with_glossary(Some(""));
+        let mut model = app.build_glossary_model();
+        model.entries.push(entry("one", "1"));
+        app.apply_glossary(&mut model, None).unwrap();
+        model.entries.push(entry("two", "2"));
+        app.apply_glossary(&mut model, None).unwrap();
+        assert!(std::fs::read_to_string(&path).unwrap().contains("two"));
     }
 }

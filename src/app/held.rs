@@ -1,0 +1,1095 @@
+//! Held work, the jobs it comes from, and the guards that keep open
+//! work from being replaced (plan §5 "Focus loss never loses work",
+//! "Held work", "Open work is protected").
+//!
+//! Invariant: a result or a failed request is never dropped implicitly.
+//! It is either on screen (Review result / Problem view), in
+//! `ClipApp::held`, or removed by an explicit user action (Copy succeeded,
+//! Discard, or quitting after the one-time confirmation). `held` is
+//! in-memory only — consistent with "History stores only copied results".
+
+use egui::ViewportCommand;
+
+use crate::error::TranslateError;
+use crate::platform::Platform;
+use crate::translator::Action;
+use crate::ui::held::{
+    HeldItemView, HeldListModel, HeldListOutcome, ProblemModel, ProblemOutcome, ProblemPrimary,
+    QuitModel, QuitOutcome,
+};
+use crate::ui::result::COPY_FAILED;
+
+use super::pure;
+use super::AppState;
+
+/// What the clipboard looked like when the source was captured. Before an
+/// *automatic* result write the app re-reads it; a mismatch means the user
+/// copied something newer meanwhile and the result is held instead of
+/// clobbering it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct ClipboardMark {
+    /// Platform revision (`NSPasteboard.changeCount`, Windows sequence
+    /// number). Preferred whenever the platform has one.
+    pub(super) revision: Option<i64>,
+    /// Fallback when there is no revision: the clipboard text at capture.
+    /// `None` = unreadable at capture → any automatic write is held.
+    pub(super) text: Option<String>,
+}
+
+/// One dispatched (or about-to-be-dispatched) request: everything needed
+/// to deliver it, hold it, or retry it later with the same source.
+#[derive(Debug, Clone)]
+pub(super) struct Job {
+    pub(super) source_text: String,
+    pub(super) action: Action,
+    pub(super) action_label: String,
+    pub(super) overlay_label: String,
+    /// Picker slot (1–8) for `last_slot` bookkeeping; 0 = unknown.
+    pub(super) slot: u8,
+    pub(super) detected_source_lang: Option<String>,
+    /// Review before copying (Shift held at pick). Locked at dispatch.
+    pub(super) review: bool,
+    pub(super) clipboard_mark: ClipboardMark,
+    /// Provider origin the request went (or goes) to, for display.
+    pub(super) origin: String,
+    /// The exact connection (provider, base URL, credential identity) the
+    /// request used: a 401 is a repair prompt only while this is still
+    /// the running connection.
+    pub(super) connection: crate::config::ConnectionId,
+    /// Set when this job retries a held Problem: its outcome takes the
+    /// Problem's place instead of becoming a new item.
+    pub(super) held_id: Option<u64>,
+}
+
+/// Why a request failed, reduced to what the user can do about it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum ProblemCause {
+    /// 401/403 — the provider rejected the key.
+    KeyRejected,
+    /// 404 — wrong model or endpoint.
+    NotFound,
+    /// 429 — rate limited or out of credits.
+    RateLimited,
+    /// Network, timeout, 5xx.
+    Unreachable,
+    /// Anything else (template, internal, …). `message` is display-safe
+    /// for the in-app Problem view; `category` is the fixed, content-free
+    /// text used for anything that leaves the window (OS notifications).
+    Other { message: String, category: String },
+}
+
+impl ProblemCause {
+    pub(super) fn from_error(error: &TranslateError) -> Self {
+        match error {
+            TranslateError::Provider {
+                status: 401 | 403, ..
+            }
+            | TranslateError::MissingApiKey { .. } => Self::KeyRejected,
+            TranslateError::Provider { status: 404, .. } => Self::NotFound,
+            TranslateError::Provider { status: 429, .. } | TranslateError::RateLimited => {
+                Self::RateLimited
+            }
+            TranslateError::Provider { status, .. } if *status >= 500 => Self::Unreachable,
+            TranslateError::Network(_) | TranslateError::Timeout => Self::Unreachable,
+            other => Self::Other {
+                message: other.to_string(),
+                category: other.category(),
+            },
+        }
+    }
+
+    /// Plain cause line for the Problem view.
+    pub(super) fn describe(&self, origin: &str) -> String {
+        match self {
+            Self::KeyRejected => format!("{origin} rejected the API key"),
+            Self::NotFound => "Model or endpoint not found".into(),
+            Self::RateLimited => "Rate limited or out of credits".into(),
+            Self::Unreachable => format!("Couldn't reach {origin}"),
+            Self::Other { message, .. } => format!("The request failed: {message}"),
+        }
+    }
+
+    /// Fixed category for an OS notification: never a provider response
+    /// body or any source/result text (those may echo the user's text).
+    pub(super) fn notification_category(&self) -> String {
+        match self {
+            Self::KeyRejected => "the provider rejected the API key".into(),
+            Self::NotFound => "the model or endpoint was not found".into(),
+            Self::RateLimited => "rate limited or out of credits".into(),
+            Self::Unreachable => "the provider couldn't be reached".into(),
+            Self::Other { category, .. } => category.clone(),
+        }
+    }
+
+    /// Short status naming a single held item on the picker control.
+    pub(super) fn status(&self) -> &'static str {
+        match self {
+            Self::KeyRejected => "Key rejected",
+            Self::NotFound => "Model not found",
+            Self::RateLimited => "Rate limited",
+            Self::Unreachable | Self::Other { .. } => "Request failed",
+        }
+    }
+
+    pub(super) fn primary(&self) -> ProblemPrimary {
+        match self {
+            Self::KeyRejected | Self::NotFound => ProblemPrimary::OpenSettings,
+            Self::RateLimited | Self::Unreachable | Self::Other { .. } => ProblemPrimary::Retry,
+        }
+    }
+
+    pub(super) fn needs_settings(&self) -> bool {
+        matches!(self, Self::KeyRejected | Self::NotFound)
+    }
+}
+
+#[derive(Debug, Clone)]
+pub(super) enum HeldKind {
+    /// A finished result that wasn't copied (review-mode completion after
+    /// blur, clipboard changed meanwhile, copy failure, Later).
+    Result {
+        text: String,
+        /// Why it wasn't copied automatically (`CLIPBOARD_CHANGED`,
+        /// `COPY_FAILED`), when there was a reason: Review shows it again
+        /// as its banner whenever the result is reopened from Held work.
+        reason: Option<String>,
+    },
+    /// A failed request with its original source.
+    Problem {
+        cause: ProblemCause,
+        /// Inline-replace failures: Retry would need the old paste
+        /// target, so only repair (Open Settings) is offered.
+        repair_only: bool,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct HeldWork {
+    pub(super) id: u64,
+    pub(super) job: Job,
+    pub(super) kind: HeldKind,
+}
+
+impl HeldWork {
+    pub(super) fn status(&self) -> &'static str {
+        match &self.kind {
+            HeldKind::Result { .. } => "Result ready",
+            HeldKind::Problem { cause, .. } => cause.status(),
+        }
+    }
+
+    pub(super) fn can_retry(&self) -> bool {
+        matches!(
+            self.kind,
+            HeldKind::Problem {
+                repair_only: false,
+                ..
+            }
+        )
+    }
+}
+
+/// Record on a held Result why it wasn't copied (`banner`), so reopening
+/// it from Held work explains it again. A Review without a banner keeps
+/// the reason it already carried.
+pub(super) fn with_reason(mut item: HeldWork, banner: Option<String>) -> HeldWork {
+    if let (HeldKind::Result { reason, .. }, Some(banner)) = (&mut item.kind, banner) {
+        *reason = Some(banner);
+    }
+    item
+}
+
+/// One-line, bounded snippet of a text for list rows and the Problem view.
+fn snippet(text: &str) -> String {
+    let line: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.chars().count() <= 120 {
+        line
+    } else {
+        let mut out: String = line.chars().take(119).collect();
+        out.push('…');
+        out
+    }
+}
+
+/// What a blur does to the current state (plan §5 state table).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum BlurAction {
+    /// Editors, Custom (and its size-confirm), History: stay put.
+    Stay,
+    /// Transient pickers/modals: hide, nothing is lost.
+    Dismiss,
+    /// Visible Translating: hide, forget the previous app, keep the job.
+    HideJob,
+    /// Review result / Problem view (and a retry's size-confirm): hide
+    /// and keep the item as held work.
+    Later,
+}
+
+pub(super) fn blur_action(state: &AppState) -> BlurAction {
+    match state {
+        AppState::Settings { .. }
+        | AppState::SetupWizard { .. }
+        | AppState::ShowingGlossary { .. }
+        | AppState::ShowingTemplates { .. }
+        | AppState::ShowingHistory { .. }
+        | AppState::EnteringCustom { .. }
+        | AppState::ConfirmingSize {
+            custom_draft: Some(_),
+            ..
+        } => BlurAction::Stay,
+        AppState::ConfirmingSize {
+            retry_of: Some(_), ..
+        }
+        | AppState::ShowingResult { .. }
+        | AppState::ShowingProblem { .. } => BlurAction::Later,
+        AppState::Translating { visible: true, .. }
+        | AppState::TranslatingInline { visible: true, .. } => BlurAction::HideJob,
+        AppState::Translating { visible: false, .. }
+        | AppState::Idle
+        | AppState::TranslatingInline { visible: false, .. } => BlurAction::Stay,
+        AppState::Showing
+        | AppState::ShowingHeld { .. }
+        | AppState::ConfirmingSize { .. }
+        | AppState::ConfirmingTrayHide { .. }
+        | AppState::ConfirmingQuit { .. } => BlurAction::Dismiss,
+    }
+}
+
+/// Custom is an editor that must not float over other apps while
+/// unfocused, so it (and its size-confirm) drops always-on-top on blur.
+fn floats_only_when_focused(state: &AppState) -> bool {
+    matches!(
+        state,
+        AppState::EnteringCustom { .. }
+            | AppState::ConfirmingSize {
+                custom_draft: Some(_),
+                ..
+            }
+    )
+}
+
+impl super::ClipApp {
+    // ------------------------------------------------------------------
+    // Capture & jobs
+    // ------------------------------------------------------------------
+
+    /// Mark the clipboard as it is *now*. Called when a source is captured
+    /// (after the selection path restored the previous clipboard); a retry
+    /// keeps the mark taken at capture.
+    pub(super) fn capture_clipboard_mark(&mut self) -> ClipboardMark {
+        let revision = self.desktop_io.clipboard_revision();
+        let text = if revision.is_some() {
+            None
+        } else {
+            self.desktop_io.read_clipboard_text().ok()
+        };
+        ClipboardMark { revision, text }
+    }
+
+    /// Whether the clipboard still matches `mark` (best-effort: the check
+    /// and the following write aren't atomic across processes, but the
+    /// window is milliseconds). Unknown → `false`, i.e. hold.
+    pub(super) fn clipboard_unchanged(&mut self, mark: &ClipboardMark) -> bool {
+        match mark.revision {
+            Some(revision) => self.desktop_io.clipboard_revision() == Some(revision),
+            None => match (&mark.text, self.desktop_io.read_clipboard_text()) {
+                (Some(then), Ok(now)) => *then == now,
+                _ => false,
+            },
+        }
+    }
+
+    /// The provider origin requests go to right now (full: scheme, host,
+    /// port), for display and for telling a retry's origin change.
+    pub(super) fn current_origin(&self) -> String {
+        self.cfg
+            .provider_endpoint()
+            .map(|endpoint| endpoint.origin_full())
+            .unwrap_or_else(|_| self.cfg.provider.base_url.clone())
+    }
+
+    /// Build a job for the picker's current source.
+    pub(super) fn job_for_current_source(
+        &self,
+        slot: u8,
+        action: Action,
+        action_label: String,
+        overlay_label: String,
+        review: bool,
+    ) -> Job {
+        Job {
+            source_text: self.prompt_model.clipboard_text.clone(),
+            action,
+            action_label,
+            overlay_label,
+            slot,
+            detected_source_lang: self.prompt_model.detected_lang.clone(),
+            review,
+            clipboard_mark: self.source_mark.clone(),
+            origin: self.current_origin(),
+            connection: self.cfg.connection_id(),
+            held_id: None,
+        }
+    }
+
+    fn next_held_id(&mut self) -> u64 {
+        self.next_held_id += 1;
+        self.next_held_id
+    }
+
+    /// Wrap a finished job as held work, reusing the id of the Problem it
+    /// retried so a retry updates that item in place.
+    pub(super) fn held_item(&mut self, job: Job, kind: HeldKind) -> HeldWork {
+        let id = match job.held_id {
+            Some(id) => id,
+            None => self.next_held_id(),
+        };
+        HeldWork { id, job, kind }
+    }
+
+    /// Put an item into held work, keeping id order (oldest first). An
+    /// item with the same id is replaced — that's a retry's outcome.
+    pub(super) fn hold(&mut self, item: HeldWork) {
+        if let Some(existing) = self.held.iter_mut().find(|h| h.id == item.id) {
+            *existing = item;
+            return;
+        }
+        let at = self.held.partition_point(|h| h.id < item.id);
+        self.held.insert(at, item);
+    }
+
+    fn take_held(&mut self, id: u64) -> Option<HeldWork> {
+        let at = self.held.iter().position(|h| h.id == id)?;
+        Some(self.held.remove(at))
+    }
+
+    /// Label for the picker's held-work control, if anything is held.
+    pub(super) fn held_button_label(&self) -> Option<String> {
+        crate::ui::held::held_button_label(self.held.len(), self.held.first().map(HeldWork::status))
+    }
+
+    /// A rejected key is waiting somewhere (held or on screen): the tray
+    /// mirrors it as a warning until the item is resolved.
+    pub(super) fn has_key_problem(&self) -> bool {
+        let is_key = |item: &HeldWork| {
+            matches!(
+                item.kind,
+                HeldKind::Problem {
+                    cause: ProblemCause::KeyRejected,
+                    ..
+                }
+            )
+        };
+        self.held.iter().any(is_key)
+            || matches!(&self.app_state, AppState::ShowingProblem { item, .. } if is_key(item))
+    }
+
+    // ------------------------------------------------------------------
+    // Focus loss
+    // ------------------------------------------------------------------
+
+    /// Apply the blur column of the §5 state table. Runs in `logic()`
+    /// *before* channels are drained, so a completion arriving in the same
+    /// pass as the blur already sees `previous_app_pid` cleared and never
+    /// re-activates an app the user deliberately left.
+    pub(super) fn handle_focus_change(&mut self, ctx: &egui::Context) {
+        if !super::wants_window(&self.app_state) {
+            self.sync_window_level(ctx, true);
+            return;
+        }
+        let focused = ctx.input(|i| i.focused);
+        self.sync_window_level(ctx, focused);
+        if !pure::update_focus_loss_latch(focused, &mut self.has_been_focused) {
+            return;
+        }
+        match blur_action(&self.app_state) {
+            BlurAction::Stay => {}
+            BlurAction::Dismiss => {
+                // The user clicked away on purpose — don't yank them back.
+                self.previous_app_pid = None;
+                self.dismiss_to_idle(ctx);
+            }
+            BlurAction::HideJob => {
+                self.hide_job(ctx);
+                tracing::info!("blur while translating — window hidden, job continues");
+            }
+            BlurAction::Later => {
+                self.previous_app_pid = None;
+                self.later(ctx);
+            }
+        }
+    }
+
+    /// Drop always-on-top while an unfocused Custom editor is up; restore
+    /// it everywhere else. Sends only on change (see `last_sent_visible`
+    /// for why per-frame viewport commands are a CPU trap).
+    fn sync_window_level(&mut self, ctx: &egui::Context, focused: bool) {
+        // Editor windows sit at the normal level on every platform
+        // (`app/window.rs`), with or without native chrome.
+        let editor = super::window::EditorKind::of(&self.app_state).is_some();
+        let on_top = !editor && (focused || !floats_only_when_focused(&self.app_state));
+        if self.last_sent_on_top == Some(on_top) {
+            return;
+        }
+        self.last_sent_on_top = Some(on_top);
+        ctx.send_viewport_cmd(ViewportCommand::WindowLevel(if on_top {
+            egui::WindowLevel::AlwaysOnTop
+        } else {
+            egui::WindowLevel::Normal
+        }));
+    }
+
+    /// "Later": hide whatever is on screen without losing it.
+    pub(super) fn later(&mut self, ctx: &egui::Context) {
+        match std::mem::replace(&mut self.app_state, AppState::Idle) {
+            AppState::ShowingResult { item, banner } => self.hold(with_reason(item, banner)),
+            AppState::ShowingProblem { item, .. } => self.hold(item),
+            AppState::ConfirmingSize {
+                retry_of: Some(item),
+                ..
+            } => self.hold(*item),
+            other => self.app_state = other,
+        }
+        self.dismiss_to_idle(ctx);
+    }
+
+    /// Hide a running job's window; the job keeps going (blur, native
+    /// close). The app it was summoned from is forgotten.
+    pub(super) fn hide_job(&mut self, ctx: &egui::Context) {
+        self.previous_app_pid = None;
+        match &mut self.app_state {
+            AppState::Translating { visible, .. } | AppState::TranslatingInline { visible, .. } => {
+                *visible = false
+            }
+            _ => {}
+        }
+        self.set_window_visible(ctx, false);
+    }
+
+    /// Re-show a running job's Translating window (progress, Cancel). An
+    /// inline replacement is shown too, but nothing is re-armed: its
+    /// paste stays bound to the destination captured at the hotkey (and
+    /// its own target check), and no previous app is recorded for it.
+    pub(super) fn reshow_job(&mut self, ctx: &egui::Context) {
+        match &mut self.app_state {
+            AppState::Translating { visible, .. } => {
+                *visible = true;
+                self.capture_previous_app();
+            }
+            AppState::TranslatingInline { visible, .. } => *visible = true,
+            _ => return,
+        }
+        pure::reset_focus_loss_latch(&mut self.has_been_focused);
+        self.set_window_visible(ctx, true);
+        ctx.send_viewport_cmd(ViewportCommand::Focus);
+    }
+
+    /// Summon (either hotkey, tray "Translate…"): a hidden running job —
+    /// picker or inline — is re-shown; Idle opens the picker via `open`;
+    /// anything else is focused. Returns without calling `open` unless
+    /// the app was Idle.
+    pub(super) fn summon(&mut self, ctx: &egui::Context, open: impl FnOnce(&mut Self)) {
+        match &self.app_state {
+            AppState::Translating { visible: false, .. }
+            | AppState::TranslatingInline { visible: false, .. } => self.reshow_job(ctx),
+            AppState::Idle => open(self),
+            _ => ctx.send_viewport_cmd(ViewportCommand::Focus),
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Open-work guard
+    // ------------------------------------------------------------------
+
+    /// One guard for every entry point that replaces the window (tray
+    /// Hide icon, Settings, Setup, Glossary, Templates, History, Quit).
+    ///
+    /// Open work — a dirty editor, the setup wizard, a visible Review
+    /// result, a Custom draft (also while it sits in a size-confirm), a
+    /// retry waiting in size-confirm, or a job in flight — is focused
+    /// instead and `true` ("blocked") is returned. Ownership decides, not
+    /// the window name: a Custom draft that moved into `ConfirmingSize` is
+    /// still the user's draft. Held (hidden) work never blocks; a visible
+    /// Problem view is moved to held work so the caller can replace it.
+    pub(super) fn guard_open_work(&mut self, ctx: &egui::Context, entry: &'static str) -> bool {
+        let owner = match &self.app_state {
+            AppState::Translating { .. } | AppState::TranslatingInline { .. } => {
+                Some("a translation is in flight")
+            }
+            AppState::EnteringCustom { .. }
+            | AppState::ConfirmingSize {
+                custom_draft: Some(_),
+                ..
+            } => Some("a custom instruction is open"),
+            AppState::ConfirmingSize {
+                retry_of: Some(_), ..
+            } => Some("a retry is waiting for confirmation"),
+            AppState::ShowingResult { .. } => Some("a result is waiting for review"),
+            AppState::SetupWizard { .. } => Some("the setup wizard is open"),
+            AppState::Settings { model } if crate::ui::settings::settings_dirty(model) => {
+                Some("the settings editor has unsaved changes")
+            }
+            AppState::ShowingGlossary { model } if model.dirty() => {
+                Some("the glossary editor has unsaved changes")
+            }
+            AppState::ShowingTemplates { model } if model.dirty() => {
+                Some("the template editor has unsaved changes")
+            }
+            _ => None,
+        };
+        if let Some(reason) = owner {
+            tracing::info!(entry, reason, "request ignored; focusing open work");
+            match self.app_state {
+                // A hidden job (picker or inline) comes back as its
+                // progress view: the way out is Cancel, right there.
+                AppState::Translating { visible: false, .. }
+                | AppState::TranslatingInline { visible: false, .. } => self.reshow_job(ctx),
+                _ => {
+                    pure::reset_focus_loss_latch(&mut self.has_been_focused);
+                    self.set_window_visible(ctx, true);
+                    ctx.send_viewport_cmd(ViewportCommand::Focus);
+                    crate::platform::current().activate_app();
+                }
+            }
+            return true;
+        }
+        if matches!(self.app_state, AppState::ShowingProblem { .. }) {
+            if let AppState::ShowingProblem { item, .. } =
+                std::mem::replace(&mut self.app_state, AppState::Idle)
+            {
+                self.hold(item);
+            }
+        }
+        false
+    }
+
+    // ------------------------------------------------------------------
+    // Quit
+    // ------------------------------------------------------------------
+
+    /// Tray Quit. Open work is focused instead (guard); with held work the
+    /// user is asked once; otherwise the app quits.
+    pub(super) fn request_quit(&mut self, ctx: &egui::Context) {
+        if matches!(self.app_state, AppState::ConfirmingQuit { .. }) {
+            // The question is already up: bring it back. Only its own
+            // Quit button discards held work — a repeated tray click is
+            // not an answer.
+            pure::reset_focus_loss_latch(&mut self.has_been_focused);
+            self.set_window_visible(ctx, true);
+            ctx.send_viewport_cmd(ViewportCommand::Focus);
+            crate::platform::current().activate_app();
+            return;
+        }
+        if self.guard_open_work(ctx, "quit") {
+            return;
+        }
+        if self.held.is_empty() {
+            self.quit_now(ctx);
+            return;
+        }
+        let n = self.held.len();
+        let body = if n == 1 {
+            "Quit and discard 1 held result or failed request?".to_string()
+        } else {
+            format!("Quit and discard {n} held results or failed requests?")
+        };
+        ctx.send_viewport_cmd(ViewportCommand::InnerSize(
+            crate::ui::tray_modal::TRAY_HIDE_MODAL_SIZE,
+        ));
+        pure::reset_focus_loss_latch(&mut self.has_been_focused);
+        self.set_window_visible(ctx, true);
+        ctx.send_viewport_cmd(ViewportCommand::Focus);
+        crate::platform::current().activate_app();
+        self.app_state = AppState::ConfirmingQuit {
+            model: QuitModel { body },
+        };
+    }
+
+    pub(super) fn update_confirming_quit(&mut self, ui: &mut egui::Ui, model: QuitModel) {
+        let ctx = &ui.ctx().clone();
+        let click = crate::ui::held::draw_quit(ui, &model);
+        let esc = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+        match click
+            .or(esc.then_some(QuitOutcome::Cancel))
+            .filter(|_| self.execute(ctx))
+        {
+            Some(QuitOutcome::Quit) => self.quit_now(ctx),
+            Some(QuitOutcome::Cancel) => self.dismiss_modal_to_idle(ctx),
+            None => self.app_state = AppState::ConfirmingQuit { model },
+        }
+    }
+
+    pub(super) fn dismiss_modal_to_idle(&mut self, ctx: &egui::Context) {
+        ctx.send_viewport_cmd(ViewportCommand::InnerSize(
+            crate::ui::prompt_default_inner_size(&self.cfg.ui),
+        ));
+        self.dismiss_to_idle(ctx);
+    }
+
+    // ------------------------------------------------------------------
+    // Held work list
+    // ------------------------------------------------------------------
+
+    pub(super) fn open_held_list(&mut self, from_picker: bool) {
+        self.app_state = AppState::ShowingHeld {
+            expanded: false,
+            from_picker,
+        };
+    }
+
+    pub(super) fn held_list_model(&self, expanded: bool) -> HeldListModel {
+        let destination = format!("sends to {}", self.current_origin());
+        HeldListModel {
+            items: self
+                .held
+                .iter()
+                .rev()
+                .map(|item| {
+                    let (is_problem, can_open_settings, text) = match &item.kind {
+                        HeldKind::Result { text, .. } => (false, false, text.as_str()),
+                        HeldKind::Problem { cause, .. } => {
+                            (true, cause.needs_settings(), item.job.source_text.as_str())
+                        }
+                    };
+                    HeldItemView {
+                        id: item.id,
+                        status: item.status().to_string(),
+                        action_label: item.job.action_label.clone(),
+                        snippet: snippet(text),
+                        is_problem,
+                        can_retry: item.can_retry(),
+                        can_open_settings,
+                        destination: destination.clone(),
+                    }
+                })
+                .collect(),
+            expanded,
+        }
+    }
+
+    pub(super) fn update_showing_held(
+        &mut self,
+        ui: &mut egui::Ui,
+        expanded: bool,
+        from_picker: bool,
+    ) {
+        let ctx = &ui.ctx().clone();
+        let model = self.held_list_model(expanded);
+        let click = crate::ui::held::draw_list(ui, &model);
+        let esc = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+        let outcome = click.or(esc.then_some(HeldListOutcome::Back));
+        self.app_state = AppState::ShowingHeld {
+            expanded,
+            from_picker,
+        };
+        // Every action goes through `execute`, including those that keep
+        // this view (Discard, Copy original): the key that triggered it is
+        // disarmed, so its repeats can't act on the next card.
+        if let Some(outcome) = outcome.filter(|_| self.execute(ctx)) {
+            self.apply_held_list_outcome(ctx, outcome);
+        }
+    }
+
+    /// Effects of the held list, separated from drawing for tests.
+    pub(super) fn apply_held_list_outcome(
+        &mut self,
+        ctx: &egui::Context,
+        outcome: HeldListOutcome,
+    ) {
+        let AppState::ShowingHeld {
+            expanded,
+            from_picker,
+        } = self.app_state
+        else {
+            return;
+        };
+        match outcome {
+            HeldListOutcome::Back => self.leave_held_list(ctx, from_picker),
+            HeldListOutcome::ShowOlder => {
+                self.app_state = AppState::ShowingHeld {
+                    expanded: true,
+                    from_picker,
+                };
+            }
+            HeldListOutcome::Show(id) => {
+                if let Some(item) = self.take_held(id) {
+                    self.show_item(item, None);
+                }
+            }
+            HeldListOutcome::Copy(id) => {
+                let Some(item) = self.take_held(id) else {
+                    return;
+                };
+                match &item.kind {
+                    HeldKind::Result { .. } => self.copy_result(ctx, item),
+                    HeldKind::Problem { .. } => {
+                        if let Err(e) = self.desktop_io.write_clipboard(&item.job.source_text) {
+                            tracing::warn!(error = %e, "copy original text failed");
+                            self.show_item(item, Some(COPY_FAILED.into()));
+                            return;
+                        }
+                        self.hold(item);
+                        self.app_state = AppState::ShowingHeld {
+                            expanded,
+                            from_picker,
+                        };
+                    }
+                }
+            }
+            HeldListOutcome::Retry(id) => {
+                if let Some(item) = self.take_held(id) {
+                    self.retry(ctx, item);
+                }
+            }
+            HeldListOutcome::OpenSettings(id) => {
+                let cause = self
+                    .held
+                    .iter()
+                    .find(|h| h.id == id)
+                    .and_then(|h| match &h.kind {
+                        HeldKind::Problem { cause, .. } => Some((
+                            cause.clone(),
+                            h.job.origin.clone(),
+                            h.job.connection.clone(),
+                        )),
+                        HeldKind::Result { .. } => None,
+                    });
+                if let Some((cause, origin, connection)) = cause {
+                    self.open_settings_for_repair(ctx, &cause, &origin, &connection);
+                }
+            }
+            HeldListOutcome::Discard(id) => {
+                self.take_held(id);
+                if self.held.is_empty() {
+                    self.leave_held_list(ctx, from_picker);
+                }
+            }
+        }
+    }
+
+    /// Back / Esc: return to the picker session it came from (same source;
+    /// focus goes back to the slot list), or hide.
+    fn leave_held_list(&mut self, ctx: &egui::Context, from_picker: bool) {
+        if from_picker {
+            self.initial_focus_pending = true;
+            self.app_state = AppState::Showing;
+        } else {
+            self.dismiss_to_idle(ctx);
+        }
+    }
+
+    /// Put one item on screen: Review result or Problem view. A Result
+    /// reopened without a fresh banner shows why it was held.
+    pub(super) fn show_item(&mut self, item: HeldWork, banner: Option<String>) {
+        self.app_state = match &item.kind {
+            HeldKind::Result { reason, .. } => AppState::ShowingResult {
+                banner: banner.or_else(|| reason.clone()),
+                item,
+            },
+            HeldKind::Problem { .. } => AppState::ShowingProblem {
+                item,
+                status: banner,
+            },
+        };
+    }
+
+    /// Copy a Result. Success: notify, history, hide. Failure: the Review
+    /// window with the copy-failed banner (Copy stays enabled) — B7.
+    pub(super) fn copy_result(&mut self, ctx: &egui::Context, item: HeldWork) {
+        let HeldKind::Result { text, .. } = &item.kind else {
+            return;
+        };
+        match self.desktop_io.write_clipboard(text) {
+            Ok(()) => {
+                if let Err(e) = crate::notify::translation_copied(&item.job.action_label, text) {
+                    tracing::warn!(error = %e, "notification failed");
+                }
+                // History only after a successful copy.
+                self.schedule_history_insert(&item.job, text);
+                self.dismiss_to_idle(ctx);
+            }
+            Err(e) => {
+                tracing::error!(error = %e, "clipboard write failed; result kept for review");
+                self.app_state = AppState::ShowingResult {
+                    item,
+                    banner: Some(COPY_FAILED.into()),
+                };
+                pure::reset_focus_loss_latch(&mut self.has_been_focused);
+                self.set_window_visible(ctx, true);
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Problem view
+    // ------------------------------------------------------------------
+
+    pub(super) fn problem_model(&self, item: &HeldWork, status: Option<String>) -> ProblemModel {
+        let HeldKind::Problem { cause, .. } = &item.kind else {
+            return ProblemModel::default();
+        };
+        let origin_now = self.current_origin();
+        // The full routing identity, not just the origin: two tenants on
+        // one gateway share it (`retry_origin_change`, which Retry uses).
+        let mut now_job = item.job.clone();
+        now_job.origin = origin_now.clone();
+        now_job.connection = self.cfg.connection_id();
+        let origin_change =
+            super::prompt::retry_origin_change(&now_job, Some(item)).map(|(was, now)| {
+                format!("This request originally went to {was}; a retry sends it to {now}.")
+            });
+        ProblemModel {
+            action_label: item.job.action_label.clone(),
+            snippet: snippet(&item.job.source_text),
+            cause: cause.describe(&item.job.origin),
+            primary: Some(cause.primary()),
+            can_retry: item.can_retry(),
+            retry_line: format!("Retry {} — sends to {origin_now}", item.job.action_label),
+            origin_change,
+            status,
+            item_id: item.id,
+        }
+    }
+
+    pub(super) fn update_showing_problem(
+        &mut self,
+        ui: &mut egui::Ui,
+        item: HeldWork,
+        status: Option<String>,
+    ) {
+        let ctx = &ui.ctx().clone();
+        let model = self.problem_model(&item, status.clone());
+        let click = crate::ui::held::draw_problem(ui, &model);
+        let esc = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+        self.app_state = AppState::ShowingProblem { item, status };
+        if let Some(outcome) = click
+            .or(esc.then_some(ProblemOutcome::Later))
+            .filter(|_| self.execute(ctx))
+        {
+            self.apply_problem_outcome(ctx, outcome);
+        }
+    }
+
+    pub(super) fn apply_problem_outcome(&mut self, ctx: &egui::Context, outcome: ProblemOutcome) {
+        let AppState::ShowingProblem { item, status } =
+            std::mem::replace(&mut self.app_state, AppState::Idle)
+        else {
+            return;
+        };
+        match outcome {
+            ProblemOutcome::Later => {
+                self.app_state = AppState::ShowingProblem { item, status };
+                self.later(ctx);
+            }
+            ProblemOutcome::Discard => {
+                tracing::info!(action = %item.job.action_label, "problem discarded");
+                self.dismiss_to_idle(ctx);
+            }
+            ProblemOutcome::Retry if item.can_retry() => self.retry(ctx, item),
+            ProblemOutcome::Retry => self.app_state = AppState::ShowingProblem { item, status },
+            ProblemOutcome::OpenSettings => {
+                let HeldKind::Problem { cause, .. } = &item.kind else {
+                    return;
+                };
+                let (cause, origin, connection) = (
+                    cause.clone(),
+                    item.job.origin.clone(),
+                    item.job.connection.clone(),
+                );
+                // The Problem stays held: nothing is re-sent automatically.
+                self.hold(item);
+                self.open_settings_for_repair(ctx, &cause, &origin, &connection);
+            }
+            ProblemOutcome::CopyOriginal => {
+                let status = match self.desktop_io.write_clipboard(&item.job.source_text) {
+                    Ok(()) => "Original text copied.".to_string(),
+                    Err(e) => {
+                        tracing::warn!(error = %e, "copy original text failed");
+                        COPY_FAILED.to_string()
+                    }
+                };
+                self.app_state = AppState::ShowingProblem {
+                    item,
+                    status: Some(status),
+                };
+            }
+        }
+    }
+
+    /// Retry a held Problem through the same rules as a fresh send: the
+    /// current destination and the size-confirm for large text. Only ever
+    /// runs on an explicit user action. The job keeps its *original*
+    /// capture mark: anything copied since the source was captured is the
+    /// user's newer clipboard, so a completion that no longer matches it is
+    /// held for Review instead of overwriting it.
+    pub(super) fn retry(&mut self, ctx: &egui::Context, item: HeldWork) {
+        if !item.can_retry() || self.provider.is_none() {
+            self.hold(item);
+            return;
+        }
+        let mut job = item.job.clone();
+        job.held_id = Some(item.id);
+        job.origin = self.current_origin();
+        job.connection = self.cfg.connection_id();
+        self.submit_job(ctx, job, None, Some(Box::new(item)));
+    }
+
+    /// Bind a repair to the connection that failed — the running one.
+    /// When config.toml no longer matches it, the form shows the running
+    /// settings and opens on the file-conflict banner: Overwrite saves the
+    /// repair over the file, Reload edits the file's version instead —
+    /// and any origin other than the running one still needs the explicit
+    /// origin-change confirmation (`origin_anchor`).
+    fn bind_repair_to_running(&self, model: &mut crate::ui::settings::SettingsModel) {
+        model.origin_anchor = Some(self.cfg.clone());
+        let same = toml::to_string(&model.cfg).ok() == toml::to_string(&self.cfg).ok();
+        if same {
+            return;
+        }
+        let disk = model.baseline;
+        let label = self
+            .config_path()
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "config.toml".into());
+        model.cfg = self.cfg.clone();
+        model.original = self.cfg.clone();
+        model.key_storage =
+            crate::ui::settings::KeyStorage::from_source(&self.cfg.provider.api_key.source);
+        // Save can't replace the file until the user picks Overwrite (or
+        // Reload): nothing on disk matches this baseline.
+        model.baseline = super::atomic::FileBaseline::of_bytes(b"\0running-config", None);
+        let mut conflict = crate::ui::conflict::FileConflict::new(disk, label.clone());
+        conflict.detail = Some(format!(
+            "{label} was changed since clipt9n loaded it and no longer matches the running \
+             connection. This window shows the running settings; Overwrite saves them (and a \
+             new key) over the file, Reload edits the file's version instead."
+        ));
+        model.conflict = Some(conflict);
+    }
+
+    /// Open Settings › Provider against the *current* connection with a
+    /// repair banner (B6). Keychain/file: key field focused. Env: explain
+    /// the variable + relaunch, offer "Use Keychain instead".
+    pub(super) fn open_settings_for_repair(
+        &mut self,
+        ctx: &egui::Context,
+        cause: &ProblemCause,
+        origin: &str,
+        connection: &crate::config::ConnectionId,
+    ) {
+        if self.guard_open_work(ctx, "settings (repair)") {
+            return;
+        }
+        let mut model = self.build_settings_model();
+        self.bind_repair_to_running(&mut model);
+        model.tab = crate::ui::settings::SettingsTab::Provider;
+        let now = self.current_origin();
+        let running = self.cfg.connection_id();
+        // The banner and its actions are about the connection on screen
+        // now; they're dropped if the form moves to another one.
+        model.repair_for = Some(model.draft_connection());
+        model.repair_origin = origin.to_string();
+        if *connection != running {
+            // The failure came from a connection that's no longer the
+            // running one — another provider, base URL (two tenants on one
+            // gateway share an origin) or credential. Its key belongs to
+            // that connection: prompting for a replacement here would
+            // store it for the running one and send it there. Say so, and
+            // leave the form as an ordinary edit of the running connection.
+            model.repair_banner =
+                crate::ui::settings::historical_failure_banner(origin, &now, connection, &running);
+            model.offer_keychain_switch = false;
+            model.focus_key_field = false;
+            self.show_settings_model(ctx, Box::new(model));
+            return;
+        }
+        match cause {
+            ProblemCause::KeyRejected => {
+                let storage = model.key_storage;
+                model.repair_banner = crate::ui::settings::key_rejected_banner(
+                    origin,
+                    storage,
+                    &model.cfg.provider.api_key.env_var,
+                );
+                let env = storage == crate::ui::settings::KeyStorage::Env;
+                model.offer_keychain_switch = env;
+                model.focus_key_field = !env;
+            }
+            _ => {
+                model.repair_banner = format!(
+                    "{origin}: model or endpoint not found (404). Check the model and base URL, then Save."
+                );
+            }
+        }
+        self.show_settings_model(ctx, Box::new(model));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A held Problem's OS notification names the action and a fixed
+    /// category; a 422 body that echoes the source text never reaches it.
+    #[test]
+    fn problem_notification_omits_provider_body() {
+        let err = TranslateError::Provider {
+            status: 422,
+            message: "invalid request: messages[0].content='secret patient note'".into(),
+        };
+        let cause = ProblemCause::from_error(&err);
+        let body =
+            crate::notify::failure_body("Translate to English", &cause.notification_category());
+        assert_eq!(
+            body,
+            "Translate to English failed — the provider rejected the request (422)"
+        );
+        assert!(!body.contains("secret"));
+        for cause in [
+            ProblemCause::KeyRejected,
+            ProblemCause::NotFound,
+            ProblemCause::RateLimited,
+            ProblemCause::Unreachable,
+        ] {
+            assert!(!cause.notification_category().is_empty());
+        }
+    }
+
+    #[test]
+    fn errors_map_to_actionable_causes() {
+        let provider = |status| TranslateError::Provider {
+            status,
+            message: String::new(),
+        };
+        assert_eq!(
+            ProblemCause::from_error(&provider(401)),
+            ProblemCause::KeyRejected
+        );
+        assert_eq!(
+            ProblemCause::from_error(&provider(403)),
+            ProblemCause::KeyRejected
+        );
+        assert_eq!(
+            ProblemCause::from_error(&provider(404)),
+            ProblemCause::NotFound
+        );
+        assert_eq!(
+            ProblemCause::from_error(&provider(429)),
+            ProblemCause::RateLimited
+        );
+        assert_eq!(
+            ProblemCause::from_error(&provider(503)),
+            ProblemCause::Unreachable
+        );
+        assert_eq!(
+            ProblemCause::from_error(&TranslateError::Timeout),
+            ProblemCause::Unreachable
+        );
+        assert_eq!(
+            ProblemCause::KeyRejected.primary(),
+            ProblemPrimary::OpenSettings
+        );
+        assert_eq!(ProblemCause::Unreachable.primary(), ProblemPrimary::Retry);
+    }
+}
