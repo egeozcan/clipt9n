@@ -11,6 +11,9 @@
   they answer, because its limit left no room for the reply.
 - Fixed: `{{ source_language }}` in prompt templates was always `unknown`. It
   now holds the detected language, for example `German`.
+- Fixed (Linux): with an empty clipboard, or a picture or files on it, every
+  result from a selection was held with "the clipboard changed", although
+  nothing had been copied.
 - README: describes inline replacement, and on which systems it pastes.
 
 ## 0.2.0 - 2026-12-04

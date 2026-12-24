@@ -10,6 +10,7 @@ use super::held::{BlurAction, ClipboardMark, HeldKind, Job, ProblemCause};
 use super::test_support::{test_app_with_desktop, FakeDesktop};
 use super::translation::TranslationOutcome;
 use super::{AppState, ClipApp};
+use crate::desktop_io::ClipboardPrint;
 use crate::error::TranslateError;
 use crate::translator::Action;
 use crate::ui::held::{HeldListOutcome, ProblemOutcome};
@@ -34,7 +35,7 @@ pub(super) fn job(source: &str, review: bool) -> Job {
         review,
         clipboard_mark: ClipboardMark {
             revision: Some(1),
-            text: None,
+            print: None,
         },
         origin: default_origin(),
         connection: crate::config::Config::default().connection_id(),
@@ -913,7 +914,10 @@ fn without_a_revision_clipboard_text_is_compared_and_unreadable_holds() {
     }
     app.prompt_model.clipboard_text = "Hallo".into();
     app.source_mark = app.capture_clipboard_mark();
-    assert_eq!(app.source_mark.text.as_deref(), Some("Hallo"));
+    assert_eq!(
+        app.source_mark.print,
+        Some(ClipboardPrint::Text("Hallo".into()))
+    );
 
     let mut same = job("Hallo", false);
     same.clipboard_mark = app.source_mark.clone();
@@ -925,6 +929,38 @@ fn without_a_revision_clipboard_text_is_compared_and_unreadable_holds() {
     translating(&mut app, same, false);
     finish(&mut app, Ok("Hello again".into()));
     assert_eq!(held_kinds(&app), vec!["result"], "unreadable → held");
+}
+
+#[test]
+fn without_a_revision_an_empty_or_picture_clipboard_still_takes_the_result() {
+    for before in [ClipboardPrint::Empty, ClipboardPrint::Other(7)] {
+        let (_dir, mut app, desktop) = new_app();
+        {
+            let mut d = desktop.lock().unwrap();
+            d.revision = None;
+            d.text = None;
+            d.non_text = Some(before.clone());
+        }
+        app.source_mark = app.capture_clipboard_mark();
+        let mut sent = job("Hallo", false);
+        sent.clipboard_mark = app.source_mark.clone();
+
+        translating(&mut app, sent.clone(), false);
+        finish(&mut app, Ok("Hello".into()));
+        assert!(app.held.is_empty(), "{before:?}: nothing changed → written");
+        assert_eq!(desktop.lock().unwrap().writes, vec!["Hello"]);
+
+        // A picture copied while the request ran is newer: keep it.
+        {
+            let mut d = desktop.lock().unwrap();
+            d.text = None;
+            d.non_text = Some(ClipboardPrint::Other(8));
+        }
+        translating(&mut app, sent, false);
+        finish(&mut app, Ok("Hello again".into()));
+        assert_eq!(held_kinds(&app), vec!["result"], "{before:?}: newer copy");
+        assert_eq!(desktop.lock().unwrap().writes, vec!["Hello"]);
+    }
 }
 
 // ---------------------------------------------------------------------

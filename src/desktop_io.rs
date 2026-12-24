@@ -56,10 +56,27 @@ pub trait DesktopIo: Send {
     /// Platform clipboard revision (see `Platform::clipboard_revision`).
     fn clipboard_revision(&self) -> Option<i64>;
 
+    /// What the clipboard holds now, for platforms without a revision.
+    /// `None` = it couldn't be read, so nothing can be said about it.
+    fn clipboard_print(&mut self) -> Option<ClipboardPrint> {
+        self.read_clipboard_text().ok().map(ClipboardPrint::Text)
+    }
+
     fn paste_if_target_current(
         &mut self,
         target: &DesktopTarget,
     ) -> Result<PasteDisposition, TranslateError>;
+}
+
+/// Enough of the clipboard's contents to tell whether the user copied
+/// something else since.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ClipboardPrint {
+    /// No text, picture or files.
+    Empty,
+    Text(String),
+    /// Hash of a picture or a file list (compared within this run only).
+    Other(u64),
 }
 
 /// Production desktop adapter. Clipboard handles are opened per operation so
@@ -86,6 +103,10 @@ impl DesktopIo for SystemDesktopIo {
 
     fn clipboard_revision(&self) -> Option<i64> {
         crate::platform::current().clipboard_revision()
+    }
+
+    fn clipboard_print(&mut self) -> Option<ClipboardPrint> {
+        ArboardDesktopClipboard::new().ok()?.print()
     }
 
     fn paste_if_target_current(
@@ -127,6 +148,35 @@ impl ArboardDesktopClipboard {
             .map(|inner| Self { inner })
             .map_err(|error| clipboard_error("opening", error))
     }
+
+    fn print(&mut self) -> Option<ClipboardPrint> {
+        use arboard::Error::ContentNotAvailable;
+        let text = match self.inner.get_text() {
+            Ok(text) => return Some(ClipboardPrint::Text(text)),
+            Err(error) => error,
+        };
+        // Ask for the rest even after an unexpected error: `xclip` answers
+        // a text request with the wrong type while it holds a picture.
+        let image = match self.inner.get_image() {
+            Ok(image) => return Some(print_of(&(image.width, image.height, image.bytes))),
+            Err(error) => error,
+        };
+        let files = match self.inner.get().file_list() {
+            Ok(files) => return Some(print_of(&files)),
+            Err(error) => error,
+        };
+        let empty = [text, image, files]
+            .iter()
+            .all(|error| matches!(error, ContentNotAvailable));
+        empty.then_some(ClipboardPrint::Empty)
+    }
+}
+
+fn print_of(contents: &impl std::hash::Hash) -> ClipboardPrint {
+    use std::hash::{DefaultHasher, Hasher};
+    let mut hasher = DefaultHasher::new();
+    contents.hash(&mut hasher);
+    ClipboardPrint::Other(hasher.finish())
 }
 
 impl DesktopClipboard for ArboardDesktopClipboard {

@@ -29,12 +29,14 @@ impl super::ClipApp {
         // revision look stale, which errs on the side of holding.
         self.source_mark = super::held::ClipboardMark {
             revision: self.desktop_io.clipboard_revision(),
-            text: None,
+            print: None,
         };
         self.prompt_model.clipboard_text = self.snapshot_clipboard();
         self.prompt_model.source_kind = prompt::SourceKind::Clipboard;
         if self.source_mark.revision.is_none() {
-            self.source_mark.text = Some(self.prompt_model.clipboard_text.clone());
+            self.source_mark.print = Some(crate::desktop_io::ClipboardPrint::Text(
+                self.prompt_model.clipboard_text.clone(),
+            ));
         }
     }
 

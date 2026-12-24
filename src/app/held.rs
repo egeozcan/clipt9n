@@ -10,6 +10,7 @@
 
 use egui::ViewportCommand;
 
+use crate::desktop_io::ClipboardPrint;
 use crate::error::TranslateError;
 use crate::platform::Platform;
 use crate::translator::Action;
@@ -31,9 +32,9 @@ pub(super) struct ClipboardMark {
     /// Platform revision (`NSPasteboard.changeCount`, Windows sequence
     /// number). Preferred whenever the platform has one.
     pub(super) revision: Option<i64>,
-    /// Fallback when there is no revision: the clipboard text at capture.
-    /// `None` = unreadable at capture → any automatic write is held.
-    pub(super) text: Option<String>,
+    /// Fallback when there is no revision: what the clipboard held at
+    /// capture. `None` = unreadable then → any automatic write is held.
+    pub(super) print: Option<ClipboardPrint>,
 }
 
 /// One dispatched (or about-to-be-dispatched) request: everything needed
@@ -278,12 +279,12 @@ impl super::ClipApp {
     /// keeps the mark taken at capture.
     pub(super) fn capture_clipboard_mark(&mut self) -> ClipboardMark {
         let revision = self.desktop_io.clipboard_revision();
-        let text = if revision.is_some() {
+        let print = if revision.is_some() {
             None
         } else {
-            self.desktop_io.read_clipboard_text().ok()
+            self.desktop_io.clipboard_print()
         };
-        ClipboardMark { revision, text }
+        ClipboardMark { revision, print }
     }
 
     /// Whether the clipboard still matches `mark` (best-effort: the check
@@ -292,10 +293,7 @@ impl super::ClipApp {
     pub(super) fn clipboard_unchanged(&mut self, mark: &ClipboardMark) -> bool {
         match mark.revision {
             Some(revision) => self.desktop_io.clipboard_revision() == Some(revision),
-            None => match (&mark.text, self.desktop_io.read_clipboard_text()) {
-                (Some(then), Ok(now)) => *then == now,
-                _ => false,
-            },
+            None => mark.print.is_some() && self.desktop_io.clipboard_print() == mark.print,
         }
     }
 

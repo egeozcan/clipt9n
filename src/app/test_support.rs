@@ -30,7 +30,10 @@ impl crate::llm::LlmProvider for NoopProvider {
 pub(super) struct FakeDesktop {
     /// `None` → reading fails (non-text / unreadable).
     pub(super) text: Option<String>,
-    /// `None` → platform without a revision (text comparison instead).
+    /// What a clipboard without text is known to hold (`None` → it
+    /// couldn't be read).
+    pub(super) non_text: Option<crate::desktop_io::ClipboardPrint>,
+    /// `None` → platform without a revision (contents comparison instead).
     pub(super) revision: Option<i64>,
     pub(super) fail_writes: bool,
     pub(super) writes: Vec<String>,
@@ -75,6 +78,7 @@ impl Default for FakeDesktop {
     fn default() -> Self {
         Self {
             text: Some(String::new()),
+            non_text: None,
             revision: Some(1),
             fail_writes: false,
             writes: Vec::new(),
@@ -281,6 +285,14 @@ impl crate::desktop_io::DesktopIo for FakeDesktopIo {
 
     fn clipboard_revision(&self) -> Option<i64> {
         self.0.lock().unwrap().revision
+    }
+
+    fn clipboard_print(&mut self) -> Option<crate::desktop_io::ClipboardPrint> {
+        let d = self.0.lock().unwrap();
+        match &d.text {
+            Some(text) => Some(crate::desktop_io::ClipboardPrint::Text(text.clone())),
+            None => d.non_text.clone(),
+        }
     }
 
     fn paste_if_target_current(
