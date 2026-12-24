@@ -18,8 +18,7 @@ use crate::ui::held::{
     HeldItemView, HeldListModel, HeldListOutcome, ProblemModel, ProblemOutcome, ProblemPrimary,
     QuitModel, QuitOutcome,
 };
-use crate::ui::prompt::SourceKind;
-use crate::ui::result::COPY_FAILED;
+use crate::ui::result::{BEFORE_REPLACEMENT, COPY_FAILED};
 
 use super::pure;
 use super::AppState;
@@ -163,6 +162,9 @@ pub(super) enum HeldKind {
         /// target, so only repair (Open Settings) is offered.
         repair_only: bool,
     },
+    /// The text before a replacement that the app didn't confirm: the
+    /// job's source.
+    Original,
 }
 
 #[derive(Debug, Clone)]
@@ -177,6 +179,16 @@ impl HeldWork {
         match &self.kind {
             HeldKind::Result { .. } => "Result ready",
             HeldKind::Problem { cause, .. } => cause.status(),
+            HeldKind::Original => "Original text",
+        }
+    }
+
+    /// The text that Review shows and Copy copies; a Problem has none.
+    pub(super) fn text(&self) -> Option<&str> {
+        match &self.kind {
+            HeldKind::Result { text, .. } => Some(text),
+            HeldKind::Original => Some(&self.job.source_text),
+            HeldKind::Problem { .. } => None,
         }
     }
 
@@ -227,17 +239,13 @@ pub(super) enum BlurAction {
     Later,
 }
 
-/// `source` is where the text in the picker comes from: one that was read
-/// from the screen exists nowhere else and stays.
-pub(super) fn blur_action(state: &AppState, source: SourceKind) -> BlurAction {
+pub(super) fn blur_action(state: &AppState) -> BlurAction {
     match state {
         AppState::Settings { .. }
         | AppState::SetupWizard { .. }
         | AppState::ShowingGlossary { .. }
         | AppState::ShowingTemplates { .. }
         | AppState::ShowingHistory { .. }
-        | AppState::ReadingScreen { .. }
-        | AppState::EditingSource { .. }
         | AppState::EnteringCustom { .. }
         | AppState::ConfirmingSize {
             custom_draft: Some(_),
@@ -254,11 +262,6 @@ pub(super) fn blur_action(state: &AppState, source: SourceKind) -> BlurAction {
         | AppState::Idle
         | AppState::TranslatingInline { visible: false, .. } => BlurAction::Stay,
         AppState::Showing
-        | AppState::ConfirmingSize { retry_of: None, .. }
-        | AppState::ShowingHeld {
-            from_picker: true, ..
-        } if source == SourceKind::Screen => BlurAction::Stay,
-        AppState::Showing
         | AppState::ShowingHeld { .. }
         | AppState::ConfirmingSize { .. }
         | AppState::ConfirmingTrayHide { .. }
@@ -267,24 +270,16 @@ pub(super) fn blur_action(state: &AppState, source: SourceKind) -> BlurAction {
 }
 
 /// Custom is an editor that must not float over other apps while
-/// unfocused, so it (and its size-confirm) drops always-on-top on blur. The
-/// same for everything that stays because its text is from the screen.
-fn floats_only_when_focused(state: &AppState, source: SourceKind) -> bool {
-    match state {
+/// unfocused, so it (and its size-confirm) drops always-on-top on blur.
+fn floats_only_when_focused(state: &AppState) -> bool {
+    matches!(
+        state,
         AppState::EnteringCustom { .. }
-        | AppState::ReadingScreen { .. }
-        | AppState::EditingSource { .. }
-        | AppState::ConfirmingSize {
-            custom_draft: Some(_),
-            ..
-        } => true,
-        AppState::Showing
-        | AppState::ConfirmingSize { retry_of: None, .. }
-        | AppState::ShowingHeld {
-            from_picker: true, ..
-        } => source == SourceKind::Screen,
-        _ => false,
-    }
+            | AppState::ConfirmingSize {
+                custom_draft: Some(_),
+                ..
+            }
+    )
 }
 
 impl super::ClipApp {
@@ -312,23 +307,6 @@ impl super::ClipApp {
         match mark.revision {
             Some(revision) => self.desktop_io.clipboard_revision() == Some(revision),
             None => mark.print.is_some() && self.desktop_io.clipboard_print() == mark.print,
-        }
-    }
-
-    /// Whether the clipboard is known to differ from `mark`. Not the opposite
-    /// of [`Self::clipboard_unchanged`]: unknown is `false` here too, so a
-    /// text on screen isn't replaced on a guess.
-    pub(super) fn clipboard_changed(&mut self, mark: &ClipboardMark) -> bool {
-        match (mark.revision, &mark.print) {
-            (Some(revision), _) => self
-                .desktop_io
-                .clipboard_revision()
-                .is_some_and(|now| now != revision),
-            (None, Some(print)) => self
-                .desktop_io
-                .clipboard_print()
-                .is_some_and(|now| now != *print),
-            (None, None) => false,
         }
     }
 
@@ -435,7 +413,7 @@ impl super::ClipApp {
         if !pure::update_focus_loss_latch(focused, &mut self.has_been_focused) {
             return;
         }
-        match blur_action(&self.app_state, self.prompt_model.blur_kind()) {
+        match blur_action(&self.app_state) {
             BlurAction::Stay => {}
             BlurAction::Dismiss => {
                 // The user clicked away on purpose — don't yank them back.
@@ -460,8 +438,7 @@ impl super::ClipApp {
         // Editor windows sit at the normal level on every platform
         // (`app/window.rs`), with or without native chrome.
         let editor = super::window::EditorKind::of(&self.app_state).is_some();
-        let source = self.prompt_model.blur_kind();
-        let on_top = !editor && (focused || !floats_only_when_focused(&self.app_state, source));
+        let on_top = !editor && (focused || !floats_only_when_focused(&self.app_state));
         if self.last_sent_on_top == Some(on_top) {
             return;
         }
@@ -569,7 +546,6 @@ impl super::ClipApp {
             AppState::ShowingTemplates { model } if model.dirty() => {
                 Some("the template editor has unsaved changes")
             }
-            _ if self.screen_work_is_open() => Some("an edited screen text is open"),
             _ => None,
         };
         if let Some(reason) = owner {
@@ -682,6 +658,7 @@ impl super::ClipApp {
                 .map(|item| {
                     let (is_problem, can_open_settings, text) = match &item.kind {
                         HeldKind::Result { text, .. } => (false, false, text.as_str()),
+                        HeldKind::Original => (false, false, item.job.source_text.as_str()),
                         HeldKind::Problem { cause, .. } => {
                             (true, cause.needs_settings(), item.job.source_text.as_str())
                         }
@@ -756,7 +733,7 @@ impl super::ClipApp {
                     return;
                 };
                 match &item.kind {
-                    HeldKind::Result { .. } => self.copy_result(ctx, item),
+                    HeldKind::Result { .. } | HeldKind::Original => self.copy_result(ctx, item),
                     HeldKind::Problem { .. } => {
                         if let Err(e) = self.desktop_io.write_clipboard(&item.job.source_text) {
                             tracing::warn!(error = %e, "copy original text failed");
@@ -787,7 +764,7 @@ impl super::ClipApp {
                             h.job.origin.clone(),
                             h.job.connection.clone(),
                         )),
-                        HeldKind::Result { .. } => None,
+                        HeldKind::Result { .. } | HeldKind::Original => None,
                     });
                 if let Some((cause, origin, connection)) = cause {
                     self.open_settings_for_repair(ctx, &cause, &origin, &connection);
@@ -821,6 +798,10 @@ impl super::ClipApp {
                 banner: banner.or_else(|| reason.clone()),
                 item,
             },
+            HeldKind::Original => AppState::ShowingResult {
+                banner: banner.or_else(|| Some(BEFORE_REPLACEMENT.into())),
+                item,
+            },
             HeldKind::Problem { .. } => AppState::ShowingProblem {
                 item,
                 status: banner,
@@ -828,19 +809,25 @@ impl super::ClipApp {
         };
     }
 
-    /// Copy a Result. Success: notify, history, hide. Failure: the Review
-    /// window with the copy-failed banner (Copy stays enabled) — B7.
+    /// Copy a Result or an Original. Success: notify, history (an Original
+    /// is no result), hide. Failure: the Review window with the copy-failed
+    /// banner (Copy stays enabled) — B7.
     pub(super) fn copy_result(&mut self, ctx: &egui::Context, item: HeldWork) {
-        let HeldKind::Result { text, .. } = &item.kind else {
+        let Some(text) = item.text() else {
             return;
         };
         match self.desktop_io.write_clipboard(text) {
             Ok(()) => {
-                if let Err(e) = crate::notify::translation_copied(&item.job.action_label, text) {
+                let notified = if matches!(item.kind, HeldKind::Original) {
+                    crate::notify::original_copied(&item.job.action_label)
+                } else {
+                    // History only after a successful copy.
+                    self.schedule_history_insert(&item.job, text);
+                    crate::notify::translation_copied(&item.job.action_label, text)
+                };
+                if let Err(e) = notified {
                     tracing::warn!(error = %e, "notification failed");
                 }
-                // History only after a successful copy.
-                self.schedule_history_insert(&item.job, text);
                 self.dismiss_to_idle(ctx);
             }
             Err(e) => {

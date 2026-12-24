@@ -1,6 +1,0 @@
-[]
-New document	Ctrl+N
-Open recent	»
-円 Save a copy...	Ctr+Shift+S
-& Print	Ctrl+P
-Close window	Alt+F4

@@ -1,5 +1,0 @@
-[]
-Date	Description of the transaction	Reference or booking text	Amount
-02.12.2026	Monthly rent for the apartment	Standing order, December 2026	-1,250.00
-05.12.2026	Supermarket on Hill Street	Card payment with contactless	-48.17
-15.12.2026	Salary from Tarnholt Limited	Transfer, reference TH-2212	3,410.00
