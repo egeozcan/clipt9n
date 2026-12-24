@@ -80,6 +80,8 @@ const STILL_DOWN: Duration = Duration::from_millis(50);
 pub(crate) struct KeyRest {
     /// The first batch in the focused window, and the last one with a key.
     focused: Option<Instant>,
+    /// A key went down here since the last news of the focus.
+    pressed: bool,
     heard: Option<Instant>,
     /// Keys that went down meanwhile.
     held: HashSet<Key>,
@@ -109,6 +111,7 @@ impl KeyRest {
                     // Nobody tells what goes up in another window.
                     self.held.clear();
                     self.focused = None;
+                    self.pressed = false;
                 }
                 Event::Key {
                     key,
@@ -119,6 +122,7 @@ impl KeyRest {
                     let id = key_id(*key, *physical_key);
                     if *pressed {
                         self.held.insert(id);
+                        self.pressed = true;
                     } else {
                         self.held.remove(&id);
                     }
@@ -127,7 +131,11 @@ impl KeyRest {
                 event => heard |= is_keyboard(event),
             }
         }
-        if !input.focused {
+        // Only the window with the focus is told that a key goes down. So this
+        // says the same, should the news of the focus be missing: otherwise
+        // the keyboard would rest for ever. A release doesn't, it can be made
+        // up when the focus is lost.
+        if !input.focused && !self.pressed {
             self.focused = None;
             return true;
         }
@@ -1032,5 +1040,27 @@ mod tests {
         assert!(rest.at(6000, vec![Event::WindowFocused(true)]));
         assert!(rest.at(6400, vec![]));
         assert!(!rest.at(6500, vec![]));
+    }
+
+    #[test]
+    fn a_key_that_goes_down_here_is_as_good_as_the_focus() {
+        let mut rest = Rest::new();
+        rest.focused = false;
+        assert!(rest.at(0, vec![]));
+        assert!(rest.at(1000, vec![key(Key::A, true)]));
+        assert_eq!(rest.rest.next_pass(), Some(QUIET));
+        assert!(rest.at(1100, vec![key(Key::A, false)]));
+        assert!(rest.at(1500, vec![]));
+        assert!(!rest.at(1600, vec![]));
+
+        // Until the focus is known to be elsewhere. What goes up then says
+        // nothing.
+        let mut rest = Rest::new();
+        assert!(rest.at(0, vec![key(Key::A, true)]));
+        rest.focused = false;
+        let lost = vec![Event::WindowFocused(false), key(Key::A, false)];
+        assert!(rest.at(100, lost));
+        assert!(rest.at(5000, vec![]));
+        assert_eq!(rest.rest.next_pass(), None);
     }
 }

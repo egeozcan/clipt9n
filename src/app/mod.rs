@@ -640,10 +640,9 @@ impl ClipApp {
             history_pending_delete: None,
             history_failed_delete: None,
             screen: screen::ScreenState::new(std::sync::Arc::new(
-                crate::screen_text::SystemScreenReader::new(|| {
-                    use crate::platform::Platform as _;
-                    crate::platform::current().keys_released()
-                })
+                crate::screen_text::SystemScreenReader::new(
+                    crate::platform::front::all_keys_are_up,
+                )
                 .for_window(crate::platform::front::OurWindow::of(cc)),
             )),
             startup_hotkeys: cfg_hotkeys,

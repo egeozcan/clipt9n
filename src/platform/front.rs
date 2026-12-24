@@ -16,6 +16,25 @@ pub fn in_front() -> Option<u64> {
     (!window.is_null()).then_some(window as u64)
 }
 
+/// Whether every key is up, as far as the system tells.
+#[cfg(not(windows))]
+pub fn all_keys_are_up() -> bool {
+    use super::Platform as _;
+    super::current().keys_released()
+}
+
+/// [`super::Platform::keys_released`] only asks for the modifiers here, the
+/// ones that change a keystroke.
+#[cfg(windows)]
+pub fn all_keys_are_up() -> bool {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_BACK};
+    // The codes before that are the buttons of the mouse.
+    (i32::from(VK_BACK)..0xFF).all(|key| {
+        // SAFETY: takes any key code. Negative while the key is down.
+        unsafe { GetAsyncKeyState(key) >= 0 }
+    })
+}
+
 /// Our own window.
 #[cfg(not(target_os = "linux"))]
 pub struct OurWindow;

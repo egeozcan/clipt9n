@@ -175,8 +175,9 @@ text, for a message (§3.3) and for the progress window:
   at the end of the drag (or at the command), the window opens without taking the focus. It is on top of the others until it
   had the focus once, and a click, the picker shortcut or the tray item lead into it.
 - *Its keyboard is dead at first.* Every key is dropped, whatever it is, held or released, and what it writes too, until none has
-  arrived for 500 ms in the focused window. On X11, which tells whether a key is down, one that is held without repeating extends
-  this to 1 s; elsewhere a key starts to repeat within the 500 ms, unless the user has chosen a longer delay. The mouse works at once, and
+  arrived for 500 ms in the focused window. On X11 and Windows, which tell whether a key is down, one that is held without
+  repeating extends this to 1 s; on macOS a key starts to repeat within the 500 ms, unless the user has chosen a longer delay. A key
+  that goes down in the window says that it has the focus, should the news of that be missing. The mouse works at once, and
   so does the keyboard after a click that leads somewhere or after the picker shortcut.
 
 | System | What is in front | Opening without the focus |
@@ -409,8 +410,9 @@ AppState::EditingSource { model: SourceEditModel }     // the text, the id of it
   - Edited text, `EditingSource` and Custom drafts are open work in `summon` and in `guard_open_work`.
 - The worker is a plain `std::thread`. A blocking task on the Tokio runtime would make quitting wait for it. Results
   carry `gen`; stale ones are dropped. Every send is followed by `request_repaint()`.
-- From a shortcut the worker first polls `Platform::keys_released()` like native-selection (every 10 ms, at most 500 ms),
-  so a held key can't disturb the capture tool. `settle` is 200 ms (Windows 400 ms, because it fades a clicked menu entry out)
+- From a shortcut the worker first polls `front::all_keys_are_up()` like native-selection (every 10 ms, at most 500 ms),
+  so a held key can't disturb the capture tool. That is `Platform::keys_released()`, but on Windows it asks for every key, not only for
+  the modifiers. `settle` is 200 ms (Windows 400 ms, because it fades a clicked menu entry out)
   if our window was visible or the tray menu was used.
 - `SystemScreenReader` holds a `Mutex<()>` while a selection is on screen, so a cancelled tool is gone before the next one
   starts. It is not held during recognition: a stuck recogniser must not block the next attempt.
