@@ -1466,7 +1466,7 @@ fn parse_entry(raw: &toml::Value) -> Result<Entry, String> {
     };
     for (key, known) in KNOWN_VALUES {
         if let Some(value) = raw_text(raw, key).filter(|v| !known.contains(v)) {
-            return Err(format!("\"{value}\" isn't known as \"{key}\"."));
+            return Err(format!("\"{key}\" can't be \"{value}\" in this version."));
         }
     }
     let mut table = table.clone();
@@ -2033,7 +2033,10 @@ id = "x"
         }
         assert!(!text.contains("/config"), "no path is written:\n{text}");
         assert!(!text.contains("openai-actions"), "no account:\n{text}");
-        assert_eq!(why(&first, 2), "\"summarize\" isn't known as \"does\".");
+        assert_eq!(
+            why(&first, 2),
+            "\"does\" can't be \"summarize\" in this version."
+        );
         assert!(matches!(
             &first.connections[1],
             Item::Broken { why, .. } if why.contains("HTTPS")
@@ -2102,7 +2105,9 @@ id = "x"
         }
         assert_eq!(
             rows[3].blocked.as_deref(),
-            Some("A4 can't run: \"fly\" isn't known as \"does\". Open Settings, Actions.")
+            Some(
+                "A4 can't run: \"does\" can't be \"fly\" in this version. Open Settings, Actions."
+            )
         );
     }
 
@@ -2136,7 +2141,7 @@ id = "x"
             ),
             (
                 "id = \"a\"\ndoes = \"ask\"\noutput = \"append\"".into(),
-                "\"append\" isn't known as \"output\".",
+                "\"output\" can't be \"append\" in this version.",
             ),
         ] {
             assert_eq!(why(&parse(&format!("[[action]]\n{entry}")), 0), reason);

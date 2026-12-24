@@ -353,7 +353,7 @@ fn a_broken_entry_says_why_and_keeps_its_place() {
                 [[action]]\nid = \"x\"\nname = \"Typo\"\ndoes = \"transalte\"\n\
                 [[action]]\nid = \"slot_2\"\ncolour = \"red\"\n";
     let mut page = page(&[(FILE, toml)]);
-    assert!(page.has("\"transalte\" isn't known as \"does\"."));
+    assert!(page.has("\"does\" can't be \"transalte\" in this version."));
     assert!(page.has("Not known to this version: colour."));
     page.click("Typo, not available, position 2 of 3");
     assert!(!page.has("Duplicate"));
@@ -726,7 +726,7 @@ fn a_connection_is_edited_at_the_end_of_the_page() {
     page.fill("Model", "gpt-big");
     assert!(page.enabled("Save"), "the stored key stays");
     assert!(!page.enabled("Remove"));
-    assert!(page.has("Used by Fix grammar."));
+    assert!(page.has("Used by Fix grammar, so it can't be removed."));
     page.fill("Base URL", "https://eu.api.openai.com/v1");
     assert!(page.has("Texts and the key will go to https://eu.api.openai.com."));
     page.click("I confirm sending API credentials and text to this new provider origin");

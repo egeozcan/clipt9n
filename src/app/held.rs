@@ -913,7 +913,8 @@ impl super::ClipApp {
         };
         match self.desktop_io.write_clipboard(text) {
             Ok(()) => {
-                if let Err(e) = crate::notify::translation_copied(&item.job.action_label, text) {
+                let job = &item.job;
+                if let Err(e) = crate::notify::result_copied(&job.action, &job.action_label, text) {
                     tracing::warn!(error = %e, "notification failed");
                 }
                 // History only after a successful copy.

@@ -719,11 +719,18 @@ fn draw_buttons(
     if !broken {
         match users.as_slice() {
             [] => {}
-            [name] => note(ui, Tone::Neutral, &format!("Used by {name}.")),
+            [name] => note(
+                ui,
+                Tone::Neutral,
+                &format!("Used by {name}, so it can't be removed."),
+            ),
             [name, rest @ ..] => note(
                 ui,
                 Tone::Neutral,
-                &format!("Used by {name} and {} more.", rest.len()),
+                &format!(
+                    "Used by {name} and {} more, so it can't be removed.",
+                    rest.len()
+                ),
             ),
         }
     }

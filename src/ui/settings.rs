@@ -704,8 +704,13 @@ pub fn draw(ui: &mut egui::Ui, model: &mut SettingsModel) -> Option<SettingsOutc
 fn page_subtitle(tab: SettingsTab) -> &'static str {
     match tab {
         SettingsTab::Provider => "Where your text is sent, and where the API key is kept.",
+        SettingsTab::Actions if cfg!(target_os = "macos") => {
+            "The picker shows these in this order. The first nine run with one digit. \
+             Option+↑ and Option+↓ move an action."
+        }
         SettingsTab::Actions => {
-            "The picker shows these in this order. The first nine run with one digit."
+            "The picker shows these in this order. The first nine run with one digit. \
+             Alt+↑ and Alt+↓ move an action."
         }
         SettingsTab::Hotkeys => "Global shortcuts. Changes apply after a relaunch.",
         SettingsTab::Behavior => "Size checks, glossary matching and history.",

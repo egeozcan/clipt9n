@@ -133,7 +133,7 @@ work, whatever the output says.
 
 ### 2.3 Settings › Actions (replaces the Languages page)
 
-Intro: `The picker shows these in this order. The first nine run with one digit.`
+Intro: `The picker shows these in this order. The first nine run with one digit. Alt+↑ and Alt+↓ move an action.`
 
 ```
  1  English                 en                       >

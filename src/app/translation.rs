@@ -356,8 +356,9 @@ impl super::ClipApp {
         match self.write_result_if_unchanged(&item) {
             Ok(()) => {
                 if let HeldKind::Result { text, .. } = &item.kind {
-                    if let Err(e) = crate::notify::translation_copied(&item.job.action_label, text)
-                    {
+                    let job = &item.job;
+                    let label = &job.action_label;
+                    if let Err(e) = crate::notify::result_copied(&job.action, label, text) {
                         tracing::warn!(error = %e, "notification failed");
                     }
                 }
@@ -529,7 +530,7 @@ impl super::ClipApp {
                         tracing::warn!(error = %e, "notification failed");
                     }
                 } else if let Err(notify_err) =
-                    crate::notify::translation_failed(&job.action_label, &e)
+                    crate::notify::request_failed(&job.action, &job.action_label, &e)
                 {
                     tracing::warn!(error = %notify_err, "notification failed");
                 }
