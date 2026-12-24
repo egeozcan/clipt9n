@@ -606,7 +606,7 @@ impl Glossary {
 /// decision. Prefers the caller-supplied iso2 (cheap reverse-map); falls
 /// back to whatlang detection on text. Returns `"unknown"` when both fail
 /// — `default_strategy` treats that as `WordBoundary`.
-fn resolve_iso3(source_text: &str, source_lang_iso2: Option<&str>) -> String {
+pub(crate) fn resolve_iso3(source_text: &str, source_lang_iso2: Option<&str>) -> String {
     if let Some(iso3) = source_lang_iso2.and_then(iso2_to_iso3) {
         return iso3.to_string();
     }

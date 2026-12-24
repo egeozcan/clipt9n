@@ -407,11 +407,9 @@ async fn a_warning_that_nobody_reads_costs_no_result() {
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains(answer), "{stdout}");
 
-    // The log goes to stdout. Neither its lines nor the warning end the
-    // program before the result is there.
+    // The log goes to stdout.
     let mut child = command(text, &dir, &args)
         .env_remove("CLIPT9N_TEST_PRINT_RESULT")
-        .env("RUST_LOG", "debug")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()

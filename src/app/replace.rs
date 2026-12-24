@@ -155,11 +155,7 @@ impl super::ClipApp {
 
     fn hold_replacement(&mut self, job: Job, text: String, reason: &'static str) -> Replacement {
         let action = job.action_label.clone();
-        let kind = HeldKind::Result {
-            text,
-            reason: Some(reason.to_string()),
-            findings: Vec::new(),
-        };
+        let kind = HeldKind::result(text.into(), Some(reason.to_string()));
         let item = self.held_item(job, kind);
         self.hold(item);
         Replacement::Held { action, reason }

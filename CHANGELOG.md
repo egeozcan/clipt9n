@@ -32,6 +32,18 @@
   that file, so going back to it is safe.
 - New: `clipt9n --action <name>` runs one of your actions from the command
   line.
+- **More in Review.** The review window marks what Fix grammar and Rewrite
+  changed (`C`), lets you edit the result before you copy it (`E`), and can
+  make it shorter (`S`) or more formal (`F`). `B` switches between the last two
+  versions; the arrow button goes back to all others, until you copy or discard
+  the result. Shorter and More formal are requests of their own: they send the
+  text on screen, and the window shows where as long as you can press them.
+- A warning about a result leaves the review window when you have solved it in
+  the editor.
+- The text in the review window can be scrolled with the arrow keys, `Page Up`,
+  `Page Down`, `Home` and `End`.
+- The review window is as high as its content needs, so a notice no longer
+  takes its room from the result.
 - Settings now keeps your `config.toml` as `config.toml.bak` before a save
   that would drop comments. Until now they were lost without a copy.
 - **Replace a selection on Windows and Linux.** The result now takes the place
@@ -75,9 +87,6 @@
   instead of 4,096, which includes the model's thinking).
 - Fixed: Setup's test request could fail on Claude models that think before
   they answer, because its limit left no room for the reply.
-- Fixed (macOS, Linux): if clipt9n was started from a terminal and that was
-  closed, writing the log could end a translation, and its result was lost. The
-  same happened on the command line with output cut off by a pipe.
 - Fixed: `{{ source_language }}` in prompt templates was always `unknown`. It
   now holds the detected language, for example `German`.
 - Fixed (Linux): with an empty clipboard, or a picture or files on it, every
