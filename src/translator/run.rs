@@ -181,7 +181,10 @@ impl Translator<'_> {
         // Once and for the whole text: short parts are guessed wrong.
         let language = crate::glossary::detect_source_lang(text);
         let from = language.as_deref().and_then(crate::glossary::iso3_to_iso2);
-        let level = Scope::of(action, self.templates, from, Vec::new()).level;
+        let level = Scope::of(action, self.templates, from, Vec::new(), true).level;
+        // Of the whole text too: a long one can have a part that is one
+        // block.
+        let keep_blocks = !spans::is_only_blocks(text);
         let whole = matches!(level, Level::OwnTemplate | Level::Custom);
         let cut = if whole { None } else { Some(split(text)) };
         let cut = cut.map_or_else(
@@ -206,7 +209,7 @@ impl Translator<'_> {
                     source,
                     after,
                     system,
-                    scope: Scope::of(action, self.templates, from, terms),
+                    scope: Scope::of(action, self.templates, from, terms, keep_blocks),
                 })
             })
             .collect()
@@ -378,7 +381,7 @@ impl Asker<'_> {
             return Err(TranslateError::EmptyReply);
         }
         if built_in {
-            text = spans::repair(source, &text);
+            text = spans::repair(source, &text, scope.keep_blocks);
         }
         let mut checked = check(source, &text, scope);
         if !reply.sure {

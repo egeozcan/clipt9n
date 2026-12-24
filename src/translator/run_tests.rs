@@ -312,11 +312,233 @@ async fn a_box_around_the_reply_is_removed_unless_it_may_be_wanted() {
 
 #[tokio::test]
 async fn damaged_pieces_are_put_back_before_anyone_asks_again() {
-    let provider = Scripted::new([Text("Hallo {Vorname}, bis bald.".into())]);
-    let text = "Hello {name}, see you.";
+    let provider = Scripted::new([Text("Hallo {{Vorname}}, bis bald.".into())]);
+    let text = "Hello {{name}}, see you.";
     let result = Setup::default().run(&provider, text).await.unwrap();
-    assert_eq!(result, "Hallo {name}, bis bald.".into());
+    assert_eq!(result, "Hallo {{name}}, bis bald.".into());
     assert_eq!(provider.sent().len(), 1);
+}
+
+/// An address can be an example that was rightly translated.
+#[tokio::test]
+async fn a_changed_address_is_asked_for_again_and_then_reported() {
+    let text = "Hello, write to name@a.example.";
+    let changed = "Hallo, schreib an ismi@a.example.";
+    let right = "Hallo, schreib an name@a.example.";
+    let provider = Scripted::new([Text(changed.into()), Text(right.into())]);
+    let result = Setup::default().run(&provider, text).await.unwrap();
+    assert_eq!(result, right.into());
+
+    let provider = Scripted::new([Text(changed.into()), Text(changed.into())]);
+    let result = Setup::default().run(&provider, text).await.unwrap();
+    assert_eq!(result.text, changed);
+    assert_eq!(
+        result.findings[0].issue,
+        Issue::Span("name@a.example".into())
+    );
+    assert_eq!(provider.sent().len(), 2);
+}
+
+const LEASE: &str = "Please send me the documents for the new apartment before the end of the week, otherwise we can't sign the contract.";
+
+/// Everything here has once been changed or got a wrong warning.
+#[tokio::test]
+async fn a_right_reply_comes_out_as_it_came_in() {
+    let to = |code: &str| Action::Translate {
+        code: code.into(),
+        label: Some(code.into()),
+    };
+    for (action, source, reply) in [
+        // Endings glued to an address, and other marks behind it.
+        (
+            to("en"),
+            "https://example.com/panel'e girip şifrenizi değiştirin.",
+            "Go to https://example.com/panel and change your password.",
+        ),
+        (
+            to("en"),
+            "Programı www.example.com'dan indirebilirsiniz.",
+            "You can download the program from www.example.com.",
+        ),
+        (
+            to("en"),
+            "Programı www.example.com’dan indirebilirsiniz.",
+            "You can download the program from www.example.com.",
+        ),
+        (
+            to("de"),
+            "https://example.com's homepage is down again.",
+            "Die Startseite von https://example.com ist schon wieder down.",
+        ),
+        (
+            to("en"),
+            "https://example.com에서 최신 버전을 다운로드하세요.",
+            "Download the latest version from https://example.com.",
+        ),
+        (
+            to("en"),
+            "자세한 내용은 [문서](https://example.com/docs)를 참고하세요.",
+            "See the [documentation](https://example.com/docs) for details.",
+        ),
+        (
+            to("en"),
+            "Bitte nutze die info@example.com-Adresse.",
+            "Please use the info@example.com address.",
+        ),
+        (
+            Action::FixGrammar,
+            "ask on https://example.com's forum,they are quick",
+            "Ask on the https://example.com forum; they are quick.",
+        ),
+        (
+            Action::FixGrammar,
+            "Schau auf https://example.com/x–da steht alles.",
+            "Schau auf https://example.com/x – da steht alles.",
+        ),
+        (
+            to("de"),
+            "|https://example.com|Homepage|",
+            "|https://example.com|Startseite|",
+        ),
+        (
+            to("de"),
+            "Read the [docs](https://example.com/d)-page first.",
+            "Lies zuerst die [Doku](https://example.com/d)-Seite.",
+        ),
+        (
+            to("en"),
+            "Formu www.example.com'dan indirip www.example.org'a yükleyin.",
+            "Download the form from www.example.com and upload it to www.example.org.",
+        ),
+        // What a plural form or a choice says.
+        (
+            to("de"),
+            "{count, plural, =1 {day} other {# days}} left",
+            "Noch {count, plural, =1 {Tag} other {# Tage}}",
+        ),
+        (
+            to("de"),
+            "You have {n, plural, one {message} other {# messages}}.",
+            "Du hast {n, plural, one {Nachricht} other {# Nachrichten}}.",
+        ),
+        (
+            to("de"),
+            "{gender, select, male {He} other {They}} liked it",
+            "{gender, select, male {Er} other {Sie}} mochten es",
+        ),
+        // Words of a program, quoted.
+        (
+            to("de"),
+            "Choose `File > Save as` in the menu.",
+            "Wähle `Datei > Speichern unter` im Menü.",
+        ),
+        (
+            to("de"),
+            "The dialog says `Error: file not found`.",
+            "Der Dialog sagt `Fehler: Datei nicht gefunden`.",
+        ),
+        (
+            to("de"),
+            "Open `Page 2` of the form.",
+            "Öffne `Seite 2` des Formulars.",
+        ),
+        // Nothing but a block.
+        (
+            to("de"),
+            "```json\n{\n  \"title\": \"Welcome\"\n}\n```",
+            "```json\n{\n  \"title\": \"Willkommen\"\n}\n```",
+        ),
+        (
+            Action::FixGrammar,
+            "```python\n# Retuns the sum of to numbers\ndef add(a, b):\n    return a + b\n```",
+            "```python\n# Returns the sum of two numbers\ndef add(a, b):\n    return a + b\n```",
+        ),
+        // Own actions without a language code or with a long one.
+        (to(""), LEASE, LEASE),
+        (to("en-GB"), LEASE, LEASE),
+        (
+            to(""),
+            "Dabei kann ich dir leider nicht helfen, das musst du selbst machen.",
+            "Unfortunately I can't help you with this, you have to do it yourself.",
+        ),
+        (
+            to("en-GB"),
+            "Dabei kann ich dir leider nicht helfen, das musst du selbst machen.",
+            "Unfortunately I can't help you with this, you have to do it yourself.",
+        ),
+        // A heading "Translation" and messages about one.
+        (
+            Action::FixGrammar,
+            "Translation: Anna Miller. Layout: Ben Smith.",
+            "Translation: Anna Miller. Layout: Ben Smith.",
+        ),
+        (
+            to("en"),
+            "Übersetzung: Anna Müller, Verlag Beispiel",
+            "Translation: Anna Müller, Beispiel publishing house",
+        ),
+        (
+            to("en"),
+            "Hier ist die Übersetzung: anbei als PDF.",
+            "Here is the translation: attached as a PDF.",
+        ),
+        (
+            to("en"),
+            "Tercümeyi bugün yetiştiremem, yarın sabah gönderirim.",
+            "I can't finish the translation today; I'll send it tomorrow morning.",
+        ),
+        (
+            to("de"),
+            "Kusura bakmayın, tercüme henüz hazır değil.",
+            "Tut mir leid, die Übersetzung ist noch nicht fertig.",
+        ),
+        (
+            to("en"),
+            "Der Dolmetscher kann heute leider nicht.",
+            "Sorry, the translator can't make it today.",
+        ),
+        (
+            Action::Custom {
+                instruction: "As HTML".into(),
+            },
+            "~~old~~ 5 €",
+            "<s>old</s> 5 €",
+        ),
+        // A bracket and a line of a table are no reason to keep quotes, and
+        // these are the text's own.
+        (to("de"), "(\"Yes\")", "\"Ja\""),
+        // One of two mentions is enough in a shorter text.
+        (
+            Action::Rewrite,
+            "{name} called. {name} wants <b>two</b> <b>chairs</b>.",
+            "{name} called and wants <b>two chairs</b>.",
+        ),
+        (
+            Action::FixGrammar,
+            "Rename `teh` here",
+            "Rename `the` here.",
+        ),
+        // The table's rows of numbers are the same, its head is translated.
+        (
+            to("de"),
+            "Sales:\n```\nMonth | Total\n01 | 100\n02 | 120\n```",
+            "Umsatz:\n```\nMonat | Summe\n01 | 100\n02 | 120\n```",
+        ),
+        (
+            to("de"),
+            "Use this:\n```\nDear {name},\nyour order {id} is ready.\n```",
+            "Nimm das:\n```\nHallo {name},\ndeine Bestellung {id} ist fertig.\n```",
+        ),
+    ] {
+        let provider = Scripted::new([Text(reply.into())]);
+        let result = Setup::default()
+            .run_with(&provider, &action, source, &JobParts::default())
+            .await
+            .unwrap();
+        assert_eq!(result.text, reply, "{source}");
+        assert_eq!(issues(&result), [], "{source}");
+        assert_eq!(provider.sent().len(), 1, "{source}");
+    }
 }
 
 // ===================================================================
@@ -356,7 +578,7 @@ async fn a_result_can_be_compared_again_later() {
     let terms = setup
         .glossary
         .matching_entries(ORDER, Some("en"), Some("de"), config);
-    let scope = crate::checks::Scope::of(&action, &setup.templates, Some("en"), terms);
+    let scope = crate::checks::Scope::of(&action, &setup.templates, Some("en"), terms, true);
     let checked = crate::checks::check(ORDER, &result.text, &scope);
     assert_eq!(checked.findings, result.findings);
     let better = crate::checks::check(ORDER, ORDER_DE, &scope);

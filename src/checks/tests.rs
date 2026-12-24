@@ -18,12 +18,17 @@ fn scope(level: Level, from: &'static str, to: &'static str) -> Scope<'static> {
         source: code(from),
         target: code(to),
         terms: Vec::new(),
+        keep_blocks: true,
     }
 }
 
 /// Compare what is left after the repair, as for a real reply.
 fn repaired(source: &str, output: &str, scope: &Scope<'_>) -> Checked {
-    check(source, &spans::repair(source, output), scope)
+    check(
+        source,
+        &spans::repair(source, output, scope.keep_blocks),
+        scope,
+    )
 }
 
 fn translated(from: &'static str, to: &'static str, source: &str, output: &str) -> Checked {
@@ -345,6 +350,19 @@ fn a_lost_piece_that_must_not_change_is_found() {
     for (source, output, lost) in [
         ("Hello {name} and {day}", "Hallo [Name] und {day}", "{name}"),
         ("Copied %s of %s files", "%s Dateien kopiert", "%s"),
+        // The change can be a translation, so it is not undone.
+        ("Dear {name}", "Hallo {Name}", "{name}"),
+        (
+            "See https://a.example/x?y=1 now",
+            "Siehe https://a.example/x",
+            "https://a.example/x?y=1",
+        ),
+        (
+            "Mail name@a.example",
+            "Mail an ismi@a.example",
+            "name@a.example",
+        ),
+        ("Set `user_name`", "Setze `benutzer_name`", "`user_name`"),
         (
             "See https://a.example/x?y=1 now",
             "Siehe dort",
@@ -381,15 +399,45 @@ fn a_lost_piece_that_must_not_change_is_found() {
             "<path> içindeki <file> açılamadı.",
         ),
         ("So <laugh/> I left", "Also <Lachen/> ging ich"),
-        (
-            "See https://a.example/x?y=1 now",
-            "Siehe https://a.example/x",
-        ),
-        ("Hello {name}", "Hallo {isim}"),
+        ("Hello {{name}}", "Hallo {{isim}}"),
         ("50% der Nutzer", "50 % of users"),
         ("Visit www.shop today", "Besuche den Shop heute"),
     ] {
         assert_clean(translated("en", "de", source, output));
+    }
+}
+
+/// A fixed typo in marks for code is what was asked for, a translation of
+/// a command isn't.
+#[test]
+fn a_corrected_word_in_marks_for_code_is_no_loss() {
+    let find = |level, to, source: &str, output: &str| {
+        issues(&repaired(source, output, &scope(level, "en", to)))
+    };
+    for level in [Level::Grammar, Level::Rewrite] {
+        assert_eq!(find(level, "", "Rename `teh`", "Rename `the`"), []);
+        let changed = find(level, "", "Run `teh_x`", "Run `the_x`");
+        assert_eq!(changed, [Issue::Span("`teh_x`".into())]);
+    }
+    let changed = find(Level::Translate, "de", "Run `cancel`", "Starte `abbrechen`");
+    assert_eq!(changed, [Issue::Span("`cancel`".into())]);
+}
+
+#[test]
+fn a_changed_code_block_is_found_if_it_has_a_label() {
+    let run = |level, keep_blocks, source: &str, output: &str| {
+        let scope = Scope {
+            keep_blocks,
+            ..scope(level, "en", "de")
+        };
+        issues(&repaired(source, output, &scope))
+    };
+    let source = "Run this:\n```sh\nnpm install\n```";
+    let changed = "Starte das:\n```sh\nnpm installieren\n```";
+    for level in [Level::Translate, Level::OwnTemplate] {
+        assert_eq!(run(level, true, source, changed), [Issue::CodeBlock]);
+        // The text is nothing but this block.
+        assert_eq!(run(level, false, source, changed), []);
     }
 }
 
@@ -436,6 +484,11 @@ fn an_unused_glossary_term_is_found() {
     );
     assert_only(checked, term, Some("the case is open"));
     assert_clean(find("tr", "the name", "ismi", ("name", "isim")));
+    // An abbreviation is not the word that looks like it.
+    let it = ("IT", "BT");
+    assert_clean(find("tr", "I'll send it later.", "Sonra gönderirim.", it));
+    let checked = find("tr", "Ask our IT.", "Bilişim ekibimize sor.", it);
+    assert_eq!(checked.findings.len(), 1);
     assert_clean(find(
         "de",
         "the receipt",
@@ -697,9 +750,18 @@ fn the_scope_follows_the_action_and_its_template() {
     };
     let built_in = Templates::built_in();
     let level = |action: &Action, templates: &Templates| {
-        let scope = Scope::of(action, templates, Some("en"), Vec::new());
+        let scope = Scope::of(action, templates, Some("en"), Vec::new(), true);
         (scope.level, scope.target.map(str::to_string))
     };
+    // An own action may have no code, or a long one.
+    for (code, expected) in [("", None), ("en-GB", Some("en")), ("pt_BR", Some("pt"))] {
+        let action = Action::Translate {
+            code: code.into(),
+            label: Some("x".into()),
+        };
+        let scope = Scope::of(&action, &built_in, None, Vec::new(), true);
+        assert_eq!(scope.target, expected);
+    }
     let de = Some("de".to_string());
     assert_eq!(level(&translate, &built_in), (Level::Translate, de.clone()));
     assert_eq!(

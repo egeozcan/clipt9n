@@ -12,7 +12,7 @@ use crate::glossary::{iso3_to_iso2, GlossaryEntry};
 use crate::llm::templates::{TemplateKind, Templates};
 use crate::numbers;
 use crate::scan::{digit, is_cjk, is_word, line_ranges};
-use crate::spans;
+use crate::spans::{self, Often};
 use crate::translator::Action;
 
 /// How much of a result can be compared with its source.
@@ -85,6 +85,9 @@ pub struct Scope<'a> {
     pub target: Option<&'a str>,
     /// The glossary entries the model was told to use.
     pub terms: Vec<&'a GlossaryEntry>,
+    /// Code blocks have to come back unchanged. Not if there is nothing
+    /// else: then what is in them is to be worked on.
+    pub keep_blocks: bool,
 }
 
 impl<'a> Scope<'a> {
@@ -94,12 +97,14 @@ impl<'a> Scope<'a> {
         templates: &Templates,
         source: Option<&'a str>,
         terms: Vec<&'a GlossaryEntry>,
+        keep_blocks: bool,
     ) -> Self {
         let (kind, level, target) = match action {
             Action::Translate { code, .. } => (
                 TemplateKind::Translate,
                 Level::Translate,
-                Some(code.as_str()),
+                // An own action may have none, or "en-GB".
+                code.split(['-', '_']).next().filter(|c| !c.is_empty()),
             ),
             Action::FixGrammar => (TemplateKind::FixGrammar, Level::Grammar, None),
             Action::Rewrite => (TemplateKind::Rewrite, Level::Rewrite, None),
@@ -111,6 +116,7 @@ impl<'a> Scope<'a> {
             source,
             target,
             terms,
+            keep_blocks,
         }
     }
 }
@@ -124,7 +130,7 @@ pub fn check(source: &str, output: &str, scope: &Scope<'_>) -> Checked {
     }
     let units = Units::of(source, output);
     if scope.level == Level::OwnTemplate {
-        checked.spans(source, output, &units);
+        checked.spans(source, output, &units, scope);
         checked.markers(source, output);
         return checked;
     }
@@ -144,8 +150,10 @@ pub fn check(source: &str, output: &str, scope: &Scope<'_>) -> Checked {
             checked.add(Issue::Long, None);
         }
     }
-    if let (true, Some(from)) = (translate && scope.source != scope.target, scope.source) {
-        checked.not_translated(&masked, &units, from);
+    if let (true, Some(from), Some(to)) = (translate, scope.source, scope.target) {
+        if from != to {
+            checked.not_translated(&masked, &units, from);
+        }
     }
     if is_refusal(source, output, language, translate) {
         checked.add(Issue::Refusal, None);
@@ -153,7 +161,7 @@ pub fn check(source: &str, output: &str, scope: &Scope<'_>) -> Checked {
     let pairs = !shifted && units.source.len() == units.output.len();
     let languages = [scope.source, language];
     checked.numbers(&masked, output, &units, pairs, scope.level, languages);
-    checked.spans(source, output, &units);
+    checked.spans(source, output, &units, scope);
     if let (true, Some(to)) = (translate, scope.target) {
         checked.terms(&masked, output, &units, &scope.terms, to);
     }
@@ -228,7 +236,11 @@ impl Checked {
         languages: [Option<&str>; 2],
     ) {
         let rewrite = level == Level::Rewrite;
-        let missing = |a: &str, b: &str| numbers::missing(a, b, languages, rewrite);
+        // More of them tell no more.
+        let missing = |a: &str, b: &str| {
+            let missing = numbers::missing(a, b, languages, rewrite);
+            missing.into_iter().take(50)
+        };
         if pairs {
             for (i, output) in units.output.iter().enumerate() {
                 for number in missing(&masked[units.range(i)], output) {
@@ -245,12 +257,24 @@ impl Checked {
         }
     }
 
-    fn spans(&mut self, source: &str, output: &str, units: &Units<'_>) {
-        for lost in spans::lost(source, output) {
+    fn spans(&mut self, source: &str, output: &str, units: &Units<'_>, scope: &Scope<'_>) {
+        // Merged sentences need a placeholder only once.
+        let often = match scope.level {
+            Level::Rewrite => Often::Once,
+            _ => Often::AsBefore,
+        };
+        for lost in spans::lost(source, output, often) {
+            // `teh` was corrected.
+            let corrects = matches!(scope.level, Level::Grammar | Level::Rewrite);
+            if corrects && lost.is_quoted_word() {
+                continue;
+            }
             let near = units.at(lost.at).map(first_words);
             self.add(Issue::Span(lost.text), near);
         }
-        if spans::lost_fence(source, output) {
+        if spans::lost_fence(source, output)
+            || scope.keep_blocks && spans::lost_code(source, output)
+        {
             self.add(Issue::CodeBlock, None);
         }
     }
@@ -274,7 +298,9 @@ impl Checked {
 
     fn markers(&mut self, source: &str, output: &str) {
         for marker in markers(output) {
-            if !source.contains(marker) {
+            // `<s>old</s>` is struck through.
+            let html = marker == "</s>" && output.contains("<s>");
+            if !source.contains(marker) && !html {
                 self.add(Issue::Marker(marker.to_string()), None);
             }
         }
@@ -284,7 +310,9 @@ impl Checked {
 /// The first words of a paragraph, at most 40 characters of them.
 pub(crate) fn first_words(text: &str) -> String {
     const MAX: usize = 40;
-    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    // Every word has at least one letter and a space.
+    let words = text.split_whitespace().take(MAX);
+    let line = words.collect::<Vec<_>>().join(" ");
     if line.chars().count() <= MAX {
         return line;
     }
@@ -936,7 +964,13 @@ fn has_term(text: &str, term: &str) -> bool {
     if term.contains(is_cjk) {
         return text.contains(term);
     }
-    let (text, term) = (text.to_lowercase(), term.to_lowercase());
+    // "it" is not the term "IT".
+    let short = term.chars().count() <= 5 && term.contains(char::is_uppercase);
+    let (text, term) = if short && !term.contains(char::is_lowercase) {
+        (text.to_string(), term.to_string())
+    } else {
+        (text.to_lowercase(), term.to_lowercase())
+    };
     text.match_indices(&term).any(|(at, _)| {
         !text[..at].ends_with(is_word) && !text[at + term.len()..].starts_with(is_word)
     })
@@ -1075,7 +1109,7 @@ impl Issue {
             Self::NotTranslated => "Translate every paragraph.".into(),
             Self::Number(number) => format!("Keep this number: {}", quoted(number)),
             Self::Span(text) => format!("Keep this exactly as it is: {}", quoted(text)),
-            Self::CodeBlock => "Keep every code block, with its marks.".into(),
+            Self::CodeBlock => "Keep every code block as it is, with its marks.".into(),
             Self::Term { source, target } => {
                 format!("Use \"{}\" for \"{}\".", quoted(target), quoted(source))
             }

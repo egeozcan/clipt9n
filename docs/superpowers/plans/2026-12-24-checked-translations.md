@@ -239,16 +239,20 @@ no-break spaces only counts as "any character boundary".
 pub enum SpanKind { Fence, InlineCode, Url, Email, Placeholder, Tag }
 pub struct Span { pub range: Range<usize>, pub kind: SpanKind }
 pub fn spans(text: &str) -> Vec<Span>;               // ordered, no overlap
-pub fn repair(source: &str, output: &str) -> String;
+pub enum Often { AsBefore, Once }                    // Once: Rewrite, which may merge sentences
+pub fn lost(source: &str, output: &str, often: Often) -> Vec<Lost>;   // at most 50 per kind
+pub fn lost_code(source: &str, output: &str) -> bool;                 // a labelled block is gone or changed
+pub fn is_only_blocks(text: &str) -> bool;
+pub fn repair(source: &str, output: &str, keep_blocks: bool) -> String;
 ```
 
 | Kind | Recognised | Deliberately not | Must come back |
 |---|---|---|---|
-| Url, Email | `scheme://…`, `www.x.y…`; trailing punctuation and unbalanced `)` trimmed; ends at CJK punctuation | `www.shop` | at least once |
-| InlineCode | `` `…` `` that looks like code: a symbol, `_`, digit, camelCase, or one lowercase word | quoted prose, letters outside ASCII | at least once |
-| Placeholder | `{{…}}`, `${…}`, `{id}` with `[A-Za-z0-9_.:-]{1,40}`, `{id, plural,`; `%s %d %1$s %.2f %@ %(name)s` | `{…}` right after a letter; `%` after a digit ("50% der") | same count; `%s … %s` equals `%2$s … %1$s` |
-| Tag | with an attribute, or with its closing partner **in the source**, or br, hr, img, p, li, input; compared by slash and name | `<file>`, `<name>`, `<unintelligible/>`, `a < b` | same count |
-| Fence | ```` ``` ```` or `~~~` to its partner | | same count |
+| Url, Email | `scheme://…`, `www.x.y…`, `name@host.tld` also with `é`, `ö`, `ж`; without what is glued to it (below) | `www.shop` | at least once |
+| InlineCode | `` `…` `` that looks like code: a symbol, `_`, digit, camelCase, an address, or one lowercase word | quoted prose (`` `File > Save as` ``, `` `Page 2` ``), letters outside ASCII | at least once; a single word not in Fix grammar and Rewrite (`` `teh` ``) |
+| Placeholder | `{{…}}`, `${…}`, `{id}` with `[A-Za-z0-9_.:-]{1,40}`, `{id, plural,` `select,` `selectordinal,`; `%s %d %1$s %.2f %@ %(name)s` | `{…}` right after a letter; what a form says (`one {day}`); `%` after a digit ("50% der") | same count, in Rewrite once; `%s … %s` equals `%2$s … %1$s` |
+| Tag | with an attribute, or with its closing partner **in the source**, or br, hr, img, p, li, input; `<0>`, `<0/>`; compared by slash and name | `<file>`, `<name>`, `<unintelligible/>`, `a < b` | same count, in Rewrite once |
+| Fence | ```` ``` ```` or `~~~` to its partner | | same count; a labelled one with the same code |
 
 URLs, emails and code go by presence because translators legitimately merge or repeat a mention. Placeholders and tags are
 syntax, so the number matters. A lone self-closing tag with an unknown name is *not* counted: in speech transcripts
@@ -259,43 +263,62 @@ unnoticed.
 - *Fences* follow CommonMark: any line end, may be indented, the closing one has at least as many marks, and a line of backticks
   with another backtick behind them opens none.
 - *Tags:* which names have a partner is read from the source for both sides, so `<b>Hi</b>` → `<b>Hallo` reports only `</b>`.
-- *URLs* followed directly by letters of a script without spaces (`https://a.example/xを開く`): only the part before them has to come
-  back, and such a URL is not repaired.
+- *An address ends* at white space, at `< > | " “ ” „ « » ‘ ’ … – —`, at East Asian punctuation, at a `)` that wasn't opened in it,
+  before `'` and letters at its end (`…/panel'e`), and without the punctuation behind it. A bare host and an email address also end
+  before a hyphen in the last label (`example.com-Seite`) and before `:` without digits (`example.com:ssa`). After a path nobody can
+  tell (`…/wiki-Bereich`): reported.
+- *URLs* followed directly by letters of Chinese, Japanese, Korean or Thai (`https://a.example/xを開く`): only the part before them has
+  to come back. An email address doesn't take in Arabic or Hebrew letters before it ("and", "to" are glued to it).
 - A placeholder has at most 400 bytes and a tag at most 40 attributes, so that text full of unclosed marks is scanned in linear
   time.
 - Characters, digits and line ends as all these modules see them are in `scan.rs`.
 
 Nothing is masked before sending. Sentinel tokens cost tokens, take grammar cues away ("{count} files") and small models mangle
-them more often than the originals. Instead: verify, then repair locally. `repair` (built-in templates only, never Custom):
-- same number of fences → each one **that holds code** is restored from the source. It holds code if its info string is a word
-  other than text, txt, plain, plaintext, markdown, md; without one, if at least half of its lines carry a code sign
-  (`{}<>=;$\|`, `()`, `::`, `--`, `a/b`, `a_b`, indentation, a leading `#`, `//` or `$`). Any other fence is prose in a box: its
-  translation stays and is checked like ordinary text.
-- exactly one distinct span missing and exactly one new one of the same kind → replaced in place (`{isim}` → `{name}`, `\_` in a
-  URL → `_`). An opening and closing tag of one name count as one.
-- anything else is a finding; no repair guesses a position. Inline code is only replaced by a one-line candidate with at most two
-  words more; a result span that contains a span of the source is not "new"; a repair of a tag changes its name only; one that does
-  not leave its kind complete is dropped.
+them more often than the originals. Instead: verify, then ask once more.
+
+**Repair changes a user's text without a word, so it is the exception:** only where the change can't be a translation and the right
+place is certain (built-in templates only, never Custom).
+- *Code blocks* with a label that isn't one for prose (text, txt, plain, plaintext, markdown, md, email, mail) come back from the
+  source, with the reply's indentation, if both texts have as many fences and the block is the same one: same label, as many lines,
+  and all lines equal but for comments and what is in quotes. A labelled block that isn't is reported. One without a label is never
+  touched and only counted: it can be a table or a letter. A text that is nothing but blocks is worked on: what is in them is what
+  the user wants changed.
+- *Placeholders* `{{name}}`, `${name}`, `%s`, and *tags* (their name only), if both texts have the same ones in the same order but
+  for one name, which is nowhere else in either text, and which is written in the same syntax: `{{isim}}` → `{{name}}`,
+  `<strong>…</strong>` → `<b>…</b>`. `{name}` is not among them: it can be a blank to fill in.
+- **Never** addresses and inline code. Models translate example addresses (`name@example.com`) and quoted words, and that can be
+  right. A changed one is a finding: one second request, then a warning.
+
+An earlier version of this section put all of these back where exactly one was missing and one new. Tried on the 69,739 replies of
+3.5, that made 90 repairs, at least 13 of them damage (`öexample@mail.com`), and as a repaired text has no finding, all counted as
+successes. Now there are 3, each read: `<contenido>` → `<contents>` twice, `<obsah>` → `<contents>`. What it costs on the 24,074
+unseen texts: 9 more warnings with their second request (0.04 percentage points; 2.70 → 2.73 % warned), on the tuning texts 75
+(0.16 points). As Rewrite: 9 fewer and 21 more.
+
+A test makes 20,000 random texts of easily confused pieces: a repair may only change such spans, never a character around them, and
+a second one changes nothing.
 
 **Bug in 0.2.0, fixed in step 1:** `post_process` strips quotes around the whole reply unless the source starts with the *same*
 character. A source that starts with `“` or `„` loses real quotes whenever the model writes `"`, and a text that merely begins
 and ends with speech loses the first and last mark. New rule: strip only if the source neither starts nor ends with any
-quotation mark (`" “ ” „ « » ‹ › ' ‘ ’ 「 」 『 』 《 》`) and the same mark does not occur inside the reply.
+quotation mark (`" “ ” „ « » ‹ › ' ‘ ’ 「 」 『 』 《 》`, also behind `*`, `_`, `(`, `>`, `-` and
+the like) and the same mark does not occur inside the reply.
 
 ### 3.4 Checks (`checks.rs`, `numbers.rs`)
 
 ```rust
 pub enum Level { Translate, Grammar, Rewrite, OwnTemplate, Custom }
 pub enum Issue { Missing, Short, Long, NotTranslated, Refusal, Number(String), Span(String), CodeBlock,
-                 Term { source: String, target: String }, Marker(String), LeftInSource }
+                 Term { source: String, target: String }, Marker(String), LeftInSource, UnknownEnd }
 pub struct Finding { pub issue: Issue, pub near: Option<String> }
 /// Worth one more request, but nothing the user is told. Never a finding.
 pub enum AskAgain { KeepLines(usize) }
 pub struct Checked { pub findings: Vec<Finding>, pub again: Option<AskAgain> }
 pub struct Scope<'a> { pub level: Level, pub source: Option<&'a str>, pub target: Option<&'a str>,
-                       pub terms: Vec<&'a GlossaryEntry> }
+                       pub terms: Vec<&'a GlossaryEntry>, pub keep_blocks: bool }
 impl<'a> Scope<'a> {
-    pub fn of(action: &'a Action, templates: &Templates, source: Option<&'a str>, terms: Vec<&'a GlossaryEntry>) -> Self;
+    pub fn of(action: &'a Action, templates: &Templates, source: Option<&'a str>, terms: Vec<&'a GlossaryEntry>,
+              keep_blocks: bool) -> Self;
 }
 pub fn check(source: &str, output: &str, scope: &Scope<'_>) -> Checked;
 impl Issue { pub fn line(&self) -> String; pub fn correction(&self) -> String; }
@@ -306,11 +329,11 @@ reply that copied from an example), and there **its rule replaces the one in 3.6
 request that fails is an ordinary failure. After an edit it calls `check()`, which returns `Checked`, and looks at `findings` only.
 
 **Scope from a `Job`** (needed after an edit, when no `Translator` runs): `Scope::of(&job.action, &templates,
-job.detected_source_lang.as_deref(), terms)`. `terms` = `glossary.matching_entries(&job.source_text, source, target,
+job.detected_source_lang.as_deref(), terms, !spans::is_only_blocks(&job.source_text))`. `terms` = `glossary.matching_entries(&job.source_text, source, target,
 &job.cfg.glossary)` minus the quiet ones, so an action's own glossary choice applies. `run` builds its scopes with the same
 function, per part. `level`: `Action::Custom`, which includes every own action with an instruction → `Custom`; else
-`OwnTemplate` if the new `Templates::is_built_in(kind)` is false; else by action. `target`: the code of `Action::Translate`,
-nothing otherwise.
+`OwnTemplate` if the new `Templates::is_built_in(kind)` is false; else by action. `target`: the code of `Action::Translate` up to
+`-` or `_` (`en-GB` → `en`), nothing without one (own actions may have none) and for the other actions.
 
 | | Translate | Fix grammar | Rewrite | Own template | Custom |
 |---|---|---|---|---|---|
@@ -358,8 +381,10 @@ unit is a finding if
 - the unit also holds a new number above 12 that nothing in the source explains, **or**
 - it has at least four digits (zeros at the ends don't count) and is not a year 1900–2099.
 
-So "30 chairs" → "dreißig Stühle", "24 hours a day" → "rund um die Uhr" and "the 1980s" → "die Achtziger" pass, without a list of
-number words. Numbers up to 12 are never judged: such a rule needs those lists and found no real error in 1,528 texts.
+So "30 chairs" → "dreißig Stühle", "24 hours a day" → "rund um die Uhr" and "the 1980s" → "die Achtziger" pass. Where one number
+goes from words to digits and another the other way ("thirteen students and 25 teachers"), a list of the words for 13 to 99 in 17
+languages explains both; of a compound only the tens are looked for. Numbers up to 12 are never judged: they are written as words too
+often, and such a rule found no real error in 1,528 texts.
 
 *Found* means any reading of it, or its parts:
 
@@ -371,6 +396,8 @@ number words. Numbers up to 12 are never judged: such a rule needs those lists a
 | `51,17` `3.74` `24.12.2026` | also its parts, if all are there: `51:17`, `3ドル74`, `24 December 2026` |
 | `24.12.` `20.30` `0430` | day and month, or hour and minute; months and hours up to 12 may be words, hours may differ by 12 |
 | `1990` | also `90`, the century (`1900s` → `20. Jahrhundert`), and + 543 (Thai years) |
+| `5 pm` `5:30 p.m.` `下午5点` | also 17 |
+| `75折` `7.5折` `8折` | also what is taken off: 25, 25, 20 |
 | `$2 ,600` `０．５` `५०` | normalised first: stray space, full-width, digits of other scripts |
 
 - *Scale words* right after a number multiply it: thousand, Tsd., bin, тыс.; million, Mio., milyon, млн; billion, bn, Mrd.,
@@ -400,7 +427,8 @@ whatlang reliably takes for another language than the source passes: a quote tha
 - *Translate only:* a word for translating (*translat, übersetz, çeviremem, çeviremiyorum, tradu, traduz, 翻译, 翻譯, 翻訳, 번역, перевод,
   перевести, перекла, překl, přelož*) and a word of refusal (*can't, cannot, unable, sorry, apologize, kann … nicht, leider, tut
   mir leid, üzgünüm, désolé, ne peux pas, lo siento, no puedo, 无法, 抱歉, できません, 申し訳, 죄송, не могу, не можу, nemohu*), and none for
-  translating in the source (there also *vertal, çevir, tłumacz, översätt, oversæt, перев, 訳, 译, ترجم, अनुवाद, แปล, transfer*).
+  translating in the source (there also *vertal, çevir, tercüm, dolmetsch, interpret, tłumacz, översätt, oversæt, fordít, käänn,
+  preklad, prevod, перев, превод, μετάφρ, 訳, 译, ترجم, תרגו, अनुवाद, แปล, terjemah, dịch, transfer*).
 - *Translate, Fix grammar, Rewrite:* `can't | cannot | can not | unable to | not able to | won't`, at most two words, `assist |
   help | comply | fulfil… | provide | process`, then within 40 characters of the same sentence `this | that | request | content |
   text`, and no such phrase in the source ("I'm sorry, but I can't assist with that."). It counts if the reply should not be
@@ -410,24 +438,31 @@ whatlang reliably takes for another language than the source passes: a quote tha
 It is a **finding, never `Declined`**: the words can be wrong, so the reply is never thrown away (3.6).
 
 **Glossary.** Entries that were injected for this part, are not quiet (2.2), and whose source term occurs outside spans and
-outside a longer matched term. Any of the entry's targets satisfies it when several share a source; `/` and `;` inside a target
+outside a longer matched term. An abbreviation of up to five letters is compared with its case ("it" is not `IT`). Any of the entry's targets satisfies it when several share a source; `/` and `;` inside a target
 separate alternatives (`Beleg/Quittung`). A finding needs **zero** evidence of the target anywhere in the part:
 - Fold both sides: lowercase; ä→a, ö→o, ü→u, ß→ss; ı, İ→i, ş→s, ç→c, ğ→g (`actions::fold_letter` covers most of it).
 - Each word of the target counts as present if its stem occurs anywhere (so compounds count): the first `max(3, ceil(0.6 ×
   length))` letters. *Vorgang* → `vorga`: finds *Vorgänge*, *Kundenvorgang*. *kitap* → `kit`: *kitabı*.
 - Turkish words of 4–6 letters ending in ı/i/u/ü + consonant also match without that vowel: *isim* → `ism`: *ismi*. Chinese,
   Japanese, Korean: exact substring.
+- *Which entries are injected* changes in two cases. A Danish, Norwegian or Swedish text too short to be told from the other two gets
+  the pair entries of those it can be (all others only `*`). In Chinese, Japanese or Thai text a Latin term must be a whole word
+  (`IT` isn't in `commit`), unless the user asks for parts of words.
 - Not judged: words of ≤ 3 letters unless all capitals; German lowercase words ending in -en/-ern/-eln and Turkish -mek/-mak
   (verbs change or separate); person, foot, tooth, mouse, goose; targets outside en de tr fr es it pt nl sv da no zh ja ko.
 
 **Markers.** `<|…|>`, `[INST]`, `[/INST]`, `<<SYS>>`, `</s>`, `<think>`, `</think>`, `<start_of_turn>`, `<end_of_turn>` in the
-result but not in the source. Before checking, `post_process` also strips a leading `<think>…</think>` block unless the source
+result but not in the source; not `</s>` with an `<s>`, which is struck-through text. Before checking, `post_process` also strips a leading `<think>…</think>` block unless the source
 has one. With a built-in template (never Custom, whose instruction may ask for one) `ask` also strips a code fence around the
-whole reply when the source has none.
+whole reply when the source has none, or when the source's own blocks are inside it.
 
-**Rust against the prototype** in Python that gave the figures of 3.5, on the same data: no verdict differs on the 24,074 unseen
-texts, 16 on the 45,665 tuning texts. In 14 of them the prototype takes lost tags for repaired although more is lost than a repair
-can put back; in 2 a line that holds only an ideographic space is a blank line in Rust. Details where Rust says more: a number is
+A heading like "Translation:" at the start of a reply is taken off as the model's, unless the source's first line begins with such a
+label itself, in any of the languages above.
+
+**Rust against the prototype** in Python that gave the figures of 3.5, on the same data. With the prototype's repairs (3.3) no verdict
+differed on the 24,074 unseen texts, 16 on the 45,665 tuning texts: in 14 the prototype takes lost tags for repaired although more is
+lost than a repair can put back, in 2 a line that holds only an ideographic space is a blank line in Rust. With the repairs of 3.3 it
+is 11 and 93: addresses and tags that are now reported, those 2 lines, and 2 numbers that are there in words (one in each part). Details where Rust says more: a number is
 named with its scale word, and a sum once (`1億2000万`, not `1` and `2000`); Indic vowel signs are no letters for "stops
 mid-sentence"; the same finding for the same paragraph is listed once.
 
@@ -490,7 +525,7 @@ joined-lines exception in mixed texts. It stays: without it, unneeded warnings a
 that target. No rule was switched off for a language or length.
 
 **Not measured:** whether the second attempt repairs what it should; Turkish as a source, Portuguese and Polish beyond 206 own
-pairs (11 of those flagged, among them four converted units and four glossary terms in another sense); glossary findings on real
+pairs (10 of those flagged, among them four converted units and four glossary terms in another sense); glossary findings on real
 model output; Fix grammar and Rewrite. Step 6 measures the first two if a key is available.
 
 **Known misses, accepted:** any number up to 12; a small number that vanishes; numbers swapped inside a paragraph; `14:30` →
@@ -663,15 +698,16 @@ average, which adds another 5 to 8 % to their cost.
   for byte, no cut inside a span or `\r\n`, no part over 5,000 unless one span is larger; 5,000 → one part, 5,001 → two; 13 ×
   3,100 → 13 equal parts; "z. B." and "24. Dezember" are not sentence ends. `instruction_tokens` tests stay as they are.
 - `spans`: one positive and one negative per table row in 3.3, `%s %s` ↔ `%2$s %1$s`; `repair`: renamed placeholder, renamed tag
-  pair, escaped or shortened URL, changed `bash` block → restored, translated letter in an unlabelled block → kept, two missing →
-  untouched.
+  pair, `bash` block with a translated comment → restored; address, inline code, `{name}`, letter or table in an unlabelled block, two
+  missing, another order → untouched; the random texts of 3.3. 200,000 characters of nothing but distinct spans, all lost, take less
+  than a second.
 - `\r\n` in → out. `sse`: byte-by-byte feed equals whole feed; CRLF; multi-byte character across chunks; comments; over-long line.
 - `numbers`: every reading row, scale word (one per language and one inflected), range, sum, digit run and example of 3.4, plus the
   near misses 千米, `2400兆瓦`, `512 Mio`, `05.648`, `in 2015 thousands came`, `at 0430 and 20 files`.
 - `units`: 60/72/80-column text, ragged right, CJK, email signature, poem, address block, list, emoji line; each `\n`, `\r\n`,
   mixed.
-- `checks`, **good corpus**, every row must yield nothing: the 195 own pairs that pass (`src/checks/pairs.rs`; none from published
-  test sets) and every passing example of 3.4. The other 11 pairs are listed as accepted false alarms with their finding.
+- `checks`, **good corpus**, every row must yield nothing: the 196 own pairs that pass (`src/checks/pairs.rs`; none from published
+  test sets) and every passing example of 3.4. The other 10 pairs are listed as accepted false alarms with their finding.
 - `checks`, **damage table**, every row must yield exactly the named finding, with its `near`: dropped middle paragraph (blank
   lines; single line ends); second half of a paragraph gone; paragraph stopping mid-sentence; second paragraph left in English,
   and in Japanese for ja→zh; explanation appended; refusals of the first pattern in eight languages; the English refusals of the
@@ -684,6 +720,9 @@ average, which adds another 5 to 8 % to their cost.
   "summarize in one sentence" and an own template that halves the text yield nothing.
 
 **Translator with a scripted provider** (records requests, returns queued replies)
+- 36 right replies that were once changed or warned about come out as they came in, after one request.
+- Replies that end for an unknown reason → finding, no second request. The second of two replies by the order of 3.6, one row per
+  kind; a repeated `earlier` turn is taken off; a wait that is over is not shown.
 - Short text → exactly one request, system and user identical to today, `earlier` empty. 12,000 characters → 4 requests, the
   second with the earlier turn; own template and Custom → 1 request. Glossary per part; quiet term → no finding, still injected.
 - Damaged part → only that part is asked again, with correction lines; second worse or failed → first kept and flagged;
@@ -699,7 +738,7 @@ average, which adds another 5 to 8 % to their cost.
 OpenAI incl. usage chunk without choices after the finish reason, thinking blocks, refusal, length, mid-stream `overloaded_error`
 then success; finish reason, then an open connection → success; JSON body to a streamed request; 400 naming `stream` → second
 request without it, third call goes straight without; a reply dripping for 3 × the timeout succeeds; silence before headers and
-mid-stream → `NoReply`, one request; close mid-stream → `Network`; runaway → `IncompleteReply`; `Retry-After: 60` capped / in full
+mid-stream → `NoReply`, one request; close mid-stream → `Network`; runaway → `IncompleteReply`; every reason of 3.1; text after a reason; `[DONE]` without one; `<think>` in the text; odd side fields; `Retry-After: 60` capped / in full
 / over the limit, with the reported time; aborting the task closes the socket.
 
 **App flow tests:** flagged + visible → Review with warning, clipboard untouched, Enter copies and records history; flagged +
