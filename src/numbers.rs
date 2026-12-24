@@ -580,6 +580,20 @@ fn afternoon(text: &[char], place: &Range<usize>, token: &str) -> Option<[Value;
     })
 }
 
+/// `20.30` for an `8.30` that may be in the evening, `0.30` for `12.30 am`.
+fn on_24_hours(text: &[char], place: &Range<usize>, token: &str) -> Option<Value> {
+    let (hour, minutes) = token.split_once(['.', ','])?;
+    if !is_clock_time(token) || minutes >= "60" {
+        return None;
+    }
+    let hour = match hour.parse().ok()? {
+        hour @ 1..=11 if !is_hour_in(MORNING, text, place) => hour + 12,
+        12 if is_hour_in(MORNING, text, place) => 0,
+        _ => return None,
+    };
+    Some(Value::new(&format!("{hour}{minutes}"), -2))
+}
+
 /// `21.05.` for `21.5.`, and the other way round.
 fn other_date(token: &str, next: Option<char>) -> Option<Value> {
     let (day, month) = token.split_once('.').filter(|_| next == Some('.'))?;
@@ -674,6 +688,9 @@ fn numbers(text: &[char], covered: bool) -> Vec<Number> {
         let size = if clear { &values } else { &plain };
         let size = size.iter().map(Value::as_f64).fold(0.0, f64::max);
         values.extend(afternoon(text, place, &token).into_iter().flatten());
+        if scale.is_none() {
+            values.extend(on_24_hours(text, place, &token));
+        }
         values.extend(discount(text.get(place.end).copied(), size));
         values.extend(other_date(&token, text.get(place.end).copied()));
         let mut components = Vec::new();
@@ -925,8 +942,21 @@ pub(crate) fn missing(
         let mut plain = wanted.iter().flat_map(|n| &n.plain);
         n.size <= 12.0 && plain.any(|v| n.plain.contains(v))
     };
+    let is_found = |n: &Number| {
+        n.values
+            .iter()
+            .any(|v| have.contains(v) || got_years.contains(v))
+            || n.plain.iter().any(|v| loose.contains(v))
+            || n.as_year().iter().any(|v| have.contains(v))
+            || in_run(n, &runs)
+            || n.is_split(&got_alone)
+            || moment_is_there(n, &have)
+    };
+    // "two and a half" → "2.5", but not 7.5 → 2.5.
+    let mut decimals = wanted.iter().filter(|n| n.size.fract() != 0.0);
+    let halves_count = decimals.any(|n| !is_found(n));
     let new = got.iter().any(|n| {
-        (n.size > 12.0 || n.size.fract() != 0.0 && !n.has_half())
+        (n.size > 12.0 || n.size.fract() != 0.0 && (halves_count || !n.has_half()))
             && !n
                 .values
                 .iter()
@@ -940,16 +970,7 @@ pub(crate) fn missing(
     });
     let is_missing = |n: &&Number| {
         let small = n.size <= 12.0 && n.size.fract() == 0.0;
-        let found = n
-            .values
-            .iter()
-            .any(|v| have.contains(v) || got_years.contains(v))
-            || n.plain.iter().any(|v| loose.contains(v))
-            || n.as_year().iter().any(|v| have.contains(v))
-            || in_run(n, &runs)
-            || n.is_split(&got_alone)
-            || moment_is_there(n, &have);
-        if small || found {
+        if small || is_found(n) {
             return false;
         }
         let long = n.digits().trim_matches('0').len() >= 4 && !is_recent_year(&n.token);
@@ -1212,6 +1233,124 @@ mod tests {
         assert!(spelled(&text, Some("de")).is_empty());
     }
 
+    /// Only times in the notation with a dot are seen as one number with
+    /// decimals.
+    #[test]
+    fn a_time_with_a_dot_may_change_the_clock() {
+        let same = [
+            ("en", "tr", "Dinner's at 7.30.", "Akşam yemeği 19.30'da."),
+            (
+                "en",
+                "it",
+                "Shall we meet at 8.30?",
+                "Ci vediamo alle 20.30?",
+            ),
+            (
+                "en",
+                "fi",
+                "The bar opens at 9.15.",
+                "Baari aukeaa klo 21.15.",
+            ),
+            ("en", "ru", "Dinner's at 7.30.", "Ужин в 19.30."),
+            (
+                "en",
+                "hi",
+                "The film starts at 7.45.",
+                "फ़िल्म 19.45 बजे शुरू होगी।",
+            ),
+            (
+                "tr",
+                "de",
+                "Akşam 8.30'da gelin.",
+                "Kommt abends um 20.30 Uhr.",
+            ),
+            (
+                "de",
+                "en",
+                "Anpfiff ist um 20.45 Uhr.",
+                "Kick-off is at 8.45.",
+            ),
+            ("de", "en", "Es beginnt um 14.15 Uhr.", "It starts at 2:15."),
+            ("da", "en", "Vi spiser kl. 18.30.", "We eat at 6.30."),
+            (
+                "id",
+                "en",
+                "Rapat dimulai pukul 13.45.",
+                "The meeting is at 1.45.",
+            ),
+            ("it", "zh", "Ci vediamo alle 20.30.", "晚上8:30见。"),
+            (
+                "en",
+                "de",
+                "It leaves at 8.30 am.",
+                "Abfahrt ist um 8.30 Uhr.",
+            ),
+            (
+                "en",
+                "de",
+                "It leaves at 12.30 am.",
+                "Abfahrt ist um 0.30 Uhr.",
+            ),
+            (
+                "de",
+                "en",
+                "Abfahrt ist um 0.30 Uhr.",
+                "It leaves at 12.30 am.",
+            ),
+        ];
+        for (from, to, source, output) in same {
+            assert_eq!(lost(from, to, source, output), [""; 0], "{source}");
+        }
+        let changed = [
+            (
+                "tr",
+                "de",
+                "Akşam 8.30'da gelin.",
+                "Kommt um 20.45 Uhr.",
+                "8.30",
+            ),
+            (
+                "en",
+                "tr",
+                "Dinner's at 7.30.",
+                "Akşam yemeği 20.30'da.",
+                "7.30",
+            ),
+            (
+                "da",
+                "en",
+                "Vi spiser kl. 18.30.",
+                "We eat at 7.30.",
+                "18.30",
+            ),
+            (
+                "en",
+                "de",
+                "It leaves at 8.30 am.",
+                "Abfahrt: 20.30 Uhr.",
+                "8.30",
+            ),
+            (
+                "en",
+                "it",
+                "At 8.30 a.m., please.",
+                "Alle 20.30, grazie.",
+                "8.30",
+            ),
+            (
+                "en",
+                "de",
+                "8.75 million people",
+                "20,75 Millionen",
+                "8.75 million",
+            ),
+            ("en", "de", "8.75 m wide", "20,75 m breit", "8.75"),
+        ];
+        for (from, to, source, output, number) in changed {
+            assert_eq!(lost(from, to, source, output), [number], "{output}");
+        }
+    }
+
     #[test]
     fn a_changed_number_is_named_as_it_is_in_the_source() {
         let cases = [
@@ -1249,6 +1388,9 @@ mod tests {
             ("de", "en", "38,5 °C", "83.5 °C"),
             ("de", "en", "5,49 €", "€5.94"),
             ("en", "de", "2.35 m", "2,53 m"),
+            ("en", "de", "a 7.5% rise", "ein Anstieg von 2,5 Prozent"),
+            ("en", "sv", "2.5 million people", "8,5 miljoner människor"),
+            ("en", "de", "4.8 of 5 stars", "4,5 von 5 Sternen"),
             ("de", "en", "108,33 €", "€180.33"),
             ("en", "de", "$1,200 for 2 months", "2.554 $ für zwei Monate"),
             (

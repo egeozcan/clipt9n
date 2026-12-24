@@ -406,8 +406,8 @@ are fewer than three.
 **Numbers** are compared by value, per unit when the counts match, otherwise per part. Source numbers are taken outside spans; in
 the result a number may stand anywhere. **One rule.** A source number above 12, or with decimals, that is not found in the result
 unit is a finding if
-- the unit also holds a new number above 12, or with decimals (not `x.5`: "two and a half"), that nothing in the source explains,
-  **or**
+- the unit also holds a new number above 12, or with decimals, that nothing in the source explains (`x.5` up to 12 only if a number
+  with decimals is missing: "two and a half" → `2,5` passes, `7.5` → `2,5` doesn't), **or**
 - it has at least four digits (zeros at the ends don't count) and is not a year 1900–2099.
 
 So "30 chairs" → "dreißig Stühle", "24 hours a day" → "rund um die Uhr" and "the 1980s" → "die Achtziger" pass. Where one number
@@ -424,6 +424,7 @@ often, and such a rule found no real error in 1,528 texts.
 | `1,234,567` `12,34,567` | 1234567 |
 | `51,17` `1,575.76` `24.12.2026` | also its parts, if they are separate numbers there, one after the other: `51:17`, `1,575ドル76セント`, `24 December 2026`; for `41.5` the 41 is enough (`41時間半`), for `0.85` the 85 (cents) |
 | `24.12.` `20.30` `0430` | day and month, or hour and minute; months and hours up to 12 may be words, hours may differ by 12; `21.5.` is also `21.05` |
+| `8.30` `12.30 am` | also `20.30`, unless a word for the morning stands next to it; `0.30` |
 | `1990` | also `90`, the century (`1900s` → `20. Jahrhundert`), and + 543 (Thai years) |
 | `5 pm` `5:30 p.m.` `下午5点` | also 17; an hour without either explains a new 17 (`at 5` → `um 17 Uhr`), `5 am` doesn't, nor does a 5 that is still there |
 | `75折` `7.5折` `8折` | also what is taken off: 25, 25, 20 |
@@ -553,9 +554,9 @@ by how much is gone. All shifted texts count as unneeded, although of 14 read si
 - *No repair (3.3), and the spans as they are now.* Warned are 656 of the unseen texts (2.72 %), and 876 cost a second request
   (3.64 %). With the last, narrow repair it was 658 and 878, with the first, wide one 0.04 points less.
 - *Numbers, addresses, @names as they are now (3.3, 3.4).* Parts of a number explain nothing on their own; decimals up to 12
-  count; addresses are compared to their end and in code blocks; versions and @names are compared. 662 warned (2.75 %) and 882
-  second requests (3.66 %). Seven texts are new and one unneeded warning is gone. Four of the seven have a number that is really
-  wrong; the others are 107 cm given as 1.07 m, 14,30 as 2.30 in the evening, and an address with a word stuck to it. In the
+  count; addresses are compared to their end and in code blocks; versions and @names are compared. 661 warned (2.75 %) and 881
+  second requests (3.66 %). Six texts are new and one unneeded warning is gone. Four of the six have a number that is really
+  wrong; the others are 107 cm given as 1.07 m, and an address with a word stuck to it. In the
   tuning data 1,197 are warned (2.62 %) and 1,408 cost a second request (3.08 %), 20 and 19 more; ten of them are one garbled
   `@name` that the models put right. The unseen texts have no @names, so they say nothing about false alarms there. Of 218 good
   results in which two neighbouring digits of a grouped number were swapped, 216 are found (before: 159).
@@ -590,6 +591,9 @@ only asked again:
 | Sentence lost | **15 %** of 60 | **18 %** of 40 | **8 %** of 40 |
 | Name of a person or place changed | **0 %** of 60 | **0 %** of 40 | **0 %** of 40 |
 
+**Every number of the same replies**, changed one at a time (735 changes, the three actions together): noticed are 88 % of 481 numbers
+above 12, 24 of 63 times, and 4 of 191 numbers up to 12; 61 % of all.
+
 Missed numbers are mostly a time or a small number that the source has in another form ("half past seven", "XIV") or that is one of the
 source's other numbers. A lost sentence is noticed only if a number, an address or a placeholder went with it, or if its paragraph is long.
 Of 230 right replies to everyday messages 227 pass in Translate, all 230 in Fix grammar and all 230 in Rewrite.
@@ -608,7 +612,7 @@ findings on real model output; Fix grammar and Rewrite on published texts. Step 
 (about 1 in 6 is noticed, in Rewrite 1 in 12) and any shortening of a paragraph under 200 letters; a lost line in Rewrite, which
 may join lines; code blocks in Fix grammar and Rewrite, and in every action a block with `</` in it (JSX, HTML) unless it is lost
 as a whole; words in backticks that aren't clearly code (`` `npm start` ``); any whole number up to 12; a small number that
-vanishes; numbers swapped inside a paragraph; `14:30` → `15:30`; a wrong number written as words, or in digits where the source
+vanishes; numbers swapped inside a paragraph; most changed times (`14:30` → `15:30`, "8.30 in the morning" → `20.30`); a wrong number written as words, or in digits where the source
 has words; two lines merged and one added; refusals in another language than English, or into English (also in Fix grammar and
 Rewrite of English text), on short text.
 
