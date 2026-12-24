@@ -1,0 +1,87 @@
+[provider]
+type = "anthropic"
+model = "claude-haiku-4-5"
+base_url = "https://api.anthropic.com/v1"
+timeout_seconds = 30
+
+[provider.api_key]
+source = "env"
+service = "clipt9n-test-isolated"
+account = "anthropic"
+env_var = "CLIPT9N_FIXTURE_KEY"
+path = ""
+
+[languages.slot_1]
+label = "English, British spelling"
+code = "en"
+
+[languages.slot_2]
+label = "Deutsch (Kundenmail)"
+code = "de"
+
+[languages.slot_3]
+label = "Français"
+code = "fr"
+
+[languages.slot_4]
+label = "日本語"
+code = "ja"
+
+[languages.slot_5]
+label = "Español \"tú\""
+code = "es"
+
+[hotkey]
+modifier = "cmd"
+option = true
+shift = false
+key = "T"
+enabled = true
+
+[hotkey.history]
+modifier = "cmd"
+option = true
+shift = false
+key = "H"
+enabled = true
+
+[hotkey.selection]
+modifier = "cmd"
+option = true
+shift = false
+key = "Y"
+enabled = true
+copy_delay_ms = 80
+
+[hotkey.replace]
+modifier = "super"
+option = true
+shift = false
+key = "U"
+enabled = true
+copy_delay_ms = 80
+default_slot = 3
+
+[ui]
+density = "normal"
+show_preview = true
+confirm_size_threshold = 2000
+theme = "system"
+
+[glossary]
+enabled = true
+file = "glossary.toml"
+case_sensitive = false
+matching = "auto"
+
+[templates]
+translate = "templates/translate.j2"
+fix_grammar = "templates/fix_grammar.j2"
+rewrite = "templates/rewrite.j2"
+custom = "templates/custom.j2"
+
+[history]
+enabled = false
+max_entries = 100
+store_text = true
+confirm_clear = true

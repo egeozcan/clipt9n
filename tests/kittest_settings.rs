@@ -5,11 +5,16 @@
 //! `get_by_label` for presence probes (it panics rather than returning
 //! `Option` in kittest 0.31).
 
-use clipt9n::config::Config;
+use clipt9n::config::{hotkey_combo_display, Config};
 use clipt9n::ui::settings::{draw, KeyStorage, SettingsModel, SettingsOutcome, SettingsTab};
 use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::Harness;
 use std::sync::{Arc, Mutex};
+
+#[path = "common/clipboard.rs"]
+mod clipboard;
+#[path = "common/menus.rs"]
+mod menus;
 
 fn model_on(tab: SettingsTab) -> SettingsModel {
     let mut cfg = Config::default();
@@ -52,6 +57,11 @@ fn harness_for(model: SettingsModel) -> Rig {
             }
         });
     (harness, model, outcome)
+}
+
+/// Accessible name of a row on the Actions page.
+fn row(name: &str, position: usize, of: usize) -> String {
+    format!("{name}, position {position} of {of}")
 }
 
 fn label_exists(harness: &Harness<'static>, label: &str) -> bool {
@@ -114,16 +124,18 @@ fn open_config_button_dispatches_open_config_outcome() {
 fn clicking_a_tab_switches_the_visible_body() {
     let (mut harness, model, _outcome) = harness_for(model_on(SettingsTab::Provider));
     harness.run();
-    // The Provider tab owns the base-URL row; Languages owns the slot rows.
+    // The Provider tab owns the base-URL row; Actions owns the languages.
     assert!(label_exists(&harness, "Base URL"));
-    assert!(!label_exists(&harness, "Slot 1 label"));
+    assert!(!label_exists(&harness, "Language"));
 
-    harness.get_by_label("Languages").click();
+    harness.get_by_label("Actions").click();
+    harness.run();
+    assert_eq!(model.lock().unwrap().tab, SettingsTab::Actions);
+    harness.get_by_label(&row("English", 1, 8)).click();
     harness.run();
 
-    assert_eq!(model.lock().unwrap().tab, SettingsTab::Languages);
-    assert!(label_exists(&harness, "Slot 1 label"));
-    assert!(label_exists(&harness, "Slot 1 code"));
+    assert!(label_exists(&harness, "Language"));
+    assert!(label_exists(&harness, "Code"));
     assert!(!label_exists(&harness, "Base URL"));
 }
 
@@ -142,7 +154,10 @@ fn hotkey_conflict_blocks_save_and_shows_the_reason() {
     assert!(
         label_exists(
             &harness,
-            "Conflict: Prompt and History both use Cmd+Option+T"
+            &format!(
+                "Conflict: Prompt window and History both use {}",
+                hotkey_combo_display("cmd", true, false, "T")
+            )
         ),
         "the conflict should be named, not just silently disable Save"
     );
@@ -164,7 +179,7 @@ fn unregisterable_key_is_named_and_blocks_save() {
     harness.run();
     assert!(label_exists(
         &harness,
-        "Prompt key \"F5\" is not a single letter A–Z"
+        "Prompt window key \"F5\" is not a single letter A–Z"
     ));
 
     harness.get_by_label("Save").click();
@@ -259,7 +274,9 @@ fn the_replace_card_states_where_the_selection_goes() {
     harness.run();
     assert!(label_exists(
         &harness,
-        "Sends the selected text to api.anthropic.com and puts the result in its place."
+        "Sends the selected text to api.anthropic.com and puts the result in its place. Runs the \
+         standard action you last used in the picker, or the one below if there is none, always \
+         with the main provider and model. Your own actions replace with their own shortcuts."
     ));
 }
 
@@ -280,6 +297,70 @@ fn a_narrow_window_swaps_the_nav_for_a_page_selector() {
     let save = harness.get_by_label("Save");
     let r = save.rect();
     assert!(r.max.y <= 420.0 && r.max.x <= 480.0, "Save at {r:?}");
+}
+
+/// Every combo box closes when an item is chosen with Enter or Space, and
+/// has the focus again after that.
+#[test]
+fn choosing_by_keyboard_closes_the_menu() {
+    use egui::accesskit::Role::ComboBox;
+    for (tab, button, item) in [
+        (SettingsTab::Provider, "Provider", "OpenAI"),
+        (SettingsTab::Provider, "Stored in", "Environment variable"),
+        (SettingsTab::Hotkeys, "Prompt window modifier key", "Super"),
+        (SettingsTab::Hotkeys, "Otherwise run", "Rewrite"),
+    ] {
+        let mut model = model_on(tab);
+        model.cfg.hotkey.replace.enabled = true;
+        let (mut harness, model, _) = harness_for(model);
+        harness.run();
+        menus::choose(&mut harness, ComboBox, button, item);
+        assert_eq!(menus::focused(&harness), button);
+        let model = model.lock().unwrap();
+        let chosen = match button {
+            "Provider" => model.cfg.provider.kind == "openai",
+            "Stored in" => model.key_storage == KeyStorage::Env,
+            "Otherwise run" => model.cfg.hotkey.replace.default_slot == 7,
+            _ => model.cfg.hotkey.modifier == "super",
+        };
+        assert!(chosen, "{button}");
+    }
+}
+
+#[test]
+fn choosing_a_page_by_keyboard_closes_the_menu() {
+    let model = Arc::new(Mutex::new(model_on(SettingsTab::Provider)));
+    let shared = Arc::clone(&model);
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(480.0, 420.0))
+        .allow_missing_glyphs()
+        .build_ui(move |ui| {
+            let _ = draw(ui, &mut shared.lock().unwrap());
+        });
+    harness.run();
+    let role = egui::accesskit::Role::ComboBox;
+    menus::choose(&mut harness, role, "Settings page", "Hotkeys");
+    assert_eq!(model.lock().unwrap().tab, SettingsTab::Hotkeys);
+}
+
+/// Esc in an open menu closes the menu, not the window behind it.
+#[test]
+fn escape_closes_an_open_menu_first() {
+    let mut model = model_on(SettingsTab::Provider);
+    model.cfg.ui.theme = "light".into();
+    let (mut harness, model, outcome) = harness_for(model);
+    harness.run();
+    let role = egui::accesskit::Role::ComboBox;
+    menus::open_at(&mut harness, role, "Provider", "OpenAI");
+    harness.key_press(egui::Key::Escape);
+    harness.run();
+    assert!(!egui::Popup::is_any_open(&harness.ctx));
+    assert_eq!(menus::focused(&harness), "Provider");
+    assert!(!model.lock().unwrap().confirm_discard);
+    assert_eq!(*outcome.lock().unwrap(), None);
+    harness.key_press(egui::Key::Escape);
+    harness.run();
+    assert!(model.lock().unwrap().confirm_discard);
 }
 
 /// Finding: with config.toml pointing at another origin than the running
@@ -380,10 +461,14 @@ fn repair_focus_scrolls_the_new_key_field_into_view() {
 /// Fields are keyed by session and field now.
 #[test]
 fn undo_never_recalls_a_discarded_sessions_text() {
-    let (mut harness, model, _) = harness_for(model_on(SettingsTab::Languages));
+    let (mut harness, model, _) = harness_for(model_on(SettingsTab::Actions));
+    harness.run();
+    harness.get_by_label(&row("English", 1, 8)).click();
     harness.run();
     let original = model.lock().unwrap().cfg.languages.slot_1.label.clone();
-    harness.get_by_label("Slot 1 label").click();
+    harness
+        .get_by_role_and_label(egui::accesskit::Role::TextInput, "Language")
+        .click();
     harness.run();
     harness.key_press(egui::Key::End);
     for word in [" discarded", " draft"] {
@@ -396,9 +481,13 @@ fn undo_never_recalls_a_discarded_sessions_text() {
     );
 
     // Discard; open the form again.
-    *model.lock().unwrap() = model_on(SettingsTab::Languages);
+    *model.lock().unwrap() = model_on(SettingsTab::Actions);
     harness.run();
-    harness.get_by_label("Slot 1 label").click();
+    harness.get_by_label(&row("English", 1, 8)).click();
+    harness.run();
+    harness
+        .get_by_role_and_label(egui::accesskit::Role::TextInput, "Language")
+        .click();
     harness.run();
     harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
     harness.run();
@@ -427,29 +516,6 @@ fn switching_key_storage_re_masks_the_key_field() {
     assert!(!m.show_key, "re-masked");
 }
 
-/// What the window hands to a clipboard while all of the focused field is
-/// selected, copied and cut.
-fn handed_out(harness: &mut Harness<'static>) -> Vec<egui::OutputCommand> {
-    let select_all = egui::Event::Key {
-        key: egui::Key::A,
-        physical_key: None,
-        pressed: true,
-        repeat: false,
-        modifiers: egui::Modifiers::COMMAND,
-    };
-    let mut handed_out = Vec::new();
-    for event in [select_all, egui::Event::Copy, egui::Event::Cut] {
-        harness.event(event);
-        // Only the last pass can be looked at, and each event gets its own.
-        for _ in 0..3 {
-            harness.step();
-            let output = &harness.output().platform_output;
-            handed_out.extend(output.commands.iter().cloned());
-        }
-    }
-    handed_out
-}
-
 #[test]
 fn a_new_api_key_never_reaches_a_clipboard() {
     for show_key in [false, true] {
@@ -459,7 +525,7 @@ fn a_new_api_key_never_reaches_a_clipboard() {
         model.focus_key_field = true;
         let (mut harness, model, _) = harness_for(model);
         harness.run();
-        assert_eq!(handed_out(&mut harness), [], "shown: {show_key}");
+        assert_eq!(clipboard::handed_out(&mut harness), [], "shown: {show_key}");
         assert_eq!(&**model.lock().unwrap().api_key, "sk-secret");
         harness.event(egui::Event::Paste("sk-new".into()));
         harness.run();
@@ -477,6 +543,24 @@ fn other_fields_can_be_copied_from() {
     let name = model.lock().unwrap().cfg.provider.model.clone();
     let copied = egui::OutputCommand::CopyText(name.clone());
     let selected = egui::OutputCommand::TextSelectionSettled(name);
-    assert_eq!(handed_out(&mut harness), [selected, copied.clone(), copied]);
+    assert_eq!(
+        clipboard::handed_out(&mut harness),
+        [selected, copied.clone(), copied]
+    );
     assert_eq!(model.lock().unwrap().cfg.provider.model, "");
+}
+
+/// A save rewrites config.toml without its comments: said next to Save,
+/// once there is something to save.
+#[test]
+fn a_dirty_form_says_that_comments_go_to_a_copy() {
+    let note = "config.toml has comments. Saving keeps a copy as config.toml.bak.";
+    let mut m = model_on(SettingsTab::Appearance);
+    m.backup_note = Some(note.into());
+    let (mut harness, model, _) = harness_for(m);
+    harness.run();
+    assert!(!label_exists(&harness, note));
+    model.lock().unwrap().cfg.ui.theme = "light".into();
+    harness.run();
+    assert!(label_exists(&harness, note));
 }

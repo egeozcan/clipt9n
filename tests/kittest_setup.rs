@@ -9,6 +9,9 @@ use egui_kittest::Harness;
 use std::sync::{Arc, Mutex};
 use zeroize::Zeroizing;
 
+#[path = "common/clipboard.rs"]
+mod clipboard;
+
 fn entry_model() -> SetupWizardModel {
     SetupWizardModel::new("anthropic", true, None)
 }
@@ -626,29 +629,6 @@ fn tab_focus_scrolls_each_control_into_the_body_clip_rect() {
     assert!(reached_key, "Tab never reached the API key field");
 }
 
-/// What the window hands to a clipboard while all of the focused field is
-/// selected, copied and cut.
-fn handed_out(harness: &mut Harness<'static>) -> Vec<egui::OutputCommand> {
-    let select_all = egui::Event::Key {
-        key: egui::Key::A,
-        physical_key: None,
-        pressed: true,
-        repeat: false,
-        modifiers: egui::Modifiers::COMMAND,
-    };
-    let mut handed_out = Vec::new();
-    for event in [select_all, egui::Event::Copy, egui::Event::Cut] {
-        harness.event(event);
-        // Only the last pass can be looked at, and each event gets its own.
-        for _ in 0..3 {
-            harness.step();
-            let output = &harness.output().platform_output;
-            handed_out.extend(output.commands.iter().cloned());
-        }
-    }
-    handed_out
-}
-
 #[test]
 fn the_api_key_never_reaches_a_clipboard() {
     for show_key in [false, true] {
@@ -668,7 +648,7 @@ fn the_api_key_never_reaches_a_clipboard() {
         harness.run();
         harness.get(by().role(Role::PasswordInput)).focus();
         harness.run();
-        assert_eq!(handed_out(&mut harness), [], "shown: {show_key}");
+        assert_eq!(clipboard::handed_out(&mut harness), [], "shown: {show_key}");
         assert_eq!(&**model.lock().unwrap().key, "sk-ant-secret");
 
         // It is all selected, and pasting is what the field is for.
