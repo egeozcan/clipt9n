@@ -593,11 +593,15 @@ pub(crate) fn capture_with<C: DesktopClipboard, P: Platform + ?Sized>(
             capture_live(copy, platform, purpose, from.clone(), live)
         }
         SelectionRead::Text(highlighted) => {
-            capture_by_copy(copy, platform, purpose, Some(highlighted.text))
+            capture_by_copy(copy, platform, purpose, Hint::Highlighted(highlighted.text))
         }
-        SelectionRead::Empty | SelectionRead::Unavailable => {
-            capture_by_copy(copy, platform, purpose, None)
+        SelectionRead::Empty => capture_by_copy(copy, platform, purpose, Hint::Empty),
+        SelectionRead::Unavailable
+            if mode == SelectionMode::Auto && platform.announces_selections() =>
+        {
+            capture_by_copy(copy, platform, purpose, Hint::NotAnnounced)
         }
+        SelectionRead::Unavailable => capture_by_copy(copy, platform, purpose, Hint::None),
     };
     let captured = captured.map_err(|error| match error {
         TranslateError::EmptyOrNonTextClipboard => TranslateError::NoSelectedText,
@@ -666,13 +670,37 @@ fn capture_live<P: Platform + ?Sized>(
     ("native", snapshot(live.text, None, from, recheck))
 }
 
-/// The OS can't name the live selection. `highlighted` is the last
-/// highlighted text, where there is such a thing.
+/// What the OS can say about a selection that it can't name.
+#[derive(Debug, PartialEq)]
+enum Hint {
+    None,
+    /// Nothing is selected. Some apps say so wrongly.
+    Empty,
+    /// The app has not announced any selection, but it would have.
+    NotAnnounced,
+    /// The text highlighted last. It need not be selected any more.
+    Highlighted(String),
+}
+
+impl Hint {
+    /// Whether this copy may be the line of a caret, without any selection.
+    fn allows_caret_line(&self, copied: &str, html: &CopiedHtml) -> bool {
+        match self {
+            Self::Highlighted(text) if with_lf(text) == with_lf(copied) => false,
+            Self::None => is_whole_line(copied),
+            Self::Empty | Self::NotAnnounced | Self::Highlighted(_) => {
+                is_whole_line(copied) || (is_one_line(copied) && *html == CopiedHtml::None)
+            }
+        }
+    }
+}
+
+/// The OS can't name the live selection.
 fn capture_by_copy<P: Platform + ?Sized>(
     copy: impl FnOnce(bool) -> Result<Copied, TranslateError>,
     platform: &P,
     purpose: CapturePurpose,
-    highlighted: Option<String>,
+    hint: Hint,
 ) -> Captured {
     let use_highlighted = |text| {
         Ok(SelectionSnapshot {
@@ -687,26 +715,27 @@ fn capture_by_copy<P: Platform + ?Sized>(
     };
     let gestures = platform.gestures();
     if gestures == Gestures::Neither {
-        return match highlighted {
-            Some(text) => ("highlighted", use_highlighted(text)),
-            None => ("none", Err(TranslateError::NoSelectedText)),
+        return match hint {
+            Hint::Highlighted(text) => ("highlighted", use_highlighted(text)),
+            _ => ("none", Err(TranslateError::NoSelectedText)),
         };
     }
-    let copied = match (copy(purpose == CapturePurpose::Replace), highlighted) {
-        (Err(TranslateError::ClipboardNotPlain), Some(text))
+    let copied = match (copy(purpose == CapturePurpose::Replace), hint) {
+        (Err(TranslateError::ClipboardNotPlain), Hint::Highlighted(text))
             if purpose == CapturePurpose::Picker =>
         {
             return ("highlighted", use_highlighted(text));
         }
         (Err(error), _) => return ("copy", Err(error)),
-        (Ok(copied), highlighted) => {
+        (Ok(copied), hint) => {
+            let may_be_caret_line = purpose == CapturePurpose::Replace
+                && hint.allows_caret_line(&copied.text, &copied.html);
+            if may_be_caret_line && hint == Hint::Empty {
+                return ("copy", Err(TranslateError::NoSelectedText));
+            }
             let recheck = match gestures {
                 Gestures::CopyOnly(why) => Recheck::Never(why),
-                _ if is_whole_line(&copied.text)
-                    && !highlighted.is_some_and(|text| with_lf(&text) == with_lf(&copied.text)) =>
-                {
-                    Recheck::Never(NoWrite::Unsafe)
-                }
+                _ if may_be_caret_line => Recheck::Never(NoWrite::Unsafe),
                 _ => Recheck::Copy,
             };
             let (html, recheck) = without_objects(&copied.text, copied.html, recheck);
@@ -727,9 +756,12 @@ fn capture_by_copy<P: Platform + ?Sized>(
 /// Editors copy the caret's line when nothing is selected. Pasting would
 /// then insert the result instead of replacing anything.
 fn is_whole_line(copied: &str) -> bool {
-    with_lf(copied)
-        .strip_suffix('\n')
-        .is_some_and(|line| !line.contains('\n'))
+    with_lf(copied).strip_suffix('\n').is_some_and(is_one_line)
+}
+
+/// CodeMirror copies that line without its break, and as plain text.
+fn is_one_line(copied: &str) -> bool {
+    !copied.contains(['\n', '\r'])
 }
 
 /// Nothing may be written over a selection that holds more than text.

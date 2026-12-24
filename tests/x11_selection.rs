@@ -25,7 +25,7 @@ use clipt9n::desktop_io::{
     CapturePurpose, DesktopIo, PasteDisposition, SelectionCheck, SelectionSnapshot, SystemDesktopIo,
 };
 use clipt9n::error::TranslateError;
-use clipt9n::platform::{Chord, ChordResult, Platform, SelectionRead};
+use clipt9n::platform::{Chord, ChordResult, NoWrite, Platform, SelectionRead};
 use clipt9n::state::SelectionMode;
 use x11rb::connection::{Connection, RequestConnection};
 use x11rb::protocol::xinput::{self, ConnectionExt as _};
@@ -319,6 +319,37 @@ fn old_highlighted_text_never_stands_in_for_a_selection() {
     let snapshot = capture(&mut io, CapturePurpose::Picker).unwrap();
     assert_eq!(snapshot.selected_text, "Guten Morgen");
     assert!(!snapshot.last_highlighted);
+}
+
+#[test]
+fn the_line_of_a_caret_is_no_selection() {
+    let Some(_desktop) = desktop("the_line_of_a_caret_is_no_selection") else {
+        return;
+    };
+    let app = App::start("test-app");
+    let other = App::start("other-app");
+    app.focus(0);
+    app.state().copies_caret_line = true;
+    let mut io = system();
+    app.only_caret(0, 0, "Guten Morgen Welt");
+    // Highlighted in another app, then in this one.
+    for highlighted_in in [&other, &app] {
+        highlighted_in.own_primary("Morgen");
+        let snapshot = capture(&mut io, CapturePurpose::Replace).unwrap();
+        assert_eq!(snapshot.selected_text, "Guten Morgen Welt");
+        let (target, source) = (&snapshot.target, &snapshot.selected_text);
+        assert_eq!(
+            io.check_selection(target, source, COPY_DELAY).selection,
+            SelectionCheck::No(NoWrite::Unsafe)
+        );
+        assert_eq!(
+            io.paste_if_target_current(target, source).unwrap(),
+            PasteDisposition::Unsupported
+        );
+    }
+    app.settle();
+    assert_eq!(app.text(0, 0), "Guten Morgen Welt");
+    assert!(!app.meanings().contains(&"ctrl+v".to_string()));
 }
 
 #[test]

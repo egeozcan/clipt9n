@@ -94,6 +94,10 @@ impl Platform for LinuxPlatform {
         }
     }
 
+    fn announces_selections(&self) -> bool {
+        self.has_x11()
+    }
+
     fn send_chord(
         &self,
         chord: Chord,

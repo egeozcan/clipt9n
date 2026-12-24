@@ -31,6 +31,8 @@ struct DeskState {
     keys_down_after: Cell<Option<usize>>,
     /// What the OS says is selected.
     read: RefCell<SelectionRead>,
+    /// Apps announce what the user selects.
+    announces: Cell<bool>,
     /// The same, if it is asked again with more patience.
     read_patiently: RefCell<Option<SelectionRead>>,
     /// How long the OS needs for that, on the clock of the paste.
@@ -70,6 +72,7 @@ fn desk() -> Desk {
         focus_after_read: Cell::new(None),
         keys_down_after: Cell::new(None),
         read: RefCell::new(SelectionRead::Unavailable),
+        announces: Cell::new(false),
         read_patiently: RefCell::new(None),
         read_takes: Cell::new(Duration::ZERO),
         now: Cell::new(Instant::now()),
@@ -216,6 +219,10 @@ impl Platform for Desk {
         self.note("read patiently");
         let patient = self.read_patiently.borrow().clone();
         patient.unwrap_or_else(|| self.read.borrow().clone())
+    }
+
+    fn announces_selections(&self) -> bool {
+        self.announces.get()
     }
 
     fn gestures(&self) -> Gestures {
@@ -638,12 +645,77 @@ fn a_live_selection_is_replaced_without_the_clipboard_where_the_app_allows_it() 
 
 #[test]
 fn an_app_that_says_nothing_is_selected_is_asked_by_copying() {
+    let html = CopiedHtml::Html("<b>Guten</b> Morgen".into());
+    // Some say so wrongly.
+    for (text, html) in [("a\nb", CopiedHtml::None), (SOURCE, html.clone())] {
+        let desk = desk();
+        *desk.read.borrow_mut() = SelectionRead::Empty;
+        desk.copies(text, html);
+        let snapshot = desk.capture(CapturePurpose::Replace).unwrap();
+        assert_eq!(snapshot.selected_text, text);
+        assert_eq!(snapshot.target.recheck, Recheck::Copy);
+        assert_eq!(desk.count("ctrl+c"), 1);
+    }
+    // But this is the line that an editor copies for its caret.
+    for (text, html) in [(SOURCE, CopiedHtml::None), ("let a = 1;\n", html)] {
+        let desk = desk();
+        *desk.read.borrow_mut() = SelectionRead::Empty;
+        desk.copies(text, html);
+        assert!(matches!(
+            desk.capture(CapturePurpose::Replace),
+            Err(TranslateError::NoSelectedText)
+        ));
+        assert_eq!(*desk.clipboard.borrow(), "mine");
+        // The picker shows it before anything is sent.
+        let snapshot = desk.capture(CapturePurpose::Picker).unwrap();
+        assert_eq!(snapshot.selected_text, text);
+    }
+}
+
+#[test]
+fn a_line_that_the_app_did_not_announce_may_be_that_of_the_caret() {
+    // Where apps announce what the user selects.
+    let recheck = |read: SelectionRead, copied: &str, html: CopiedHtml| {
+        let desk = desk();
+        desk.announces.set(true);
+        *desk.read.borrow_mut() = read;
+        desk.copies(copied, html);
+        let snapshot = desk.capture(CapturePurpose::Replace).unwrap();
+        assert_eq!(snapshot.selected_text, copied);
+        snapshot.target.recheck
+    };
+    let announced = |text| SelectionRead::Text(highlighted(text));
+    let nothing = SelectionRead::Unavailable;
+    let html = CopiedHtml::Html("<b>Guten</b> Morgen".into());
+    for (read, copied, html, expected) in [
+        (announced(SOURCE), SOURCE, CopiedHtml::None, Recheck::Copy),
+        (
+            nothing.clone(),
+            SOURCE,
+            CopiedHtml::None,
+            never(NoWrite::Unsafe),
+        ),
+        // Selected earlier.
+        (
+            announced("Guten"),
+            SOURCE,
+            CopiedHtml::None,
+            never(NoWrite::Unsafe),
+        ),
+        // No editor copies its line like this.
+        (nothing.clone(), SOURCE, html, Recheck::Copy),
+        (nothing.clone(), "a\nb", CopiedHtml::None, Recheck::Copy),
+    ] {
+        assert_eq!(recheck(read.clone(), copied, html), expected, "{read:?}");
+    }
+
+    // Without asking the OS there is nothing to compare with.
     let desk = desk();
-    *desk.read.borrow_mut() = SelectionRead::Empty;
-    let snapshot = desk.capture(CapturePurpose::Replace).unwrap();
-    assert_eq!(snapshot.selected_text, SOURCE);
+    desk.announces.set(true);
+    let snapshot = desk
+        .capture_in(SelectionMode::Copy, CapturePurpose::Replace)
+        .unwrap();
     assert_eq!(snapshot.target.recheck, Recheck::Copy);
-    assert_eq!(desk.count("ctrl+c"), 1);
 }
 
 #[test]

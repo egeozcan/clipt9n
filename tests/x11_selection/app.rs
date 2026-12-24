@@ -128,6 +128,8 @@ pub struct State {
     pub silent: bool,
     /// How long a copy takes.
     pub copy_takes: Duration,
+    /// A copy without a selection takes the caret's line, like CodeMirror.
+    pub copies_caret_line: bool,
 }
 
 pub struct App {
@@ -245,14 +247,27 @@ impl App {
         self.conn.flush().unwrap();
     }
 
-    /// Fill a field with `text`, all of it selected by keyboard: `PRIMARY`
-    /// keeps what it had.
+    /// Fill a field with `text`, all of it selected. Like the toolkits, it
+    /// announces that as `PRIMARY`, which keeps what it had if nothing is
+    /// selected.
     pub fn select(&self, window: usize, field: usize, text: &str) {
+        self.put(window, field, text, 0..text.len());
+        if !text.is_empty() {
+            self.own_primary(text);
+        }
+    }
+
+    /// Fill a field with `text`, with the caret in the middle of it.
+    pub fn only_caret(&self, window: usize, field: usize, text: &str) {
+        self.put(window, field, text, text.len() / 2..text.len() / 2);
+    }
+
+    fn put(&self, window: usize, field: usize, text: &str, selected: Range<usize>) {
         let mut state = self.state();
         state.active[window] = field;
         state.fields[window][field] = Field {
             text: text.into(),
-            selected: 0..text.len(),
+            selected,
         };
     }
 
@@ -369,7 +384,11 @@ impl Client {
         let field = state.active[window];
         match meaning.as_str() {
             "ctrl+c" => {
-                let text = state.fields[window][field].selection().to_string();
+                let source = &state.fields[window][field];
+                let mut text = source.selection().to_string();
+                if text.is_empty() && state.copies_caret_line {
+                    text = source.text.clone();
+                }
                 if text.is_empty() {
                     return;
                 }

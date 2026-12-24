@@ -228,6 +228,12 @@ pub trait Platform {
         self.read_selection()
     }
 
+    /// Whether apps announce what the user selects (X11's `PRIMARY`), so
+    /// that a copy without such an announcement may be something else.
+    fn announces_selections(&self) -> bool {
+        false
+    }
+
     /// Which keystrokes are harmless in the focused app.
     fn gestures(&self) -> Gestures {
         Gestures::CopyAndPaste

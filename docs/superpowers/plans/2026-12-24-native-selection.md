@@ -318,7 +318,8 @@ trait DesktopIo {
 wait for the keys → identity                            keys still held: a native read goes on, the copy route is KeysHeld
 read_selection()                                        bounded: AX 300 ms in total, UIA 400 ms
 ├─ Protected                                → error ProtectedField, no copy, no paste
-├─ Empty                                    → like Unavailable: some apps say so wrongly, a copy settles it
+├─ Empty                                    → like Unavailable: some apps say so wrongly, a copy settles it.
+│                                             Replace: a copy that may be the caret's line → NoSelectedText
 ├─ Text, focused                              the live selection
 │  ├─ Picker                                → use it; clipboard untouched
 │  ├─ writable                              → use it, Recheck::Native; clipboard untouched
@@ -342,6 +343,13 @@ Replace, whatever the route: loses_content(text, html) → Never(Objects), unles
 - *Whole-line copy.* JetBrains, Sublime and VS Code copy the caret's line when nothing is selected; pasting would then insert,
   not replace. A copied text that is one line plus one trailing line break, and that no native read or `PRIMARY` confirms,
   gets `Never(Unsafe)`. A real triple-click selection there costs one manual paste.
+- *Caret line without a break.* CodeMirror 6 (Obsidian, Overleaf) copies that line without its line break and as plain text,
+  like a selected part of a line in any text box. What the system says about the selection decides:
+  - X11: apps announce what the user selects as `PRIMARY`. One line without HTML that it doesn't confirm → `Never(Unsafe)`.
+    Text that a page selects by script isn't announced, so it is only copied.
+  - The system says that nothing is selected (macOS, UIA): one line without HTML, or a whole line, → `NoSelectedText` for Replace.
+    Other copies are used as before, because some apps say so wrongly.
+  - Windows browsers are not asked (§5.7), so there the result is inserted at the caret. One undo removes it. The README says so.
 - *`loses_content(text, html)`* (in `markup.rs`, pure): the text contains U+FFFC, or the HTML contains `img`, `picture`,
   `svg`, `canvas`, `video`, `audio`, `iframe`, `object`, `embed`, `table`, `hr` or a form control. An `img` whose `alt` is
   only an emoji (Gmail, X) counts as text.
