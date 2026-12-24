@@ -138,7 +138,7 @@ The warning never means that the rest is right: a wrong word, a changed name, a 
 | Any | Translate it with each provider you have a key for | Parts are counted up, the bar never goes back, all paragraphs are there and the wording is consistent across parts. Note false warnings | [ ] |
 | Any | The same with Ollama and a small model | As above; it can take minutes without "sent nothing for 30 s" | [ ] |
 | Any | Press Esc after a few parts, then Retry | Title `Stopped`; the result is complete, and the provider's usage page shows no part twice | [ ] |
-| Any | Switch the network off after a few parts, on again, then Retry | The failure says how many parts are kept, not that the provider couldn't be reached if a reply had begun; Retry sends the rest | [ ] |
+| Any | Switch the network off after a few parts, on again, then Retry | The failed request says how many parts are kept; Retry sends the rest | [ ] |
 | Any | Switch to another app while it runs, then quit from the tray menu | Quit asks; Cancel lets it run on, hidden | [ ] |
 | Any | Put a glossary term into the text that the model won't use, and translate | A warning names the term; after Copy, the same text is copied without one | [ ] |
 | macOS | VoiceOver during a long text, a wait for the rate limit and a warning | Each part is announced once; the warning is read with all its lines; Tab reaches Source, Discard, Later and Copy | [ ] |

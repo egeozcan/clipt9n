@@ -536,12 +536,14 @@ fn failed_jobs_become_problems_instead_of_being_dropped() {
         (provider_error(403), ProblemCause::KeyRejected),
         (provider_error(404), ProblemCause::NotFound),
         (provider_error(429), ProblemCause::RateLimited),
-        (provider_error(502), ProblemCause::Unreachable),
+        (
+            provider_error(502),
+            ProblemCause::ServerError { status: 502 },
+        ),
         (
             TranslateError::Network("down".into()),
-            ProblemCause::Unreachable,
+            ProblemCause::ConnectionFailed,
         ),
-        (TranslateError::BrokeOff, ProblemCause::BrokeOff),
     ] {
         let (_dir, mut app, _) = new_app();
         translating(&mut app, job("Hallo", false), false);

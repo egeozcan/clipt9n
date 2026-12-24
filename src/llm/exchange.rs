@@ -201,12 +201,11 @@ fn rate_limited(call: &Call<'_>, wait: Option<Duration>) -> Outcome {
 }
 
 /// Why nothing came back. Before the connection stands, the server can't
-/// be reached; after that it has the text and says nothing or hangs up.
+/// be reached; after that it has the text and says nothing.
 fn send_error(error: &reqwest::Error, timeout: Duration) -> TranslateError {
     match (error.is_timeout(), error.is_connect()) {
         (true, true) => TranslateError::Timeout,
         (true, false) => no_reply(timeout),
-        (false, false) if error.is_request() => TranslateError::BrokeOff,
         _ => TranslateError::Network(error.to_string()),
     }
 }
@@ -227,6 +226,11 @@ fn unreadable(status: u16) -> TranslateError {
 /// The error doesn't quote the reply, which can hold the user's text.
 pub(super) fn parse<T: DeserializeOwned>(body: &[u8], status: u16) -> Result<T, TranslateError> {
     serde_json::from_slice(body).map_err(|_| unreadable(status))
+}
+
+/// A partial reply is never a result.
+fn cut_off() -> TranslateError {
+    TranslateError::Network("connection closed before the reply was complete".into())
 }
 
 /// The body so far.
@@ -269,8 +273,7 @@ async fn read<A: Api>(call: &Call<'_>, mut response: Response) -> Outcome {
             Ok(Err(error)) if error.is_timeout() => {
                 return Outcome::Fatal(no_reply(call.patience.silence));
             }
-            // A partial reply is never a result.
-            Ok(Err(_)) => return Outcome::Fatal(TranslateError::BrokeOff),
+            Ok(Err(_)) => return Outcome::Fatal(cut_off()),
         };
         let mut chunk = &chunk[..];
         if let Body::Unknown = body {
@@ -317,7 +320,7 @@ async fn read<A: Api>(call: &Call<'_>, mut response: Response) -> Outcome {
         let broke_off = !reply.ended;
         reply.finish(broke_off)
     } else if reply.ended {
-        Outcome::Fatal(TranslateError::BrokeOff)
+        Outcome::Fatal(cut_off())
     } else {
         Outcome::Fatal(no_reply(call.patience.idle))
     }
@@ -345,7 +348,7 @@ fn at_end<A: Api>(call: &Call<'_>, mut reply: Reply, body: Body) -> Outcome {
     if reply.may_end() {
         reply.finish(false)
     } else if reply.any {
-        Outcome::Fatal(TranslateError::BrokeOff)
+        Outcome::Fatal(cut_off())
     } else {
         Outcome::Fatal(unreadable(reply.status))
     }

@@ -366,15 +366,12 @@ impl Asker<'_> {
                     self.shown.waiting(Instant::now() + pause);
                     pause
                 }
-                // No reply has come that can be used, or will. After a
+                // Either way nobody has answered, or will. After a
                 // timeout the server hasn't even got the text.
-                Err(
-                    error @ (TranslateError::Network(_)
-                    | TranslateError::BrokeOff
-                    | TranslateError::Timeout),
-                ) if self.patient
-                    && !self.resent
-                    && (matches!(error, TranslateError::Timeout) || self.repeats.take()) =>
+                Err(error @ (TranslateError::Network(_) | TranslateError::Timeout))
+                    if self.patient
+                        && !self.resent
+                        && (matches!(error, TranslateError::Timeout) || self.repeats.take()) =>
                 {
                     self.resent = true;
                     pauses.dropped

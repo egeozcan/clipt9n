@@ -174,12 +174,12 @@ pub(super) enum ProblemCause {
     NotFound,
     /// 429 — rate limited or out of credits.
     RateLimited,
-    /// Network, timeout, 5xx.
-    Unreachable,
+    /// It was never made, or broke off in the middle of the reply.
+    ConnectionFailed,
+    /// 5xx
+    ServerError { status: u16 },
     /// The provider took the request and stayed silent.
     NoReply { seconds: u64 },
-    /// The connection ended in the middle of the reply.
-    BrokeOff,
     /// The user cancelled it when some of its parts were finished.
     Stopped,
     /// Anything else (template, internal, …). `message` is display-safe
@@ -199,10 +199,11 @@ impl ProblemCause {
             TranslateError::Provider { status: 429, .. } | TranslateError::RateLimited => {
                 Self::RateLimited
             }
-            TranslateError::Provider { status, .. } if *status >= 500 => Self::Unreachable,
-            TranslateError::Network(_) | TranslateError::Timeout => Self::Unreachable,
+            TranslateError::Provider { status, .. } if *status >= 500 => {
+                Self::ServerError { status: *status }
+            }
+            TranslateError::Network(_) | TranslateError::Timeout => Self::ConnectionFailed,
             TranslateError::NoReply { seconds } => Self::NoReply { seconds: *seconds },
-            TranslateError::BrokeOff => Self::BrokeOff,
             other => Self::Other {
                 message: other.to_string(),
                 category: other.category(),
@@ -212,17 +213,20 @@ impl ProblemCause {
 
     /// Plain cause line for the Problem view.
     pub(super) fn describe(&self, origin: &str) -> String {
-        let host = origin.trim_start_matches("https://");
         match self {
             Self::KeyRejected => format!("{origin} rejected the API key"),
-            Self::KeyMissing => format!("No API key for {host} yet"),
+            Self::KeyMissing => format!(
+                "No API key for {} yet",
+                origin.trim_start_matches("https://")
+            ),
             Self::NotFound => "Model or endpoint not found".into(),
             Self::RateLimited => "Rate limited or out of credits".into(),
-            Self::Unreachable => format!("Couldn't reach {origin}"),
+            Self::ConnectionFailed => format!("The connection to {origin} failed"),
+            Self::ServerError { status } => format!("{origin} had a server error ({status})"),
             Self::NoReply { seconds } => format!(
-                "{host} sent nothing for {seconds} s. If this model needs longer, raise Timeout in Settings."
+                "{} sent nothing for {seconds} s. If this model needs longer, raise Timeout in Settings.",
+                origin.trim_start_matches("https://")
             ),
-            Self::BrokeOff => format!("The connection to {host} broke off"),
             Self::Stopped => "Cancelled before it was finished".into(),
             Self::Other { message, .. } => format!("The request failed: {message}"),
         }
@@ -236,9 +240,9 @@ impl ProblemCause {
             Self::KeyMissing => "no API key is set".into(),
             Self::NotFound => "the model or endpoint was not found".into(),
             Self::RateLimited => "rate limited or out of credits".into(),
-            Self::Unreachable => "the provider couldn't be reached".into(),
+            Self::ConnectionFailed => "the connection to the provider failed".into(),
+            Self::ServerError { status } => format!("the provider had a server error ({status})"),
             Self::NoReply { seconds } => format!("the provider sent nothing for {seconds} s"),
-            Self::BrokeOff => "the connection to the provider broke off".into(),
             Self::Stopped => "cancelled".into(),
             Self::Other { category, .. } => category.clone(),
         }
@@ -252,9 +256,10 @@ impl ProblemCause {
             Self::NotFound => "Model not found",
             Self::RateLimited => "Rate limited",
             Self::NoReply { .. } => "No reply",
-            Self::BrokeOff => "Connection lost",
             Self::Stopped => "Stopped",
-            Self::Unreachable | Self::Other { .. } => "Request failed",
+            Self::ConnectionFailed | Self::ServerError { .. } | Self::Other { .. } => {
+                "Request failed"
+            }
         }
     }
 
@@ -262,9 +267,9 @@ impl ProblemCause {
         match self {
             Self::KeyRejected | Self::KeyMissing | Self::NotFound => ProblemPrimary::OpenSettings,
             Self::RateLimited
-            | Self::Unreachable
+            | Self::ConnectionFailed
+            | Self::ServerError { .. }
             | Self::NoReply { .. }
-            | Self::BrokeOff
             | Self::Stopped
             | Self::Other { .. } => ProblemPrimary::Retry,
         }
@@ -1434,7 +1439,8 @@ mod tests {
             ProblemCause::KeyRejected,
             ProblemCause::NotFound,
             ProblemCause::RateLimited,
-            ProblemCause::Unreachable,
+            ProblemCause::ConnectionFailed,
+            ProblemCause::ServerError { status: 503 },
         ] {
             assert!(!cause.notification_category().is_empty());
         }
@@ -1464,17 +1470,43 @@ mod tests {
         );
         assert_eq!(
             ProblemCause::from_error(&provider(503)),
-            ProblemCause::Unreachable
+            ProblemCause::ServerError { status: 503 }
         );
         assert_eq!(
             ProblemCause::from_error(&TranslateError::Timeout),
-            ProblemCause::Unreachable
+            ProblemCause::ConnectionFailed
         );
         assert_eq!(
             ProblemCause::KeyRejected.primary(),
             ProblemPrimary::OpenSettings
         );
-        assert_eq!(ProblemCause::Unreachable.primary(), ProblemPrimary::Retry);
+        for cause in [
+            ProblemCause::ConnectionFailed,
+            ProblemCause::ServerError { status: 503 },
+        ] {
+            assert_eq!(cause.primary(), ProblemPrimary::Retry);
+        }
+    }
+
+    /// The connection may have broken off in the middle of a reply, and a
+    /// server with an error has answered: neither was out of reach.
+    #[test]
+    fn nobody_is_said_to_be_out_of_reach() {
+        for (cause, view, notification) in [
+            (
+                ProblemCause::ConnectionFailed,
+                "The connection to https://api.openai.com failed",
+                "the connection to the provider failed",
+            ),
+            (
+                ProblemCause::ServerError { status: 503 },
+                "https://api.openai.com had a server error (503)",
+                "the provider had a server error (503)",
+            ),
+        ] {
+            assert_eq!(cause.describe("https://api.openai.com"), view);
+            assert_eq!(cause.notification_category(), notification);
+        }
     }
 
     /// The provider can be reached, so "couldn't reach" would send the
@@ -1493,20 +1525,5 @@ mod tests {
         assert_eq!(cause.status(), "No reply");
         assert_eq!(cause.primary(), ProblemPrimary::Retry);
         assert!(!cause.needs_settings());
-    }
-
-    #[test]
-    fn a_reply_that_broke_off_is_its_own_cause() {
-        let cause = ProblemCause::from_error(&TranslateError::BrokeOff);
-        assert_eq!(
-            cause.describe("https://api.openai.com"),
-            "The connection to api.openai.com broke off"
-        );
-        assert_eq!(
-            cause.notification_category(),
-            "the connection to the provider broke off"
-        );
-        assert_eq!(cause.status(), "Connection lost");
-        assert_eq!(cause.primary(), ProblemPrimary::Retry);
     }
 }

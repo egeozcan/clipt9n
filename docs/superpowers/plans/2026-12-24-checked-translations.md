@@ -100,11 +100,11 @@ not checked again until the glossary changes or the app quits. The terms still g
 
 Service failures (network, silence, 5xx, 429, 4xx) end the job in the existing Problem view. If parts are done, one line is
 added above the retry line: `6 of 12 parts are done and kept. Retry continues from there.`, and in Held work `Retry sends the rest to
-https://api.openai.com (6 of 12 parts are done)`. Retry goes by the prompt of each part, and so do these numbers: a part that a changed
-glossary or template would now ask for differently doesn't count. If none is left, the line says `The glossary or a template has
-changed, so Retry sends the whole text again.` Finished parts live in memory with the held item, exactly as long as it. An inline job with finished parts is held the same way as `KeyMissing` is today
-(`repair_only: false`); its Retry copies the result and never pastes. Its notification, like that of every hidden job, adds
-`6 of 12 parts are kept in Held work.`
+https://api.openai.com (6 of 12 parts are done)`. Retry goes by the prompt of each part, and so do these numbers: a part that a
+changed glossary or template would now ask for differently doesn't count. If none is left, the line says `The glossary or a template
+has changed, so Retry sends the whole text again.` Finished parts live in memory with the held item, exactly as long as it. An
+inline job with finished parts is held the same way as `KeyMissing` is today (`repair_only: false`); its Retry copies the result and
+never pastes. Its notification, like that of every hidden job, adds `6 of 12 parts are kept in Held work.`
 
 **Cancel** with finished parts opens the same view, titled `Stopped`: the parts are paid for, and only the user knows whether
 they are still wanted. Retry goes on, Esc again keeps it for later, Discard drops it. Cancelled from the tray menu while the
@@ -117,13 +117,14 @@ finished yet.`, with held work `Quit, stop Translate to Deutsch and discard 2 he
 behind the question. Cancel, Esc, a click elsewhere and every other entry point lead back to it, hidden if it was hidden; an
 outcome that comes meanwhile takes the place of the question.
 
-New cause text when the provider accepted the request and then stayed silent (today "Couldn't reach …", which is wrong):
+New cause text when the provider accepted the request and then stayed silent ("Couldn't reach …" would be wrong):
 `api.openai.com sent nothing for 30 s. If this model needs longer, raise Timeout in Settings.` Notification: `the provider sent
 nothing for 30 s`. Held list: `No reply`.
 
-If the connection ends before the reply is complete, the provider was reached as well, and in a long text this is the most likely
-failure: `The connection to api.openai.com broke off`. Notification: `the connection to the provider broke off`. Held list:
-`Connection lost`.
+"Couldn't reach …" is also wrong when the connection breaks off in the middle of a reply, the most likely failure of a long text, and
+when the server answers with an error. So both sentences go: `The connection to https://api.openai.com failed` covers every
+failed connection, `https://api.openai.com had a server error (503)` the 5xx. Notifications: `the connection to the provider failed`,
+`the provider had a server error (503)`.
 
 ### 2.4 Size confirmation, Settings, Templates
 
@@ -201,7 +202,7 @@ Both real providers send `"stream": true` from `stream`; their `complete` calls 
   a reason with every piece: after one that came with text, reading goes on for as long as the user's timeout, later text is added
   and the last reason counts. If such a stream then breaks or falls silent, the text gets the finding above. `[DONE]` or the end
   without any reason is complete only from a server that never sends the field; if it did (even `null`), and if the connection
-  closes before a reason, the error is `BrokeOff`.
+  closes before a reason, the error is `Network("connection closed before the reply was complete")`.
 - **`refusal` field** with a text in it → `Declined`, also after the start of an answer. Some servers always send it, empty.
 - **Empty reply** after a normal reason → `EmptyReply` with both providers.
 - **Side fields.** Token counts and reasoning only feed the log and the progress. Whatever they hold must not cost the reply.
@@ -216,9 +217,9 @@ Both real providers send `"stream": true` from `stream`; their `complete` calls 
   longer one is reported through `Waiting` but not waited, and the call returns `RateLimited` at once.
 - **Silence.** `.connect_timeout(min(0.9 × timeout, 15 s))` (reqwest looks at the read timer first, so connecting must give up
   earlier to be told apart) and `.read_timeout(timeout)` replace `.timeout(timeout)`. The latter covers
-  waiting for headers and restarts on every received chunk. Failing to connect stays `Timeout` / `Network` → "Couldn't reach …",
-  which an existing test pins. Everything later is the new `TranslateError::NoReply { seconds }` → `ProblemCause::NoReply`,
-  primary Retry. A connection that ends before the reply does is `BrokeOff`. Since keep-alive pings restart the read timeout, the loop also ends with `NoReply` after `max(5 min, timeout)`
+  waiting for headers and restarts on every received chunk. Failing to connect stays `Timeout` / `Network` →
+  `ProblemCause::ConnectionFailed`. Everything later is the new `TranslateError::NoReply { seconds }` → `ProblemCause::NoReply`,
+  primary Retry. Since keep-alive pings restart the read timeout, the loop also ends with `NoReply` after `max(5 min, timeout)`
   without content or reasoning.
 - **Runaway reply** past `max_reply_chars` → `IncompleteReply`, connection dropped: total time is no longer limited. The same
   after 400,000 characters of reasoning. `<think>…</think>` at the start of the text, as local servers send it, counts as
@@ -719,7 +720,7 @@ only the warning rate of 3.5, not the higher one with a second request.
 | … longer than 120 s | – | Problem at once, parts kept |
 | 429 without it, or again after the wait | Problem, as today | if a part is done in this run: wait 20 s, later 40 s (each once per job), then Problem. If none is (no credit): Problem at once |
 | Silence (`NoReply`) | Problem, new text (2.3) | same, parts kept. **Never resent:** a silent reasoning model may have worked, and billed, all that time |
-| Connection dropped (`BrokeOff`), refused or not made in time | Problem, as today; new text for the first (2.3) | that part once more after 1 s, then Problem |
+| Connection dropped, refused or not made in time | Problem, as today | that part once more after 1 s, then Problem |
 | Reply reads like a refusal, twice | Review with the reply and the warning | reply under half the part's size: source text in place, flagged; otherwise the reply, flagged |
 | Declined (the provider says so) | Problem, as today | source text kept in place, flagged, job continues |
 | Empty reply | Problem | once more, then as Declined |
@@ -870,7 +871,7 @@ average, which adds another 5 to 8 % to their cost.
 OpenAI incl. usage chunk without choices after the finish reason, thinking blocks, refusal, length, mid-stream `overloaded_error`
 then success; finish reason, then an open connection → success; JSON body to a streamed request; 400 naming `stream` → second
 request without it, third call goes straight without; a reply dripping for 3 × the timeout succeeds; silence before headers and
-mid-stream → `NoReply`, one request; close mid-stream → `BrokeOff`; runaway → `IncompleteReply`; a server that breaks off twice before every reply → no more than N + 6 repeats; every reason of 3.1; text after a reason; `[DONE]` without one; `<think>` in the text; `</think>` alone after 500, 3,000 and 15,000 characters; odd side fields; `Retry-After: 60` capped / in full
+mid-stream → `NoReply`, one request; close mid-stream → `Network`; runaway → `IncompleteReply`; a server that breaks off twice before every reply → no more than N + 6 repeats; every reason of 3.1; text after a reason; `[DONE]` without one; `<think>` in the text; `</think>` alone after 500, 3,000 and 15,000 characters; odd side fields; `Retry-After: 60` capped / in full
 / over the limit, with the reported time; aborting the task closes the socket.
 
 **App flow tests:** flagged + visible → Review with warning, clipboard untouched, Enter copies and records history; flagged +
