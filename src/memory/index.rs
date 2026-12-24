@@ -107,7 +107,7 @@ impl Index {
                 let keeps = known.corrected && !entry.corrected && (is_same || !again);
                 if keeps || (is_same && known.corrected == entry.corrected) {
                     let mut known = Entry::clone(known);
-                    known.used = entry.used;
+                    known.used = known.used.max(entry.used);
                     if entry.kind == Kind::Whole {
                         from = Some(old);
                     }
@@ -142,7 +142,8 @@ impl Index {
         let mut change = Change::default();
         if let Some(entry) = self.entries.get(&id) {
             let mut entry = Entry::clone(entry);
-            entry.used = now;
+            // The clock may have been ahead the last time, or be behind now.
+            entry.used = entry.used.max(now);
             self.replace(id, entry, &mut change);
         }
         change
@@ -175,11 +176,12 @@ impl Index {
     /// Delete what wasn't used for a year, and what is too much: the longest
     /// unused first, and what the user only confirmed before what they
     /// corrected.
-    pub fn prune(&mut self, now: i64) -> Vec<i64> {
+    pub fn prune(&mut self, today: i64) -> Vec<i64> {
+        let since = today.saturating_sub(KEPT);
         let mut gone: Vec<_> = self
             .entries
             .iter()
-            .filter(|(_, entry)| entry.used < now - KEPT)
+            .filter(|(_, entry)| entry.used < since)
             .map(|(id, _)| *id)
             .collect();
         let left = self.entries.len() - gone.len();
@@ -187,7 +189,7 @@ impl Index {
             let mut rest: Vec<_> = self
                 .entries
                 .iter()
-                .filter(|(_, entry)| entry.used >= now - KEPT)
+                .filter(|(_, entry)| entry.used >= since)
                 .map(|(id, entry)| (entry.corrected, entry.used, *id))
                 .collect();
             rest.sort_unstable();

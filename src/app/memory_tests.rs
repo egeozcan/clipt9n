@@ -10,7 +10,7 @@ use super::*;
 use crate::memory::examples::{corrected, sentence};
 use crate::memory::store_tests::{Keys, LONG};
 use crate::memory::{Entry, Event, Memory, MemoryError};
-use crate::ui::memory::{MemoryModel, Notice, Status};
+use crate::ui::memory::{Attempt, MemoryModel, Notice, Status};
 
 const SWITCH: &str = "Remember the texts you copy from Review";
 
@@ -183,7 +183,7 @@ fn without_a_keychain_it_stays_off_and_says_why() {
     assert_eq!(model.status, Status::Off { stored: 0 });
     assert!(matches!(
         model.notice,
-        Some(Notice::Refused(MemoryError::Keychain(_)))
+        Some(Notice::Refused(Attempt::TurnOn, MemoryError::Keychain(_)))
     ));
     assert!(!rig.dir.path().join("memory.db").exists());
 
@@ -360,6 +360,82 @@ fn turned_off_it_keeps_the_texts_until_they_are_deleted() {
     assert_eq!(rig.model().status, Status::Off { stored: 0 });
     assert_eq!(rig.model().notice, Some(Notice::Deleted));
     assert!(rig.keys.ids().is_empty(), "nothing left in the keychain");
+}
+
+/// Turned off just before quitting, it must not be on again.
+#[test]
+fn quitting_waits_until_it_is_off() {
+    for paused in [false, true] {
+        let mut rig = Rig::with(contract());
+        if paused {
+            rig.keys.lock();
+            rig.start_again();
+        }
+        rig.open_window();
+        if !paused {
+            // It still has something to write when it is turned off.
+            for n in 0..20 {
+                rig.learn(vec![corrected("Frist", &n.to_string())]);
+            }
+        }
+        rig.push(SWITCH);
+        let ctx = rig.ctx.clone();
+        rig.app.quit_now(&ctx);
+        rig.app.memory = rig.fresh();
+        rig.settle();
+        let stored = if paused { 2 } else { 3 };
+        assert_eq!(rig.status(), Status::Off { stored }, "{paused}");
+    }
+}
+
+/// What the window says is true: until everything is gone it says that it is
+/// being deleted, and not until the keychain has given a new key.
+#[test]
+fn nothing_is_stored_as_soon_as_the_window_says_so() {
+    let mut rig = Rig::with(contract());
+    let memory = Arc::clone(rig.memory());
+    rig.app.memory.turn_off();
+    assert!(memory.close(LONG));
+    rig.app.memory.delete_all();
+    assert_eq!(rig.status(), Status::Deleting { on: false });
+    rig.settle();
+    assert_eq!(rig.status(), Status::Off { stored: 0 });
+
+    let mut rig = Rig::with(contract());
+    rig.open_window();
+    let memory = Arc::clone(rig.memory());
+    let keys = Arc::clone(&rig.keys);
+    let asks = keys.ask();
+    rig.app.memory.delete_all();
+    assert_eq!(rig.status(), Status::Deleting { on: true });
+    rig.until(|memory| memory.notice() == Some(&Notice::Deleted));
+    assert_eq!(rig.status(), Status::On { stored: 0 });
+    drop(asks);
+    assert!(memory.close(LONG));
+    rig.app.memory = rig.fresh();
+    rig.settle();
+    assert_eq!(rig.status(), Status::On { stored: 0 });
+}
+
+#[test]
+fn a_switch_that_can_not_be_turned_off_says_why() {
+    let rig = Rig::with(contract());
+    let mut second = Rig {
+        dir: tempfile::tempdir().unwrap(),
+        app: new_app().1,
+        keys: Arc::clone(&rig.keys),
+        ctx: ctx(),
+    };
+    second.app.memory = rig.fresh();
+    second.settle();
+    second.open_window();
+    second.push(SWITCH);
+    second.settle();
+    second.frame(vec![]);
+    let model = second.model();
+    assert_eq!(model.status, Status::Paused(MemoryError::InUse));
+    let refused = Notice::Refused(Attempt::TurnOff, MemoryError::InUse);
+    assert_eq!(model.notice, Some(refused));
 }
 
 #[test]

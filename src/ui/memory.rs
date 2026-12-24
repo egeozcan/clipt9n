@@ -19,6 +19,12 @@ pub enum Status {
     },
     /// The file is being opened. The keychain may ask the user first.
     Opening,
+    TurningOff,
+    /// Everything is being deleted, while the memory is `on` or not. The
+    /// window says that nothing is stored when that is so.
+    Deleting {
+        on: bool,
+    },
     On {
         stored: usize,
     },
@@ -39,32 +45,53 @@ impl Status {
             Self::Off { stored: 0 } => "Off".into(),
             Self::Off { stored } => format!("Off, {stored} still stored"),
             Self::Opening => "On".into(),
+            Self::TurningOff => "Turning off…".into(),
+            Self::Deleting { .. } => "Deleting…".into(),
             Self::On { stored } => format!("On, {stored} stored"),
             Self::Paused(_) => "Paused".into(),
         }
     }
 
     fn is_on(&self) -> bool {
-        !matches!(self, Self::Off { .. })
+        !matches!(
+            self,
+            Self::Off { .. } | Self::TurningOff | Self::Deleting { on: false }
+        )
+    }
+
+    /// Something is being done with the file.
+    pub fn is_busy(&self) -> bool {
+        matches!(
+            self,
+            Self::Opening | Self::TurningOff | Self::Deleting { .. }
+        )
     }
 
     /// How many entries are known to be stored.
     pub fn stored(&self) -> usize {
         match self {
             Self::Off { stored } | Self::On { stored } => *stored,
-            Self::Opening | Self::Paused(_) => 0,
+            _ => 0,
         }
     }
+}
+
+/// What the user wanted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Attempt {
+    TurnOn,
+    TurnOff,
+    Delete,
 }
 
 /// What came of the last click, where the state doesn't show it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Notice {
     /// It couldn't be done, and nothing has changed.
-    Refused(MemoryError),
+    Refused(Attempt, MemoryError),
     Deleted,
-    /// Everything is deleted, but the keychain gave no new key.
-    DeletedAndOff,
+    /// Everything is deleted, but there is no new key.
+    DeletedAndOff(MemoryError),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -247,6 +274,10 @@ fn paused(why: &MemoryError) -> &'static str {
             "Paused: a newer version of clipt9n stored these translations. Update clipt9n \
              to use them."
         }
+        MemoryError::Full => {
+            "Paused: the disk is full. Make room and try again. Translating works as usual, \
+             without memory."
+        }
         MemoryError::File(_) => {
             "Paused: its file can't be read or written. Translating works as usual, \
              without memory."
@@ -254,27 +285,54 @@ fn paused(why: &MemoryError) -> &'static str {
     }
 }
 
-fn notice(notice: &Notice, status: &Status) -> (Tone, String) {
+fn notice(notice: &Notice) -> (Tone, String) {
     match notice {
-        Notice::Refused(why) => {
+        Notice::Refused(Attempt::TurnOff, MemoryError::InUse) => (
+            Tone::Bad,
+            "Memory can't be turned off while another clipt9n is using it. Turn it off there, \
+             or close that one and try again."
+                .to_owned(),
+        ),
+        Notice::Refused(Attempt::TurnOff, MemoryError::Newer) => (
+            Tone::Bad,
+            "Memory can't be turned off here, because a newer version of clipt9n stored the \
+             translations. Update clipt9n first."
+                .to_owned(),
+        ),
+        Notice::Refused(Attempt::TurnOff, MemoryError::Unreadable) => (
+            Tone::Bad,
+            "Memory can't be turned off, because its file is damaged. Delete all and start \
+             again, then turn it off."
+                .to_owned(),
+        ),
+        Notice::Refused(attempt, why) => {
             let mut said = match why {
                 MemoryError::Keychain(_) => "Your system's keychain isn't available, so \
                                              translations can't be stored encrypted."
                     .to_owned(),
+                MemoryError::Full => "The disk is full.".to_owned(),
                 MemoryError::File(why) => format!("The file can't be written: {why}."),
+                MemoryError::InUse => "Another clipt9n is using it.".to_owned(),
                 other => paused(other).to_owned(),
             };
-            said.push_str(match status {
-                Status::Off { stored: 0 } => " Memory stays off.",
-                _ => " Nothing was deleted.",
+            said.push_str(match attempt {
+                Attempt::TurnOn => " Memory stays off.",
+                Attempt::TurnOff => " Memory is still on.",
+                Attempt::Delete => " Nothing was deleted.",
             });
             (Tone::Bad, said)
         }
         Notice::Deleted => (Tone::Good, "Everything is deleted.".to_owned()),
-        Notice::DeletedAndOff => (
+        Notice::DeletedAndOff(MemoryError::Keychain(_)) => (
             Tone::Warn,
             "Everything is deleted. Your system's keychain isn't available, so memory is \
              off now."
+                .to_owned(),
+        ),
+        Notice::DeletedAndOff(_) => (
+            Tone::Warn,
+            "Everything is deleted. The file for new translations can't be written, so \
+             memory is off now."
                 .to_owned(),
         ),
     }
@@ -371,8 +429,8 @@ fn body(
 ) {
     let p = theme::palette(ui);
     let mut on = model.status.is_on();
-    // While it is being opened nobody can say what a click would do.
-    let switch = ui.add_enabled_ui(model.status != Status::Opening, |ui| {
+    // Meanwhile nobody can say what a click would do.
+    let switch = ui.add_enabled_ui(!model.status.is_busy(), |ui| {
         widgets::checkbox(ui, &mut on, "Remember the texts you copy from Review")
     });
     if switch.inner.changed() {
@@ -402,7 +460,7 @@ fn body(
     ui.add_space(space::M);
 
     if let Some(said) = &model.notice {
-        let (tone, said) = notice(said, &model.status);
+        let (tone, said) = notice(said);
         widgets::banner(ui, tone, &said);
         ui.add_space(space::M);
     }
@@ -427,15 +485,27 @@ fn body(
         Status::Opening => {
             widgets::banner(ui, Tone::Neutral, "Opening…");
         }
+        Status::TurningOff => {
+            widgets::banner(ui, Tone::Neutral, "Turning off…");
+        }
+        Status::Deleting { .. } => {
+            widgets::banner(ui, Tone::Neutral, "Deleting…");
+        }
         Status::Paused(why) => {
             widgets::banner(ui, Tone::Warn, paused(why));
             ui.add_space(space::M);
             match why {
                 MemoryError::Unreadable => {
-                    let again = "Delete all and start again";
-                    if widgets::button(ui, Kind::Secondary, again, None).clicked() {
-                        model.question = Some(Question::StartAgain);
-                    }
+                    ui.horizontal_wrapped(|ui| {
+                        // It helps once the user has restored the keychain.
+                        if widgets::button(ui, Kind::Secondary, "Try again", None).clicked() {
+                            *outcome = Some(MemoryOutcome::TryAgain);
+                        }
+                        let again = "Delete all and start again";
+                        if widgets::button(ui, Kind::DangerGhost, again, None).clicked() {
+                            model.question = Some(Question::StartAgain);
+                        }
+                    });
                 }
                 MemoryError::Newer => {}
                 _ => {

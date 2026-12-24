@@ -27,11 +27,12 @@ pub enum Event {
     Failed(MemoryError),
     /// It is turned off, and this many entries are still stored.
     Off { stored: usize },
-    /// Everything is deleted, and there is a new key.
+    /// Everything is deleted. The key is changed next, for which the keychain
+    /// may ask the user.
     AllDeleted,
-    /// Everything is deleted. The keychain gave no new key, so the memory is
-    /// off now.
-    AllDeletedAndOff,
+    /// After [`Self::AllDeleted`]: there is no new key, so the memory is off
+    /// now.
+    NoNewKey(MemoryError),
 }
 
 /// Called by the thread that writes.
@@ -52,6 +53,8 @@ pub struct Memory {
     /// Used only while `index` is locked for writing, so that the file gets
     /// the changes in the same order.
     tasks: Sender<Task>,
+    /// The clock at the opening before this one, `None` for a new file.
+    opened_before: Option<i64>,
 }
 
 enum Task {
@@ -114,11 +117,13 @@ impl Memory {
             entries,
             next_id,
         } = loaded;
+        let opened_before = store.opened(now);
         let (tasks, queue) = mpsc::channel();
         let memory = Self {
             index: Arc::new(RwLock::new(Index::new(entries, next_id))),
             secret: Arc::new(RwLock::new(Some(store.secret().clone()))),
             tasks,
+            opened_before,
         };
         let writer = Writer {
             index: Arc::clone(&memory.index),
@@ -130,7 +135,7 @@ impl Memory {
             .spawn(move || writer.run(store, &queue))
             .expect("a thread for the memory");
         memory.change(|index| Change {
-            gone: index.prune(now),
+            gone: index.prune(memory.today(now)),
             ..Change::default()
         });
         memory
@@ -180,14 +185,26 @@ impl Memory {
     /// Store what a copy taught: the whole text, if it may be stored, and
     /// then its corrected sentences. `again`: the user saw what was stored
     /// for this text and asked for another translation.
-    pub fn remember(&self, learned: Vec<Entry>, again: bool, now: i64) {
+    pub fn remember(&self, mut learned: Vec<Entry>, again: bool, now: i64) {
+        for entry in &mut learned {
+            // With a clock that is far behind they would be the first to go.
+            entry.used = entry.used.max(self.opened_before.unwrap_or(i64::MIN));
+        }
         self.change(|index| {
             let mut change = index.remember(learned, again);
-            let old = index.prune(now);
+            let old = index.prune(self.today(now));
             change.put.retain(|(id, _)| !old.contains(id));
             change.gone.extend(old);
             change
         });
+    }
+
+    /// What counts as today when old entries are deleted: at most the opening
+    /// before this one, so that one start with a clock that is wrong deletes
+    /// nothing.
+    fn today(&self, now: i64) -> i64 {
+        self.opened_before
+            .map_or(i64::MIN, |before| before.min(now))
     }
 
     /// Entry `id` was useful.
@@ -213,8 +230,8 @@ impl Memory {
         self.change(|index| index.restore(deleted));
     }
 
-    /// Delete everything, and the key. [`Event::AllDeleted`] says when the
-    /// file is empty too.
+    /// Delete everything, and the key. Nothing is found from now on;
+    /// [`Event::AllDeleted`] says when the file is empty too.
     pub fn delete_all(&self) {
         self.clear_and(Task::DeleteAll);
     }
@@ -305,7 +322,7 @@ impl Writer {
                 let _ = closed.send(());
             }
             End::Stopped(last) => {
-                if let Event::Failed(e) = &last {
+                if let Event::Failed(e) | Event::NoNewKey(e) = &last {
                     tracing::warn!(error = %e, "the translation memory stopped");
                 }
                 (self.notify)(last);
@@ -322,15 +339,18 @@ impl Writer {
                         return failed(e);
                     }
                 }
-                Task::DeleteAll => match store.delete_all() {
-                    Ok(Some(emptied)) => {
-                        store = emptied;
-                        self.set_secret(Some(store.secret().clone()));
-                        (self.notify)(Event::AllDeleted);
+                Task::DeleteAll => {
+                    if let Err(e) = store.delete_all() {
+                        return failed(e);
                     }
-                    Ok(None) => return End::Stopped(Event::AllDeletedAndOff),
-                    Err(e) => return failed(e),
-                },
+                    self.set_secret(None);
+                    (self.notify)(Event::AllDeleted);
+                    store = match store.renew() {
+                        Ok(renewed) => renewed,
+                        Err(e) => return End::Stopped(Event::NoNewKey(e)),
+                    };
+                    self.set_secret(Some(store.secret().clone()));
+                }
                 Task::TurnOff => {
                     return match store.turn_off() {
                         Ok(stored) => End::Stopped(Event::Off { stored }),

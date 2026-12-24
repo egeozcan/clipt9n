@@ -211,11 +211,15 @@ translations are still stored.` · `Delete all…`.
 | Empty | `Nothing stored yet. Texts you copy from Review appear here.` |
 | Another copy is running | `Paused: another clipt9n is using it.` · `Try again` |
 | Keychain locked or missing | `Paused: the system's keychain can't be read. Translating works as usual, without memory.` · `Try again` |
-| Key gone, or file damaged | `The stored translations can't be read any more.` · `Delete all and start again`, which asks first |
+| Key gone, or file damaged | `The stored translations can't be read any more.` · `Try again` (helps after restoring the keychain) · `Delete all and start again`, which asks first |
+| Disk full | `Paused: the disk is full. Make room and try again. Translating works as usual, without memory.` · `Try again` |
+| Being done | `Opening…`, `Turning off…`, `Deleting…`; the switch waits. 0 stored is shown only when the rows are gone |
 | File of a later version | `Paused: a newer version of clipt9n stored these translations. Update clipt9n to use them.` |
 | File can't be read or written | `Paused: its file can't be read or written. Translating works as usual, without memory.` · `Try again` |
 
 The switch also works while it is paused, without the keychain: otherwise a lost keychain would be asked for at every start.
+It can't work when another copy has the file, a newer version wrote it, or it is damaged; the window then says why and what
+helps: `Memory can't be turned off while another clipt9n is using it. Turn it off there, or close that one and try again.`
 
 History's "Clear all" question adds `Your translation memory (124) is separate and is kept.` When History is turned off in
 Settings while memory is on, a line there says `Translation memory is still on (124 stored).` · `Open…`
@@ -545,11 +549,11 @@ pub struct Row<'a> { pub code: &'a str, pub label: &'a str, pub template: &'a st
 pub struct Recipient { pub connection: ConnectionId, pub key_mark: KeyMark }
 pub enum KeyMark { Unknown, Known([u8; 16]) }                 // no PartialEq; `same()` is false if either is Unknown
 pub enum Found { Saved(i64), Examples(Vec<i64>) }             // ids only
-pub enum MemoryError { InUse, Keychain(String), Unreadable, Newer, File(String) }
+pub enum MemoryError { InUse, Keychain(String), Unreadable, Newer, Full, File(String) }
 
 pub trait KeyStore { read(id), write(id, key), delete(id) }   // the keychain; one key for each file
 pub enum Opened { Off { stored: usize }, On(Memory) }
-pub enum Event { Failed(MemoryError), Off { stored: usize }, AllDeleted, AllDeletedAndOff }
+pub enum Event { Failed(MemoryError), Off { stored: usize }, AllDeleted, NoNewKey(MemoryError) }
 type Notify = Box<dyn Fn(Event) + Send>;
 
 impl Memory {
@@ -599,11 +603,11 @@ pub enum MemoryState { Off { stored: usize }, Opening, On(Arc<Memory>), Paused(M
 ### 6.3 File, lock, key
 
 ```sql
-PRAGMA locking_mode = EXCLUSIVE;  BEGIN EXCLUSIVE;  COMMIT;        -- before anything is read
+BEGIN EXCLUSIVE;  PRAGMA locking_mode = EXCLUSIVE;  COMMIT;        -- before anything is read
 PRAGMA user_version = 1;  PRAGMA secure_delete = ON;
 PRAGMA journal_mode = TRUNCATE;   -- the others keep the old pages while the lock is held
 CREATE TABLE plain   (name TEXT PRIMARY KEY, value TEXT NOT NULL);       -- 'remember', 'send', 'id', 'old_id'
-CREATE TABLE sealed  (name TEXT PRIMARY KEY, data BLOB NOT NULL, nonce BLOB NOT NULL); -- 'check', 'dismissed', 'allowed'
+CREATE TABLE sealed  (name TEXT PRIMARY KEY, data BLOB NOT NULL, nonce BLOB NOT NULL); -- 'check', 'opened', 'dismissed', 'allowed'
 CREATE TABLE entries (id INTEGER PRIMARY KEY AUTOINCREMENT, data BLOB NOT NULL, nonce BLOB NOT NULL);
 ```
 
@@ -616,7 +620,8 @@ ignored. A higher `user_version` is not opened.
 |---|---|
 | only the `locking_mode` pragma | **gets in**: the pragma takes no lock by itself |
 | pragma and a read, or `journal_mode` | can't write, but **can still read** |
-| pragma, then `BEGIN EXCLUSIVE; COMMIT` | locked out, for reading too |
+| pragma, then `BEGIN EXCLUSIVE; COMMIT` | locked out, for reading too. But two that start at once can block each other: an attempt that failed keeps its shared lock |
+| `BEGIN EXCLUSIVE`, pragma, `COMMIT` | locked out, and of two that start at once one gets in |
 | the last one, then `kill -9`, also in the middle of a write | gets in after 1–2 ms; the half-written transaction is rolled back, committed rows are there |
 
 The lock belongs to the process (`fcntl`, on Windows `LockFileEx`), so it can't outlive a crash. Exception: on macOS network
@@ -624,15 +629,17 @@ drives without file locks SQLite uses a lock file; a crash there leaves the memo
 
 | Topic | Decision |
 |---|---|
-| Location | `memory.db` next to `history.db`, `platform::make_private` like it |
+| Location | `memory.db` next to `history.db`, made with `platform::make_private` before SQLite opens it, so that the journal is private from the beginning |
 | Key | 32 random bytes, keychain service `clipboard-translator`, account `memory-key-<id>`; `id` is random and in `plain`. So `--config` folders never share a key |
 | Start | on a background thread, also for reading `remember`, because rusqlite waits up to 5 s for a lock by default (here: 3 s). `remember = 0` or no file: closed again, the keychain is not touched. Until it is open, no marks |
-| Turning on | key first, read back (macOS can drop it silently), then file with `check` and `remember = 1` in one transaction |
+| Turning on | key first, read back (macOS can drop it silently), then the file with its tables, then `check`, `id` and `remember = 1` in one transaction. The keychain may have waited for the user: if another copy has made a file with a key by then, that one is opened and the new key deleted |
 | Writing | one transaction per copy, in the background, after the clipboard write |
-| Pruning | on opening and writing: unused for 12 months, then over 2,000: least recently used, confirmed first |
-| `Delete all` | new id and key; one transaction deletes all rows and writes the new `check`, `id` and `old_id`; `VACUUM`; delete the old key (again at the next opening if that failed). A backup can then only be read if it also contains the old keychain. If the keychain gives no new key, everything is deleted all the same and the memory is off |
-| `Delete all and start again` | new id and key; delete the old key, whose id is searched for in the damaged file; then a new file |
-| Damaged entry | removed on opening: nobody could see or delete it |
+| Pruning | on opening and writing: unused for 12 months, then over 2,000: least recently used, confirmed first. "Now" is at most the opening before this one (`opened`), so one start with a wrong clock deletes nothing; after a long absence old entries go at the second start. The time of the last use never goes back |
+| `Delete all` | **the rows first,** in one transaction that also notes the old key in `old_id`; `VACUUM`; only then the keychain, which may ask the user: delete the old key (again at the next opening if that failed), new id and key. Ending the app in between leaves an empty file that is on and gets its key at the next start. A backup can then only be read if it also contains the old keychain. If the keychain gives no new key, everything is deleted all the same and the memory is off |
+| `Delete all and start again` | new id and key; if the damaged file is still the same one (ids in it), delete its key and make a new file. Without a keychain nothing is deleted |
+| Damaged entry | removed on opening: nobody could see or delete it. The user isn't told, only the log has their number. What can be decrypted but not understood is of a later version and stays |
+| Disk full | deleting and turning off still work: without room for a journal they are done with one in memory. Tried on a full 400 KB disk |
+| Known leftovers | a crash between making a key and using it leaves an unused key in the keychain. If two copies start again over the same damaged file within milliseconds, the first one's new file can be lost |
 
 ## 7. Tokens
 

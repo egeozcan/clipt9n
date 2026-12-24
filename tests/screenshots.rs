@@ -392,7 +392,7 @@ fn memory(model: ui::memory::MemoryModel) -> impl FnMut(&mut egui::Ui) + Clone +
 /// The Translation memory window.
 fn render_memory() {
     use clipt9n::memory::MemoryError;
-    use ui::memory::{MemoryModel, Notice, Status};
+    use ui::memory::{Attempt, MemoryModel, Notice, Status};
     let size = Vec2::new(720.0, 640.0);
     let texts = [
         (
@@ -434,7 +434,7 @@ fn render_memory() {
         (
             "refused",
             Status::Off { stored: 0 },
-            Some(Notice::Refused(keychain())),
+            Some(Notice::Refused(Attempt::TurnOn, keychain())),
         ),
         ("empty", Status::On { stored: 0 }, None),
         ("in_use", Status::Paused(MemoryError::InUse), None),

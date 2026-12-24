@@ -6,7 +6,9 @@ use std::sync::{Arc, Mutex};
 
 use clipt9n::memory::{Entry, Kind, MemoryError};
 use clipt9n::ui::history::{route_keys, HistoryFocus};
-use clipt9n::ui::memory::{apply_command, draw, MemoryModel, MemoryOutcome, Notice, Status};
+use clipt9n::ui::memory::{
+    apply_command, draw, Attempt, MemoryModel, MemoryOutcome, Notice, Status,
+};
 use egui::accesskit::{Role, Toggled};
 use egui::{Key, Modifiers, Vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -136,6 +138,9 @@ fn each_state_says_what_it_is_and_offers_what_helps() {
         (off(1), "1 translation is still stored.", false, None),
         (off(124), "124 translations are still stored.", false, None),
         (Status::Opening, "Opening…", true, None),
+        (Status::TurningOff, "Turning off…", false, None),
+        (Status::Deleting { on: true }, "Deleting…", true, None),
+        (Status::Deleting { on: false }, "Deleting…", false, None),
         (
             Status::On { stored: 0 },
             "Texts you copy from Review appear here.",
@@ -163,11 +168,24 @@ fn each_state_says_what_it_is_and_offers_what_helps() {
             Some(("Try again", MemoryOutcome::TryAgain)),
         ),
         (
+            paused(MemoryError::Full),
+            "Paused: the disk is full. Make room and try again. Translating works as usual, \
+             without memory.",
+            true,
+            Some(("Try again", MemoryOutcome::TryAgain)),
+        ),
+        (
             paused(MemoryError::Newer),
             "Paused: a newer version of clipt9n stored these translations. Update clipt9n to \
              use them.",
             true,
             None,
+        ),
+        (
+            paused(MemoryError::Unreadable),
+            "The stored translations can't be read any more.",
+            true,
+            Some(("Try again", MemoryOutcome::TryAgain)),
         ),
         (
             paused(MemoryError::Unreadable),
@@ -182,7 +200,7 @@ fn each_state_says_what_it_is_and_offers_what_helps() {
         let switch = rig.window.get_by_label(SWITCH);
         let toggled = switch.accesskit_node().toggled();
         assert_eq!(toggled, Some(Toggled::from(on)), "{status:?}");
-        assert_eq!(enabled(&rig, SWITCH), status != Status::Opening);
+        assert_eq!(enabled(&rig, SWITCH), !status.is_busy());
         assert_eq!(enabled(&rig, "Delete all…"), status.stored() > 0);
         assert!(!enabled(&rig, "Delete"));
         assert!(rig.took().is_empty());
@@ -195,7 +213,7 @@ fn each_state_says_what_it_is_and_offers_what_helps() {
             }
             assert_eq!(rig.took(), [outcome]);
         }
-        if status != Status::Opening {
+        if !status.is_busy() {
             rig.click(SWITCH);
             let other = if on {
                 MemoryOutcome::TurnOff
@@ -209,32 +227,68 @@ fn each_state_says_what_it_is_and_offers_what_helps() {
 
 #[test]
 fn a_click_without_effect_is_explained() {
-    let keychain = || Notice::Refused(MemoryError::Keychain("locked".into()));
+    let keychain = |what| Notice::Refused(what, MemoryError::Keychain("locked".into()));
+    let file = || MemoryError::File("read-only".into());
+    let not_off = |why| Notice::Refused(Attempt::TurnOff, why);
     let (off, lost) = (
         Status::Off { stored: 0 },
         Status::Paused(MemoryError::Unreadable),
     );
     for (notice, status, says) in [
         (
-            keychain(),
+            keychain(Attempt::TurnOn),
             off.clone(),
             "Your system's keychain isn't available, so translations can't be stored \
              encrypted. Memory stays off.",
         ),
         (
-            keychain(),
-            lost,
+            keychain(Attempt::TurnOn),
+            Status::Off { stored: 3 },
+            "Your system's keychain isn't available, so translations can't be stored \
+             encrypted. Memory stays off.",
+        ),
+        (
+            keychain(Attempt::Delete),
+            lost.clone(),
             "Your system's keychain isn't available, so translations can't be stored \
              encrypted. Nothing was deleted.",
         ),
         (
-            Notice::Refused(MemoryError::File("disk full".into())),
+            Notice::Refused(Attempt::TurnOn, file()),
             off.clone(),
-            "The file can't be written: disk full. Memory stays off.",
+            "The file can't be written: read-only. Memory stays off.",
+        ),
+        (
+            Notice::Refused(Attempt::Delete, MemoryError::InUse),
+            Status::Off { stored: 3 },
+            "Another clipt9n is using it. Nothing was deleted.",
+        ),
+        (
+            not_off(MemoryError::InUse),
+            Status::Paused(MemoryError::InUse),
+            "Memory can't be turned off while another clipt9n is using it. Turn it off there, \
+             or close that one and try again.",
+        ),
+        (
+            not_off(MemoryError::Newer),
+            Status::Paused(MemoryError::Newer),
+            "Memory can't be turned off here, because a newer version of clipt9n stored the \
+             translations. Update clipt9n first.",
+        ),
+        (
+            not_off(MemoryError::Unreadable),
+            lost,
+            "Memory can't be turned off, because its file is damaged. Delete all and start \
+             again, then turn it off.",
+        ),
+        (
+            not_off(file()),
+            Status::Paused(file()),
+            "The file can't be written: read-only. Memory is still on.",
         ),
         (Notice::Deleted, off.clone(), "Everything is deleted."),
         (
-            Notice::DeletedAndOff,
+            Notice::DeletedAndOff(MemoryError::Keychain("locked".into())),
             off,
             "Everything is deleted. Your system's keychain isn't available, so memory is off \
              now.",

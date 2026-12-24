@@ -16,7 +16,7 @@ use super::{pure, AppState};
 use crate::memory::{Entry, Event, KeyStore, Memory, MemoryError, Notify, Opened};
 use crate::platform::Platform;
 use crate::ui::history::HistoryCommand;
-use crate::ui::memory::{self as view, MemoryModel, MemoryOutcome, Status};
+use crate::ui::memory::{self as view, Attempt, MemoryModel, MemoryOutcome, Status};
 
 /// Next to history.db.
 const FILE: &str = "memory.db";
@@ -72,6 +72,12 @@ pub(super) struct AppMemory {
     round: u64,
     /// Before the last task, in case it has no effect.
     stored: usize,
+    /// What the thread of [`MemoryState::Opening`] does.
+    task: Task,
+    /// "Delete all" was clicked, and the file isn't empty yet.
+    deleting: bool,
+    /// Turned off, and the file isn't given back yet.
+    leaving: Option<Arc<Memory>>,
 }
 
 impl AppMemory {
@@ -90,6 +96,9 @@ impl AppMemory {
             news,
             round: 0,
             stored: 0,
+            task: Task::Open,
+            deleting: false,
+            leaving: None,
         };
         if memory.path.exists() {
             memory.begin(Task::Open);
@@ -102,6 +111,8 @@ impl AppMemory {
         self.state = MemoryState::Opening;
         self.notice = None;
         self.deleted = None;
+        self.deleting = false;
+        self.task = task;
         self.round += 1;
         let (round, tell, ctx) = (self.round, self.tell.clone(), self.ctx.clone());
         let notify: Notify = {
@@ -168,33 +179,54 @@ impl AppMemory {
 
     fn refused(&mut self, task: Task, e: MemoryError) {
         tracing::warn!(?task, error = %e, "the translation memory can't be used");
-        match (task, &e) {
-            // It stays as it was.
-            (Task::TurnOn | Task::DeleteAll, MemoryError::Keychain(_) | MemoryError::File(_)) => {
-                let stored = self.stored;
-                self.state = MemoryState::Off { stored };
-                self.notice = Some(view::Notice::Refused(e));
+        let off = MemoryState::Off {
+            stored: self.stored,
+        };
+        let no_access = matches!(
+            e,
+            MemoryError::Keychain(_) | MemoryError::File(_) | MemoryError::Full
+        );
+        // It stays as it was.
+        let (state, attempt) = match task {
+            Task::TurnOn if no_access => (off, Attempt::TurnOn),
+            Task::DeleteAll if e != MemoryError::Unreadable => (off, Attempt::Delete),
+            Task::StartAgain if no_access => (
+                MemoryState::Paused(MemoryError::Unreadable),
+                Attempt::Delete,
+            ),
+            Task::TurnOff => (MemoryState::Paused(e.clone()), Attempt::TurnOff),
+            _ => {
+                self.state = MemoryState::Paused(e);
+                return;
             }
-            (Task::StartAgain, MemoryError::Keychain(_) | MemoryError::File(_)) => {
-                self.state = MemoryState::Paused(MemoryError::Unreadable);
-                self.notice = Some(view::Notice::Refused(e));
-            }
-            _ => self.state = MemoryState::Paused(e),
-        }
+        };
+        self.state = state;
+        self.notice = Some(view::Notice::Refused(attempt, e));
     }
 
     fn happened(&mut self, event: Event) {
+        let was_deleting = std::mem::take(&mut self.deleting);
+        let was_turned_off = matches!(self.state, MemoryState::Off { .. });
         match event {
             Event::Failed(e) => {
                 self.deleted = None;
+                let attempt = match (was_deleting, was_turned_off) {
+                    (true, _) => Some(Attempt::Delete),
+                    (_, true) => Some(Attempt::TurnOff),
+                    _ => None,
+                };
+                self.notice = attempt.map(|what| view::Notice::Refused(what, e.clone()));
                 self.state = MemoryState::Paused(e);
             }
             Event::Off { stored } => self.state = MemoryState::Off { stored },
             Event::AllDeleted => self.notice = Some(view::Notice::Deleted),
-            Event::AllDeletedAndOff => {
+            Event::NoNewKey(e) => {
                 self.state = MemoryState::Off { stored: 0 };
-                self.notice = Some(view::Notice::DeletedAndOff);
+                self.notice = Some(view::Notice::DeletedAndOff(e));
             }
+        }
+        if !matches!(self.state, MemoryState::On(_)) {
+            self.leaving = None;
         }
     }
 
@@ -204,11 +236,12 @@ impl AppMemory {
         }
     }
 
-    fn turn_off(&mut self) {
+    pub(super) fn turn_off(&mut self) {
         match &self.state {
             MemoryState::On(memory) => {
                 let stored = memory.len();
                 memory.turn_off();
+                self.leaving = Some(Arc::clone(memory));
                 self.state = MemoryState::Off { stored };
                 self.notice = None;
                 self.deleted = None;
@@ -218,12 +251,13 @@ impl AppMemory {
         }
     }
 
-    fn delete_all(&mut self) {
+    pub(super) fn delete_all(&mut self) {
         match &self.state {
             MemoryState::On(memory) => {
                 memory.delete_all();
                 self.notice = None;
                 self.deleted = None;
+                self.deleting = true;
             }
             MemoryState::Off { .. } => self.begin(Task::DeleteAll),
             MemoryState::Opening | MemoryState::Paused(_) => {}
@@ -257,7 +291,12 @@ impl AppMemory {
     pub(super) fn status(&self) -> Status {
         match &self.state {
             MemoryState::Off { stored } => Status::Off { stored: *stored },
-            MemoryState::Opening => Status::Opening,
+            MemoryState::Opening => match self.task {
+                Task::DeleteAll => Status::Deleting { on: false },
+                Task::TurnOff => Status::TurningOff,
+                Task::Open | Task::TurnOn | Task::StartAgain => Status::Opening,
+            },
+            MemoryState::On(_) if self.deleting => Status::Deleting { on: true },
             MemoryState::On(memory) => Status::On {
                 stored: memory.len(),
             },
@@ -268,9 +307,33 @@ impl AppMemory {
     /// Before the app ends. What isn't written by then is lost, never half
     /// written.
     pub(super) fn close(&self) {
-        if let MemoryState::On(memory) = &self.state {
-            if !memory.close(CLOSING) {
-                tracing::warn!("the translation memory wasn't written completely");
+        let is_done = match &self.state {
+            MemoryState::On(memory) => memory.close(CLOSING),
+            // Otherwise it would be on again at the next start.
+            MemoryState::Off { .. } => match &self.leaving {
+                Some(memory) => memory.close(CLOSING),
+                None => true,
+            },
+            MemoryState::Opening => match self.task {
+                Task::TurnOff | Task::DeleteAll => self.wait_for_task(),
+                // These may wait for the user.
+                Task::Open | Task::TurnOn | Task::StartAgain => true,
+            },
+            MemoryState::Paused(_) => true,
+        };
+        if !is_done {
+            tracing::warn!("the translation memory wasn't written completely");
+        }
+    }
+
+    fn wait_for_task(&self) -> bool {
+        let until = Instant::now() + CLOSING;
+        loop {
+            let left = until.saturating_duration_since(Instant::now());
+            match self.news.recv_timeout(left) {
+                Ok((round, News::Done(..))) if round == self.round => return true,
+                Ok(_) => {}
+                Err(_) => return false,
             }
         }
     }

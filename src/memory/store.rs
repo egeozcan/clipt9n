@@ -26,6 +26,15 @@ const VERSION: i64 = 1;
 /// How long to wait for a clipt9n that is just closing.
 const PATIENCE: Duration = Duration::from_secs(if cfg!(test) { 0 } else { 3 });
 
+/// Three tables, and nothing in them.
+const TABLES: &str = "
+    CREATE TABLE IF NOT EXISTS plain
+        (name TEXT PRIMARY KEY, value TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS sealed
+        (name TEXT PRIMARY KEY, data BLOB NOT NULL, nonce BLOB NOT NULL);
+    CREATE TABLE IF NOT EXISTS entries
+        (id INTEGER PRIMARY KEY AUTOINCREMENT, data BLOB NOT NULL, nonce BLOB NOT NULL);";
+
 /// Entries are padded to a multiple of this, so that the size of the blob
 /// doesn't tell the length of a text.
 const PADDING: usize = 256;
@@ -74,39 +83,63 @@ impl Store {
         if !exists(path)? {
             return Ok(Opened::Off { stored: 0 });
         }
-        let conn = connect(path, false)?;
+        let conn = connect(path)?;
         let plain = Plain::read(&conn)?;
         delete_old_keys(&conn, keys.as_ref());
-        match plain.id {
-            Some(id) if plain.remember => {
-                Self::load(conn, &id, keys).map(|loaded| Opened::On(Box::new(loaded)))
-            }
-            _ => Ok(Opened::Off {
+        if !plain.remember {
+            return Ok(Opened::Off {
                 stored: count(&conn)?,
-            }),
+            });
         }
+        let loaded = match plain.id {
+            Some(id) => Self::load(conn, &id, keys)?,
+            // Everything was deleted, and the app ended before there was a
+            // new key.
+            None => Self::begin(conn, keys::create(keys.as_ref())?, keys)?,
+        };
+        Ok(Opened::On(Box::new(loaded)))
     }
 
     /// Turn the memory on, with what is still stored.
     pub fn turn_on(path: &Path, keys: Arc<dyn KeyStore>) -> Result<Loaded, MemoryError> {
         if exists(path)? {
-            let conn = connect(path, false)?;
-            if let Some(id) = Plain::read(&conn)?.id {
-                let loaded = Self::load(conn, &id, keys)?;
-                let conn = &loaded.store.conn;
-                set(conn, "remember", "1").map_err(failed)?;
-                return Ok(loaded);
-            }
+            let mut conn = connect(path)?;
+            return match Plain::read(&conn)?.id {
+                Some(id) => {
+                    let mut loaded = Self::load(conn, &id, keys)?;
+                    switch(&mut loaded.store.conn, true)?;
+                    Ok(loaded)
+                }
+                None => {
+                    let new = keys::create(keys.as_ref())?;
+                    make_tables(&mut conn).inspect_err(|_| forget(&new.0, keys.as_ref()))?;
+                    Self::begin(conn, new, keys)
+                }
+            };
         }
         // The key first: without one there is nothing to turn on, and there
         // must be no file then.
-        let (id, key) = keys::create(keys.as_ref())?;
+        let new = keys::create(keys.as_ref())?;
         reached("key");
-        let made = Self::create(path, &id, &key, Arc::clone(&keys));
-        if made.is_err() {
-            let _ = keys.delete(&id);
+        let conn = make_file(path).and_then(|()| connect(path));
+        // The keychain may have waited for the user, and another clipt9n was
+        // turned on meanwhile. Its entries need its key.
+        let is_new = conn.and_then(|conn| Ok((Plain::read(&conn)?.id.is_none(), conn)));
+        match is_new {
+            Ok((true, mut conn)) => {
+                make_tables(&mut conn).inspect_err(|_| forget(&new.0, keys.as_ref()))?;
+                Self::begin(conn, new, keys)
+            }
+            Ok((false, conn)) => {
+                drop(conn);
+                forget(&new.0, keys.as_ref());
+                Self::turn_on(path, keys)
+            }
+            Err(e) => {
+                forget(&new.0, keys.as_ref());
+                Err(e)
+            }
         }
-        made
     }
 
     /// Delete a file that can't be read any more, together with its key, and
@@ -115,72 +148,50 @@ impl Store {
         if !exists(path)? {
             return Self::turn_on(path, keys);
         }
-        // Not while another clipt9n has it.
-        match connect(path, false) {
-            Ok(_) | Err(MemoryError::Unreadable) => {}
-            Err(other) => return Err(other),
+        let old = old_ids(path)?;
+        let new = keys::create(keys.as_ref())?;
+        reached("key");
+        // The keychain may have waited for the user. Another clipt9n that
+        // began a new file meanwhile may have stored something in it.
+        let now = old_ids(path).inspect_err(|_| forget(&new.0, keys.as_ref()))?;
+        if now != old {
+            forget(&new.0, keys.as_ref());
+            return Self::turn_on(path, keys);
         }
-        let (id, key) = keys::create(keys.as_ref())?;
-        let old = std::fs::read(path).map_err(unusable)?;
-        let mut left = keys::ids_in(&old);
+        let mut left = old;
         left.retain(|old| keys.delete(old).is_err());
-        let made = remove(path).and_then(|()| Self::create(path, &id, &key, Arc::clone(&keys)));
-        if made.is_err() {
-            let _ = keys.delete(&id);
-        }
-        let made = made?;
-        remember_old_keys(&made.store.conn, left).map_err(failed)?;
-        Ok(made)
+        let made = remove(path)
+            .and_then(|()| make_file(path))
+            .and_then(|()| connect(path))
+            .and_then(|mut conn| {
+                make_tables(&mut conn)?;
+                remember_old_keys(&conn, left).map_err(failed)?;
+                Ok(conn)
+            });
+        let conn = made.inspect_err(|_| forget(&new.0, keys.as_ref()))?;
+        Self::begin(conn, new, keys)
     }
 
-    fn create(
-        path: &Path,
-        id: &str,
-        key: &Secret,
+    fn begin(
+        mut conn: Connection,
+        new: (String, Secret),
         keys: Arc<dyn KeyStore>,
     ) -> Result<Loaded, MemoryError> {
-        let mut conn = connect(path, true)?;
-        // It is still empty. SQLite gives its journal the same permissions.
-        crate::platform::make_private(path).map_err(unusable)?;
-        reached("file");
-        let write = |tx: &Transaction<'_>| {
-            tx.execute_batch(&format!(
-                "PRAGMA user_version = {VERSION};
-                 CREATE TABLE IF NOT EXISTS plain
-                     (name TEXT PRIMARY KEY, value TEXT NOT NULL);
-                 CREATE TABLE IF NOT EXISTS sealed
-                     (name TEXT PRIMARY KEY, data BLOB NOT NULL, nonce BLOB NOT NULL);
-                 CREATE TABLE IF NOT EXISTS entries
-                     (id INTEGER PRIMARY KEY AUTOINCREMENT, data BLOB NOT NULL, nonce BLOB NOT NULL);"
-            ))?;
-            begin(tx, id, key)
-        };
-        in_transaction(&mut conn, write)?;
-        reached("tables");
-        Self::load(conn, id, keys)
+        give_key(&mut conn, &new, keys.as_ref())?;
+        Self::load(conn, &new.0, keys)
     }
 
     fn load(conn: Connection, id: &str, keys: Arc<dyn KeyStore>) -> Result<Loaded, MemoryError> {
         let key = keys::load(keys.as_ref(), id)?;
-        let check = conn
-            .query_row(
-                "SELECT data, nonce FROM sealed WHERE name = 'check'",
-                [],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()
-            .map_err(damaged)?;
-        let is_ours = check
-            .and_then(|(data, nonce)| unseal(&key, data, nonce))
-            .is_some_and(|check| check.as_slice() == CHECK);
-        if !is_ours {
+        let check = sealed_row(&conn, &key, "check").map_err(damaged)?;
+        if check.is_none_or(|check| check.as_slice() != CHECK) {
             return Err(MemoryError::Unreadable);
         }
         let mut store = Self { conn, key, keys };
         let (entries, broken) = store.entries().map_err(damaged)?;
         if !broken.is_empty() {
             // Nobody could see or delete them otherwise.
-            tracing::warn!(rows = broken.len(), "removing unreadable memory entries");
+            tracing::warn!(rows = broken.len(), "removing damaged memory entries");
             store.write(&broken, &[])?;
         }
         let next_id = store
@@ -199,25 +210,41 @@ impl Store {
         })
     }
 
-    /// The entries, and the ids of those that can't be decrypted.
+    /// The entries, and the ids of those that can't be decrypted. What can be
+    /// decrypted but not understood, a later version wrote: it stays.
     fn entries(&self) -> rusqlite::Result<(Rows, Vec<i64>)> {
-        let (mut entries, mut broken) = (Vec::new(), Vec::new());
+        let (mut entries, mut broken, mut unknown) = (Vec::new(), Vec::new(), 0);
         let mut rows = self.conn.prepare("SELECT id, data, nonce FROM entries")?;
         let mut rows = rows.query([])?;
         while let Some(row) = rows.next()? {
             let id = row.get(0)?;
-            let entry = unseal(&self.key, row.get(1)?, row.get(2)?)
-                .and_then(|json| serde_json::from_slice(&json).ok());
-            match entry {
-                Some(entry) => entries.push((id, entry)),
+            match unseal(&self.key, row.get(1)?, row.get(2)?) {
+                Some(json) => match serde_json::from_slice(&json) {
+                    Ok(entry) => entries.push((id, entry)),
+                    Err(_) => unknown += 1,
+                },
                 None => broken.push(id),
             }
+        }
+        if unknown > 0 {
+            tracing::warn!(rows = unknown, "memory entries of a later version");
         }
         Ok((entries, broken))
     }
 
     pub fn secret(&self) -> &Secret {
         &self.key
+    }
+
+    /// Note that the file is opened at `now`. Returns when that was the time
+    /// before.
+    pub fn opened(&self, now: i64) -> Option<i64> {
+        let before = sealed_row(&self.conn, &self.key, "opened").unwrap_or_default();
+        if let Err(e) = seal_row(&self.conn, &self.key, "opened", now.to_string().as_bytes()) {
+            // Reading works all the same, for example with a full disk.
+            tracing::warn!(error = %e, "couldn't note the opening of the memory");
+        }
+        std::str::from_utf8(&before?).ok()?.parse().ok()
     }
 
     /// Remove the rows `gone` and write `put`, all or nothing.
@@ -238,12 +265,16 @@ impl Store {
             }
             Ok(())
         };
-        in_transaction(&mut self.conn, write)
+        if put.is_empty() {
+            delete(&mut self.conn, write)
+        } else {
+            in_transaction(&mut self.conn, write)
+        }
     }
 
     /// Keep what is stored, but don't open the file at the next start.
-    pub fn turn_off(self) -> Result<usize, MemoryError> {
-        set(&self.conn, "remember", "0").map_err(failed)?;
+    pub fn turn_off(mut self) -> Result<usize, MemoryError> {
+        switch(&mut self.conn, false)?;
         count(&self.conn)
     }
 
@@ -253,64 +284,66 @@ impl Store {
         if !exists(path)? {
             return Ok(0);
         }
-        let conn = connect(path, false)?;
+        let mut conn = connect(path)?;
         if version(&conn)? == 0 {
             return Ok(0);
         }
-        set(&conn, "remember", "0").map_err(failed)?;
+        switch(&mut conn, false)?;
         count(&conn)
     }
 
-    /// Delete every entry and the key. A backup of the file can then only be
-    /// read by somebody who also has a backup of the keychain.
-    ///
-    /// `None` if the keychain gave no new key: everything is deleted all the
-    /// same, and the memory is off.
-    pub fn delete_all(mut self) -> Result<Option<Self>, MemoryError> {
-        let new = keys::create(self.keys.as_ref());
-        reached("new key");
-        if let Err(e) = &new {
-            tracing::warn!(error = %e, "turning the memory off, there is no new key");
-        }
-        let new = new.ok();
-        if let Err(e) = wipe(&mut self.conn, new.as_ref()) {
-            if let Some((id, _)) = new {
-                let _ = self.keys.delete(&id);
-            }
-            return Err(e);
-        }
-        delete_old_keys(&self.conn, self.keys.as_ref());
-        Ok(new.map(|(_, key)| Self { key, ..self }))
+    /// Delete every entry. The key follows with [`Self::renew`]: the keychain
+    /// may ask the user first, and what they wanted deleted must be gone by
+    /// then, whatever they answer.
+    pub fn delete_all(&mut self) -> Result<(), MemoryError> {
+        wipe(&mut self.conn, true)
     }
 
-    /// [`Self::delete_all`] while the memory is off.
+    /// Change the key after [`Self::delete_all`]. A backup of the file can
+    /// then only be read by somebody who also has a backup of the keychain.
+    ///
+    /// Without a new key the memory is off.
+    pub fn renew(mut self) -> Result<Self, MemoryError> {
+        delete_old_keys(&self.conn, self.keys.as_ref());
+        let new = keys::create(self.keys.as_ref()).and_then(|new| {
+            reached("new key");
+            give_key(&mut self.conn, &new, self.keys.as_ref())?;
+            Ok(new)
+        });
+        match new {
+            Ok((_, key)) => Ok(Self { key, ..self }),
+            Err(e) => {
+                switch(&mut self.conn, false)?;
+                Err(e)
+            }
+        }
+    }
+
+    /// [`Self::delete_all`] and the key, while the memory is off.
     pub fn delete_while_off(path: &Path, keys: &dyn KeyStore) -> Result<(), MemoryError> {
         if !exists(path)? {
             return Ok(());
         }
-        let mut conn = connect(path, false)?;
+        let mut conn = connect(path)?;
         if version(&conn)? > 0 {
-            wipe(&mut conn, None)?;
+            wipe(&mut conn, false)?;
             delete_old_keys(&conn, keys);
         }
         Ok(())
     }
 }
 
-/// Delete everything and note the key as one to be deleted. With a `new` id
-/// and key the memory goes on, otherwise it is off.
-fn wipe(conn: &mut Connection, new: Option<&(String, Secret)>) -> Result<(), MemoryError> {
+/// Delete everything and note the key as one to be deleted. The memory stays
+/// `on` without a key, or it is off.
+fn wipe(conn: &mut Connection, on: bool) -> Result<(), MemoryError> {
     let write = |tx: &Transaction<'_>| {
         let plain = Plain::read_rows(tx)?;
         let old = plain.old_ids.into_iter().chain(plain.id);
         tx.execute_batch("DELETE FROM entries; DELETE FROM sealed; DELETE FROM plain;")?;
         remember_old_keys(tx, old.collect())?;
-        match new {
-            Some((id, key)) => begin(tx, id, key),
-            None => set(tx, "remember", "0"),
-        }
+        set(tx, "remember", if on { "1" } else { "0" })
     };
-    in_transaction(conn, write)?;
+    delete(conn, write)?;
     reached("deleted");
     // The rows are overwritten already. This only gives the space back.
     if let Err(e) = conn.execute_batch("VACUUM") {
@@ -320,16 +353,41 @@ fn wipe(conn: &mut Connection, new: Option<&(String, Secret)>) -> Result<(), Mem
     Ok(())
 }
 
-/// The rows every file that is on has.
-fn begin(tx: &Transaction<'_>, id: &str, key: &Secret) -> rusqlite::Result<()> {
-    let (data, nonce) = crypto::encrypt(key, CHECK)
-        .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
-    tx.execute(
-        "INSERT OR REPLACE INTO sealed (name, data, nonce) VALUES ('check', ?1, ?2)",
-        (data, nonce.as_slice()),
-    )?;
-    set(tx, "id", id)?;
-    set(tx, "remember", "1")
+/// Turn on a file without entries, with this id and key.
+fn give_key(
+    conn: &mut Connection,
+    (id, key): &(String, Secret),
+    keys: &dyn KeyStore,
+) -> Result<(), MemoryError> {
+    let write = |tx: &Transaction<'_>| {
+        seal_row(tx, key, "check", CHECK)?;
+        set(tx, "id", id)?;
+        set(tx, "remember", "1")
+    };
+    in_transaction(conn, write).inspect_err(|_| forget(id, keys))?;
+    reached("tables");
+    Ok(())
+}
+
+fn switch(conn: &mut Connection, on: bool) -> Result<(), MemoryError> {
+    delete(conn, |tx| set(tx, "remember", if on { "1" } else { "0" }))
+}
+
+/// A key that no file has.
+fn forget(id: &str, keys: &dyn KeyStore) {
+    if keys.delete(id).is_err() {
+        tracing::warn!("a memory key that nothing uses stays in the keychain");
+    }
+}
+
+/// The ids of the keys of a file that can't be read, unless another clipt9n
+/// has it or a later version wrote it.
+fn old_ids(path: &Path) -> Result<Vec<String>, MemoryError> {
+    match connect(path) {
+        Ok(_) | Err(MemoryError::Unreadable) => {}
+        Err(other) => return Err(other),
+    }
+    Ok(keys::ids_in(&std::fs::read(path).map_err(unusable)?))
 }
 
 /// Delete the keys of what was deleted. Those the keychain doesn't give up
@@ -391,17 +449,40 @@ impl Plain {
     }
 }
 
+/// An empty file that only the user can read. SQLite gives its journal the
+/// same permissions, so it must have them before SQLite opens it.
+fn make_file(path: &Path) -> Result<(), MemoryError> {
+    let mut create = std::fs::OpenOptions::new();
+    let file = create.create(true).append(true).open(path);
+    drop(file.map_err(unusable)?);
+    crate::platform::make_private(path).map_err(unusable)?;
+    reached("file");
+    Ok(())
+}
+
+fn make_tables(conn: &mut Connection) -> Result<(), MemoryError> {
+    let write = |tx: &Transaction<'_>| {
+        tx.pragma_update(None, "user_version", VERSION)?;
+        tx.execute_batch(TABLES)
+    };
+    in_transaction(conn, write)?;
+    reached("empty tables");
+    Ok(())
+}
+
 /// Open the file and take the lock, before anything in it is read.
-fn connect(path: &Path, create: bool) -> Result<Connection, MemoryError> {
-    let mut flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-    if create {
-        flags |= OpenFlags::SQLITE_OPEN_CREATE;
-    }
+fn connect(path: &Path) -> Result<Connection, MemoryError> {
+    connect_within(path, PATIENCE)
+}
+
+pub(super) fn connect_within(path: &Path, patience: Duration) -> Result<Connection, MemoryError> {
+    let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     let conn = Connection::open_with_flags(path, flags).map_err(failed)?;
-    conn.busy_timeout(PATIENCE).map_err(failed)?;
-    // The mode alone locks nothing, and after a read the others could still
-    // read. A transaction that was allowed to write keeps them out.
-    conn.execute_batch("PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE; COMMIT;")
+    conn.busy_timeout(patience).map_err(failed)?;
+    // The mode alone locks nothing. Set before the transaction, it would keep
+    // even the shared lock of an attempt that failed: two that start at the
+    // same time would block each other.
+    conn.execute_batch("BEGIN EXCLUSIVE; PRAGMA locking_mode = EXCLUSIVE; COMMIT;")
         .map_err(failed)?;
     if version(&conn)? > VERSION {
         return Err(MemoryError::Newer);
@@ -438,6 +519,27 @@ fn in_transaction(
     tx.commit().map_err(failed)
 }
 
+/// A change that must also work when the disk is full. It only overwrites
+/// what is there, but the journal needs room: without that, it is kept in
+/// memory this once. If the computer stops in that moment, the file can be
+/// damaged.
+fn delete(
+    conn: &mut Connection,
+    write: impl Fn(&Transaction<'_>) -> rusqlite::Result<()>,
+) -> Result<(), MemoryError> {
+    let done = in_transaction(conn, &write);
+    if done != Err(MemoryError::Full) {
+        return done;
+    }
+    tracing::warn!("the disk is full; changing the memory without a journal");
+    conn.execute_batch("PRAGMA journal_mode = MEMORY")
+        .map_err(failed)?;
+    let done = in_transaction(conn, &write);
+    conn.execute_batch("PRAGMA journal_mode = TRUNCATE")
+        .map_err(failed)?;
+    done
+}
+
 fn set(conn: &Connection, name: &str, value: &str) -> rusqlite::Result<()> {
     conn.execute(
         "INSERT OR REPLACE INTO plain (name, value) VALUES (?1, ?2)",
@@ -455,6 +557,32 @@ fn count(conn: &Connection) -> Result<usize, MemoryError> {
     })
     .map(|n| usize::try_from(n).unwrap_or_default())
     .map_err(damaged)
+}
+
+/// A row of `sealed`, if it is there and is of this key.
+fn sealed_row(
+    conn: &Connection,
+    key: &Secret,
+    name: &str,
+) -> rusqlite::Result<Option<Zeroizing<Vec<u8>>>> {
+    let row = conn
+        .query_row(
+            "SELECT data, nonce FROM sealed WHERE name = ?1",
+            [name],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    Ok(row.and_then(|(data, nonce)| unseal(key, data, nonce)))
+}
+
+fn seal_row(conn: &Connection, key: &Secret, name: &str, what: &[u8]) -> rusqlite::Result<()> {
+    let (data, nonce) = crypto::encrypt(key, what)
+        .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+    conn.execute(
+        "INSERT OR REPLACE INTO sealed (name, data, nonce) VALUES (?1, ?2, ?3)",
+        (name, data, nonce.as_slice()),
+    )
+    .map(|_| ())
 }
 
 type Sealed = (Vec<u8>, [u8; 12]);
@@ -497,6 +625,7 @@ fn failed(e: rusqlite::Error) -> MemoryError {
     match e.sqlite_error_code() {
         Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked) => MemoryError::InUse,
         Some(ErrorCode::NotADatabase | ErrorCode::DatabaseCorrupt) => MemoryError::Unreadable,
+        Some(ErrorCode::DiskFull) => MemoryError::Full,
         _ => MemoryError::File(e.to_string()),
     }
 }

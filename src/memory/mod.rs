@@ -217,6 +217,8 @@ pub enum MemoryError {
     Unreadable,
     /// A later version wrote the file.
     Newer,
+    /// There is no room on the disk for what is new. Deleting still works.
+    Full,
     /// The file can't be read or written now.
     File(String),
 }
@@ -228,6 +230,7 @@ impl std::fmt::Display for MemoryError {
             Self::Keychain(why) => write!(f, "the system's keychain can't be used: {why}"),
             Self::Unreadable => f.write_str("it can't be read any more"),
             Self::Newer => f.write_str("a later version of clipt9n wrote it"),
+            Self::Full => f.write_str("the disk is full"),
             Self::File(why) => write!(f, "its file can't be used: {why}"),
         }
     }
