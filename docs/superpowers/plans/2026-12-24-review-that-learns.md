@@ -49,13 +49,17 @@ is hidden. Otherwise Ctrl+S after editing would send the text as `Shorter`: toda
 modifiers. The same after Ctrl was let go and the held S repeats. A letter is what the key writes, not where it is (Dvorak,
 Turkish F, no AltGr+E); layouts without Latin letters have it where the Latin one is, as for Ctrl+C. A letter that acted is
 disarmed until its release, so a held E types nothing into the editor. (`mute_letter` isn't enough: it ends after 500 ms, and
-X11 waits 660 ms before the first repeat.) If Enter and a letter come in one frame, Enter counts.
+X11 waits 660 ms before the first repeat.) If Enter and a letter come in one frame, Enter counts, unless it has to wait (see below).
 
 **Whoever is typing presses no button.** The window can appear under the hands of somebody who goes on writing. So a letter
 acts only 500 ms after the last key, and 1.5 s after a letter that did nothing. Keys pressed in the progress window count, and
-so does the moment in which the window gets the focus. What acted doesn't count (`C` and then `S` works at once), nor do the
-arrow keys, Tab, Page Up and Down, Home and End, nor what is typed into a field. If a letter was held back, the footer says
-`A–Z after a pause` for that time.
+so do the moment in which the window gets the focus and every moment in which it shows another text (a result, a refinement,
+held work, another version). `B` once more goes back at once: that changes nothing. What acted doesn't count (`C` and then
+`E` works at once), nor a letter whose button is off, nor what is typed into a field, nor the few keys with which one reads
+here: `↑`, `↓`, Tab, Page Up and Page Down. Everything else from the keyboard does, also copy, paste, `End` and what an input
+method writes: elsewhere, Enter often follows them. If several keys come in one frame, only the first can be a letter that
+acts. `Enter` waits in the same way while a warning is on screen, and only then: nobody has read it yet. If a key was held
+back, the footer says `A–Z after a pause` (and `Enter after a pause`) for that time.
 
 **Scrolling.** While nothing has the focus, the arrow keys, Page Up and Down, Home and End scroll the text. Changes, text and
 editor share the place in the text. When Changes opens at the start of the text and the first change is out of sight, it
@@ -88,8 +92,8 @@ For Fix grammar, Rewrite and Custom (against the source) and after a refinement 
 | Everything deleted | Copy and Enter are off; Copy in the list of held work opens Review. |
 | Undo | Text undo in the editor, and `Previous version`. **The version it leaves is kept and offered beside it: `Your edits  B`** (`Newer text  B` after a refinement). B always goes to the version that was left, so B twice changes nothing; the icon goes further back, so every version stays reachable. **The order is the one in which they were last on screen** when the newest was made: Fix grammar → `S` → `B` → edit → `B` shows the text that was edited, and only then the short one. |
 | Edit or refinement of an older version | Becomes the newest version. Each opening of the editor in which something is typed makes one. None is dropped before Copy or Discard. |
-| Another text appears after a key | A short live text for screen readers: `Fix grammar, 4 changes`, `Shorter`, `Your edit`. |
-| Flagged result, edited | The checks run again 400 ms after the last key, and at once when the editor closes, the text is copied or the window is left. Solved problems leave the banner; none are added; what can't be judged any more stays. Each version has its own warnings, so `B` brings them back, and held work says `Check result` for the version last shown. |
+| Another text appears after a key | A short live text for screen readers: `Fix grammar, 4 changes`, `Shorter`, `Your edit`; the second Shorter is `Shorter, version 3`. It says as well that a warning is solved, and that letters wait. |
+| Flagged result, edited | The checks run again 400 ms after the last key, and at once when the editor closes, the text is copied or the window is left. Solved problems leave the banner; none are added. **Only four kinds can be solved by a change**: leftover model text, when it is gone, and a number, a kept span or a glossary term, when it stands as a whole in a line that was there before (not in an added or moved one) and the check of the whole text doesn't miss it any more. Everything else (a missing, short or untranslated paragraph, an unknown end …) stays until the text is copied or discarded and says `before your changes: …`: a warning that stays too long is a nuisance, one that goes too early is dangerous. Each version has its own warnings, so `B` brings them back, and held work says `Check result` for the version last shown. |
 | Flagged result, refined | The reply is compared with the text on screen, not with the source: a shorter text may lack numbers. What was wrong with that text and still is stays in the banner, because the source still has it. New ones: only leftovers of the chat format and an unknown end. |
 | Formatted result (native-selection), edited or refined | Copies plain text; the Source row says `Copies without formatting`. |
 | `Shorter`, `More formal` | The usual progress window, one request, then Review with the new version. Cancel: Review as it was. |
@@ -114,12 +118,17 @@ Copy and Enter work only while everything in the body fits (`copy_enabled`, `ui/
 - **Wanted height** when Review opens = the fixed rows + the measured banner (`widgets::banner_height`) + tools + memory line
   + Source block if open + **160 pt for the text**, at least 420 pt, at most the work area. The window grows when a banner
   appears and never shrinks while open. Opening Source later takes 92 pt of the 160; more than the 48 pt minimum is left.
+- **While the text is edited, nothing above it moves.** The check banner keeps the height it had when the editor opened; when
+  everything in it is solved, `Solved` stands there until the editor closes. If a row does come or go, the line with the
+  cursor is scrolled into view. An open list of findings leaves the editor four lines.
 - It replaces `REVIEW_SIZE`.
 - **If the screen is too small,** rows give way in this order: Source block from 84 to 40 pt, the check banner down to one line,
-  tools row, memory line. What remains is today's layout, where the Source row can go, too; then the tools get its place if
-  they fit. It is shown with the text instead of Changes, as nothing could switch back. By font widths the tools
-  row fits one line at 520 pt, also with `Your edits  B` (about 480 of 488 pt), but only with borderless buttons and the
-  letters as plain text, not key caps. Narrower, it wraps; its measured height counts.
+  tools row, memory line. A notice (`Couldn't change the text: …`) becomes one line, with the whole text under the pointer
+  and for screen readers, if Copy would go off otherwise. The buttons that send are there only together with the address,
+  which can move to the Source row; without room for either, `S` and `F` do nothing. What remains is today's layout,
+  where the Source row can go, too; then the tools get its place if they fit. It is shown with the text instead of Changes, as
+  nothing could switch back. By font widths the tools row fits one line at 520 pt, also with `Your edits  B` (about 480 of
+  488 pt), but only with borderless buttons and the letters as plain text, not key caps. Narrower, it wraps; its measured height counts.
 
 Worst case: Source open, a memory line, and a check banner whose long German terms wrap to seven lines.
 

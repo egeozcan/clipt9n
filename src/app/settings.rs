@@ -4,6 +4,7 @@
 use super::action_list::with_undo;
 use super::atomic::FileBaseline;
 use crate::error::TranslateError;
+use crate::hotkeys::Runs;
 use crate::platform::Platform;
 use crate::ui::settings::{KeyStorage, SettingsModel, SettingsOutcome};
 
@@ -24,9 +25,7 @@ impl super::ClipApp {
     /// discarding whatever the user has typed.
     pub(super) fn dispatch_open_settings(&mut self, ctx: &egui::Context) {
         if matches!(self.app_state, super::AppState::Settings { .. }) {
-            super::pure::reset_focus_loss_latch(&mut self.has_been_focused);
-            self.set_window_visible(ctx, true);
-            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            self.bring_to_front(ctx);
             crate::platform::current().activate_app();
             return;
         }
@@ -45,9 +44,7 @@ impl super::ClipApp {
     /// passed the open-work guard.
     pub(super) fn show_settings_model(&mut self, ctx: &egui::Context, model: Box<SettingsModel>) {
         self.app_state = super::AppState::Settings { model };
-        super::pure::reset_focus_loss_latch(&mut self.has_been_focused);
-        self.set_window_visible(ctx, true);
-        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        self.bring_to_front(ctx);
         crate::platform::current().activate_app();
     }
 
@@ -330,14 +327,17 @@ impl super::ClipApp {
         match self.apply_settings(&mut model) {
             Ok(()) => {
                 let refused = self.action_hotkeys.refused().first();
-                match refused.filter(|_| shortcuts).map(|(id, _)| id.clone()) {
+                match refused.filter(|_| shortcuts).map(|(runs, _)| runs.clone()) {
                     None => self.dismiss_settings_to_idle(ctx),
                     // Everything is saved, but the shortcut that was just
                     // chosen doesn't work: said while it can be changed.
-                    Some(id) => {
+                    Some(runs) => {
                         let mut model = Box::new(self.build_settings_model());
-                        model.tab = crate::ui::settings::SettingsTab::Actions;
-                        model.actions.open_refused(&id);
+                        model.tab = match runs {
+                            Runs::Screen => crate::ui::settings::SettingsTab::Hotkeys,
+                            Runs::Action(_) => crate::ui::settings::SettingsTab::Actions,
+                        };
+                        model.actions.open_refused(&runs);
                         self.app_state = super::AppState::Settings { model };
                     }
                 }

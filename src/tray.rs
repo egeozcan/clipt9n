@@ -55,6 +55,7 @@ fn install_menu_handler(ctx: &egui::Context) {
 /// in `app.rs::drain_tray_events` references them too — no string
 /// literal duplication.
 pub const ID_TRANSLATE: &str = "clipt9n.translate";
+pub const ID_SCREEN: &str = "clipt9n.screen";
 pub const ID_HISTORY: &str = "clipt9n.history";
 pub const ID_MEMORY: &str = "clipt9n.memory";
 pub const ID_GLOSSARY_EDIT: &str = "clipt9n.glossary.edit";
@@ -235,6 +236,13 @@ impl TrayHandle {
         menu.append(&MenuItem::with_id(
             ID_TRANSLATE,
             "Translate clipboard",
+            true,
+            None,
+        ))
+        .map_err(menu_err)?;
+        menu.append(&MenuItem::with_id(
+            ID_SCREEN,
+            crate::ui::screen_text::START,
             true,
             None,
         ))
@@ -589,6 +597,7 @@ mod tests {
     fn menu_ids_are_unique() {
         let ids = [
             ID_TRANSLATE,
+            ID_SCREEN,
             ID_HISTORY,
             ID_MEMORY,
             ID_GLOSSARY_EDIT,

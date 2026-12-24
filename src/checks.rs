@@ -1146,6 +1146,34 @@ impl Issue {
         }
     }
 
+    /// Whether the text itself shows that a change has solved it.
+    pub(crate) fn is_seen_when_solved(&self) -> bool {
+        use Issue::{Marker, Number, Span, Term};
+        matches!(self, Number(_) | Span(_) | Term { .. } | Marker(_))
+    }
+
+    /// How often `text` has the number, the span or the term that a result
+    /// lacks, as a whole: 25 isn't in 1.250. Zero for everything else that
+    /// can be wrong with a result.
+    pub(crate) fn times_put_back(&self, text: &str, scope: &Scope<'_>) -> usize {
+        match self {
+            Self::Number(number) => {
+                let to = scope.target.as_deref().or(scope.source);
+                numbers::count(&spans::mask(text), number, [scope.source, to])
+            }
+            Self::Span(span) => spans::count(text, span),
+            Self::Term { source, target } => {
+                let entries = scope.terms.iter().filter(|entry| entry.source == *source);
+                let mut targets = entries
+                    .map(|entry| entry.target.as_str())
+                    .chain([&**target]);
+                let (folded, to) = (fold(text), scope.target.as_deref().unwrap_or_default());
+                usize::from(targets.any(|target| is_used(target, text, &folded, to)))
+            }
+            _ => 0,
+        }
+    }
+
     /// What the model is told when it is asked again.
     pub fn correction(&self) -> String {
         match self {

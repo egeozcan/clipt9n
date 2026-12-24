@@ -22,6 +22,7 @@ use egui::{
 };
 use zeroize::Zeroizing;
 
+use crate::actions::{Problem, SCREEN_NAME};
 use crate::config::{conflicting_pairs, hotkey_combo_display, Config, Modifier, HOTKEY_NAMES};
 use crate::ui::theme::{self, space, text, Palette, RADIUS_CARD, RADIUS_CONTROL};
 use crate::ui::widgets::{self, ConfirmOutcome, Icon, Kind, Tone};
@@ -715,7 +716,9 @@ fn page_subtitle(tab: SettingsTab) -> &'static str {
             "The picker shows these in this order. The first nine run with one digit. \
              Alt+↑ and Alt+↓ move an action."
         }
-        SettingsTab::Hotkeys => "Global shortcuts. Changes apply after a relaunch.",
+        SettingsTab::Hotkeys => {
+            "Global shortcuts. Changes to the first four apply after a relaunch."
+        }
         SettingsTab::Behavior => "Size checks, glossary matching and history.",
         SettingsTab::Appearance => "How clipt9n looks on this Mac or PC.",
     }
@@ -1698,6 +1701,8 @@ fn draw_hotkeys_tab(ui: &mut egui::Ui, f: Form, model: &mut SettingsModel) {
         },
     );
 
+    draw_screen_card(ui, model);
+
     let p = theme::palette(ui);
     ui.add(
         egui::Label::new(
@@ -1711,8 +1716,53 @@ fn draw_hotkeys_tab(ui: &mut egui::Ui, f: Form, model: &mut SettingsModel) {
     );
 }
 
+/// The shortcut that is saved in actions.toml, not in config.toml.
+fn draw_screen_card(ui: &mut egui::Ui, model: &mut SettingsModel) {
+    let mut problems = Vec::new();
+    if let Some(problem @ Problem::Unreadable { .. }) = &model.actions.problem {
+        let what = problem.message();
+        problems.push(format!("{what} Settle it on the Actions page."));
+    }
+    let taken = actions::taken(model);
+    problems.extend(model.actions.screen_note(&model.config_as_saved(), &taken));
+    let no_shortcuts = model.actions.no_shortcuts;
+    let (mut enabled, mut keys) = model.actions.screen_shortcut();
+    let on = model.actions.list().usable_screen_hotkey();
+    let key_id = model.session.field_id(("hotkey.key", "screen"));
+    let card = hotkey_card(
+        ui,
+        SCREEN_NAME,
+        "Drag over an area. The text in it is read on this device, then the picker opens. The \
+         tray menu has the same command.",
+        HotkeyFields {
+            enabled: &mut enabled,
+            modifier: &mut keys.modifier,
+            option: &mut keys.option,
+            shift: &mut keys.shift,
+            key: &mut keys.key,
+            key_id,
+        },
+        &problems,
+        |ui| {
+            if no_shortcuts {
+                let why = "Shortcuts don't work in Wayland sessions. Use the tray menu.";
+                note(ui, Tone::Neutral, why);
+            } else {
+                note(ui, Tone::Neutral, "Works right after Save.");
+                actions::shortcut::draw_altgr_note(ui, on);
+            }
+        },
+    );
+    model.actions.set_screen_shortcut(enabled, keys);
+    if model.actions.take_screen_focus() {
+        ui.memory_mut(|memory| memory.request_focus(key_id));
+        ui.scroll_to_rect(card, None);
+    }
+}
+
 /// One hotkey: name + current combo as key caps, a one-line description,
 /// the editor row, any `extra` rows, and its problems as inline banners.
+/// Returns where it is.
 fn hotkey_card(
     ui: &mut egui::Ui,
     title: &str,
@@ -1720,9 +1770,9 @@ fn hotkey_card(
     hk: HotkeyFields<'_>,
     problems: &[String],
     extra: impl FnOnce(&mut egui::Ui),
-) {
+) -> egui::Rect {
     let p = theme::palette(ui);
-    egui::Frame::new()
+    let card = egui::Frame::new()
         .fill(p.surface_2)
         .stroke(Stroke::new(1.0, p.border_soft))
         .corner_radius(RADIUS_CARD)
@@ -1795,6 +1845,7 @@ fn hotkey_card(
             }
         });
     ui.add_space(space::XS);
+    card.response.rect
 }
 
 /// Display form of a `[hotkey] modifier` value.

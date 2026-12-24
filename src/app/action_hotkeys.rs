@@ -1,5 +1,5 @@
-//! The shortcuts of the user's own actions: registering them as the list
-//! changes, and running one on the selected text.
+//! The shortcuts of actions.toml: registering them as the file changes, and
+//! running an action on the selected text.
 
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
@@ -12,7 +12,7 @@ use super::AppState;
 use crate::actions::{Output, Prepared};
 use crate::config::NativeCombo;
 use crate::desktop_io::{CapturePurpose, DesktopTarget};
-use crate::hotkeys::{self, HotkeyRegistrar, Taken};
+use crate::hotkeys::{self, HotkeyRegistrar, Runs, Taken};
 use crate::platform::{Platform, SelectionAutomation};
 use crate::ui::custom_prompt::CustomPromptModel;
 use crate::ui::prompt::SourceKind;
@@ -21,38 +21,54 @@ use crate::ui::prompt::SourceKind;
 /// for each, and the app has to answer while a long list is registered.
 const SLICE: Duration = Duration::from_millis(100);
 
-/// Shortcuts of actions as the system has them.
+/// Shortcuts of actions.toml as the system has them.
 #[derive(Default)]
 pub(super) struct ActionHotkeys {
     registrar: Option<Box<dyn HotkeyRegistrar>>,
     /// This desktop session has no global shortcuts for apps. Registering
     /// one can still report success there.
     unsupported: bool,
-    /// Registered now, with the id of the action each one runs.
-    live: Vec<(HotKey, String)>,
+    /// Registered now, with what each one runs.
+    live: Vec<(HotKey, Runs)>,
     /// Still to be registered.
-    waiting: VecDeque<(HotKey, String)>,
-    /// Refused because another app has them, with the id of the action.
-    refused: Vec<(String, NativeCombo)>,
+    waiting: VecDeque<(HotKey, Runs)>,
+    /// Refused because another app has them.
+    refused: Vec<(Runs, NativeCombo)>,
 }
 
 impl ActionHotkeys {
     /// The action the registered shortcut `id` runs.
     pub(super) fn action(&self, id: u32) -> Option<&str> {
         let mut live = self.live.iter();
-        live.find(|(hotkey, _)| hotkey.id() == id)
-            .map(|(_, action)| action.as_str())
+        match live.find(|(hotkey, _)| hotkey.id() == id)? {
+            (_, Runs::Action(action)) => Some(action),
+            (_, Runs::Screen) => None,
+        }
     }
 
+    /// The registered shortcuts of actions.
     pub(super) fn ids(&self) -> Vec<u32> {
-        self.live.iter().map(|(hotkey, _)| hotkey.id()).collect()
+        let actions = self.live.iter().filter(|(_, runs)| *runs != Runs::Screen);
+        actions.map(|(hotkey, _)| hotkey.id()).collect()
+    }
+
+    /// The registered shortcut that translates from the screen.
+    pub(super) fn screen(&self) -> Option<u32> {
+        let mut live = self.live.iter();
+        let (hotkey, _) = live.find(|(_, runs)| *runs == Runs::Screen)?;
+        Some(hotkey.id())
     }
 
     pub(super) fn unsupported(&self) -> bool {
         self.unsupported
     }
 
-    pub(super) fn refused(&self) -> &[(String, NativeCombo)] {
+    /// Whether a shortcut can be registered at all.
+    pub(super) fn available(&self) -> bool {
+        self.registrar.is_some() && !self.unsupported
+    }
+
+    pub(super) fn refused(&self) -> &[(Runs, NativeCombo)] {
         &self.refused
     }
 
@@ -66,7 +82,7 @@ impl ActionHotkeys {
 
 impl super::ClipApp {
     /// Take over the registrar after the shortcuts of config.toml. Those of
-    /// the actions follow once the window loop runs. The registrar has to
+    /// actions.toml follow once the window loop runs. The registrar has to
     /// live as long as the app: it unregisters everything when it is
     /// dropped.
     pub fn attach_hotkeys(&mut self, registrar: Box<dyn HotkeyRegistrar>) {
@@ -87,8 +103,8 @@ impl super::ClipApp {
         self.plan_action_hotkeys();
     }
 
-    /// Register the shortcuts the list has now. One that fails affects no
-    /// other; it is shown at its action and by the tray icon.
+    /// Register the shortcuts actions.toml has now. One that fails affects no
+    /// other; it is shown where it is set and by the tray icon.
     pub(super) fn sync_action_hotkeys(&mut self) {
         self.plan_action_hotkeys();
         self.register_waiting(None);
@@ -134,15 +150,21 @@ impl super::ClipApp {
             return true;
         };
         let start = Instant::now();
-        while let Some((hotkey, id)) = hotkeys.waiting.pop_front() {
+        while let Some((hotkey, runs)) = hotkeys.waiting.pop_front() {
             match registrar.register(hotkey) {
-                Ok(()) => hotkeys.live.push((hotkey, id)),
+                Ok(()) => hotkeys.live.push((hotkey, runs)),
                 Err(e) => {
                     // Not the action's id: it is made from its name.
                     tracing::warn!(error = %e, shortcut = %hotkey, "shortcut unavailable");
-                    let entry = self.actions.entry(&id);
-                    if let Some(combo) = entry.and_then(|e| e.usable_hotkey()?.native()) {
-                        hotkeys.refused.push((id, combo));
+                    let keys = match &runs {
+                        Runs::Screen => self.actions.usable_screen_hotkey(),
+                        Runs::Action(id) => {
+                            let entry = self.actions.entry(id);
+                            entry.and_then(|entry| entry.usable_hotkey())
+                        }
+                    };
+                    if let Some(combo) = keys.and_then(|keys| keys.native()) {
+                        hotkeys.refused.push((runs, combo));
                     }
                 }
             }
@@ -218,12 +240,13 @@ impl super::ClipApp {
             },
             Intent::EnterCustom => {
                 self.source_mark = mark;
+                self.prompt_model.forget_screen();
                 self.prompt_model.clipboard_text = snapshot.selected_text;
                 self.prompt_model.source_kind = SourceKind::Selection;
                 self.capture_previous_app();
                 let review = run.output == Output::Review;
                 self.enter_custom(run, review);
-                self.raise_window(ctx);
+                self.bring_to_front(ctx);
                 return;
             }
         };
@@ -244,16 +267,17 @@ impl super::ClipApp {
     /// ordinary picker job.
     pub(super) fn send_selection(&mut self, ctx: &egui::Context, job: Job, target: DesktopTarget) {
         if pure::requires_size_confirm(&job.source_text, &self.cfg) {
+            self.prompt_model.forget_screen();
             self.prompt_model.source_kind = SourceKind::Selection;
             self.capture_previous_app();
             self.confirm_size(job, None, None);
-            self.raise_window(ctx);
+            self.bring_to_front(ctx);
         } else if job.replaces {
             self.start_translation_inline(ctx, job, target);
         } else if job.review {
             self.capture_previous_app();
             self.start_job(ctx, job, None, true);
-            self.raise_window(ctx);
+            self.bring_to_front(ctx);
         } else {
             self.start_job(ctx, job, None, false);
         }
@@ -275,13 +299,6 @@ impl super::ClipApp {
                 run: Some(Box::new(run)),
             },
         };
-    }
-
-    /// Show the window for the state that was just set.
-    fn raise_window(&mut self, ctx: &egui::Context) {
-        pure::reset_focus_loss_latch(&mut self.has_been_focused);
-        self.set_window_visible(ctx, true);
-        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
     }
 }
 

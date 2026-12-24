@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- **Translate from the screen.** Choose **Translate from screen…** in the menu
+  bar and drag over text that can't be selected, for example in a picture, a
+  video or a dialog. The text is read on your device and opens in the picker,
+  where you can check and edit it before anything is sent. The picture never
+  leaves your device and isn't kept. macOS asks for a permission; Linux needs
+  Tesseract and a screenshot tool. A shortcut for it can be turned on in
+  Settings › Hotkeys.
+- It can miss text or misread a number without saying so, so compare before you
+  send something important.
+- On Windows, reading from the screen has only been tested automatically so
+  far. Please report problems.
 - **Long texts and a warning for obvious damage.** Texts of more than about
   5,000 characters are sent in parts. The progress window shows how far it is,
   and the question before a large text how many requests it takes. If a part
@@ -38,8 +49,9 @@
   versions; the arrow button goes back to all others, until you copy or discard
   the result. Shorter and More formal are requests of their own: they send the
   text on screen, and the window shows where as long as you can press them.
-- A warning about a result leaves the review window when you have solved it in
-  the editor.
+- A warning about a missing number, link or glossary term leaves the review
+  window when you have put it back into its line. Warnings that clipt9n can't
+  check again stay until you copy or discard the result.
 - The text in the review window can be scrolled with the arrow keys, `Page Up`,
   `Page Down`, `Home` and `End`.
 - The review window is as high as its content needs, so a notice no longer
@@ -87,6 +99,9 @@
   instead of 4,096, which includes the model's thinking).
 - Fixed: Setup's test request could fail on Claude models that think before
   they answer, because its limit left no room for the reply.
+- Fixed (macOS, Linux): if clipt9n was started from a terminal and that was
+  closed, writing the log could end a translation, and its result was lost. The
+  same happened on the command line with output cut off by a pipe.
 - Fixed: `{{ source_language }}` in prompt templates was always `unknown`. It
   now holds the detected language, for example `German`.
 - Fixed (Linux): with an empty clipboard, or a picture or files on it, every
@@ -99,6 +114,8 @@
   longer with the names of the Mac keys. Config files stay as they are.
 - Fixed (Linux): on a small screen the picker and the other windows could be
   partly outside it.
+- Fixed (Linux): with some window managers, such as Openbox, a window
+  disappeared when you wanted to move it by its header.
 - Fixed: a menu in Settings stayed open when an item was chosen with the
   keyboard, and Esc in an open menu closed the whole window.
 - Fixed (Linux, Windows): the "T" of the tray icon was black and disappeared

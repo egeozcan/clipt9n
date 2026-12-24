@@ -185,7 +185,7 @@ fn review(findings: &[Finding], banner: Option<&str>) -> ResultModel {
         source_text: "Guten Morgen. Bitte sende mir die Rechnung. ".repeat(60),
         banner: banner.map(String::from),
         can_close_banner: false,
-        check: CheckView::new(findings),
+        check: CheckView::new(findings, false),
         item_id: 1,
         original: false,
         tools: None,

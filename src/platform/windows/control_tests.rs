@@ -6,18 +6,26 @@
 //! started again with [`control_host`] as its only test.
 
 use std::io::{BufRead, BufReader};
+use std::num::NonZeroIsize;
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::process::{Child, Command, Stdio};
+use std::ptr::{null, null_mut};
 use std::sync::{mpsc, Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    GetActiveWindow, SendInput, INPUT, INPUT_MOUSE,
+};
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    FindWindowExW, GetWindowTextW, PostMessageW, SendMessageTimeoutW, SMTO_NORMAL,
-    SW_SHOWNOACTIVATE, WM_APP, WM_CLOSE, WM_COPY, WM_PASTE, WM_SETTEXT, WM_USER,
+    CreateWindowExW, DestroyWindow, DispatchMessageW, FindWindowExW, GetForegroundWindow,
+    GetWindowTextW, IsWindowVisible, PeekMessageW, PostMessageW, SendMessageTimeoutW, ShowWindow,
+    MSG, PM_REMOVE, SMTO_NORMAL, SW_SHOW, SW_SHOWNOACTIVATE, WM_APP, WM_CLOSE, WM_COPY, WM_PASTE,
+    WM_SETTEXT, WM_USER, WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW,
 };
 
+use super::super::front::OurWindow;
 use super::clipboard::{restore, snapshot};
 use super::edit::{EditControl, EM_SELECTIONTYPE, SEL_OBJECT};
 use super::edit_text::LineBreaks;
@@ -1129,6 +1137,105 @@ fn a_selection_is_replaced_in_place_and_by_pasting() {
         return;
     }
     with_the_focus(&host, "the keystrokes", || replace_with_keystrokes(&host));
+}
+
+/// The result of a reading opens like this while the user is in another
+/// program.
+#[test]
+fn our_window_opens_without_taking_the_focus() {
+    let host = Host::start();
+    // Windows doesn't always let a program take the focus from another one, but
+    // it does make the window the active one of its thread, which gets the keys
+    // as soon as the program has the focus.
+    let (usual, active) = opens_over(&host, false);
+    println!("\nWINDOWS: shown as usual, a window is {usual:?}");
+    assert_ne!(active, Some(false), "this is what has to be avoided");
+    let (mut told, active) = opens_over(&host, true);
+    assert_ne!(active, Some(true));
+    assert_ne!(told, Opened::InFront);
+    if told == Opened::BehindAnother {
+        told = opens_over(&host, true).0;
+    }
+    say(match told {
+        Opened::WithoutFocus => "RAN the window without the focus",
+        _ => "SKIPPED the window without the focus, another window took it",
+    });
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Opened {
+    InFront,
+    WithoutFocus,
+    /// Neither it nor the window of the other process has the focus.
+    BehindAnother,
+}
+
+/// Open a window of this process while the one of `host` has the focus, the
+/// way the app does it. `told`: it isn't to take the focus. Also returns
+/// whether it is the active window of this thread now. `None`: the other window
+/// didn't get the focus, so ours wasn't opened.
+fn opens_over(host: &Host, told: bool) -> (Opened, Option<bool>) {
+    let class = wide_null_terminated("STATIC");
+    // SAFETY: a class of the system, whose name ends with a zero and outlives
+    // the call. The window belongs to this thread, like all that follows.
+    let window = unsafe {
+        CreateWindowExW(
+            WS_EX_TOPMOST,
+            class.as_ptr(),
+            class.as_ptr(),
+            WS_OVERLAPPEDWINDOW,
+            60,
+            60,
+            200,
+            150,
+            null_mut(),
+            null_mut(),
+            null_mut(),
+            null(),
+        )
+    };
+    assert!(!window.is_null());
+    let in_front = || {
+        let mut message = MSG::default();
+        // SAFETY: only writes to `message`.
+        unsafe {
+            while PeekMessageW(&mut message, null_mut(), 0, 0, PM_REMOVE) != 0 {
+                DispatchMessageW(&message);
+            }
+            GetForegroundWindow()
+        }
+    };
+    let mut opened = Opened::BehindAnother;
+    let mut active = None;
+    if host.come_forward(EDIT) {
+        // Whoever had the last input may take the focus. This is a mouse that
+        // moves by nothing, so that Windows has no reason to refuse.
+        let input = INPUT {
+            r#type: INPUT_MOUSE,
+            ..Default::default()
+        };
+        // SAFETY: one input, which outlives the call.
+        unsafe { SendInput(1, &input, size_of::<INPUT>() as i32) };
+        if told {
+            OurWindow(NonZeroIsize::new(window as isize)).wants_focus(false);
+        }
+        // SAFETY: a window of this thread. This is what winit does.
+        unsafe { ShowWindow(window, SW_SHOW) };
+        opened = if within(Duration::from_secs(1), || in_front() == window) {
+            Opened::InFront
+        } else if in_front() as isize == host.window {
+            Opened::WithoutFocus
+        } else {
+            Opened::BehindAnother
+        };
+        // SAFETY: as above.
+        assert_ne!(unsafe { IsWindowVisible(window) }, 0, "it can be seen");
+        // SAFETY: takes nothing and returns a window that is only compared.
+        active = Some(unsafe { GetActiveWindow() } == window);
+    }
+    // SAFETY: as above.
+    unsafe { DestroyWindow(window) };
+    (opened, active)
 }
 
 fn replace_with_keystrokes(host: &Host) {

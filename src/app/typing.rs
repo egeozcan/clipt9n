@@ -2,32 +2,18 @@
 //!
 //! Where a letter presses a button, a result can appear under the hands of
 //! somebody who goes on writing. Those letters must not send or change
-//! anything.
+//! anything, and Enter must not copy a result whose warning nobody has read.
 
 use std::time::{Duration, Instant};
 
 use egui::{Event, Key};
 
+use crate::ui::widgets::{is_key_press, is_writing};
+
 /// A letter acts only this long after the last key.
 const PAUSE: Duration = Duration::from_millis(500);
 /// After a letter that did nothing: a word is being written, slowly maybe.
 const PAUSE_IN_A_WORD: Duration = Duration::from_millis(1_500);
-
-/// Keys that only move, by somebody who looks at this window.
-fn only_moves(key: Key) -> bool {
-    matches!(
-        key,
-        Key::Tab
-            | Key::ArrowUp
-            | Key::ArrowDown
-            | Key::ArrowLeft
-            | Key::ArrowRight
-            | Key::PageUp
-            | Key::PageDown
-            | Key::Home
-            | Key::End
-    )
-}
 
 #[derive(Debug, Default)]
 pub(super) struct Typing {
@@ -40,24 +26,43 @@ pub(super) struct Typing {
     in_field: bool,
     /// A letter that has a button did nothing.
     held_back: bool,
+    /// Nobody has seen the text yet that comes on screen next.
+    another_text: bool,
+    /// The user went to another version, and no other key was pressed since:
+    /// [`SWITCH`] goes back at once.
+    switched: bool,
 }
+
+/// The letter that switches between two versions of a text. Pressing it
+/// twice changes nothing.
+const SWITCH: Key = Key::B;
 
 impl Typing {
     pub(super) fn new_batch(&mut self) {
         self.after_pause = None;
     }
 
-    /// A key press that wasn't dropped, or the text it wrote.
+    /// What the user did, if it wasn't dropped.
     pub(super) fn event(&mut self, event: &Event, now: Instant) {
-        let pause = match event {
-            Event::Key { key, .. } if !only_moves(*key) => PAUSE,
-            Event::Text(text) if text.contains(char::is_alphabetic) => PAUSE_IN_A_WORD,
-            _ => return,
-        };
         if self.in_field {
             return;
         }
-        let paused = self.until.is_none_or(|until| now >= until);
+        let pause = match event {
+            Event::Text(text) if text.contains(char::is_alphabetic) => PAUSE_IN_A_WORD,
+            Event::Ime(_) if is_writing(event) => PAUSE_IN_A_WORD,
+            _ if is_writing(event) => PAUSE,
+            // A key to read with, but not yet: in a terminal, the arrow keys
+            // often come right before Enter.
+            _ if is_key_press(event) && self.until.is_some_and(|until| now < until) => {
+                self.until = self.until.max(Some(now + PAUSE));
+                return;
+            }
+            _ => return,
+        };
+        if let Event::Key { key, .. } = event {
+            self.switched &= *key == SWITCH;
+        }
+        let paused = self.switched || self.until.is_none_or(|until| now >= until);
         self.after_pause.get_or_insert(paused);
         if paused {
             self.held_back = false;
@@ -68,6 +73,26 @@ impl Typing {
     /// The window has the keyboard now. Whoever types on doesn't know yet.
     pub(super) fn focused(&mut self, now: Instant) {
         self.until = self.until.max(Some(now + PAUSE));
+    }
+
+    /// The window is going to show another text.
+    pub(super) fn another_text(&mut self) {
+        self.another_text = true;
+    }
+
+    /// The same, because the user went to another version.
+    pub(super) fn switched(&mut self) {
+        self.another_text();
+        self.switched = true;
+    }
+
+    /// The window shows its text now. If it is another one, nothing that was
+    /// typed until now was meant for it.
+    pub(super) fn text_on_screen(&mut self, now: Instant) {
+        if std::mem::take(&mut self.another_text) {
+            self.focused(now);
+            self.after_pause = self.after_pause.map(|_| false);
+        }
     }
 
     /// What the user pressed did something: it was meant for this window.
@@ -83,12 +108,18 @@ impl Typing {
         self.in_field = in_field;
     }
 
-    /// Whether the letter of the last batch may press its button. If not,
-    /// the window says so: see [`Self::held_back`].
+    /// Whether the first key of the last batch may do what it does here. If
+    /// not, the window says so: see [`Self::held_back`].
     pub(super) fn lets_act(&mut self) -> bool {
         let acts = self.after_pause != Some(false);
         self.held_back |= !acts;
         acts
+    }
+
+    /// Another key than the first one of the last batch would have done
+    /// something.
+    pub(super) fn hold_back(&mut self) {
+        self.held_back = true;
     }
 
     /// For how long letters still do nothing, if one was pressed that would
@@ -184,6 +215,59 @@ mod tests {
         keys.typing.new_batch();
         keys.typing.acted();
         assert!(!keys.press(300, Key::S, "s"));
+    }
+
+    /// Only what one reads with here doesn't count. The others are more often
+    /// pressed in a text that somebody writes elsewhere, some of them right
+    /// before Enter.
+    #[test]
+    fn every_other_key_counts_as_writing() {
+        let shift_arrow = Event::Key {
+            key: Key::ArrowDown,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::SHIFT,
+        };
+        let commit = Event::Ime(egui::ImeEvent::Commit("字".into()));
+        for (event, pause) in [
+            (Event::Copy, PAUSE),
+            (Event::Cut, PAUSE),
+            (Event::Paste("text".into()), PAUSE),
+            (shift_arrow, PAUSE),
+            (commit, PAUSE_IN_A_WORD),
+        ] {
+            let mut keys = Keyboard::new();
+            keys.typing.new_batch();
+            keys.typing.event(&event, keys.at(0));
+            let pause = pause.as_millis() as u64;
+            assert!(!keys.press(pause - 1, Key::Enter, ""), "{event:?}");
+            let mut keys = Keyboard::new();
+            keys.typing.event(&event, keys.at(0));
+            assert!(keys.press(pause, Key::Enter, ""), "{event:?}");
+        }
+        for key in [Key::End, Key::Home, Key::ArrowLeft, Key::ArrowRight] {
+            let mut keys = Keyboard::new();
+            keys.press(0, key, "");
+            assert!(!keys.press(499, Key::Enter, ""), "{key:?}");
+        }
+        // Shift alone writes nothing.
+        let mut keys = Keyboard::new();
+        keys.press(0, Key::ShiftLeft, "");
+        assert!(keys.press(30, Key::S, "s"));
+    }
+
+    /// In a terminal, `↑` and Enter are one command.
+    #[test]
+    fn a_key_to_read_with_ends_no_pause() {
+        let mut keys = Keyboard::new();
+        keys.typing.focused(keys.at(0));
+        keys.press(400, Key::ArrowUp, "");
+        assert!(!keys.press(600, Key::Enter, ""));
+        let mut keys = Keyboard::new();
+        keys.typing.focused(keys.at(0));
+        keys.press(600, Key::ArrowUp, "");
+        assert!(keys.press(700, Key::Enter, ""));
     }
 
     #[test]

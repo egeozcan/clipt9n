@@ -49,6 +49,64 @@ pub fn unowned_enter(ctx: &Context) -> bool {
     ctx.input(|i| i.key_pressed(egui::Key::Enter)) && ctx.memory(|m| m.focused().is_none())
 }
 
+/// A key that moves the selection.
+pub(crate) fn moves(key: egui::Key, modifiers: egui::Modifiers) -> bool {
+    use egui::Key;
+    match key {
+        Key::ArrowUp | Key::ArrowDown => !modifiers.any(),
+        Key::Tab => !modifiers.any() || modifiers.shift_only(),
+        _ => false,
+    }
+}
+
+/// A key that goes down, unless it only changes what others do.
+pub(crate) fn is_key_press(event: &egui::Event) -> bool {
+    use egui::Key;
+    let egui::Event::Key {
+        key, pressed: true, ..
+    } = event
+    else {
+        return false;
+    };
+    !matches!(
+        key,
+        Key::ShiftLeft
+            | Key::ShiftRight
+            | Key::ControlLeft
+            | Key::ControlRight
+            | Key::AltLeft
+            | Key::AltRight
+            | Key::SuperLeft
+            | Key::SuperRight
+            | Key::CapsLock
+            | Key::NumLock
+            | Key::ScrollLock
+            | Key::Fn
+    )
+}
+
+/// Whether somebody who writes a text for another app can have done this:
+/// everything that comes from the keyboard, except the few keys with which
+/// one reads in this window. What a key writes comes behind it, as text.
+pub(crate) fn is_writing(event: &egui::Event) -> bool {
+    use egui::{Event, ImeEvent, Key};
+    match event {
+        Event::Key { key, modifiers, .. } if is_key_press(event) => {
+            let turns_page = matches!(key, Key::PageUp | Key::PageDown) && !modifiers.any();
+            !turns_page && !moves(*key, *modifiers)
+        }
+        Event::Copy | Event::Cut | Event::Paste(_) | Event::PasteImage(_) => true,
+        Event::Ime(ImeEvent::Commit(text) | ImeEvent::Preedit { text, .. }) => !text.is_empty(),
+        _ => false,
+    }
+}
+
+/// Where the first of these is in a batch. If the app was busy, a word can
+/// come in one: what follows its first letter is no command.
+pub(crate) fn first_written(events: &[egui::Event]) -> Option<usize> {
+    events.iter().position(is_writing)
+}
+
 fn focused_control_id() -> Id {
     Id::unique("clipt9n.widgets.focused_control")
 }
@@ -655,7 +713,7 @@ fn button_colors(p: &Palette, kind: Kind, state: VisualState) -> ButtonColors {
     }
 }
 
-const ICON_SIZE: f32 = 16.0;
+pub const ICON_SIZE: f32 = 16.0;
 const ICON_GAP: f32 = 6.0;
 
 fn layout(ui: &Ui, s: &str, font: FontId, color: Color32) -> Arc<Galley> {
@@ -1267,6 +1325,12 @@ fn tone_colors(p: &Palette, tone: Tone) -> (Color32, Color32) {
     }
 }
 
+/// Width of a [`pill`].
+pub fn pill_width(ui: &Ui, label: &str) -> f32 {
+    let font = theme::strong_font(ui.ctx(), size::CAPTION);
+    layout(ui, label, font, Color32::PLACEHOLDER).size().x + 2.0 * space::S + 2.0
+}
+
 /// What a [`banner`] is painted on.
 pub fn banner_fill(ui: &Ui, tone: Tone) -> Color32 {
     tone_colors(theme::palette(ui), tone).0
@@ -1388,6 +1452,26 @@ pub fn banner(ui: &mut Ui, tone: Tone, message: &str) -> Response {
     let text = resp.rect.min + vec2(BANNER_TEXT_X, BANNER_PAD_Y);
     ui.painter().galley(text.round(), galley, ink);
     resp
+}
+
+/// A [`banner`] that is one line high, for a window without room for all of
+/// it. The whole message is read out, and shown under the pointer.
+pub fn banner_line(ui: &mut Ui, tone: Tone, message: &str) -> Response {
+    let ink = theme::palette(ui).ink;
+    let font = FontId::proportional(size::BODY);
+    let mut job = egui::text::LayoutJob::simple_singleline(message.to_owned(), font, ink);
+    let width = banner_text_width(ui.available_width());
+    job.wrap = egui::text::TextWrapping::truncate_at_width(width);
+    let galley = ui.painter().layout_job(job);
+    let height = banner_height(ui.ctx(), f32::INFINITY, "x");
+    let resp = banner_card(ui, tone, height, height / 2.0, message);
+    let text = resp.rect.min + vec2(BANNER_TEXT_X, (height - galley.size().y) / 2.0);
+    let is_cut = galley.elided;
+    ui.painter().galley(text.round(), galley, ink);
+    match is_cut {
+        true => resp.on_hover_text(message),
+        false => resp,
+    }
 }
 
 /// A [`banner`] without its text, for one that holds more than that.
@@ -1648,6 +1732,56 @@ pub fn field_row(
     .inner
 }
 
+/// The user started to move the window.
+#[derive(Debug, Clone, Copy)]
+struct Moving {
+    /// On egui's clock.
+    since: f64,
+    /// The window manager took the keyboard for it.
+    took_keyboard: bool,
+}
+
+fn moving_id() -> Id {
+    Id::unique("clipt9n.moving")
+}
+
+fn start_moving(ctx: &egui::Context) {
+    let moving = Moving {
+        since: ctx.input(|i| i.time),
+        took_keyboard: false,
+    };
+    ctx.data_mut(|d| d.insert_temp(moving_id(), moving));
+    ctx.send_viewport_cmd(ViewportCommand::StartDrag);
+}
+
+/// Whether the window is without the focus only because it is being moved.
+/// Some window managers take the keyboard as soon as the header is pressed,
+/// and give it back afterwards. Has to see every change of the focus.
+pub fn moving_took_focus(ctx: &egui::Context) -> bool {
+    let Some(moving) = ctx.data(|d| d.get_temp::<Moving>(moving_id())) else {
+        return false;
+    };
+    let (focused, now) = ctx.input(|i| (i.focused, i.time));
+    let is_over = match moving.took_keyboard {
+        true => focused,
+        // Later, the user went to another window.
+        false => now - moving.since > 1.0,
+    };
+    if is_over {
+        ctx.data_mut(|d| d.remove::<Moving>(moving_id()));
+        return false;
+    }
+    if !focused {
+        let took_keyboard = true;
+        let moving = Moving {
+            took_keyboard,
+            ..moving
+        };
+        ctx.data_mut(|d| d.insert_temp(moving_id(), moving));
+    }
+    !focused
+}
+
 /// Height of [`header`].
 pub const HEADER_HEIGHT: f32 = 44.0;
 
@@ -1664,7 +1798,7 @@ pub fn header(
     let (rect, drag) =
         ui.allocate_exact_size(vec2(ui.available_width(), HEADER_HEIGHT), Sense::DRAG);
     if drag.drag_started() {
-        ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
+        start_moving(ui.ctx());
     }
     ui.painter().rect_filled(rect, 0, p.surface);
     ui.painter().hline(
@@ -1748,7 +1882,7 @@ pub fn drag_strip(ui: &mut Ui, title: &str) -> Response {
     let (rect, drag) =
         ui.allocate_exact_size(vec2(ui.available_width(), DRAG_STRIP_HEIGHT), Sense::DRAG);
     if drag.drag_started() {
-        ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
+        start_moving(ui.ctx());
     }
     ui.painter().rect_filled(rect, 0, p.surface_2);
     ui.painter().hline(

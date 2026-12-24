@@ -239,6 +239,16 @@ impl Draft {
         Some(version.refined.as_deref().unwrap_or("Your edit"))
     }
 
+    /// The number of the shown version, counted from 1, if an earlier one has
+    /// the same [`Self::label`].
+    pub(super) fn number(&self) -> Option<usize> {
+        let label = |version: &Version| version.refined.clone();
+        let shown = self.shown.checked_sub(1)?;
+        let is_same = |version| label(version) == label(&self.newer[shown]);
+        let repeats = self.newer[..shown].iter().any(is_same);
+        repeats.then_some(self.shown + 1)
+    }
+
     /// The text field for the shown version. It is another one for each
     /// version that is written, so Undo never brings back the text of
     /// another version or result; the first key, which makes the version,
@@ -255,7 +265,12 @@ impl Draft {
     /// The version from the service that the shown one was edited from, or
     /// the shown one itself.
     pub(super) fn edited_from(&self) -> usize {
-        let mut version = self.shown;
+        self.service_version(self.shown)
+    }
+
+    /// The version from the service that `version` was edited from, or
+    /// `version` itself.
+    fn service_version(&self, mut version: usize) -> usize {
         while let Some(edit) = version.checked_sub(1).and_then(|at| self.newer.get(at)) {
             if edit.refined.is_some() {
                 break;
@@ -263,6 +278,14 @@ impl Draft {
             version = edit.made_from;
         }
         version
+    }
+
+    /// What the editor made, or was closed on, if that is the newest version,
+    /// and the version from the service that it was made from.
+    pub(super) fn last_edit(&self) -> Option<(usize, usize)> {
+        let edit = self.newer.len();
+        self.is_edit(edit)
+            .then(|| (self.service_version(edit), edit))
     }
 
     /// The place of `version` in [`Self::order`].

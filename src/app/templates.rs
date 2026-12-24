@@ -23,9 +23,7 @@ impl super::ClipApp {
     /// than discarding whatever the user has typed.
     pub(super) fn dispatch_edit_templates(&mut self, ctx: &egui::Context) {
         if matches!(self.app_state, super::AppState::ShowingTemplates { .. }) {
-            super::pure::reset_focus_loss_latch(&mut self.has_been_focused);
-            self.set_window_visible(ctx, true);
-            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            self.bring_to_front(ctx);
             crate::platform::current().activate_app();
             return;
         }
@@ -40,9 +38,7 @@ impl super::ClipApp {
         self.app_state = super::AppState::ShowingTemplates {
             model: Box::new(model),
         };
-        super::pure::reset_focus_loss_latch(&mut self.has_been_focused);
-        self.set_window_visible(ctx, true);
-        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        self.bring_to_front(ctx);
         crate::platform::current().activate_app();
     }
 

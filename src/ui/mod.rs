@@ -7,6 +7,7 @@ pub mod history;
 pub mod memory;
 pub mod prompt;
 pub mod result;
+pub mod screen_text;
 pub mod settings;
 pub mod setup;
 pub mod size_confirm;

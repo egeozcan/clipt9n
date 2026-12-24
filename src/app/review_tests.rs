@@ -40,7 +40,8 @@ impl Review {
             desktop,
             ctx: super::flow_tests::ctx(),
         };
-        review.frame(vec![]);
+        // Letters wait until the user can have seen it.
+        review.pause(500);
         review
     }
 
@@ -69,9 +70,10 @@ impl Review {
         }
     }
 
-    /// Nothing is pressed for `ms`.
+    /// Nothing is pressed for `ms`, with what the last key did on screen.
     pub(super) fn pause(&mut self, ms: u64) {
-        self.app.key_arming.pass_time(Duration::from_millis(ms));
+        self.frame(vec![]);
+        self.app.key_arming.let_pass(Duration::from_millis(ms));
     }
 
     pub(super) fn escape(&mut self) {
@@ -331,6 +333,7 @@ fn an_empty_text_is_not_copied() {
         .apply_held_list_outcome(&review.ctx, HeldListOutcome::Copy(id));
     review.frame(vec![]);
     assert!(review.copied().is_empty());
+    review.pause(500);
     review.letter('b');
     review.press(Key::Enter, "");
     assert_eq!(review.copied(), ["a"]);
@@ -524,6 +527,7 @@ fn b_goes_back_and_forth_and_loses_nothing() {
     review.letter('b');
     assert_eq!(review.text(), "xHello");
     review.letter('b');
+    review.pause(500);
 
     // An edit of the older version becomes the newest, and what it was made
     // from comes before it.
@@ -536,6 +540,7 @@ fn b_goes_back_and_forth_and_loses_nothing() {
     assert_eq!(review.text(), "Hello");
     review.click("Previous version");
     assert_eq!(review.text(), "xHello", "the other one is still there");
+    review.pause(500);
     review.letter('b');
     review.letter('b');
     assert_eq!(review.text(), "xHello", "B twice changes nothing");
@@ -644,9 +649,121 @@ fn letters_that_press_buttons_need_no_pause() {
     review.escape();
     review.letter('b');
     assert_eq!(review.text(), RIGHT, "right after the editor");
+    review.letter('b');
+    assert_ne!(review.text(), RIGHT, "and back again");
+    review.pause(500);
     let gen = review.app.dispatch_gen;
     review.letter('s');
     assert!(review.app.dispatch_gen > gen);
+}
+
+type Way = (&'static str, fn(&mut Review));
+
+/// The ways to get another text on screen, for one that has an edit.
+fn ways_to_another_text() -> [Way; 5] {
+    let answer = |review: &mut Review| {
+        let gen = review.app.dispatch_gen;
+        review.letter('s');
+        assert!(review.app.dispatch_gen > gen);
+        review.answer(Ok("Hi"));
+    };
+    [
+        ("a refinement", answer),
+        ("a cancelled one", |review| {
+            review.letter('s');
+            review.escape();
+        }),
+        ("held work", |review| {
+            let ctx = review.ctx.clone();
+            native_close(&mut review.app, &ctx);
+            let id = review.app.held[0].id;
+            review.app.open_held_list(false);
+            review.frame(vec![]);
+            let open = HeldListOutcome::Show(id);
+            review.app.apply_held_list_outcome(&ctx, open);
+        }),
+        ("B", |review| review.letter('b')),
+        ("the button", |review| review.click("Previous version")),
+    ]
+}
+
+/// Whoever goes on typing after a pause doesn't know yet that there is
+/// another text.
+#[test]
+fn letters_wait_when_another_text_appears() {
+    for (name, show) in ways_to_another_text() {
+        for (wait, sends) in [(0, false), (400, false), (500, true)] {
+            let mut review = Review::of("Hello");
+            review.letter('e');
+            review.write("x");
+            review.escape();
+            review.pause(5_000);
+            show(&mut review);
+            review.app.last_translation_at = None;
+            review.frame(vec![]);
+            assert_eq!(review.app.app_state.label(), "showing_result", "{name}");
+            review.pause(wait);
+            let gen = review.app.dispatch_gen;
+            review.letter('s');
+            assert_eq!(review.app.dispatch_gen > gen, sends, "{name}, {wait}");
+        }
+    }
+    // In the frame after B, which is the first with the other text.
+    let mut review = Review::of("Hello");
+    review.letter('e');
+    review.write("x");
+    review.escape();
+    review.pause(5_000);
+    let gen = review.app.dispatch_gen;
+    review.frame(down(Key::B, None, Modifiers::NONE, "b"));
+    review.frame(down(Key::S, None, Modifiers::NONE, "s"));
+    assert_eq!(review.text(), "Hello");
+    assert_eq!(review.app.dispatch_gen, gen);
+
+    // The first result: `Review::of` waits by itself.
+    let (dir, mut app, desktop) = new_app();
+    translating(&mut app, job("Hallo", true), true);
+    let ctx = super::flow_tests::ctx();
+    frame(&mut app, &ctx, vec![]);
+    app.key_arming.let_pass(Duration::from_secs(5));
+    finish(&mut app, Ok("Hello".into()));
+    let mut review = Review {
+        _dir: dir,
+        app,
+        desktop,
+        ctx,
+    };
+    review.frame(vec![]);
+    review.pause(400);
+    review.letter('e');
+    assert!(!review.editing());
+}
+
+/// The app was busy, and all of a word comes at once.
+#[test]
+fn only_the_first_key_of_a_batch_is_a_command() {
+    for (word, edits) in [("ae", false), ("5e", false), (" e", false), ("ea", true)] {
+        let mut review = Review::of("Hello");
+        review.pause(3_000);
+        let events = word.chars().flat_map(|c| {
+            let key = if c == ' ' { Key::Space } else { letter_key(c) };
+            down(key, None, Modifiers::NONE, &c.to_string())
+        });
+        review.frame(events.collect());
+        assert_eq!(review.editing(), edits, "{word}");
+    }
+}
+
+/// S is off for an empty or a very long text. Who presses it looks at this
+/// window all the same.
+#[test]
+fn a_letter_whose_button_is_off_blocks_nothing() {
+    let mut review = Review::of(&"word ".repeat(5_000));
+    let gen = review.app.dispatch_gen;
+    review.letter('s');
+    review.letter('e');
+    assert!(review.editing());
+    assert_eq!(review.app.dispatch_gen, gen);
 }
 
 /// A letter that did nothing is explained for as long as they do nothing.
@@ -773,6 +890,79 @@ fn a_screen_reader_is_told_what_is_shown() {
     assert_eq!(said(&mut review), "Fix grammar");
 }
 
+/// A window manager can take the keyboard to move the window. That is no
+/// click on another one.
+#[test]
+fn moving_the_window_does_not_close_it() {
+    // Its empty part.
+    const HEADER: egui::Pos2 = egui::pos2(400.0, 20.0);
+    let press = |pressed| Event::PointerButton {
+        pos: HEADER,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    let focus = |review: &mut Review, focused: bool, time: f64| {
+        let input = egui::RawInput {
+            focused,
+            time: Some(time),
+            ..Default::default()
+        };
+        let app = &mut review.app;
+        let ctx = &review.ctx;
+        let mut output = ctx.run_pass(input, |ctx| app.handle_focus_change(ctx));
+        output.textures_delta.clear();
+    };
+    for (lost_after, stays) in [(0.1, true), (1.5, false)] {
+        let mut review = Review::of("Hello");
+        focus(&mut review, true, 100.0);
+        review.frame(vec![Event::PointerMoved(HEADER)]);
+        review.frame(vec![press(true)]);
+        let now = review.ctx.input(|i| i.time);
+        focus(&mut review, true, now + 0.05);
+        focus(&mut review, false, now + lost_after);
+        let shows = |review: &Review| review.app.app_state.label() == "showing_result";
+        assert_eq!(shows(&review), stays, "{lost_after}");
+        if stays {
+            // As long as it takes. Afterwards, everything is as before.
+            focus(&mut review, false, now + 60.0);
+            assert!(shows(&review));
+            focus(&mut review, true, now + 61.0);
+            focus(&mut review, false, now + 61.1);
+            assert!(!shows(&review));
+        }
+        assert_eq!(held_kinds(&review.app), ["result"]);
+    }
+}
+
+/// Two versions can have the same name, and no key does nothing in silence.
+#[test]
+fn a_screen_reader_hears_of_every_version_and_of_letters_that_wait() {
+    let mut review = Review::of("Hello");
+    let says = |review: &mut Review, text: &str| {
+        let live = review.nodes(|node| {
+            let live = node.live() == Some(egui::accesskit::Live::Polite);
+            live.then(|| node.label()).flatten()
+        });
+        live.iter().any(|label| label == text)
+    };
+    for said in ["Shorter", "Shorter, version 3"] {
+        assert!(!says(&mut review, said));
+        review.app.last_translation_at = None;
+        review.letter('s');
+        review.answer(Ok("Hi"));
+        review.pause(500);
+        assert!(says(&mut review, said), "{said}");
+    }
+    let waits = "Letters work after a pause";
+    review.letter('x');
+    assert!(!says(&mut review, waits));
+    review.letter('e');
+    assert!(says(&mut review, waits));
+    review.pause(1_500);
+    assert!(!says(&mut review, waits));
+}
+
 /// Undo in the editor never brings back the text of another version.
 #[test]
 fn undo_stays_within_a_version() {
@@ -785,6 +975,7 @@ fn undo_stays_within_a_version() {
     review.write("x");
     review.escape();
     review.letter('b');
+    review.pause(500);
     review.letter('e');
     review.write("y");
     for _ in 0..5 {
