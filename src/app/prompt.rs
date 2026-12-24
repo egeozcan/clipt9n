@@ -157,13 +157,13 @@ impl super::ClipApp {
             self.cfg.hotkey.replace.copy_delay_ms,
         ) {
             // Not known to be selected now: the user sees it first, and
-            // Enter does what this shortcut would have done.
+            // Enter does what this shortcut would have done, if it is in the
+            // list.
             Ok(snapshot) if snapshot.last_highlighted => {
                 let slot = pure::inline_slot(self.state.last_slot, &self.cfg);
                 self.open_picker_with(ctx, snapshot);
-                let id = usize::from(slot).checked_sub(1);
-                let id = id.and_then(|i| crate::actions::STANDARD_IDS.get(i));
-                self.picker_focus = id.and_then(|id| self.row_of(id));
+                self.picker_focus = self.row_for_replace(slot);
+                self.picker_starts_without_row = self.picker_focus.is_none();
             }
             Ok(snapshot) => {
                 let slot = pure::inline_slot(self.state.last_slot, &self.cfg);
@@ -310,6 +310,7 @@ impl super::ClipApp {
         self.initial_focus_pending = true;
         // A new picker session: focus starts on the last-used slot.
         self.picker_focus = None;
+        self.picker_starts_without_row = false;
         self.picker_search = prompt::Search::default();
         // State before visibility: `set_window_visible` sizes the window
         // for the state it is about to show.
@@ -337,11 +338,14 @@ impl super::ClipApp {
         // Back from Held work restores the slot that had focus.
         let focus_target = if self.initial_focus_pending {
             self.initial_focus_pending = false;
-            Some(
-                self.picker_focus
-                    .or(self.prompt_model.last_slot)
-                    .unwrap_or(1),
-            )
+            let target = self.picker_focus.or_else(|| self.first_row());
+            if target.is_none() {
+                // Not on what had it in the last session either.
+                if let Some(old) = ctx.memory(|m| m.focused()) {
+                    ctx.memory_mut(|m| m.surrender_focus(old));
+                }
+            }
+            target
         } else {
             None
         };
@@ -365,7 +369,15 @@ impl super::ClipApp {
             }
             key => key,
         };
-        self.picker_search.into_list = key == Some(PickerKey::IntoList);
+        // With nothing selected yet, the arrow has nowhere to go from.
+        let enters = self.picker_starts_without_row
+            && ctx.memory(|m| m.focused().is_none())
+            && ctx.input(|i| i.key_pressed(Key::ArrowDown));
+        if enters {
+            // To the first row, not on to the second.
+            ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
+        }
+        self.picker_search.into_list = enters || key == Some(PickerKey::IntoList);
         let searched = !self.picker_search.query.is_empty();
         let click = prompt::draw_searching(
             ui,
@@ -777,13 +789,19 @@ impl super::ClipApp {
             PickerKey::Run { n, review } => (usize::from(n) - 1, review),
             // Erased in this very pass: the row that gets the focus back.
             PickerKey::RunFirst { review } if search.query.is_empty() => {
-                return Some((self.prompt_model.last_slot.unwrap_or(1), review));
+                return Some((self.first_row()?, review));
             }
             PickerKey::RunFirst { review } => (search.is_active().then_some(0)?, review),
             PickerKey::IntoList => return None,
         };
         let row = *search.shown.get(at).filter(|_| at < 9)?;
         Some((u8::try_from(row + 1).ok()?, review))
+    }
+
+    /// The row the picker starts on.
+    fn first_row(&self) -> Option<u8> {
+        let row = self.prompt_model.last_slot.unwrap_or(1);
+        (!self.picker_starts_without_row).then_some(row)
     }
 
     /// The picker's own keys, with the modifiers of the event that fired.
@@ -800,8 +818,8 @@ impl super::ClipApp {
                 };
                 return Some((outcome, i.modifiers));
             }
-            // No global Enter handler: a slot row is always focused after
-            // show_window (initial_focus_pending), and egui's Sense::click
+            // No global Enter handler: a slot row is focused after
+            // show_window (initial_focus_pending), or none is meant, and egui's Sense::click
             // handling fires the focused row's clicked() on Enter. The
             // digits run the first nine rows directly.
             for (key, n) in [

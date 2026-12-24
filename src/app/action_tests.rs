@@ -537,7 +537,7 @@ fn types(key: egui::Key, text: &str) -> Vec<egui::Event> {
 }
 
 impl Fixture {
-    fn open_picker(&mut self, ctx: &egui::Context) {
+    pub(super) fn open_picker(&mut self, ctx: &egui::Context) {
         self.app.last_translation_at = None;
         self.desktop.lock().unwrap().external_copy(TEXT);
         self.app.on_hotkey(ctx, HotkeyAction::Prompt);

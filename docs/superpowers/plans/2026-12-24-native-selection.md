@@ -404,7 +404,7 @@ geany, gnome-builder, emacs, gvim, Kiro, Antigravity, Neovide. macOS needs no su
 ### 5.5 Replace decision tree (`replace_selection_inline`, `finish_inline`)
 
 ```text
-after capture:  last_highlighted            → picker, on the standard action that Replace would run
+after capture:  last_highlighted            → picker, on the standard action that Replace would run (your-own-actions §3.4)
                 over confirm_size_threshold → size confirmation, then an ordinary picker job
 result has findings              → hold, `Result not pasted` (checked translations); nothing written, not even checked
 result == source (same_text)     → "Nothing to change"; history as usual

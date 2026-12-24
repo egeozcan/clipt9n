@@ -506,6 +506,7 @@ pub(super) fn test_app(glossary_path: PathBuf) -> super::ClipApp {
         has_been_focused: false,
         initial_focus_pending: false,
         picker_focus: None,
+        picker_starts_without_row: false,
         picker_search: Default::default(),
         dispatch_gen: 0,
         last_translation_at: None,

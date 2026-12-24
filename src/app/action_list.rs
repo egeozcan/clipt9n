@@ -334,6 +334,25 @@ impl super::ClipApp {
         u8::try_from(at + 1).ok()
     }
 
+    /// Number of the row for what the Replace shortcut runs: the standard
+    /// action `slot`, else the first standard one that is left. The shortcut
+    /// always sends to the main provider, so a row that doesn't is none.
+    pub(super) fn row_for_replace(&self, slot: u8) -> Option<u8> {
+        let rows = &self.prompt_model.actions;
+        let fits = |id: &str| {
+            let row = self.row_of(id)?;
+            let sends_elsewhere = rows[usize::from(row) - 1].destination.is_some();
+            (!sends_elsewhere).then_some(row)
+        };
+        let same = usize::from(slot).checked_sub(1);
+        let same = same.and_then(|i| actions::STANDARD_IDS.get(i));
+        same.and_then(|id| fits(id)).or_else(|| {
+            let ids = rows.iter().map(|row| row.id.as_str());
+            ids.filter(|id| actions::STANDARD_IDS.contains(id))
+                .find_map(fits)
+        })
+    }
+
     /// Number of the row that was used last. `last_action` is missing after
     /// an older version ran, and may name an action that was deleted.
     fn last_row(&self) -> Option<u8> {

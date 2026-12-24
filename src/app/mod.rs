@@ -403,6 +403,10 @@ pub struct ClipApp {
     /// The slot row that last held keyboard focus in this picker session
     /// — where focus returns after Held work's Back (`None` → last used).
     picker_focus: Option<u8>,
+    /// In this picker session no row is selected until the user chooses one:
+    /// the row it would start on sends to another provider than the shortcut
+    /// that opened it.
+    picker_starts_without_row: bool,
     /// The picker's search field, empty at every summon.
     picker_search: crate::ui::prompt::Search,
 
@@ -632,6 +636,7 @@ impl ClipApp {
             has_been_focused: false,
             initial_focus_pending: false,
             picker_focus: None,
+            picker_starts_without_row: false,
             picker_search: Default::default(),
             dispatch_gen: 0,
             last_translation_at: None,

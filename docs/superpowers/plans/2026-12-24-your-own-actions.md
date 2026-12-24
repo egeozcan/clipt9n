@@ -380,6 +380,10 @@ The Replace shortcut keeps `pure::inline_slot` unchanged: `last_slot`, otherwise
 main connection with its model, whatever actions.toml says about that action. So giving Fix grammar another model or
 provider changes neither what the shortcut does nor where it sends.
 
+In a terminal on X11 it opens the picker instead (native-selection §5.4), on the row of that action. If the row was deleted or
+sends to another provider, the picker starts on the first standard action that sends to the main provider. If there is
+none, no row is selected: Enter runs nothing, `↓` selects the first row.
+
 ### 3.5 Shortcuts per action
 
 ```rust
@@ -694,6 +698,7 @@ its own small `weight()`.
 | Risk | Answer |
 |---|---|
 | Text goes to a provider the user forgot about | destination on the row, in the size question, at the shortcut; the Replace shortcut stays on the main connection |
+| The window changes right after the shortcut | Known limit: what counts is the window in front when the keys come up, if that is within 500 ms. So if the user keeps the modifiers down and switches windows in that time, the new window's selection is read. The wait is meant that way (native-selection §5.3): letting go of Alt+Tab is what switches the window, and the shortcut then belongs to the new one. After 500 ms another window is not read. |
 | Digits change after moving or deleting | only by the user's own action; the page numbers rows live; broken rows keep their place |
 | A letter typed by habit starts a search | only with more than nine actions; Esc clears; nothing is sent |
 | A variable named for an action gets another address's key later | blocked while the main connection uses it for another address; beyond that it is the user's own setting outside clipt9n |

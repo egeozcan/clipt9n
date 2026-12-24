@@ -797,6 +797,110 @@ fn private(output: &str) -> String {
     )
 }
 
+/// Replace always sends to the main provider. In a terminal the picker opens
+/// instead: if the standard action it means is gone, Enter must not run the
+/// user's own one that ran last, which sends somewhere else.
+#[test]
+fn replace_in_a_terminal_starts_on_no_row_that_sends_elsewhere() {
+    use egui::Key::{ArrowDown, Backspace, Enter};
+    std::env::set_var("CLIPT9N_OWN_KEYS_KEY", "sk-private");
+    let list = private("");
+    let at = list.find("[[connection]]").unwrap();
+    let connection = &list[at..];
+    let elsewhere = "provider = \"openai\"\nmodel = \"small\"\n";
+    let own = |n: usize| -> String {
+        let one = |i| {
+            format!(
+                "[[action]]\nid = \"own-{i}\"\nname = \"Own {i}\"\ndoes = \"rewrite\"\n{elsewhere}"
+            )
+        };
+        (1..=n).map(one).collect()
+    };
+    let open = |rows: &str| {
+        let (mut f, _) = app(&format!("{rows}{connection}"), "");
+        f.app.state.last_action = Some("own-1".into());
+        f.app.state.last_slot = Some(7);
+        {
+            let mut desktop = f.desktop.lock().unwrap();
+            desktop.gestures = Gestures::Neither;
+            desktop.native = SelectionRead::Text(NativeSelection {
+                text: "ls -l".into(),
+                range: None,
+                focused: false,
+                writable: false,
+                web: false,
+                may_be_cut: false,
+            });
+        }
+        let ctx = ctx();
+        // The last session left the focus on the first row.
+        f.open_picker(&ctx);
+        frame(&mut f.app, &ctx, vec![]);
+        assert_eq!(f.app.picker_focus, Some(1));
+        f.app.dismiss_to_idle(&ctx);
+        f.app.on_hotkey(&ctx, HotkeyAction::Replace);
+        assert!(matches!(f.app.app_state, AppState::Showing));
+        frame(&mut f.app, &ctx, vec![]);
+        frame(&mut f.app, &ctx, vec![]);
+        (f, ctx)
+    };
+    let standard = |id: &str, more: &str| format!("[[action]]\nid = \"{id}\"\n{more}");
+    let (rewrite, grammar) = (standard("rewrite", ""), standard("fix_grammar", ""));
+    let rewrite_elsewhere = standard("rewrite", elsewhere);
+    for (rows, row) in [
+        (own(2) + &grammar + &rewrite, 4),
+        // Deleted, or sent somewhere else by the user.
+        (own(2) + &grammar, 3),
+        (own(2) + &rewrite_elsewhere + &grammar, 4),
+    ] {
+        let (mut f, ctx) = open(&rows);
+        assert_eq!(f.app.picker_focus, Some(row), "{rows}");
+        f.press(&ctx, Enter);
+        settle(&mut f.app);
+        assert_eq!(f.sent().remove(0).to, "main", "{rows}");
+    }
+
+    // None is left: Enter runs nothing until the user has chosen a row.
+    for (rows, n) in [
+        (own(2), 2),
+        (own(2) + &rewrite_elsewhere, 3),
+        // With the search field.
+        (own(12), 12),
+    ] {
+        let (mut f, ctx) = open(&rows);
+        assert_eq!(f.app.prompt_model.actions.len(), n);
+        assert_eq!(f.app.picker_focus, None, "{n}");
+        f.press(&ctx, Enter);
+        if n == 12 {
+            // Searched, and erased again.
+            let key = |pressed| key_event(egui::Key::O, pressed, egui::Modifiers::NONE);
+            let o = vec![key(true), egui::Event::Text("o".into()), key(false)];
+            frame(&mut f.app, &ctx, o);
+            assert_eq!(f.app.picker_search.query, "o");
+            f.press(&ctx, Backspace);
+            f.press(&ctx, Enter);
+        }
+        // Held work and back.
+        f.app.initial_focus_pending = true;
+        frame(&mut f.app, &ctx, vec![]);
+        f.press(&ctx, Enter);
+        assert_eq!(f.app.dispatch_gen, 0, "{n}");
+        assert!(matches!(f.app.app_state, AppState::Showing), "{n}");
+
+        f.press(&ctx, ArrowDown);
+        assert_eq!(f.app.picker_focus, Some(1), "{n}");
+        f.press(&ctx, ArrowDown);
+        assert_eq!(f.app.picker_focus, Some(2), "{n}");
+        f.press(&ctx, Enter);
+        settle(&mut f.app);
+        assert_eq!(f.sent().remove(0).to, GATEWAY);
+        // The next session starts as always.
+        f.open_picker(&ctx);
+        frame(&mut f.app, &ctx, vec![]);
+        assert_eq!(f.app.picker_focus, f.app.prompt_model.last_slot);
+    }
+}
+
 /// A system on which the shortcuts are pressed for real: the ids of K, C
 /// and V, and where their events go.
 struct Pressed {

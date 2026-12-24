@@ -57,7 +57,7 @@ When the request finishes, clipt9n shows a metadata-only completion notification
 
 **Result.** Each action copies its result, opens it in Review, or replaces the selection. Replacing needs a shortcut, because only then is the selection still where it was; from the picker such an action copies.
 
-**Shortcut.** An action's own shortcut runs it on the selected text without the picker, right after you save. If the text is long, clipt9n asks first. If nothing is selected, nothing is sent: the clipboard is not used instead. Some editors copy the line of the cursor in that case. If a text may be such a line, the picker opens with it, labeled **Maybe nothing is selected**, and you decide; on Windows clipt9n [can't always tell](#selected-text). Selections are read and replaced as described under [Selected Text](#selected-text). If another app already has the keys, Settings says so and the action still works in the picker.
+**Shortcut.** An action's own shortcut runs it on the selected text without the picker, right after you save. If the text is long, clipt9n asks first. If nothing is selected, nothing is sent: the clipboard is not used instead. Some editors copy the line of the cursor in that case. If a text may be such a line, the picker opens with it, labeled **Maybe nothing is selected**, and you decide; clipt9n [can't always tell](#selected-text), above all on Windows and with `--selection=copy`. Selections are read and replaced as described under [Selected Text](#selected-text). If another app already has the keys, Settings says so and the action still works in the picker.
 
 **Another provider or model.** An action can use another model, or another provider with a connection and a key of its own. The picker marks such actions with the address they send to. An action that can't reach its provider never falls back to your main one: it says what is missing. The `Cmd+Option+U` shortcut always uses your main provider and model.
 
@@ -125,7 +125,7 @@ Good to know:
 - The result is inserted as plain text. Bold words, links and lists inside the selection lose their formatting.
 - Password fields are not read.
 - If the clipboard holds something clipt9n can't put back, such as files or an entry from a password manager, clipt9n leaves it alone and tells you. In apps where the selection has to be copied, copy the text yourself then and press `Cmd+Option+T`.
-- On Windows, some editors (Obsidian, Overleaf, VS Code) copy the whole line when nothing is selected, and clipt9n can't tell. The shortcut then sends that line. In web editors a replacement is inserted at the caret; one undo removes it.
+- Some editors (Obsidian, Overleaf, VS Code) copy the whole line when nothing is selected. On Windows, with `--selection=copy`, and in macOS apps that don't say what is selected, clipt9n can't tell, so the shortcut sends that line. In web editors a replacement is then inserted at the caret; one undo removes it. On Linux, `Super+Alt+U` sends such a line too, but only copies the result.
 - On Windows, apps that run as administrator can't be read.
 - clipt9n doesn't recognize a terminal inside a web page, a remote desktop or a virtual machine. A copy there can interrupt the running command, so don't use the selection shortcuts in one, and don't switch to one while a replacement is running.
 
