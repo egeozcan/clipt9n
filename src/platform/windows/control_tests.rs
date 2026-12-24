@@ -983,6 +983,96 @@ fn a_clipboard_that_would_lose_something_is_not_taken() {
     assert_eq!(copied().html, CopiedHtml::Unreadable);
 }
 
+/// The counter of the clipboard is 0 before the first copy, and also without
+/// access to the clipboard. A window station has a clipboard of its own, so a
+/// new one is like a session that has just begun. It belongs to a whole
+/// process: this test, started once more.
+#[test]
+fn an_untouched_clipboard_is_told_from_a_refused_one() {
+    #[link(name = "user32")]
+    extern "system" {
+        fn CreateWindowStationW(
+            name: *const u16,
+            flags: u32,
+            access: u32,
+            security: *const std::ffi::c_void,
+        ) -> isize;
+        fn SetProcessWindowStation(station: isize) -> i32;
+    }
+    /// `WINSTA_ALL_ACCESS`, and in it the right to use the clipboard.
+    const ALL: u32 = 0x37f;
+    const CLIPBOARD: u32 = 0x4;
+
+    const VARIABLE: &str = "CLIPT9N_NEW_STATION";
+    if std::env::var_os(VARIABLE).is_none() {
+        let run = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "--nocapture"])
+            .arg("platform::windows::control_tests::an_untouched_clipboard_is_told_from_a_refused_one")
+            .env(VARIABLE, "1")
+            .output()
+            .unwrap();
+        let output = String::from_utf8_lossy(&run.stdout) + String::from_utf8_lossy(&run.stderr);
+        assert!(run.status.success(), "{output}");
+        assert!(output.contains("1 passed"), "{output}");
+        return;
+    }
+    // Without a name, the second call opens the station of the first.
+    let enter = |access| {
+        // SAFETY: no pointers but null ones, which stand for the defaults.
+        unsafe {
+            let station = CreateWindowStationW(std::ptr::null(), 0, access, std::ptr::null());
+            assert_ne!(station, 0);
+            assert_ne!(SetProcessWindowStation(station), 0);
+        }
+    };
+    let revisions = || {
+        let baseline = WindowsPlatform.read_clipboard_baseline();
+        (
+            WindowsPlatform.clipboard_revision(),
+            baseline.map(|baseline| (baseline.plain, baseline.text, baseline.revision)),
+            snapshot().map(|(_, revision)| revision),
+        )
+    };
+    enter(ALL);
+    assert_eq!(revisions(), (Some(0), Some((true, None, 0)), Some(0)));
+    enter(ALL & !CLIPBOARD);
+    assert_eq!(revisions(), (None, None, None));
+
+    enter(ALL);
+    let mut io = SystemDesktopIo::new(SelectionMode::Copy);
+    io.write_clipboard("mine").unwrap();
+    let now = io.clipboard_revision().unwrap();
+    assert!(now > 0);
+    let text = Some("mine".to_string());
+    assert_eq!(revisions(), (Some(now), Some((true, text, now)), Some(now)));
+    enter(ALL & !CLIPBOARD);
+    assert_eq!(revisions(), (None, None, None));
+}
+
+/// Only for a session in which nothing has been copied yet: the workflow
+/// runs it before all others.
+#[test]
+fn the_first_copy_of_a_session_is_read() {
+    let host = Host::start();
+    if WindowsPlatform.clipboard_revision() != Some(0) {
+        println!("something has been copied in this session");
+        return;
+    }
+    host.fill(EDIT, "Hallo,\r\n[Guten Morgen]!");
+    if !host.come_forward(EDIT) {
+        say("SKIPPED the first copy, the test's window didn't get the focus");
+        return;
+    }
+    with_the_focus(&host, "the first copy", || {
+        let captured = SystemDesktopIo::new(SelectionMode::Copy)
+            .capture_selection(CapturePurpose::Replace, Duration::from_millis(500));
+        assert_eq!(captured.unwrap().selected_text, "Guten Morgen");
+        assert_eq!(WindowsPlatform.clipboard_is_plain(), Some(true));
+        let now = WindowsPlatform.read_clipboard_baseline().unwrap();
+        assert_eq!(now.text, None, "empty, as it was");
+    });
+}
+
 /// With the focus and real keystrokes, if this desktop lets a test have
 /// them. It says which of these happened.
 #[test]
@@ -1095,121 +1185,4 @@ fn replace_with_keystrokes(host: &Host) {
     std::thread::sleep(Duration::from_millis(1200));
     assert_eq!(host.text(EDIT), "Hallo,\nGuten Morgen!", "nothing was sent");
     assert_eq!(host.text(ONE_LINE), "");
-}
-
-/// Temporary: what does the counter say?
-#[test]
-fn diag_counter() {
-    use windows_sys::Win32::Foundation::{GetLastError, SetLastError};
-    use windows_sys::Win32::System::DataExchange::*;
-    #[link(name = "user32")]
-    extern "system" {
-        fn CreateWindowStationW(
-            name: *const u16,
-            flags: u32,
-            access: u32,
-            security: *const std::ffi::c_void,
-        ) -> isize;
-        fn OpenWindowStationW(name: *const u16, inherit: i32, access: u32) -> isize;
-        fn SetProcessWindowStation(station: isize) -> i32;
-        fn GetProcessWindowStation() -> isize;
-    }
-    if std::env::var_os("DIAG_COUNTER").is_none() {
-        return;
-    }
-    fn look(what: &str) {
-        unsafe {
-            SetLastError(0);
-            let sequence = GetClipboardSequenceNumber();
-            let e1 = GetLastError();
-            SetLastError(0);
-            let count = CountClipboardFormats();
-            let e2 = GetLastError();
-            SetLastError(0);
-            let available = IsClipboardFormatAvailable(13);
-            let e3 = GetLastError();
-            SetLastError(0);
-            let owner = GetClipboardOwner();
-            let e4 = GetLastError();
-            SetLastError(0);
-            let opened = OpenClipboard(std::ptr::null_mut());
-            let e5 = GetLastError();
-            let inside = GetClipboardSequenceNumber();
-            if opened != 0 {
-                CloseClipboard();
-            }
-            println!("DIAG {what}: sequence {sequence} (error {e1}), {count} formats ({e2}), text {available} ({e3}), owner {} ({e4}), opened {opened} ({e5}), sequence inside {inside}, after {}, revision {:?}, baseline {:?}", !owner.is_null(), GetClipboardSequenceNumber(), WindowsPlatform.clipboard_revision(), WindowsPlatform.read_clipboard_baseline().map(|b| (b.plain, b.text.is_some(), b.revision)));
-        }
-    }
-    unsafe {
-        look("the session");
-        let own = GetProcessWindowStation();
-        let name = wide_null_terminated("clipt9n-fresh");
-        const ALL: u32 = 0x37f;
-        const CLIPBOARD: u32 = 0x4;
-        SetLastError(0);
-        let fresh = CreateWindowStationW(name.as_ptr(), 0, ALL, std::ptr::null());
-        println!("DIAG created {fresh:#x}, error {}", GetLastError());
-        SetLastError(0);
-        println!(
-            "DIAG set {} {}",
-            SetProcessWindowStation(fresh),
-            GetLastError()
-        );
-        look("a fresh station");
-        SetLastError(0);
-        let refused = OpenWindowStationW(name.as_ptr(), 0, ALL & !CLIPBOARD);
-        println!("DIAG opened {refused:#x}, error {}", GetLastError());
-        println!(
-            "DIAG set {} {}",
-            SetProcessWindowStation(refused),
-            GetLastError()
-        );
-        look("a fresh station without access");
-        println!("DIAG set {}", SetProcessWindowStation(fresh));
-        println!(
-            "DIAG write {:?}",
-            SystemDesktopIo::new(SelectionMode::Auto)
-                .write_clipboard("mine")
-                .is_ok()
-        );
-        look("the station after a write");
-        println!("DIAG set {}", SetProcessWindowStation(refused));
-        look("the same without access");
-        let name = wide_null_terminated("WinSta0");
-        SetLastError(0);
-        let refused = OpenWindowStationW(name.as_ptr(), 0, ALL & !CLIPBOARD);
-        println!("DIAG opened {refused:#x}, error {}", GetLastError());
-        println!(
-            "DIAG set {} {}",
-            SetProcessWindowStation(refused),
-            GetLastError()
-        );
-        look("the session without access");
-        println!("DIAG set {}", SetProcessWindowStation(own));
-        look("the session again");
-    }
-}
-
-/// Temporary: the first capture of a session.
-#[test]
-fn diag_first_capture() {
-    use windows_sys::Win32::System::DataExchange::GetClipboardSequenceNumber;
-    if std::env::var_os("DIAG_COUNTER").is_none() {
-        return;
-    }
-    let host = Host::start();
-    assert!(host.come_forward(EDIT));
-    for _ in 0..2 {
-        host.fill(EDIT, "Hallo,\r\n[Guten Morgen]!");
-        let before = unsafe { GetClipboardSequenceNumber() };
-        let captured = SystemDesktopIo::new(SelectionMode::Copy)
-            .capture_selection(CapturePurpose::Replace, Duration::from_millis(80));
-        println!(
-            "DIAG counter {before}, capture {:?}, counter {}",
-            captured.map(|c| c.selected_text),
-            unsafe { GetClipboardSequenceNumber() }
-        );
-        std::thread::sleep(Duration::from_millis(300));
-    }
 }
