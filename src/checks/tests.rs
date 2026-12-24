@@ -867,6 +867,30 @@ fn a_long_span_is_shortened_in_the_middle() {
     }
 }
 
+/// The end of the line may be cut off.
+#[test]
+fn a_line_without_room_begins_with_what_is_wrong() {
+    let term = Issue::Term {
+        source: "Vorgang".into(),
+        target: "case".into(),
+    };
+    let link = "https://www.example.com/overview?page=17";
+    for (issue, line) in [
+        (
+            Issue::Number("1,234.56".into()),
+            "number missing or changed: 1,234.56",
+        ),
+        (
+            Issue::Span(link.into()),
+            "missing or changed: https://www.ex…view?page=17",
+        ),
+        (term, "glossary term not used: “case” (for “Vorgang”)"),
+        (Issue::Missing, "a paragraph or line may be missing"),
+    ] {
+        assert_eq!(issue.cut_line(), line);
+    }
+}
+
 /// A decomposed letter is compared as the one in the lists.
 #[test]
 fn every_accent_of_the_words_is_known() {

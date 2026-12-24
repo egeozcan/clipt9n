@@ -270,15 +270,125 @@ fn the_held_list_shows_a_damaged_result_instead_of_copying_it() {
     }
 }
 
-/// The window of a small screen, at 125 %.
+fn numbers(count: usize) -> Vec<Finding> {
+    let finding = |n| Finding {
+        issue: Issue::Number(format!("{}", 1_000 + n)),
+        near: Some("The laptop costs 1,234.56 dollars and…".into()),
+    };
+    (1..=count).map(finding).collect()
+}
+
+/// Down to the window of a very small screen, whatever is shown. A button
+/// that is off would have no visible reason.
 #[test]
 fn copy_is_within_reach_in_a_small_window() {
-    let model = review(&findings(), None);
-    let harness = window(vec2(416.0, 304.0), move |ui| {
-        let _ = ui::result::draw(ui, &model);
-    });
-    harness.get_by_label_contains("Check this before you use it:");
-    assert!(ui::result::copy_enabled(&harness.ctx));
+    for size in [vec2(416.0, 304.0), vec2(480.0, 300.0)] {
+        for (found, banner) in [
+            (findings(), None),
+            (numbers(1), None),
+            (numbers(20), None),
+            (findings(), Some(COPY_FAILED)),
+            (numbers(20), Some(COPY_FAILED)),
+            (Vec::new(), Some(COPY_FAILED)),
+        ] {
+            let what = format!("{size}, {} findings, {banner:?}", found.len());
+            let model = review(&found, banner);
+            let mut harness = window(size, move |ui| {
+                let _ = ui::result::draw(ui, &model);
+            });
+            let copy = |harness: &Harness<'_>, state: &str| {
+                assert!(ui::result::copy_enabled(&harness.ctx), "{what}, {state}");
+                let warning = harness.query_by_label_contains("Check this before you use it:");
+                if let Some(warning) = warning {
+                    let inside = body(harness, size).contains_rect(warning.rect());
+                    assert!(inside, "{what}, {state}: {:?}", warning.rect());
+                }
+            };
+            copy(&harness, "as opened");
+            // Under both banners there is no room for Source.
+            let source = harness.query_by_label("Source").is_some();
+            assert_eq!(source, banner.is_none() || found.is_empty(), "{what}");
+            if source {
+                harness.get_by_label("Source").click();
+                harness.run_steps(3);
+                copy(&harness, "Source open");
+            }
+            if found.len() > 1 {
+                harness.get_by_label_contains("Show all").click();
+                harness.run_steps(3);
+                copy(&harness, "all shown");
+                harness.get_by_label("Show less");
+            }
+        }
+    }
+}
+
+/// With the keyboard alone: the button says how many there are and whether
+/// they are shown, and the list scrolls to the last one.
+#[test]
+fn every_finding_can_be_read() {
+    for width in WIDTHS {
+        for count in [5, 20] {
+            let size = vec2(width, 380.0);
+            let model = review(&numbers(count), None);
+            let mut harness = window(size, move |ui| {
+                let _ = ui::result::draw(ui, &model);
+            });
+            let all = format!("Show all {count}");
+            let button = harness.get_by_label(&all);
+            assert_eq!(button.accesskit_node().data().is_expanded(), Some(false));
+            let list = format!("{count} possible problems");
+            assert!(harness.query_by_label(&list).is_none());
+
+            let focus = |harness: &mut Harness<'_>, label: &str| {
+                for _ in 0..12 {
+                    harness.key_press(egui::Key::Tab);
+                    harness.run_steps(2);
+                    let node = harness.query_all_by_label(label).next();
+                    if node.is_some_and(|node| node.is_focused()) {
+                        return;
+                    }
+                }
+                panic!("{label} can't have the focus");
+            };
+            focus(&mut harness, &all);
+            harness.key_press(egui::Key::Enter);
+            harness.run_steps(3);
+            let button = harness.get_by_label("Show less");
+            assert_eq!(button.accesskit_node().data().is_expanded(), Some(true));
+            assert!(ui::result::copy_enabled(&harness.ctx));
+            let warning = harness.get_by_label_contains("Check this before you use it:");
+            let warning = warning.rect();
+            assert!(body(&harness, size).contains_rect(warning));
+
+            let last = format!("the number {} is missing or changed", 1_000 + count);
+            let text = |harness: &Harness<'_>| {
+                let all = harness.get_all_by_label_contains(&last);
+                let texts = all.map(|node| node.rect());
+                texts
+                    .max_by(|a, b| a.height().total_cmp(&b.height()))
+                    .unwrap()
+            };
+            if count > 5 {
+                assert!(text(&harness).bottom() > warning.bottom());
+                focus(&mut harness, &list);
+                harness.key_press(egui::Key::PageDown);
+                harness.run_steps(60);
+                let once = text(&harness);
+                harness.key_press(egui::Key::End);
+                harness.run_steps(60);
+                assert!(text(&harness).bottom() < once.bottom());
+                assert!(text(&harness).bottom() <= warning.bottom());
+                harness.key_press(egui::Key::Home);
+                harness.run_steps(60);
+                assert!(text(&harness).top() >= warning.top());
+            }
+
+            harness.get_by_label("Show less").click();
+            harness.run_steps(3);
+            harness.get_by_label(&all);
+        }
+    }
 }
 
 // ---------------------------------------------------------------------

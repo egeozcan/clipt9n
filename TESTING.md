@@ -141,7 +141,7 @@ The warning never means that the rest is right: a wrong word, a changed name, a 
 | Any | Switch the network off after a few parts, on again, then Retry | The failed request says how many parts are kept; Retry sends the rest | [ ] |
 | Any | Switch to another app while it runs, then quit from the tray menu | Quit asks; Cancel lets it run on, hidden | [ ] |
 | Any | Put a glossary term into the text that the model won't use, and translate | A warning names the term; after Copy, the same text is copied without one | [ ] |
-| macOS | VoiceOver during a long text, a wait for the rate limit and a warning | Each part is announced once; the warning is read with all its lines; Tab reaches Source, Discard, Later and Copy | [ ] |
+| macOS | VoiceOver during a long text, a wait for the rate limit and a warning | Each part is announced once; the warning is read with its first 12 lines; Tab reaches Show all, the open list, Source, Discard, Later and Copy, and the arrow keys scroll the list | [ ] |
 | Windows | The same with Narrator | As above | [ ] |
 
 ## Selected text matrix

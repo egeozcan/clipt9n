@@ -76,9 +76,11 @@ pub fn copy_enabled(ctx: &egui::Context) -> bool {
         .unwrap_or(false)
 }
 
-/// Height of the expanded Source block, if there is room for it.
+/// Height of the expanded Source block, if there is room for it, and what
+/// it keeps as long as the result card can be shorter. The least is one row.
 const SOURCE_BLOCK: f32 = 84.0;
-const SOURCE_BLOCK_MIN: f32 = 40.0;
+const SOURCE_BLOCK_WANTED: f32 = 40.0;
+const SOURCE_BLOCK_MIN: f32 = 20.0;
 /// Smallest height of the result card, and what it keeps as long as the
 /// warning and Source can be shorter.
 const CARD_MIN: f32 = 48.0;
@@ -134,28 +136,42 @@ fn body(ui: &mut egui::Ui, model: &ResultModel) {
             let mut open = ui
                 .ctx()
                 .data(|d| d.get_temp::<bool>(source_open_id()).unwrap_or(false));
-            let mut source_h = 0.0;
+            let width = ui.available_width();
+            let banner_h = model.banner.as_ref().map_or(0.0, |banner| {
+                widgets::banner_height(ui.ctx(), width, banner) + space::S
+            });
+            let check_h = model.check.as_ref().map_or(0.0, |_| {
+                check::wanted_height(ui.ctx(), model.item_id) + space::S
+            });
             // The rows below the result card, without the text of Source.
-            let mut below = 0.0;
-            if !model.original {
-                below += theme::control_height(ui.ctx()) + space::S;
-                below += if open { space::S } else { 0.0 };
-            }
+            let source_row = theme::control_height(ui.ctx()) + space::S;
+            // In a very low window both banners take its place: without the
+            // room for them and the result, Copy would be off.
+            let least = check_h + banner_h + CARD_MIN + source_row + space::S;
+            let has_source = !model.original && ui.available_height() >= least + SOURCE_BLOCK_MIN;
+            open &= has_source;
+            let mut below = if has_source { source_row } else { 0.0 };
+            below += if open { space::S } else { 0.0 };
             if let Some(view) = &model.check {
-                let width = ui.available_width();
-                let banner = model.banner.as_ref().map_or(0.0, |banner| {
-                    widgets::banner_height(ui.ctx(), width, banner) + space::S
-                });
-                let source = if open { SOURCE_BLOCK_MIN } else { 0.0 };
-                let others = banner + CARD_WANTED + below + source + space::S;
-                check::banner(ui, view, ui.available_height() - others);
+                // Who opens the list wants to read it.
+                let wanted = if check::is_open(ui.ctx(), model.item_id) {
+                    CARD_MIN
+                } else {
+                    CARD_WANTED
+                };
+                let source = if open { SOURCE_BLOCK_WANTED } else { 0.0 };
+                let others = banner_h + wanted + below + source + space::S;
+                let height = ui.available_height() - others;
+                check::banner(ui, view, model.item_id, height);
             }
             if let Some(banner) = &model.banner {
                 widgets::banner(ui, Tone::Bad, banner);
             }
-            if open && !model.original {
-                let left = ui.available_height() - below - CARD_WANTED;
-                source_h = left.clamp(SOURCE_BLOCK_MIN, SOURCE_BLOCK);
+            let mut source_h = 0.0;
+            if open {
+                let left = ui.available_height() - below;
+                source_h = (left - CARD_WANTED).clamp(SOURCE_BLOCK_WANTED, SOURCE_BLOCK);
+                source_h = source_h.min(left - CARD_MIN).max(SOURCE_BLOCK_MIN);
             }
             let card_h = (ui.available_height() - below - source_h).max(CARD_MIN);
             let w = ui.available_width();
@@ -180,7 +196,7 @@ fn body(ui: &mut egui::Ui, model: &ResultModel) {
                             );
                         });
                 });
-            if model.original {
+            if !has_source {
                 return;
             }
             let toggle = ui.horizontal(|ui| {

@@ -62,8 +62,11 @@ Check this before you use it:
 • a paragraph or line may be missing
 • the number 1,234.56 is missing or changed, near “The laptop costs…”
 • {name} is missing or changed, near “Hello {name}, your…”
-and 2 more
 ```
+
+If something is left out, a button stands beside the title: `Show all 5`, or `Show in full` if only the ends of lines are missing.
+It opens the list of all findings, which scrolls inside the banner, with the pointer or with the arrow keys, Page Up, Page Down,
+Home and End while it has the focus. `Show less` closes it. Copy stays where it is.
 
 `near “…”` = the first words (≤ 40 characters) of the source paragraph the finding belongs to, whenever it is known. If not (a
 missing paragraph), several-part jobs name the start of the part, one-part jobs say nothing.
@@ -84,9 +87,12 @@ missing paragraph), several-part jobs name the start of the part, one-part jobs 
 
 **Room for it.** Copy is enabled only when everything fits (`result::copy_enabled`). This plan adds **no window size**: Review
 gets one from review-that-learns, whose `wanted_height` measures the banner. Until that lands, 520×380 has to do. The banner takes
-the first of these that leaves the result card 72 pt: whole lines; lines cut with `…`; one line and the count; with a second
-banner and Source open, two rows, `Check before you use it (5 possible problems):` and the first finding. The full text is the
-tooltip and the accessible name. The Source block takes what is left, 40 to 84 pt. A test holds Copy enabled in the worst case.
+the first of these that leaves the result card 72 pt: whole lines; three, two or one of them cut with `…`. If a line would be cut,
+it says first what is wrong: `missing or changed: https://exampl…html?page=17`, `number missing or changed: 1,234.56`, `glossary term
+not used: “case” (for “Vorgang”)`. The accessible name has the first 12 findings and the number of the others. An open list takes
+more, down to 48 pt for the card. The Source block takes what is left, 84 pt down to 20. In a very low window with two banners there
+is no room for Source at all, so it isn't offered there; Copy would be off without a visible reason. A test holds Copy enabled at
+480×300 and 416×304 with everything open.
 
 The gravest findings come first, in the order refusal, text that is gone or untranslated, cut short, added, changed, glossary.
 
@@ -883,7 +889,7 @@ and a failed or cancelled inline replacement keep the finished parts, Cancel bef
 the question, every way back from it, and an outcome that comes meanwhile.
 
 **kittest:** progress window per row of 2.1 (roles, names, reduced motion, no overflow at 520×176); flagged Review at 520×380 with
-three longest lines, a second banner and Source open → Copy enabled, all reachable by keyboard, full text as tooltip; Problem with
+three longest lines, a second banner and Source open → Copy enabled, all reachable by keyboard; 5 and 20 findings, opened and read to the end with the keyboard alone; Problem with
 `kept_line` and with `NoReply`; size confirmation with parts; Settings help; Templates note. Screenshots for the new states.
 A result without findings: no text in the window, notification or held list differs from today's.
 
