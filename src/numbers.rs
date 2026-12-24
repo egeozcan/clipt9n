@@ -87,8 +87,21 @@ impl Number {
         }
     }
 
-    fn all(&self) -> impl Iterator<Item = &Value> {
-        self.values.iter().chain(&self.components)
+    /// Whether its parts are numbers of their own in the other text, one
+    /// after the other: `3.74` for "3ドル74セント", `41.5` for "41時間半".
+    /// Otherwise they say nothing: `4,750` and `4,570` only begin with the
+    /// same digit.
+    fn is_split(&self, other: &Alone) -> bool {
+        let there = |part: &Value| other.values.contains(part);
+        match self.components.as_slice() {
+            [] => false,
+            [whole, _] if self.token.ends_with(".5") || self.token.ends_with(",5") => there(whole),
+            parts => {
+                let mut pairs = parts.windows(2);
+                pairs.all(|pair| other.pairs.contains(&[&pair[0], &pair[1]]))
+                    || parts.iter().any(there) && moment_is_there(self, &other.values)
+            }
+        }
     }
 
     fn digits(&self) -> String {
@@ -120,6 +133,31 @@ impl Number {
         let date = self.next == Some('.') && self.token.contains('.') && a <= 31 && b <= 12;
         let time = is_clock_time(&self.token) && a <= 24 && b <= 59;
         (date || time).then_some([a, b])
+    }
+}
+
+/// What the numbers of a text can mean, without their parts.
+struct Alone<'a> {
+    values: HashSet<&'a Value>,
+    /// The same for each number and the next one.
+    pairs: HashSet<[&'a Value; 2]>,
+}
+
+impl<'a> Alone<'a> {
+    fn new(numbers: &'a [Number]) -> Self {
+        let pairs = numbers.windows(2).flat_map(|pair| {
+            let [first, second] = pair else {
+                return Vec::new();
+            };
+            let first = first.values.iter();
+            first
+                .flat_map(|a| second.values.iter().map(move |b| [a, b]))
+                .collect()
+        });
+        Self {
+            values: numbers.iter().flat_map(|n| &n.values).collect(),
+            pairs: pairs.collect(),
+        }
     }
 }
 
@@ -374,10 +412,13 @@ fn normalize(text: &str) -> Vec<char> {
     let mut out: Vec<char> = Vec::with_capacity(text.len());
     let chars: Vec<char> = text.chars().collect();
     let is_digit = |i: usize| chars.get(i).is_some_and(|c| digit(*c).is_some());
+    let is_group = |i: usize| (i..i + 3).all(is_digit) && !is_digit(i + 3);
     for (i, c) in chars.iter().enumerate() {
         let after_digit = i > 0 && is_digit(i - 1);
         match c {
-            '．' => out.push('.'),
+            '．' | '٫' => out.push('.'),
+            '٬' => out.push(','),
+            '，' | '،' if after_digit && is_group(i + 1) => out.push(','),
             '，' => out.extend([',', ' ']),
             '・' | '·' if after_digit && is_digit(i + 1) => out.push('.'),
             ' ' if after_digit
@@ -430,8 +471,8 @@ fn token_end(text: &[char], at: usize) -> usize {
 }
 
 /// The values a written number can have as one number, and the numbers it
-/// is made of.
-fn readings(token: &str) -> (Vec<(String, i32)>, Vec<&str>) {
+/// is made of: 1575 and 76 in `1,575.76`, 4 and 750 in `4,750`.
+fn readings(token: &str) -> (Vec<(String, i32)>, Vec<String>) {
     let parts: Vec<&str> = token
         .split(|c: char| !c.is_ascii_digit())
         .filter(|part| !part.is_empty())
@@ -440,37 +481,48 @@ fn readings(token: &str) -> (Vec<(String, i32)>, Vec<&str>) {
         return (vec![(token.to_string(), 0)], Vec::new());
     }
     let all = parts.concat();
+    let groups_of_digits = || parts.iter().map(ToString::to_string).collect();
+    let whole_and_fraction = || {
+        let (last, whole) = parts.split_last().expect("at least two parts");
+        vec![whole.concat(), last.to_string()]
+    };
     let marks: Vec<char> = token.chars().filter(|c| !c.is_ascii_digit()).collect();
     let last = parts[parts.len() - 1];
     let decimals = -(last.len() as i32);
     if marks.iter().any(|c| is_group_space(*c)) {
         let fraction = marks.last().is_some_and(|c| !is_group_space(*c));
-        return (vec![(all, if fraction { decimals } else { 0 })], parts);
+        return if fraction {
+            (vec![(all, decimals)], whole_and_fraction())
+        } else {
+            (vec![(all, 0)], groups_of_digits())
+        };
     }
     let middle = &parts[1..parts.len() - 1];
     let groups = parts[0].len() <= 3 && parts[1..].iter().all(|part| part.len() == 3);
     let same = |marks: &[char]| marks.iter().all(|c| *c == marks[0]);
-    let mut readings = Vec::new();
     if marks.len() == 1 {
-        readings.push((all.clone(), decimals));
-        if groups && parts[0] != "0" {
-            readings.push((all, 0));
-        }
-    } else if same(&marks) {
+        return if groups && parts[0] != "0" {
+            (vec![(all.clone(), decimals), (all, 0)], groups_of_digits())
+        } else {
+            (vec![(all, decimals)], whole_and_fraction())
+        };
+    }
+    if same(&marks) {
         // 12,34,567
         let indian = marks[0] == ','
             && parts[0].len() <= 2
             && last.len() == 3
             && middle.iter().all(|part| part.len() == 2);
         if groups || indian {
-            readings.push((all, 0));
+            return (vec![(all, 0)], groups_of_digits());
         }
     } else if same(&marks[..marks.len() - 1])
         && middle.iter().all(|part| (2..=3).contains(&part.len()))
     {
-        readings.push((all, decimals));
+        return (vec![(all, decimals)], whole_and_fraction());
     }
-    (readings, parts)
+    // 24.12.2026 is a list of numbers.
+    (Vec::new(), groups_of_digits())
 }
 
 /// `0430`, `1830`
@@ -508,11 +560,31 @@ fn is_hour_in(half: (&str, [&str; 5]), text: &[char], place: &Range<usize>) -> b
         || words.into_iter().any(is_before)
 }
 
-/// The hour of `5 pm` on a clock with 24 hours.
-fn afternoon(text: &[char], place: &Range<usize>, token: &str) -> Option<Value> {
-    let hour: u32 = token.split(['.', ',']).next()?.parse().ok()?;
+/// The hour of `5 pm` or `5.30 pm` on a clock with 24 hours, alone and
+/// with its minutes.
+fn afternoon(text: &[char], place: &Range<usize>, token: &str) -> Option<[Value; 2]> {
+    let (hour, minutes) = token.split_once(['.', ',']).unwrap_or((token, ""));
+    let hour: u32 = hour.parse().ok()?;
     let is_one = (1..12).contains(&hour) && is_hour_in(AFTERNOON, text, place);
-    is_one.then(|| Value::of(hour + 12))
+    is_one.then(|| {
+        let with_minutes = format!("{}{minutes}", hour + 12);
+        let exponent = -(minutes.len() as i32);
+        [Value::of(hour + 12), Value::new(&with_minutes, exponent)]
+    })
+}
+
+/// `21.05.` for `21.5.`, and the other way round.
+fn other_date(token: &str, next: Option<char>) -> Option<Value> {
+    let (day, month) = token.split_once('.').filter(|_| next == Some('.'))?;
+    let is_in = |part: &str, last: u32| part.parse().is_ok_and(|n| (1..=last).contains(&n));
+    if month.len() > 2 || !is_in(day, 31) || !is_in(month, 12) {
+        return None;
+    }
+    match month.strip_prefix('0') {
+        Some(short) => Some(Value::new(&format!("{day}{short}"), -1)),
+        None if month.len() == 1 => Some(Value::new(&format!("{day}0{month}"), -2)),
+        None => None,
+    }
 }
 
 /// `75折` and `7.5折`: 25 % off.
@@ -566,11 +638,10 @@ fn numbers(text: &[char], covered: bool) -> Vec<Number> {
         let token: String = text[place.clone()].iter().collect();
         let (readings, parts) = readings(&token);
         if readings.is_empty() {
-            // 24.12.2026 is a list of numbers.
             let mut start = place.start;
             for part in parts {
                 let end = start + part.len();
-                out.push(Number::plain_digits(part, start..end));
+                out.push(Number::plain_digits(&part, start..end));
                 start = end + 1;
             }
             sum = None;
@@ -595,8 +666,9 @@ fn numbers(text: &[char], covered: bool) -> Vec<Number> {
         }
         let size = if clear { &values } else { &plain };
         let size = size.iter().map(Value::as_f64).fold(0.0, f64::max);
-        values.extend(afternoon(text, place, &token));
+        values.extend(afternoon(text, place, &token).into_iter().flatten());
         values.extend(discount(text.get(place.end).copied(), size));
+        values.extend(other_date(&token, text.get(place.end).copied()));
         let mut components = Vec::new();
         if scale.is_none() {
             components.extend(parts.iter().map(|part| Value::new(part, 0)));
@@ -632,9 +704,12 @@ fn numbers(text: &[char], covered: bool) -> Vec<Number> {
             let gap = &text[sum.end..place.start];
             (gap.is_empty() || gap == [' ']) && size < sum.unit
         };
+        let sizes = number.values.iter().map(Value::as_f64);
         let (members, total) = match sum.take().filter(follows) {
             Some(mut before) => {
-                let total = before.total + size;
+                // Behind "1 milyon", "250 bin" is hardly 250.
+                let fitting = sizes.filter(|size| *size < before.unit);
+                let total = before.total + fitting.fold(size, f64::max);
                 let value = Value::new(&format!("{:.0}", total.round_ties_even()), 0);
                 number.place.start = out[before.members[0]].place.start;
                 for member in &before.members {
@@ -645,10 +720,7 @@ fn numbers(text: &[char], covered: bool) -> Vec<Number> {
                 before.members.push(me);
                 (before.members, total)
             }
-            None => {
-                let values = number.values.iter().map(Value::as_f64);
-                (vec![me], values.fold(0.0, f64::max))
-            }
+            None => (vec![me], sizes.fold(0.0, f64::max)),
         };
         sum = scale.map(|scale| Sum {
             members,
@@ -800,7 +872,9 @@ pub(crate) fn missing(
     let wanted = numbers(&source, covered);
     let got = numbers(&output, covered);
 
-    let have: HashSet<&Value> = got.iter().flat_map(Number::all).collect();
+    let (wanted_alone, got_alone) = (Alone::new(&wanted), Alone::new(&got));
+    let have = values_and_parts(&got, &wanted_alone);
+    let explained = values_and_parts(&wanted, &got_alone);
     // A number whose scale word is unclear may stand for itself.
     let loose: HashSet<&Value> = got
         .iter()
@@ -808,7 +882,6 @@ pub(crate) fn missing(
         .flat_map(|n| &n.plain)
         .collect();
     let years: Vec<Value> = wanted.iter().flat_map(Number::as_year).collect();
-    let explained: HashSet<&Value> = wanted.iter().flat_map(Number::all).collect();
     let got_years: Vec<Value> = got.iter().flat_map(Number::as_year).collect();
 
     let output_runs = digit_runs(&output);
@@ -835,13 +908,18 @@ pub(crate) fn missing(
     let is_evening = |n: &Number| {
         (13.0..24.0).contains(&n.size) && n.size.fract() == 0.0 && {
             let hour = Value::of(n.size as u32 - 12);
-            let mut hours = wanted.iter().filter(|n| n.all().any(|v| *v == hour));
+            let is_it = |n: &&Number| n.values.iter().chain(&n.components).any(|v| *v == hour);
+            let mut hours = wanted.iter().filter(is_it);
             hours.any(|n| !is_hour_in(MORNING, &source, &n.place))
         }
     };
     let new = got.iter().any(|n| {
         n.size > 12.0
-            && !n.all().any(|v| explained.contains(v) || years.contains(v))
+            && !n
+                .values
+                .iter()
+                .any(|v| explained.contains(v) || years.contains(v))
+            && !n.is_split(&wanted_alone)
             && !n.as_year().iter().any(|v| explained.contains(v))
             && (shared_runs.is_empty() || !in_run(n, &output_runs))
             && !is_among(n.size, &source_words)
@@ -856,8 +934,9 @@ pub(crate) fn missing(
             || n.plain.iter().any(|v| loose.contains(v))
             || n.as_year().iter().any(|v| have.contains(v))
             || in_run(n, &shared_runs)
-            || !n.components.is_empty() && n.components.iter().all(|c| have.contains(c));
-        if small || found || moment_is_there(n, &have) {
+            || n.is_split(&got_alone)
+            || moment_is_there(n, &have);
+        if small || found {
             return false;
         }
         let long = n.digits().trim_matches('0').len() >= 4 && !is_recent_year(&n.token);
@@ -867,6 +946,18 @@ pub(crate) fn missing(
     places.dedup();
     let written = |place: &Range<usize>| source[place.clone()].iter().collect();
     places.into_iter().map(written).collect()
+}
+
+/// What the numbers of a text can mean, with the parts of those that the
+/// other text has split.
+fn values_and_parts<'a>(numbers: &'a [Number], other: &Alone) -> HashSet<&'a Value> {
+    let split = numbers.iter().filter(|n| n.is_split(other));
+    let parts = split.flat_map(|n| &n.components);
+    numbers
+        .iter()
+        .flat_map(|n| &n.values)
+        .chain(parts)
+        .collect()
 }
 
 /// Months and hours up to 12 may be words, and 20.30 may be 8:30.
@@ -922,7 +1013,26 @@ mod tests {
             ("hi", "en", "५० लोग", "50 people"),
             ("en", "zh", "12 to 14 million", "1200万到1400万"),
             ("ja", "en", "1億2000万円", "120 million yen"),
+            ("cs", "uk", "přijedeš 21.5.", "приїдеш 21.05"),
+            ("uk", "cs", "25.04.?", "25.4?"),
+            ("en", "ja", "$1,575.76", "1,575ドル76セント"),
+            ("ja", "zh", "41時間半", "41.5小时"),
+            ("en", "zh", "1,686 patients", "1，686名患者"),
+            ("en", "zh", "$1,234.56", "1，234.56美元"),
+            ("en", "zh", "100, 200 and 300 people", "100，200，300人"),
+            ("en", "fa", "$1,575.76", "۱،۵۷۵٫۷۶ دلار"),
+            ("ar", "en", "١٬٢٥٠٫٥٠ درهم", "1,250.50 dirhams"),
+            ("en", "ar", "1,250.50 dirhams", "١٬٢٥٠٫٥ درهم"),
+            ("en", "zh", "In 2024 there were 35.", "共35，2024年"),
+            ("cs", "uk", "13 0000 korun", "13 000 крон"),
             ("tr", "en", "1 milyon 250 bin", "1,250,000"),
+            ("en", "tr", "1,250,000 lira", "1 milyon 250 bin lira"),
+            ("en", "tr", "4,750 bricks", "4 bin 750 tuğla"),
+            ("en", "ja", "12,345 people", "1万2345人"),
+            ("ja", "en", "3万649人", "30,649 people"),
+            ("en", "ja", "30,649 people", "3万649人"),
+            ("ja", "zh", "3万649人", "30649人"),
+            ("ja", "zh", "30,649人", "3万649人"),
             ("tr", "en", "2 bin 500", "2,500"),
             ("ja", "en", "平成30年4月", "April 2018"),
             ("en", "de", "open 20.30", "8:30 pm"),
@@ -1104,6 +1214,29 @@ mod tests {
                 "13 Schüler und 52 Lehrer",
             ),
             ("en", "de", "20 chairs by 5 am", "Stühle bis 17 Uhr"),
+            // The parts of one number are no numbers.
+            ("en", "de", "4,750 bricks", "4.570 Ziegel"),
+            ("en", "de", "1,200 bricks", "1.500 Ziegel"),
+            ("en", "de", "12,345 bricks", "12.354 Ziegel"),
+            ("de", "tr", "1.250.000 €", "1.520.000 €"),
+            ("en", "de", "750 bricks", "4.750 Ziegel"),
+            ("en", "de", "4,750 bricks", "750 Ziegel"),
+            ("en", "fr", "4,750 bricks", "4 570 briques"),
+            ("en", "de", "35.7 % of them", "35,9 % davon"),
+            ("en", "de", "41.7 % of them", "41,5 % davon"),
+            (
+                "en",
+                "de",
+                "750 rows of 4, 4,750 in all",
+                "750 Reihen zu 4, insgesamt 4.570",
+            ),
+            ("en", "de", "1,250,250 bricks", "1.520.250 Ziegel"),
+            ("ja", "zh", "3万649点", "36,649份"),
+            ("en", "ar", "4,750 bricks", "٤٬٥٧٠ لبنة"),
+            ("en", "cs", "at 400 ft", "ve výšce 1200 m"),
+            ("tr", "en", "1 milyon 250 bin lira", "1,520,000 lira"),
+            ("en", "hi", "12,34,567 rupees", "12,43,567 रुपये"),
+            ("en", "de", "at 18.30", "um 18.45 Uhr"),
             ("en", "de", "20 chairs by 5 pm", "Stühle bis 18 Uhr"),
             ("en", "de", "20 chairs by 5", "Stühle bis 18 Uhr"),
             ("zh", "en", "上午5点有20把椅子", "chairs by 17:00"),

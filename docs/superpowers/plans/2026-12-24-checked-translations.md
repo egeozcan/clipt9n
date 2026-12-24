@@ -391,12 +391,15 @@ often, and such a rule found no real error in 1,528 texts.
 | `1,234.56` `1.234,56` `1 234,56` `1'234.56` | 1234.56 |
 | `1,234` `1.234` | 1234 or 1.234 |
 | `1,234,567` `12,34,567` | 1234567 |
-| `51,17` `3.74` `24.12.2026` | also its parts, if all are there: `51:17`, `3ドル74`, `24 December 2026` |
-| `24.12.` `20.30` `0430` | day and month, or hour and minute; months and hours up to 12 may be words, hours may differ by 12 |
+| `51,17` `1,575.76` `24.12.2026` | also its parts, if they are separate numbers there, one after the other: `51:17`, `1,575ドル76セント`, `24 December 2026`; for `41.5` the 41 is enough (`41時間半`) |
+| `24.12.` `20.30` `0430` | day and month, or hour and minute; months and hours up to 12 may be words, hours may differ by 12; `21.5.` is also `21.05` |
 | `1990` | also `90`, the century (`1900s` → `20. Jahrhundert`), and + 543 (Thai years) |
 | `5 pm` `5:30 p.m.` `下午5点` | also 17; an hour without either explains a new 17 (`at 5` → `um 17 Uhr`), `5 am` doesn't |
 | `75折` `7.5折` `8折` | also what is taken off: 25, 25, 20 |
-| `$2 ,600` `０．５` `५०` | normalised first: stray space, full-width, digits of other scripts |
+| `$2 ,600` `０．５` `1，686` `١٬٢٥٠٫٥` `५०` | normalised first: stray space, full-width and Arabic separators, digits of other scripts |
+
+A new number is explained by the same readings. A part of a written number explains nothing on its own: `4,750` and `4,570` only begin
+with the same digit. `4 bin 750` and `1万2345` do explain `4,750` and `12,345`, as a *sum* (below).
 
 - *Scale words* right after a number multiply it: thousand, Tsd., bin, тыс.; million, Mio., milyon, млн; billion, bn, Mrd.,
   milyar, млрд, mil millones; trillion, Billion**en**, trilyon; lakh, crore, हज़ार, लाख, करोड़, হাজার, লাখ, কোটি; 千 万 十万 百万
@@ -413,8 +416,8 @@ often, and such a rule found no real error in 1,528 texts.
 
 *Examples (all run).* `$16 billion` → `160亿美元` passes, → `16亿` is found. `130,000` → `13万`, `1.200.000` → `1.2 million`, `May 3,
 2026 to May 5, 2026` → `3. bis 5. Mai 2026`, `Tel. 030 / 12 34 56 78` → `030 12345678` pass. `48,211` → `48.121`, `3.5 billion` →
-`3,5 Millionen`, `1,234.56 €` → `1.243,56 €`, `500 €` → `5.000 €` are found. `売上高は3千億円` → "300 billion yen" passes, → "3 billion
-yen" is found. `3 files` → `5 Dateien` is **not** found.
+`3,5 Millionen`, `1,234.56 €` → `1.243,56 €`, `500 €` → `5.000 €`, `4,750` → `4.570`, `1.250.000` → `1.520.000` are found.
+`売上高は3千億円` → "300 billion yen" passes, → "3 billion yen" is found. `3 files` → `5 Dateien` is **not** found.
 
 **Not translated.** Source language known and ≠ target. A result unit counts when at least 60 % of its words lie in runs of six
 words that stand in the source in the same order. It needs eight words, six of them not capitalised (lists of names pass). Chinese,
@@ -514,6 +517,9 @@ by how much is gone. All shifted texts count as unneeded, although of 14 read si
 - *The second refusal pattern* has no false hit in 69,739 replies. What it catches was tried on self-written refusals only.
 - *No repair (3.3), and the spans as they are now.* Warned are 656 of the unseen texts (2.72 %), and 876 cost a second request
   (3.64 %). With the last, narrow repair it was 658 and 878, with the first, wide one 0.04 points less.
+- *Parts of a number explain nothing on their own (3.4).* 659 warned (2.74 %) and 879 second requests (3.65 %): four more, all with a
+  number that is really wrong, and one unneeded warning less. With two neighbouring digits swapped in a grouped number of 218 good
+  results, 216 are found (before: 159).
 
 **Damage added to replies that pass** (9,000 of the unseen ones, rules as in the run):
 
@@ -735,7 +741,8 @@ average, which adds another 5 to 8 % to their cost.
 - `run`: random texts of easily confused pieces, in Translate, Fix grammar and Rewrite: the result is the reply, to the character.
 - `\r\n` in → out. `sse`: byte-by-byte feed equals whole feed; CRLF; multi-byte character across chunks; comments; over-long line.
 - `numbers`: every reading row, scale word (one per language and one inflected), range, sum, digit run and example of 3.4, plus the
-  near misses 千米, `2400兆瓦`, `512 Mio`, `05.648`, `in 2015 thousands came`, `at 0430 and 20 files`.
+  near misses 千米, `2400兆瓦`, `512 Mio`, `05.648`, `in 2015 thousands came`, `at 0430 and 20 files`. Swapped digits within one written
+  number, in every way of grouping.
 - `units`: 60/72/80-column text, ragged right, CJK, email signature, poem, address block, list, emoji line; each `\n`, `\r\n`,
   mixed.
 - `checks`, **good corpus**, every row must yield nothing: the 196 own pairs that pass (`src/checks/pairs.rs`; none from published
