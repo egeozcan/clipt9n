@@ -387,6 +387,21 @@ async fn a_reply_that_must_not_be_used_is_an_error() {
             ],
             false,
         ),
+        (
+            vec![
+                text(),
+                data(json!({"choices": [{"delta": {"refusal": "I can't"}}]})),
+                openai_stop("stop"),
+            ],
+            false,
+        ),
+        (
+            vec![Send(
+                json!({"choices": [{"message": {"content": "Hal", "refusal": "I can't"}}]})
+                    .to_string(),
+            )],
+            false,
+        ),
     ] {
         let script = [vec![Head(OK)], steps, vec![End]].concat();
         let error = openai_result(script).await.unwrap_err();
@@ -403,6 +418,20 @@ async fn a_reply_that_must_not_be_used_is_an_error() {
         let error = anthropic_result(script).await.unwrap_err();
         assert_eq!(matches!(error, TranslateError::IncompleteReply), incomplete);
         assert_eq!(matches!(error, TranslateError::Declined), !incomplete);
+    }
+}
+
+#[tokio::test]
+async fn an_empty_refusal_is_none() {
+    let delta = json!({"content": "Hallo.", "refusal": ""});
+    let stream = vec![
+        data(json!({"choices": [{"delta": delta}]})),
+        openai_stop("stop"),
+    ];
+    let document = json!({"choices": [{"message": delta, "finish_reason": "stop"}]});
+    for steps in [stream, vec![Send(document.to_string())]] {
+        let script = [vec![Head(OK)], steps, vec![End]].concat();
+        assert_eq!(openai_result(script).await.unwrap(), "Hallo.");
     }
 }
 

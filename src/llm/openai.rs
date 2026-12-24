@@ -186,6 +186,12 @@ fn size_of_thoughts(thoughts: &serde_json::Value) -> usize {
     }
 }
 
+/// Some servers always send the field, empty if there is none.
+fn refusal(text: Option<String>) -> Option<Event> {
+    let text = text.unwrap_or_default();
+    (!text.trim().is_empty()).then_some(Event::Refusal)
+}
+
 impl Api for OpenAiCompatibleProvider {
     fn post(&self, body: Vec<u8>) -> RequestBuilder {
         self.http
@@ -205,7 +211,7 @@ impl Api for OpenAiCompatibleProvider {
         };
         let mut events = Vec::new();
         events.extend(choice.message.content.map(Event::Text));
-        events.extend(choice.message.refusal.map(|_| Event::Refusal));
+        events.extend(refusal(choice.message.refusal));
         events.push(stop_event(choice.finish_reason.as_deref()));
         Ok(events)
     }
@@ -223,7 +229,7 @@ impl Api for OpenAiCompatibleProvider {
                     events.push(Event::Thoughts(size_of_thoughts(&thoughts)));
                 }
                 events.extend(delta.content.map(Event::Text));
-                events.extend(delta.refusal.map(|_| Event::Refusal));
+                events.extend(refusal(delta.refusal));
             }
             let reason = choice.finish_reason;
             events.extend(reason.map(|reason| stop_event(reason.as_deref())));

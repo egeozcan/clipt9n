@@ -169,6 +169,7 @@ Both real providers send `"stream": true` from `stream`; their `complete` calls 
   and the last reason counts. If such a stream then breaks or falls silent, the text gets the finding above. `[DONE]` or the end
   without any reason is complete only from a server that never sends the field; if it did (even `null`), and if the connection
   closes before a reason, the error is `Network("connection closed before the reply was complete")`.
+- **`refusal` field** with a text in it → `Declined`, also after the start of an answer. Some servers always send it, empty.
 - **Empty reply** after a normal reason → `EmptyReply` with both providers.
 - **Side fields.** Token counts and reasoning only feed the log and the progress. Whatever they hold must not cost the reply.
 - **Token usage** is logged if the provider sends it. `stream_options` is not requested; some servers reject it.

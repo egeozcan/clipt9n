@@ -570,8 +570,9 @@ impl Reply {
             Said::Nothing | Said::NotYet => true,
         };
         Outcome::Fatal(match self.text {
-            Some(text) if !text.is_empty() => return Outcome::Done(ChatReply { text, sure }),
+            // The model can change its mind in the middle of the text.
             _ if self.refused => TranslateError::Declined,
+            Some(text) if !text.is_empty() => return Outcome::Done(ChatReply { text, sure }),
             None if !self.finished() => TranslateError::Provider {
                 status: self.status,
                 message: "no text content in response".into(),
