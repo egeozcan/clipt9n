@@ -10,8 +10,9 @@ use crate::checks::{Level, Scope};
 use crate::desktop_io::{CapturePurpose, SelectionSnapshot};
 use crate::llm::templates::Templates;
 use crate::translator::{Action, Phase};
+use crate::ui::check::CheckView;
 use crate::ui::translating::{ProgressView, Step};
-use crate::ui::{custom_prompt as prompt_custom, prompt, size_confirm, translating};
+use crate::ui::{custom_prompt as prompt_custom, prompt, result, size_confirm, translating};
 
 use super::held::{HeldKind, HeldWork, Job, ProblemCause, Request};
 use super::keys::{Command, PickerKey};
@@ -194,6 +195,7 @@ impl super::ClipApp {
                         let long = pure::requires_size_confirm(&snapshot.selected_text, &self.cfg);
                         let job = Job {
                             replaces: true,
+                            markup: snapshot.formatting(),
                             review: long && self.prompt_model.review,
                             ..Job::new(run, request, snapshot.selected_text, mark)
                         };
@@ -555,7 +557,6 @@ impl super::ClipApp {
             review: job.review,
             replaces: job.replaces,
             selection: self.prompt_model.source_kind != prompt::SourceKind::Clipboard,
-            refines: super::review::refines(retry_of.as_deref()),
             large: pure::requires_size_confirm(&job.source_text, &self.cfg),
             parts: *parts,
             origin_change: retry_origin_change(job, retry_of.as_deref()),
@@ -610,10 +611,10 @@ impl super::ClipApp {
                     self.app_state = AppState::EnteringCustom { model };
                     return;
                 }
-                match retry_of {
-                    Some(item) => self.put_back(ctx, *item, true),
-                    None => self.dismiss_to_idle(ctx),
+                if let Some(item) = retry_of {
+                    self.hold(*item);
                 }
+                self.dismiss_to_idle(ctx);
             }
         }
     }
@@ -695,9 +696,8 @@ impl super::ClipApp {
 
     /// Cancel the running job (picker or inline). Bumping the generation
     /// drops its outcome on arrival. A retried Problem goes back to held
-    /// work, a result that was to be changed back to Review; any other job
-    /// becomes a Problem if parts of it are finished, because these are paid
-    /// for.
+    /// work; any other job becomes one if parts of it are finished, because
+    /// these are paid for.
     pub(super) fn cancel_translation(&mut self, ctx: &egui::Context) {
         let state = std::mem::replace(&mut self.app_state, AppState::Idle);
         let (gen, job, visible, retry_of) = match state {
@@ -729,7 +729,7 @@ impl super::ClipApp {
             "user cancelled translation"
         );
         if let Some(item) = retry_of {
-            self.put_back(ctx, *item, visible);
+            self.hold(*item);
         } else if job.finished_parts().is_some() {
             let kind = HeldKind::Problem {
                 cause: ProblemCause::Stopped,
@@ -737,8 +737,73 @@ impl super::ClipApp {
             };
             let item = self.held_item(job, kind);
             self.present_or_hold(ctx, item, None, visible, "Stopped");
+            return;
+        }
+        self.dismiss_to_idle(ctx);
+    }
+
+    pub(super) fn update_showing_result(
+        &mut self,
+        ui: &mut egui::Ui,
+        item: HeldWork,
+        banner: Option<String>,
+    ) {
+        let ctx = &ui.ctx().clone();
+        let Some(text) = item.text() else {
+            self.show_item(item, banner);
+            return;
+        };
+        let model = result::ResultModel {
+            original: matches!(item.kind, HeldKind::Original),
+            result_text: text.to_string(),
+            action_label: item.job.action_label.clone(),
+            source_char_count: item.job.source_text.chars().count(),
+            source_text: item.job.source_text.clone(),
+            banner: banner.clone(),
+            check: match &item.kind {
+                HeldKind::Result { findings, .. } => CheckView::new(findings),
+                _ => None,
+            },
+            item_id: item.id,
+        };
+        let click = result::draw(ui, &model);
+        // Esc is never destructive: the result goes to Held work. Enter
+        // copies only when no focused control (Source, a button) owns it.
+        let key = if ctx.input(|i| i.key_pressed(Key::Escape)) {
+            Some(result::ResultOutcome::Later)
+        } else if result::copy_enabled(ctx) && crate::ui::widgets::unowned_enter(ctx) {
+            // Enter copies only once the result is actually visible.
+            Some(result::ResultOutcome::Copy)
         } else {
-            self.dismiss_to_idle(ctx);
+            None
+        };
+        self.app_state = AppState::ShowingResult { item, banner };
+        // `execute` even when the view stays (a failed Copy): the key is
+        // disarmed, so a held Enter doesn't retry the copy on repeat.
+        if let Some(outcome) = click.or(key).filter(|_| self.execute(ctx)) {
+            self.apply_result_outcome(ctx, outcome);
+        }
+    }
+
+    /// Effects of the Review result window, separated from drawing.
+    pub(super) fn apply_result_outcome(
+        &mut self,
+        ctx: &egui::Context,
+        outcome: result::ResultOutcome,
+    ) {
+        match outcome {
+            result::ResultOutcome::Later => self.later(ctx),
+            result::ResultOutcome::Discard => {
+                tracing::info!("result discarded");
+                self.dismiss_to_idle(ctx);
+            }
+            result::ResultOutcome::Copy => {
+                if let AppState::ShowingResult { item, .. } =
+                    std::mem::replace(&mut self.app_state, AppState::Idle)
+                {
+                    self.copy_result(ctx, item);
+                }
+            }
         }
     }
 

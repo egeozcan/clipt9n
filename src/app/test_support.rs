@@ -34,6 +34,8 @@ impl crate::llm::LlmProvider for NoopProvider {
 pub(super) struct FakeDesktop {
     /// `None` → reading fails (non-text / unreadable).
     pub(super) text: Option<String>,
+    /// The same text as HTML.
+    pub(super) html: Option<String>,
     /// What a clipboard without text is known to hold (`None` → it
     /// couldn't be read).
     pub(super) non_text: Option<crate::desktop_io::ClipboardPrint>,
@@ -46,6 +48,8 @@ pub(super) struct FakeDesktop {
     /// What the synthetic copy of a selection puts on the clipboard
     /// (`None` → the copy does nothing, so capture fails).
     pub(super) selection: Option<String>,
+    /// The HTML that comes with it
+    pub(super) selection_html: Option<String>,
     /// What format inspection reports (`Platform::clipboard_is_plain`).
     pub(super) plain: Option<bool>,
     /// Another app's write landing during the copy delay
@@ -105,6 +109,7 @@ impl Default for FakeDesktop {
     fn default() -> Self {
         Self {
             text: Some(String::new()),
+            html: None,
             non_text: None,
             revision: Some(1),
             fail_writes: false,
@@ -112,6 +117,7 @@ impl Default for FakeDesktop {
             pastes: 0,
             disposition: crate::desktop_io::PasteDisposition::Sent,
             selection: None,
+            selection_html: None,
             plain: Some(true),
             concurrent_write: None,
             restores: 0,
@@ -143,6 +149,7 @@ impl FakeDesktop {
     /// Another app copied something: new text, revision bumped.
     pub(super) fn external_copy(&mut self, text: &str) {
         self.text = Some(text.to_string());
+        self.html = None;
         self.revision = self.revision.map(|r| r + 1);
     }
 
@@ -167,6 +174,7 @@ impl FakeDesktop {
     fn land_late_selection(&mut self) {
         if let Some(selection) = self.pending_selection.take() {
             self.external_copy(&selection);
+            self.html = self.selection_html.clone();
             self.owner_pid = self.web_view_pid.or(self.foreground_pid);
         }
     }
@@ -209,6 +217,13 @@ impl crate::desktop_io::DesktopClipboard for FakeCapture {
         read
     }
 
+    fn read_copied_html(&mut self) -> crate::platform::CopiedHtml {
+        match self.0.lock().unwrap().html.clone() {
+            Some(html) => crate::platform::CopiedHtml::Html(html),
+            None => crate::platform::CopiedHtml::None,
+        }
+    }
+
     fn restore(
         &mut self,
         contents: crate::desktop_io::ClipboardContents,
@@ -220,6 +235,7 @@ impl crate::desktop_io::DesktopClipboard for FakeCapture {
             _ => None,
         };
         d.text = text;
+        d.html = None;
         d.revision = d.revision.map(|r| r + 1);
         Ok(())
     }
@@ -247,6 +263,7 @@ impl crate::platform::Platform for FakeCapture {
             d.pending_selection = d.selection.clone();
         } else if let Some(selection) = d.selection.clone() {
             d.external_copy(&selection);
+            d.html = d.selection_html.clone();
             d.owner_pid = d.web_view_pid.or(d.foreground_pid);
         }
         if let Some(write) = d.concurrent_write.clone() {
@@ -255,6 +272,7 @@ impl crate::platform::Platform for FakeCapture {
                 Some(text) => d.external_copy(&text),
                 None => {
                     d.text = None;
+                    d.html = None;
                     d.revision = d.revision.map(|r| r + 1);
                 }
             }
@@ -304,7 +322,10 @@ impl crate::platform::Platform for FakeCapture {
         }
         let snapshot = (!d.torn_read).then(|| crate::platform::AttributedClipboardText {
             text: d.text.clone(),
-            html: crate::platform::CopiedHtml::None,
+            html: match d.html.clone() {
+                Some(html) => crate::platform::CopiedHtml::Html(html),
+                None => crate::platform::CopiedHtml::None,
+            },
             owner: d.owner_pid,
             revision: d.revision.unwrap_or_default(),
         });
@@ -389,6 +410,16 @@ impl crate::desktop_io::DesktopIo for FakeDesktopIo {
         }
         d.writes.push(text.to_string());
         d.external_copy(text);
+        Ok(())
+    }
+
+    fn write_clipboard_html(
+        &mut self,
+        text: &str,
+        html: &str,
+    ) -> Result<(), crate::error::TranslateError> {
+        self.write_clipboard(text)?;
+        self.0.lock().unwrap().html = Some(html.to_string());
         Ok(())
     }
 
@@ -513,7 +544,6 @@ pub(super) fn test_app(glossary_path: PathBuf) -> super::ClipApp {
         dispatch_gen: 0,
         last_translation_at: None,
         size_confirm_seq: 0,
-        review_window: None,
         reduced_motion: false,
         pending_preview: false,
         previous_app_pid: None,

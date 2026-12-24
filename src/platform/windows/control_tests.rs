@@ -1010,6 +1010,26 @@ fn formatted_text_on_the_clipboard_comes_back() {
     assert_eq!(three_times(snapshot).unwrap().0, saved);
 }
 
+/// A result with its formatting, read like the copy of any other app.
+#[test]
+fn a_formatted_result_is_there_for_every_app() {
+    let _desktop = desktop();
+    let (text, html) = ("Café 🌍 heute", "<p>Café 🌍 <b>heute</b></p>");
+    let mut io = SystemDesktopIo::new(SelectionMode::Auto);
+    let written = three_times(|| io.write_clipboard_html(text, html).ok());
+    written.expect("the clipboard takes it");
+    let is_there = || {
+        let read = copied();
+        assert_eq!(read.text.as_deref(), Some(text));
+        assert_eq!(read.html, CopiedHtml::Html(html.into()));
+    };
+    is_there();
+    let (saved, _) = three_times(snapshot).expect("all of it can be kept");
+    put(&rich(&[("#13", &utf16("something else"))]));
+    put(&saved);
+    is_there();
+}
+
 #[test]
 fn a_clipboard_that_would_lose_something_is_not_taken() {
     let _desktop = desktop();
