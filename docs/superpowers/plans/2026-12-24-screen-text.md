@@ -19,7 +19,9 @@ What ships, stated plainly:
 | Linux, Wayland: KDE | `spectacle` | same | per-user RAM disk |
 | Linux, Wayland: GNOME | **not supported unless you have a tray extension and `gnome-screenshot`** | same | per-user RAM disk |
 
-Two more limits. Global shortcuts do not work on Wayland, so the tray item is the only way in there. The Windows part
+Two more limits. Global shortcuts do not work on Wayland, so the tray item is the only way in there. Without a tray that
+shows StatusNotifierItem icons there is none: the button in the empty picker doesn't help, because only the shortcut and the
+tray open the picker. The Windows part
 is untested on a real desktop until someone has run the manual script (§9.4); the release notes say so.
 
 **Non-goals.** Keeping or re-reading the picture; translating in place on the screen; a command-line flag;
