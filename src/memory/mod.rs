@@ -174,6 +174,14 @@ impl std::fmt::Debug for Example {
     }
 }
 
+/// Where a job gets its examples. It is asked before each request, because
+/// the user can delete one or take back a permission meanwhile.
+pub trait ExampleSource: Send + Sync {
+    /// The examples for a part of a text, the most similar last. `context`
+    /// is the weight of what else goes along with it.
+    fn for_part(&self, part: &str, context: usize) -> Vec<Example>;
+}
+
 /// Why the memory can't be used. The details say what the system said, never
 /// what is stored.
 #[derive(Debug, Clone, PartialEq, Eq)]
