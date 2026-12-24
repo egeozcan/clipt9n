@@ -148,7 +148,7 @@ About 5 minutes. Select the text and press Replace.
 
 | # | Do | Expect | Result |
 |---|---|---|---|
-| 1 | Read the log of the CI job `test (macOS)`, step "select and replace in TextEdit" | `TEXTEDIT: RAN…`, and what it says about `Cmd+Z`. `TEXTEDIT: SKIPPED, no Accessibility permission` means that rows 1 to 10 are the only evidence | [ ] |
+| 1 | Read the log of the CI job `test (macOS)`, step "select and replace in TextEdit" | `TEXTEDIT: RAN…`, and what it says about `Cmd+Z`; the job fails if it was skipped | [ ] |
 | 2 | Copy a file in Finder. In a Gmail draft in Safari, select text with an inline picture, Replace | The picture stays, `Result copied` | [ ] |
 | 3 | Start Chrome fresh, Replace in a text box, twice | Replaced both times, also the first time | [ ] |
 | 4 | Word, Pages and a heavy page in Safari: Replace five times each | Never a wrong `The window or the selection changed`, `Check the replaced text`, or text inserted twice | [ ] |
@@ -160,6 +160,9 @@ About 5 minutes. Select the text and press Replace.
 | 10 | Terminal and iTerm2: select text, Replace | `Result copied`, nothing is typed | [ ] |
 | 11 | Obsidian or overleaf.com: put the caret in a line, select nothing, Replace | `No selected text read`, the line stays as it is | [ ] |
 | 12 | Windows App (Remote Desktop) or a virtual machine: select text inside, Replace | `Result copied`, nothing is typed | [ ] |
+| 13 | The demo of the Ace editor (ace.c9.io) in Chrome and Safari: select 10 lines, Translate, twice. The Monaco playground in Safari: the same with more than 1000 characters | The picker shows the whole selection | [ ] |
+| 14 | The Monaco playground in Chrome, language "plain text": select one word, Replace | Replaced | [ ] |
+| 15 | Copy a picture, then Replace a selection of 10 lines in the Ace demo | `the clipboard holds content that clipt9n can't put back…`; nothing is sent | [ ] |
 
 ### Windows
 
@@ -168,16 +171,18 @@ About 5 minutes. Select the text and press Replace.
 | 1 | Run `conhost.exe cmd`, in it `ping -t localhost`, mark nothing, press both shortcuts. Again in Windows Terminal, and with `vim` in WSL | The ping goes on, `vim` gets no key | [ ] |
 | 2 | Copy formatted text in Chrome. In new Outlook, new Teams and WhatsApp: Translate, then Replace a selection. Paste into Word | Translated and replaced; the formatted text is still on the clipboard after Translate | [ ] |
 | 3 | Notepad: select one of several lines with Shift+Down, Replace. Then `Ctrl+Z`. Again with `Ctrl+A` | The next line stays a line of its own; undo restores the text | [ ] |
-| 4 | WordPad or another RichEdit app, Replace: `Ctrl+A`; a selection with a picture; one with a table; one with a link | Replaced; `Result copied` for the picture and the table; the link's address isn't inserted as text | [ ] |
+| 4 | A RichEdit app (WordPad up to Windows 11 23H2, else Jarte), Replace: `Ctrl+A`; a selection with a picture; one with a table; one with a link | Replaced; `Result copied` for the picture and the table; the link's address isn't inserted as text | [ ] |
 | 5 | Word, a WPF app and a Windows 11 app: Replace five times each | Never a wrong `The window or the selection changed` | [ ] |
 | 6 | Copy formatted text in Firefox, Translate a selection elsewhere, paste into Word | The formatting is there, also on the first try | [ ] |
 | 7 | Remote Desktop: Replace a selection in remote Word, and click into a remote terminal with a running command while waiting | The command goes on, `Result copied` | [ ] |
 | 8 | MobaXterm: press both shortcuts while a command runs | The command goes on | [ ] |
 | 9 | An app run as administrator: both shortcuts | The message says that the app runs as administrator | [ ] |
 | 10 | Password fields in the sign-in page of a browser and in a classic dialog | Nothing is read or sent | [ ] |
-| 11 | Read the log of the CI job `test (Windows)` | `WINDOWS: RAN` and `WINDOWS: RAN the console`; both `ui_automation_…` tests are `ok` | [ ] |
+| 11 | Read the log of the CI job `test (Windows)` | `WINDOWS: RAN` for `the keystrokes`, `the console`, `the control's id` and `UI Automation`; the job fails if one was skipped | [ ] |
 | 12 | Obsidian or overleaf.com in Chrome: put the caret in a line, select nothing, Replace | Known limit: the translated line is inserted at the caret. One `Ctrl+Z` removes it | [ ] |
 | 13 | A dialog with a one-line field (Save as): select the name, Replace with an action that answers in several lines | `The result has several lines, but this field takes only one.` The name stays | [ ] |
+| 14 | Office with a Loop component: copy formatted text, Translate a selection inside the component, paste into Word | Translated; the formatted text is still on the clipboard | [ ] |
+| 15 | Triple-click a paragraph in a web editor and in Word, Replace | Replaced, no empty line is added after it | [ ] |
 
 ### Linux
 
