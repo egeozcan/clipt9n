@@ -603,6 +603,10 @@ mod tests {
                         assert_eq!(tick.is_some(), seen.tick, "{case}");
                         let has_place = now.source_row || now.memory;
                         assert_eq!(seen.tick, has_place && memory.tick.is_some(), "{case}");
+                        if !editing && !has_place {
+                            let line = MemoryRow::height(&with.ctx) + space::S;
+                            assert!(now.card < CARD_MIN + line, "{case}: {}", now.card);
+                        }
                         if let Some(tick) = tick {
                             assert!(tick.rect().right() <= width + 8.0 - space::L, "{case}");
                         }
