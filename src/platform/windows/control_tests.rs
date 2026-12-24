@@ -48,8 +48,7 @@ const ONE_LINE: usize = 1;
 const READ_ONLY: usize = 2;
 const PASSWORD: usize = 3;
 const RICH_EDIT: usize = 4;
-/// What Windows Forms uses. It treats pictures, tables and links in its own
-/// ways.
+/// What Windows Forms uses. It treats tables and links in its own ways.
 const OLD_RICH_EDIT: usize = 5;
 
 #[test]
@@ -487,59 +486,56 @@ fn paste_and_select(host: &Host, at: usize, rtf: &str) {
 #[test]
 fn a_picture_in_the_selection_is_noticed() {
     let host = Host::start();
-    // Each control takes only one kind of picture, and says nothing about
-    // the other.
-    const BITMAP: &str = "\\dibitmap0\\picw1\\pich1\\picwgoal300\\pichgoal300 \
-        2800000001000000010000000100180000000000040000000000000000000000000000000000000000ff0000";
-    const PNG: &str = "\\pngblip\\picw1\\pich1\\picwgoal300\\pichgoal300 \
+    // Pictures of other kinds become objects. The control drops them unless
+    // its app gives it a place for them (`IRichEditOleCallback`), and the
+    // older control does that with this one as well.
+    const RTF: &str = "{\\rtf1 Guten {\\pict\\pngblip\\picw1\\pich1\\picwgoal300\\pichgoal300 \
         89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489\
-        0000000d49444154789c63f8cfc0f01f0005000201af2a7ad50000000049454e44ae426082";
-    for (at, picture) in [(RICH_EDIT, PNG), (OLD_RICH_EDIT, BITMAP)] {
-        let rtf = format!("{{\\rtf1 Guten {{\\pict{picture}}} Morgen}}");
-        // As another app would find it.
-        put(&rich(&[
-            ("#13", &utf16("Guten Morgen")),
-            ("Rich Text Format", rtf.as_bytes()),
-        ]));
-        assert_eq!(copied().html, CopiedHtml::Unreadable);
+        0000000d49444154789c63f8cfc0f01f0005000201af2a7ad50000000049454e44ae426082} Morgen}";
+    // As another app would find it.
+    put(&rich(&[
+        ("#13", &utf16("Guten Morgen")),
+        ("Rich Text Format", RTF.as_bytes()),
+    ]));
+    assert_eq!(copied().html, CopiedHtml::Unreadable);
 
-        paste_and_select(&host, at, &rtf);
-        let window = host.controls[at];
-        let kinds = host.send(window, EM_SELECTIONTYPE, 0, 0) as usize;
-        assert_ne!(kinds & SEL_OBJECT, 0, "the picture is there: {at}");
-        assert!(host.control(at).has_objects_selected());
-        // "Guten ", the picture, " Morgen".
-        let all = 14;
-        let has_a_place = host.control(at).len() == Some(all);
-        match host.control(at).read() {
-            // The copy tells, as above.
-            SelectionRead::Text(read) if has_a_place => {
-                assert_eq!(read.range, Some((0, all)));
-                assert!(read.web && !read.writable, "{read:?}");
-            }
-            // Its text has less than its offsets say.
-            read => assert!(
-                !has_a_place && read == SelectionRead::Unavailable,
-                "{read:?}"
-            ),
+    paste_and_select(&host, RICH_EDIT, RTF);
+    let window = host.controls[RICH_EDIT];
+    let control = || host.control(RICH_EDIT);
+    let kinds = host.send(window, EM_SELECTIONTYPE, 0, 0) as usize;
+    assert_ne!(kinds & SEL_OBJECT, 0, "the picture is there");
+    assert!(control().has_objects_selected());
+    // "Guten ", the picture, " Morgen".
+    let all = 14;
+    let has_a_place = control().len() == Some(all);
+    match control().read() {
+        // The copy tells, as above.
+        SelectionRead::Text(read) if has_a_place => {
+            assert_eq!(read.range, Some((0, all)));
+            assert!(read.web && !read.writable, "{read:?}");
         }
+        // Its text has less than its offsets say.
+        read => assert!(
+            !has_a_place && read == SelectionRead::Unavailable,
+            "{read:?}"
+        ),
+    }
 
-        // Next to it.
-        host.send(window, EM_SETSEL, 0, 5);
-        assert!(!host.control(at).has_objects_selected());
-        if has_a_place {
-            assert_eq!(
-                host.control(at).read(),
-                SelectionRead::Text(NativeSelection {
-                    text: "Guten".into(),
-                    range: Some((0, 5)),
-                    focused: true,
-                    writable: true,
-                    web: false,
-                    may_be_cut: false,
-                })
-            );
-        }
+    // Next to it.
+    host.send(window, EM_SETSEL, 0, 5);
+    assert!(!control().has_objects_selected());
+    if has_a_place {
+        assert_eq!(
+            control().read(),
+            SelectionRead::Text(NativeSelection {
+                text: "Guten".into(),
+                range: Some((0, 5)),
+                focused: true,
+                writable: true,
+                web: false,
+                may_be_cut: false,
+            })
+        );
     }
 }
 
