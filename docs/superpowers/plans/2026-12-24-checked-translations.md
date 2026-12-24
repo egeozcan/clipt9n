@@ -630,7 +630,8 @@ may join lines; code blocks in Fix grammar and Rewrite, and in every action a bl
 as a whole; words in backticks that aren't clearly code (`` `npm start` ``); any whole number up to 12; a small number that
 vanishes; numbers swapped inside a paragraph; most changed times (`14:30` → `15:30`, "8.30 in the morning" → `20.30`); a wrong number written as words, or in digits where the source
 has words; two lines merged and one added; refusals in another language than English, or into English (also in Fix grammar and
-Rewrite of English text), on short text.
+Rewrite of English text), on short text; what stands before a `</think>` alone in a line in the answer to a Custom instruction, if the
+answer goes on behind it (the text itself being about such marks).
 
 **Known false alarms, accepted:** converted units and currencies (the number *is* different, and the user should look), a log line
 or citation deliberately left in the source language, a glossary term used in another sense ("in order to"), an address or `@name`
