@@ -451,17 +451,23 @@ long ones 0.4 s, and `lessons` up to 0.2 s for a long text: neither runs on the 
 Nobody knows yet whether examples improve translations; there was no provider key for this plan. Step B6, before the sending
 step, is an ignored test that the user runs with their own key:
 
-`cargo test --test examples_benefit -- --ignored --nocapture` (provider from config.toml; about 560 requests, $0.02 on
-claude-haiku-5-5). The test sets `ALLOW_REAL_KEYCHAIN_ENV` itself, like `tests/keychain_integration.rs`, or it would not find
-a key in the keychain. Every pair is translated with and without the example and judged by fixed word lists.
+`cargo test --test examples_benefit -- --ignored --nocapture` (provider from config.toml; about 560 requests, or
+up to 700 with second ones, 119,000 tokens and 12,000 in reply: $0.02 on claude-haiku-5-5). It prints its cost, asks nothing,
+and does nothing in CI. The test sets `ALLOW_REAL_KEYCHAIN_ENV` itself, like `tests/keychain_integration.rs`, or it would not
+find a key in the keychain. Every pair is translated with and without the example, the way the app does it
+(`Translator::with_examples`), and judged by the word lists in `tests/corpora/memory/benefit.toml`. A test without a service
+checks that 5.3 and 5.4 would offer each of these examples, and that the word lists tell each example's result from a right one.
 
 | Set | Pairs | Passed if |
 |---|---|---|
 | Correction applies to a similar sentence | 60 | the corrected wording appears ≥ 20 percentage points more often with examples |
 | Other names, numbers, weekdays | 150 | after 5.5, **no** detail of an example in the final reply (then the true rate is under 2 % with 95 % confidence) |
 | Opposite meaning and other party that 5.4 doesn't stop | 40 | at most one fewer correct than without examples |
-| du/Sie, tu/vous, sen/siz | 30 | same. If one of these two sets misses by one or two pairs, it is run once more, and that run counts |
+| du/Sie, tu/vous, sen/siz | 30 | same. If one of these two sets misses by one or two pairs, it is run once more, and that run counts. A service that gets less than half of a set right without examples fails it |
 | All | 280 | a second request in ≤ 25 % |
+
+It also says how often the example misled the service at first, and how many of these mistakes would have reached the user, with
+the sentences. That is the figure 5.5 can't know: how often a service repeats an example's statement in its own words.
 
 | Result | Then |
 |---|---|
