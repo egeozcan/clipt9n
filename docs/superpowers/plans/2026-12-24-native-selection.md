@@ -770,7 +770,8 @@ its format is kept because the control applies the format at the start of the se
   databases and event posting in the user's, but whether a test started by `cargo` counts as covered can only be seen there.
   So the test asks `AXIsProcessTrusted()` and prints `TEXTEDIT: RAN` or `TEXTEDIT: SKIPPED, no Accessibility permission` as a
   workflow notice. It never changes the permission database. On `macos-15` it runs, and `Cmd+Z` undoes a write in place, so the
-  step fails if it was skipped. The document needs `com.apple.TextEncoding`: without it TextEdit guesses, and shows an emoji as
+  step fails if it was skipped. The test loads AppKit first: without it, the system doesn't say which app has the focus
+  (clipt9n always has it). The document needs `com.apple.TextEncoding`: without it TextEdit guesses, and shows an emoji as
   other characters.
 - **Windows child process** (new `src/platform/windows/control_tests.rs`, because
   `windows_desktop_io_has_no_process_launch_path` rightly allows no process start in `windows.rs`): the test starts its

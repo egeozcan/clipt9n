@@ -23,6 +23,17 @@ const AFTER: &str = "Hallo 🌍, Good morning!\nZweite Zeile\n";
 /// "Guten Morgen" in UTF-16 units.
 const WORDS: (usize, usize) = (10, 12);
 
+/// The system names the app with the focus only to a process that has loaded
+/// AppKit. clipt9n itself always has.
+fn load_appkit() {
+    #[link(name = "AppKit", kind = "framework")]
+    extern "C" {
+        fn NSApplicationLoad() -> bool;
+    }
+    // SAFETY: takes nothing and may be called more than once.
+    assert!(unsafe { NSApplicationLoad() }, "AppKit");
+}
+
 /// Also a notice in the summary of a GitHub workflow, which wants it at the
 /// start of a line.
 fn say(what: &str) {
@@ -126,32 +137,9 @@ fn textedit_is_read_and_replaced_in_place_and_by_pasting() {
         say("SKIPPED, no Accessibility permission");
         return;
     }
+    load_appkit();
     let name = format!("clipt9n-textedit-{}.txt", std::process::id());
     let document = Document::open(&std::env::temp_dir().join(name));
-    {
-        #[link(name = "CoreGraphics", kind = "framework")]
-        extern "C" {
-            fn CGMainDisplayID() -> u32;
-        }
-        #[link(name = "AppKit", kind = "framework")]
-        extern "C" {
-            fn NSApplicationLoad() -> bool;
-        }
-        std::thread::sleep(Duration::from_secs(8));
-        let look = |when: &str| {
-            for _ in 0..3 {
-                println!("DIAG {when}: {}", ax::test_support::describe_focus(&[]));
-                std::thread::sleep(Duration::from_millis(500));
-            }
-        };
-        look("as it is");
-        // SAFETY: a getter.
-        println!("DIAG display {}", unsafe { CGMainDisplayID() });
-        look("with a display");
-        // SAFETY: loads AppKit.
-        println!("DIAG AppKit {}", unsafe { NSApplicationLoad() });
-        look("with AppKit");
-    }
     let mut looks = 0;
     wait_until("the document has the focus", || {
         looks += 1;
