@@ -17,6 +17,9 @@ fn main() -> anyhow::Result<()> {
 
     if cli.is_cli() {
         // CLI mode (M1 behavior): one-shot translation, then exit.
+        // On Wayland what a process copied is gone when it ends, and this one
+        // ends right away: go through X11, where a desktop can take it over.
+        std::env::remove_var("WAYLAND_DISPLAY");
         let rt = tokio::runtime::Runtime::new()?;
         rt.block_on(clipt9n::run())?;
         return Ok(());

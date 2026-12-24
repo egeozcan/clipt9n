@@ -1473,14 +1473,16 @@ fn key_input(
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = space::XS;
         let h = theme::control_height(ui.ctx());
-        let input = ui.add(
-            TextEdit::singleline(key)
-                .id(id)
-                .password(!*show)
-                .font(egui::TextStyle::Monospace)
-                .desired_width(field_width(ui, FIELD_MAX) - h - space::XS)
-                .hint_text(hint),
-        );
+        let input = widgets::secret_field(ui, id, |ui| {
+            ui.add(
+                TextEdit::singleline(key)
+                    .id(id)
+                    .password(!*show)
+                    .font(egui::TextStyle::Monospace)
+                    .desired_width(field_width(ui, FIELD_MAX) - h - space::XS)
+                    .hint_text(hint),
+            )
+        });
         if focus {
             widgets::focus_and_reveal(ui, &input);
         }

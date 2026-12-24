@@ -852,6 +852,15 @@ pub fn install_sighup_reload(
 ) {
 }
 
+/// The clipboard that clipt9n's own text fields use. Without a feature of
+/// eframe it is one that no other app knows of.
+#[cfg(test)]
+#[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
+fn text_field_clipboard() -> egui_winit::clipboard::Clipboard {
+    // SAFETY: there is no display handle that would have to stay valid.
+    unsafe { egui_winit::clipboard::Clipboard::new(None) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

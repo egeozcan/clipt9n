@@ -312,6 +312,23 @@ fn is_accesskit_focus(event: &egui::Event) -> bool {
     )
 }
 
+/// Shows the text field `id` for a secret. What is in it never reaches a
+/// clipboard, also not while it is shown as plain text: Copy and Cut do
+/// nothing, and selecting it doesn't offer it to other apps, as X11 and
+/// Wayland do with selected text.
+pub fn secret_field<R>(ui: &mut Ui, id: Id, add: impl FnOnce(&mut Ui) -> R) -> R {
+    if ui.memory(|m| m.has_focus(id)) {
+        ui.input_mut(|i| {
+            i.events
+                .retain(|event| !matches!(event, egui::Event::Copy | egui::Event::Cut));
+        });
+    }
+    let commands = ui.output(|o| o.commands.len());
+    let shown = add(ui);
+    ui.output_mut(|o| o.commands.truncate(commands));
+    shown
+}
+
 pub fn focus_ring(ui: &Ui, resp: &Response) {
     focus_ring_radius(ui, resp, RADIUS_CONTROL);
 }
