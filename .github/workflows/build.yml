@@ -86,7 +86,7 @@ jobs:
         # Until it has passed on main: nobody has seen its answers yet.
         continue-on-error: true
         run: |
-          cargo test --locked --all-features --lib -- --ignored --nocapture zz_boxes
+          cargo test --locked --all-features --lib -- --ignored --nocapture zz_try
           cargo test --locked --all-features --lib -- \
             --ignored --nocapture vision_ 2>&1 | tee vision.log
           grep "^VISION: " vision.log | tee -a "$GITHUB_STEP_SUMMARY"
@@ -141,10 +141,10 @@ jobs:
         run: Add-WindowsCapability -Online -Name "Language.OCR~~~en-US~0.0.1.0"
       - name: install more recognisers
         shell: pwsh
-        timeout-minutes: 30
+        timeout-minutes: 45
         continue-on-error: true
         run: |
-          foreach ($tag in "de-DE", "tr-TR", "ja-JP") {
+          foreach ($tag in @("ja-JP")) {
             $since = Get-Date
             Add-WindowsCapability -Online -Name "Language.OCR~~~$tag~0.0.1.0"
             Write-Output "REC # $tag took $((Get-Date) - $since)"
