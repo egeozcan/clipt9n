@@ -6,6 +6,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use global_hotkey::{GlobalHotKeyEvent, HotKeyState};
+
 use super::channels::HotkeyAction;
 use super::flow_tests::{frame, frame_focus, held_kinds, key_event, native_close, new_app, tab_to};
 use super::held::{blur_action, BlurAction, ClipboardMark, HeldKind, HeldWork};
@@ -15,6 +17,7 @@ use super::test_support::{FakeDesktop, FakeReader, FakeScreen};
 use super::translation::TranslationOutcome;
 use super::{AppState, ClipApp};
 use crate::desktop_io::ClipboardPrint;
+use crate::hotkeys::HotkeyEvent;
 use crate::platform::screen::SYSTEM;
 use crate::screen_text::{
     Install, ScreenAction, ScreenProblem, ScreenText, ScreenTextError, Stage, System,
@@ -926,7 +929,7 @@ fn who_typed_while_the_reading_went_on_is_known() {
         t.app.translate_from_screen(&ctx(BEHIND), true);
         t.captured(start);
         if typed {
-            t.step(ReadStep::Typing, start);
+            t.step(ReadStep::Typing(start), start);
         }
         t.step(ReadStep::Done(Ok(read_of(TEXT))), start);
         t.look_for(Duration::from_millis(1500));
@@ -945,6 +948,72 @@ fn who_typed_while_the_reading_went_on_is_known() {
     }
 }
 
+/// Only the window itself tells of a key that was pressed in it, where the
+/// system doesn't say which keys are down.
+#[test]
+fn a_key_in_the_progress_window_is_typing_too() {
+    for typed in ["x", ""] {
+        let mut t = Test::new();
+        t.app.translate_from_screen(&ctx(BEHIND), true);
+        let start = Instant::now();
+        t.captured(start);
+        t.app
+            .follow_screen_read(&ctx(BEHIND), start + 2 * PROGRESS_AFTER);
+        assert_eq!(t.app.last_sent_visible, Some(true));
+        t.look_for(Duration::from_millis(600));
+        t.types(typed);
+        let AppState::ReadingScreen { gen, .. } = t.app.app_state else {
+            panic!("not reading: {}", t.state());
+        };
+        let done = ReadStep::Done(Ok(read_of(TEXT)));
+        t.app.screen.tx.send((gen, done)).unwrap();
+        t.app.follow_screen_read(&ctx(IN_FRONT), start);
+        t.look_for(Duration::from_millis(1500));
+        t.press(egui::Key::Num1);
+        assert_eq!(t.state() == "translating", typed.is_empty(), "{typed:?}");
+    }
+}
+
+/// Whoever wonders why nothing happens presses the shortcut again.
+#[test]
+fn the_shortcut_pressed_again_is_no_typing() {
+    let ms = Duration::from_millis;
+    let start = Instant::now();
+    // The keys are seen between two looks at them. When all were last up, and
+    // whether the app hears of that before it hears of the shortcut.
+    for (up, before, sends) in [
+        (480, true, true),
+        (480, false, true),
+        // Typed on after that.
+        (700, true, false),
+        (700, false, false),
+    ] {
+        let mut t = Test::new();
+        let (system, events) = crossbeam_channel::unbounded();
+        t.app.hotkey_rx = events;
+        t.app.translate_from_screen(&ctx(BEHIND), true);
+        t.captured(start);
+        let typed = ReadStep::Typing(start + ms(up));
+        let mut typed = Some(typed);
+        if before {
+            t.step(typed.take().unwrap(), start);
+        }
+        for (state, at) in [(HotKeyState::Pressed, 500), (HotKeyState::Released, 600)] {
+            let event = GlobalHotKeyEvent { id: 7, state };
+            let at = start + ms(at);
+            system.send(HotkeyEvent { event, at }).unwrap();
+        }
+        t.app.drain_channels(&ctx(BEHIND));
+        if let Some(typed) = typed {
+            t.step(typed, start);
+        }
+        t.step(ReadStep::Done(Ok(read_of(TEXT))), start);
+        t.look_for(ms(1500));
+        t.press(egui::Key::Num1);
+        assert_eq!(t.state() == "translating", sends, "{up} {before}");
+    }
+}
+
 #[test]
 fn a_key_that_goes_down_during_the_reading_is_noticed() {
     let notices = |up: &[bool]| {
@@ -954,7 +1023,7 @@ fn a_key_that_goes_down_during_the_reading_is_noticed() {
             ended.store(looks.len() == 1, Ordering::Release);
             *looks.next().unwrap()
         };
-        goes_down(&mut look, &ended)
+        goes_down(&mut look, &ended).is_some()
     };
     assert!(!notices(&[true, true, true]));
     assert!(notices(&[true, true, false, true]));

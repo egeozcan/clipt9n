@@ -60,8 +60,8 @@ pub(super) enum ReadPhase {
 pub(super) enum ReadStep {
     /// The user has chosen an area. The window in front right then.
     Captured(Option<u64>),
-    /// A key went down after that.
-    Typing,
+    /// A key went down after that. All were still up at this time.
+    Typing(Instant),
     Done(Result<ScreenText, ScreenTextError>),
 }
 
@@ -88,8 +88,10 @@ pub(super) struct ScreenState {
     fronts: Vec<u64>,
     /// The system was told not to give our window the focus.
     without_focus: bool,
-    /// A key went down since the end of the drag, in whatever window.
-    typing: bool,
+    /// When a key went down since the end of the drag, in whatever window.
+    typed: Option<Instant>,
+    /// When a shortcut of clipt9n was pressed or let go.
+    shortcut: Option<Instant>,
 }
 
 impl ScreenState {
@@ -104,8 +106,20 @@ impl ScreenState {
             access_asked: false,
             fronts: Vec::new(),
             without_focus: false,
-            typing: false,
+            typed: None,
+            shortcut: None,
         }
+    }
+
+    /// Whoever presses a shortcut of clipt9n isn't typing for another app.
+    pub(super) fn shortcut_used(&mut self, at: Instant) {
+        self.shortcut = self.shortcut.max(Some(at));
+    }
+
+    /// Whether the user has typed since the end of the drag. The keys of a
+    /// shortcut are seen as well, before or after the shortcut is reported.
+    fn is_typing(&self) -> bool {
+        self.typed > self.shortcut
     }
 
     /// Whether our window gets the focus when it is shown next.
@@ -149,18 +163,20 @@ impl ScreenState {
 
 /// Wait until a key goes down or the reading has `ended`. Who presses one
 /// while there is no window of ours is typing for another app. A key that is
-/// down from the start may have ended the selection.
-pub(super) fn goes_down(all_up: &mut dyn FnMut() -> bool, ended: &AtomicBool) -> bool {
-    let mut were_up = false;
+/// down from the start may have ended the selection. Returns when all were
+/// last up.
+pub(super) fn goes_down(all_up: &mut dyn FnMut() -> bool, ended: &AtomicBool) -> Option<Instant> {
+    let mut were_up = None;
     while !ended.load(Ordering::Acquire) {
-        let are_up = all_up();
-        if were_up && !are_up {
-            return true;
+        let now = Instant::now();
+        if all_up() {
+            were_up = Some(now);
+        } else if were_up.is_some() {
+            return were_up;
         }
-        were_up |= are_up;
         std::thread::sleep(KEYS_POLL);
     }
-    false
+    None
 }
 
 impl PromptModel {
@@ -226,7 +242,7 @@ impl super::ClipApp {
         }
         // Whatever was typed, now the user is about to drag.
         self.key_rest = None;
-        self.screen.typing = false;
+        self.screen.typed = None;
         self.screen.fronts.clear();
         if !ours {
             self.screen.fronts.extend(reader.front_window());
@@ -276,8 +292,8 @@ impl super::ClipApp {
                 send(ReadStep::Captured(reader.front_window()));
                 let (send, reader, ended) = (send.clone(), Arc::clone(&reader), Arc::clone(&ended));
                 let watch = move || {
-                    if goes_down(&mut || reader.keys_released(), &ended) {
-                        send(ReadStep::Typing);
+                    while let Some(up) = goes_down(&mut || reader.keys_released(), &ended) {
+                        send(ReadStep::Typing(up));
                     }
                 };
                 let thread = std::thread::Builder::new().name("clipt9n-keys".into());
@@ -340,7 +356,7 @@ impl super::ClipApp {
             }
             let phase = phase.clone();
             match step {
-                ReadStep::Typing => self.screen.typing = true,
+                ReadStep::Typing(up) => self.screen.typed = Some(up),
                 ReadStep::Captured(front) => {
                     let mark = self.capture_clipboard_mark();
                     self.screen.fronts.extend(front);
@@ -400,6 +416,8 @@ impl super::ClipApp {
     /// Show the window because a reading goes on or has ended, not because
     /// the user asks for it now.
     fn appear(&mut self, ctx: &egui::Context, moved_on: bool) {
+        // Also in the progress window. Asking for the focus forgets that.
+        let typing = self.key_rest.as_ref().is_some_and(KeyRest::is_typing);
         if moved_on {
             // Closing it leads back to where the user is now.
             self.capture_previous_app();
@@ -409,8 +427,7 @@ impl super::ClipApp {
         } else {
             self.bring_to_front(ctx);
         }
-        let typing = self.key_rest.as_ref().is_some_and(KeyRest::is_typing);
-        self.rest_keys(typing || self.screen.typing);
+        self.rest_keys(typing || self.screen.is_typing());
     }
 
     /// The window opens by itself: the keyboard does nothing at first.
@@ -469,7 +486,7 @@ impl super::ClipApp {
             }
             Err(error) => {
                 if error == ScreenTextError::KeyPressed {
-                    self.screen.typing = true;
+                    self.screen.typed = Some(now);
                 }
                 // Without access macOS may hand out a picture of the empty
                 // desktop, in which there is of course no text.

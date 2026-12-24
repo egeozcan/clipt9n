@@ -94,11 +94,13 @@ const COVERED: Duration = Duration::from_millis(300);
 /// [`QUIET`] in the focused window. That is all for someone who just waits.
 ///
 /// But no pause is long enough for someone who types on without looking. So
-/// all text is typing, and so are Backspace and Delete, except a digit that is
-/// the very first key. While the user types, no key runs anything, however
+/// every key is typing, whether it writes something or not, except the few that
+/// belong to the list: a digit as the very first key, Enter and Esc, and what
+/// moves the selection. While the user types, no key runs anything, however
 /// often it comes. Only what nobody does by chance when they go on typing ends
 /// it: `↑`, `↓` or Tab after another rest. Then Enter works, until the next
-/// text. A search field takes what is typed, but that changes nothing else.
+/// key that is typing. A search field takes what is typed, but that changes
+/// nothing else.
 ///
 /// [`KeyArming::late_focus`] is about the opposite: a window that a shortcut
 /// has opened, and that gets fewer keys than were meant for it. Only one of
@@ -205,26 +207,29 @@ impl KeyRest {
                         continue;
                     }
                     let first = std::mem::take(&mut self.untouched);
+                    let plain = !modifiers.any() || modifiers.shift_only();
                     self.ignored |= self.resting && !self.finds;
                     match key {
                         _ if digit_key(id).is_some() => {
                             let writes = events.next_if(|next| is_digit(next)).is_some();
-                            if first && alone && writes && !self.resting {
+                            if first && alone && writes && plain && !self.resting {
                                 // What follows is typing, should it not run.
                                 (self.typing, self.acts) = (true, true);
                             } else {
                                 self.type_on(searchable);
                             }
                         }
-                        Key::Space | Key::Backspace | Key::Delete => self.type_on(searchable),
                         // In a terminal, `↑` often comes right after it.
                         Key::Enter if self.typing => self.resting = true,
-                        Key::Enter => self.acts = !self.resting,
-                        _ if moves(*key, *modifiers) && !self.resting => {
-                            self.typing = false;
-                            self.ignored = false;
+                        Key::Enter if plain => self.acts = !self.resting,
+                        Key::Escape => {}
+                        _ if moves(*key, *modifiers) => {
+                            if !self.resting {
+                                self.typing = false;
+                                self.ignored = false;
+                            }
                         }
-                        _ => {}
+                        _ => self.type_on(searchable),
                     }
                 }
                 Event::Text(_) => self.type_on(searchable),
@@ -358,6 +363,8 @@ fn is_key_press(event: &Event) -> bool {
             | Key::SuperRight
             | Key::CapsLock
             | Key::NumLock
+            | Key::ScrollLock
+            | Key::Fn
     )
 }
 
@@ -1774,6 +1781,52 @@ mod tests {
         vec![key(k, true), Event::Text(text.into()), key(k, false)]
     }
 
+    fn with(modifiers: Modifiers, mut events: Vec<Event>) -> Vec<Event> {
+        for event in &mut events {
+            if let Event::Key {
+                modifiers: held, ..
+            } = event
+            {
+                *held = modifiers;
+            }
+        }
+        events
+    }
+
+    /// What people press between words. None of it writes anything.
+    fn at_the_caret() -> Vec<Vec<Event>> {
+        let mut keys: Vec<_> = [
+            Key::Home,
+            Key::End,
+            Key::ArrowLeft,
+            Key::ArrowRight,
+            Key::PageUp,
+            Key::PageDown,
+            Key::Insert,
+            Key::F5,
+        ]
+        .map(press)
+        .into();
+        keys.extend([
+            // Save, a word further, the next paragraph, the next tab, send.
+            with(Modifiers::CTRL, press(Key::S)),
+            with(Modifiers::COMMAND, press(Key::S)),
+            with(Modifiers::CTRL, press(Key::ArrowRight)),
+            with(Modifiers::CTRL, press(Key::ArrowDown)),
+            with(Modifiers::CTRL, press(Key::Tab)),
+            with(Modifiers::CTRL, press(Key::Enter)),
+            with(Modifiers::COMMAND, press(Key::Enter)),
+            with(Modifiers::ALT, press(Key::Enter)),
+            // Select a line, go back to the last mark.
+            with(Modifiers::SHIFT, press(Key::ArrowDown)),
+            with(Modifiers::ALT, press(Key::ArrowUp)),
+            // Another tab. Only with Alt does it write its digit.
+            with(Modifiers::CTRL, press(Key::Num2)),
+            with(Modifiers::ALT, digit(Key::Num2, "2")),
+        ]);
+        keys
+    }
+
     fn letter(text: &str) -> Vec<Event> {
         digit(Key::A, text)
     }
@@ -1860,6 +1913,35 @@ mod tests {
         let mut rest = quiet_window();
         assert!(!rest.at(2000, vec![Event::Ime(ImeEvent::Commit(String::new()))]));
         assert!(rest.runs(2100, digit(Key::Num3, "3")));
+    }
+
+    /// The end of a line, a new one, and a file that is saved.
+    #[test]
+    fn a_key_that_moves_the_caret_is_typing_too() {
+        let picker = FocusKind::Picker {
+            searching: false,
+            field_focused: false,
+        };
+        for focus in [FocusKind::Other, picker] {
+            for first in at_the_caret() {
+                let mut rest = quiet_window();
+                rest.focus = focus;
+                assert!(!rest.runs(1200, first.clone()), "{first:?}");
+                assert_nothing_runs(&mut rest, 1200);
+                // Also after the selection was moved.
+                let mut rest = quiet_window();
+                rest.focus = focus;
+                assert!(!rest.at(1200, press(Key::ArrowDown)));
+                assert!(!rest.runs(1300, first.clone()), "{first:?}");
+                assert_nothing_runs(&mut rest, 1300);
+            }
+        }
+        // Esc and a key that only changes others are not.
+        for first in [Key::Escape, Key::ShiftLeft, Key::CapsLock, Key::Fn] {
+            let mut rest = quiet_window();
+            assert!(!rest.at(1200, press(first)), "{first:?}");
+            assert!(!rest.rest.is_typing(), "{first:?}");
+        }
     }
 
     /// After this no pause and no repetition makes a key run something.
@@ -1965,7 +2047,8 @@ mod tests {
     }
 
     /// People who type on without looking: words, signs, digits, mistakes, a
-    /// line sent once or twice, a list completed with Tab, and pauses anywhere.
+    /// line sent once or twice, a list completed with Tab, the caret at another
+    /// place, a file saved, and pauses anywhere.
     /// The picker opens at any moment.
     #[test]
     fn who_types_on_without_looking_sends_nothing() {
@@ -1978,6 +2061,7 @@ mod tests {
             (state >> 33) as usize % n
         };
         let mut looks = 0;
+        let caret = at_the_caret();
         for run in 0..20_000 {
             let pace = [60, 160, 250, 400][run % 4];
             let pauses = [4, 10, 40][run % 3];
@@ -2011,7 +2095,7 @@ mod tests {
                 }
                 rest.at(now + pause, vec![]);
                 now += pause + 1;
-                let next = match below(40) {
+                let next = match below(44) {
                     0..=19 => letter(["a", "e", "n", "s"][below(4)]),
                     20..=25 => digit(Key::Space, " "),
                     26..=28 => letter([".", ",", "?", ")"][below(4)]),
@@ -2024,14 +2108,18 @@ mod tests {
                     }
                     34..=37 if known && !moved => press(Key::Enter),
                     38 | 39 if known => press([Key::Tab, Key::ArrowUp][below(2)]),
+                    40..=43 => caret[below(caret.len())].clone(),
                     _ => letter("t"),
                 };
+                let selects = matches!(
+                    &next[0],
+                    Event::Key { key, modifiers, .. } if moves(*key, *modifiers)
+                );
                 assert!(
-                    matches!(&next[0], Event::Key { key, .. } if moves(*key, Modifiers::NONE))
-                        || !rest.runs(now, next.clone()),
+                    selects || !rest.runs(now, next.clone()),
                     "run {run} at {now}: {next:?}"
                 );
-                if matches!(&next[0], Event::Key { key, .. } if moves(*key, Modifiers::NONE)) {
+                if selects {
                     rest.at(now, next);
                     moved = !rest.rest.is_typing();
                 } else {

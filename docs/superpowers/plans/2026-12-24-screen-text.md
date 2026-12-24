@@ -184,13 +184,16 @@ text, for a message (§3.3) and for the progress window:
   repeating extends this to 1 s; on macOS a key starts to repeat within the 500 ms, unless the user has chosen a longer delay. A key
   that goes down in the window says that it has the focus, should the news of that be missing.
 - *Who is typing runs nothing.* No pause is long enough for somebody who types without looking and stops to think, and no second
-  key either: "see you at 5" and Enter, a blank line, a second try. So there is one rule. Everything that writes something is
-  typing, and so are Backspace, Delete, an input method, copying and pasting, and a key that goes down in another app between the
-  end of the drag and the opening of the window. The only exception is a digit as the very first key, once the keyboard is awake:
-  that is what somebody presses who has waited. What the key writes counts, so Shift+2 and the `é` of a French keyboard are typing.
+  key either: "see you at 5" and Enter, a blank line, a second try. So there is one rule. Every key is
+  typing, whether it writes something or not, also with Ctrl, Cmd or Alt: End and Enter make a new line elsewhere, Ctrl+S and
+  Enter close a dialog. So are an input method, copying and pasting, and a key that goes down in another app or in the progress
+  window between the end of the drag and the opening of the picker, unless it belongs to a shortcut of clipt9n. The exceptions are Esc, a key that only changes
+  others such as Shift, `↑`, `↓` and Tab, Enter without Ctrl, Cmd or Alt while nobody has typed, and a digit as the very first key,
+  once the keyboard is awake: that is what somebody presses who has waited. What the key writes counts, so Shift+2 and the `é` of a
+  French keyboard are typing.
 - *While somebody types, no key runs anything*, however long the pauses are and however often it comes. Only what hardly anybody
   does by chance ends it: a click, or `↑`, `↓` or Tab after 500 ms without another key. (In a terminal, Tab and Enter, or `↑` and
-  Enter, follow right after typing.) That moves the selection, and then Enter runs it, until the next text. Digits don't work
+  Enter, follow right after typing.) That moves the selection, and then Enter runs it, until the next typing. Digits don't work
   any more in this window: only one that is the very first key does.
 - *With more than nine actions the picker has a search field.* Once the keyboard is awake, it takes what is typed. The rule is the
   same: `↓` leads from the field to the first match, and then Enter runs it. The rule for a window that a shortcut opened too late
@@ -712,9 +715,10 @@ There is no language setting, threshold, tool path or engine option: each would 
   packs; all optional, only for this feature.
 - README: a section *Translate from the screen* (use, the sentences on privacy from §4, languages per OS, install table), the
   macOS permission next to Accessibility, `[screen]` with the other keys of actions.toml, the limits of §1, and: `It can miss
-  text without saying so, for example highlighted words inside a paragraph, struck-through prices and very small speech
-  bubbles. Boxes side by side are read row by row, so select one of them. Compare before you send something important. On
-  Windows there is no note about words that were hard to read, because Windows doesn't tell how sure it is.` And: `Japanese
+  text without saying so, for example highlighted words inside a paragraph, struck-through prices, very small speech
+  bubbles and single digits in a table, above all the same digit in every row. Boxes side by side are read row by row, so select
+  one of them. Compare before you send something important. On Windows it notices fewer misread words, because Windows doesn't tell
+  how sure it is.` And: `Japanese
   and Chinese are only read in lines from left to right.` And, because Vision gives one box for a whole line and the number check
   of §5.5 needs one for each word: `Numbers can be misread. On Windows and Linux clipt9n compares them with the picture and
   notices many mistakes, on macOS none.`
