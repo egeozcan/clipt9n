@@ -207,10 +207,9 @@ fn textedit_is_read_and_replaced_in_place_and_by_pasting() {
         SelectionCheck::Same
     );
     io.write_clipboard("Good morning").unwrap();
-    let written = io.clipboard_revision();
     assert_eq!(
-        io.paste_if_target_current(target, source, written).unwrap(),
-        PasteDisposition::Sent
+        io.paste_if_target_current(target, source).unwrap(),
+        PasteDisposition::Pasted
     );
     wait_until("the paste arrives", || shows(AFTER));
 

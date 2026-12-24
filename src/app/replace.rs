@@ -5,13 +5,10 @@
 use std::time::Duration;
 
 use super::held::{HeldKind, Job};
-use crate::desktop_io::{
-    same_text, Checked, DesktopTarget, PasteDisposition, SelectionCheck, SelectionSnapshot,
-};
+use crate::desktop_io::{same_text, Checked, DesktopTarget, PasteDisposition, SelectionCheck};
 use crate::notify::Replacement;
 use crate::platform::selection::with_lf;
 use crate::platform::{NativeWrite, NoWrite};
-use crate::translator::Action;
 use crate::ui::result::CLIPBOARD_CHANGED;
 
 impl super::ClipApp {
@@ -76,29 +73,22 @@ impl super::ClipApp {
         if let Err(reason) = self.write_result_if_unchanged(&job.clipboard_mark, to_copy) {
             return self.hold_replacement(job, text, reason);
         }
-        let not_pasted = match check.selection {
-            SelectionCheck::Same => None,
-            SelectionCheck::No(why) => Some(Replacement::NotHere(why)),
+        self.schedule_history_insert(&job, &text);
+        match check.selection {
+            SelectionCheck::Same => {}
+            SelectionCheck::No(why) => return Replacement::NotHere(why),
             SelectionCheck::Different | SelectionCheck::ClipboardChanged => {
-                Some(Replacement::Changed)
+                return Replacement::Changed;
             }
-        };
-        if let Some(outcome) = not_pasted {
-            self.schedule_history_insert(&job, &text);
-            return outcome;
         }
         let written = self.capture_clipboard_mark();
-        let pasted =
-            self.desktop_io
-                .paste_if_target_current(target, &job.source_text, written.revision);
-        if matches!(pasted, Ok(PasteDisposition::ClipboardChanged)) {
-            return self.hold_replacement(job, text, CLIPBOARD_CHANGED);
-        }
-        self.schedule_history_insert(&job, &text);
+        let pasted = self
+            .desktop_io
+            .paste_if_target_current(target, &job.source_text);
         let sent = matches!(
             pasted,
             Ok(PasteDisposition::Confirmed
-                | PasteDisposition::Sent
+                | PasteDisposition::Pasted
                 | PasteDisposition::NotAccepted)
         );
         if !sent && in_place != text {
@@ -109,24 +99,21 @@ impl super::ClipApp {
         match pasted {
             Ok(PasteDisposition::Confirmed) => {
                 self.last_replaced = Some(job.source_text);
-                Replacement::Pasted
+                Replacement::Pasted { hint: false }
             }
-            Ok(PasteDisposition::Sent) => {
+            Ok(PasteDisposition::Pasted) => {
                 self.last_replaced = Some(job.source_text);
                 let hint = target
                     .app_key()
                     .is_none_or(|app| self.paste_hinted.insert(app));
-                Replacement::PasteSent { hint }
+                Replacement::Pasted { hint }
             }
             Ok(PasteDisposition::NotAccepted) => {
                 // It may still arrive.
                 self.last_replaced = Some(job.source_text);
                 Replacement::NotAccepted
             }
-            Ok(PasteDisposition::ClipboardInUse) => Replacement::ClipboardInUse,
-            Ok(PasteDisposition::TargetChanged | PasteDisposition::ClipboardChanged) => {
-                Replacement::Changed
-            }
+            Ok(PasteDisposition::TargetChanged) => Replacement::Changed,
             Ok(PasteDisposition::Unsupported) => Replacement::NotHere(NoWrite::Unsafe),
             Err(error) => {
                 tracing::error!(%error, "paste keystroke failed");
@@ -158,10 +145,7 @@ impl super::ClipApp {
 
     fn hold_replacement(&mut self, job: Job, text: String, reason: &'static str) -> Replacement {
         let action = job.action_label.clone();
-        let kind = HeldKind::Result {
-            text,
-            reason: Some(reason.to_string()),
-        };
+        let kind = HeldKind::result(text, Some(reason.to_string()));
         let item = self.held_item(job, kind);
         self.hold(item);
         Replacement::Held { action, reason }
@@ -177,27 +161,6 @@ impl super::ClipApp {
             if let Err(e) = crate::notify::original_not_copied() {
                 tracing::warn!(error = %e, "notification failed");
             }
-        }
-    }
-
-    /// A selection over the size threshold is never sent without asking.
-    /// The question takes the focus away from the selection, so its result
-    /// can only be copied: from here on it is an ordinary picker job.
-    pub(super) fn confirm_large_replacement(
-        &mut self,
-        ctx: &egui::Context,
-        snapshot: SelectionSnapshot,
-        slot: u8,
-        action: Action,
-        action_label: String,
-        overlay_label: String,
-    ) {
-        self.open_picker_with(ctx, snapshot);
-        let review = self.prompt_model.review;
-        let job = self.job_for_current_source(slot, action, action_label, overlay_label, review);
-        self.submit_job(ctx, job, None, None);
-        if matches!(self.app_state, super::AppState::ConfirmingSize { .. }) {
-            self.replace_confirm = Some(self.size_confirm_seq);
         }
     }
 }
