@@ -571,31 +571,6 @@ fn keys_come_up<P: Platform + ?Sized>(platform: &P) -> bool {
     wait_for_keys(|| platform.keys_released(), std::thread::sleep) || platform.held_keys_are_stuck()
 }
 
-/// [`keys_come_up`] for reading the selection, and the destination then. It
-/// waits three times as long: whoever still holds the shortcut is still
-/// waiting for it. But by then the user may have gone somewhere else, where
-/// nobody asked for anything, so the destination must be that of the
-/// shortcut.
-fn destination_after_shortcut<P: Platform + ?Sized>(
-    platform: &P,
-) -> Result<(bool, Option<DestinationIdentity>), TranslateError> {
-    if platform.keys_released() {
-        return Ok((true, platform.active_destination_identity()));
-    }
-    let at_shortcut = platform.active_destination_identity();
-    let wait = || wait_for_keys(|| platform.keys_released(), std::thread::sleep);
-    if wait() {
-        return Ok((true, platform.active_destination_identity()));
-    }
-    let released = wait() || wait() || platform.held_keys_are_stuck();
-    let now = platform.active_destination_identity();
-    if now != at_shortcut {
-        tracing::info!("another window has the focus since the shortcut");
-        return Err(TranslateError::NoSelectedText);
-    }
-    Ok((released, now))
-}
-
 /// Every keystroke goes through here, so that a shortcut it may set off is
 /// not taken for the user's.
 fn send_chord<P: Platform + ?Sized>(
@@ -661,7 +636,8 @@ pub(crate) fn capture_with<C: DesktopClipboard, P: Platform + ?Sized>(
     platform.ensure_selection_access()?;
     // The app that is judged below is the one that gets the keystroke: the
     // wait comes first, and the copy goes to nobody else.
-    let (released, from) = destination_after_shortcut(platform)?;
+    let released = keys_come_up(platform);
+    let from = platform.active_destination_identity();
     let read = match mode {
         SelectionMode::Auto => platform.read_selection(),
         SelectionMode::Copy => SelectionRead::Unavailable,
@@ -1463,7 +1439,7 @@ fn finish_attributed_capture<C: DesktopClipboard, P: Platform + ?Sized>(
 
 /// Send the paste keystroke, if `target` still has the focus and no key is
 /// held. No waiting here: the selection was checked a moment ago.
-pub(crate) fn paste_if_target_current_with<P: Platform + ?Sized>(
+fn paste_if_target_current_with<P: Platform + ?Sized>(
     platform: &P,
     target: &DesktopTarget,
 ) -> Result<PasteDisposition, TranslateError> {

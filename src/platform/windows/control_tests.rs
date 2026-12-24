@@ -63,8 +63,12 @@ mod host {
     use std::ptr::{null, null_mut};
     use std::sync::atomic::{AtomicIsize, Ordering};
 
+    use windows_sys::Win32::Foundation::GetLastError;
     use windows_sys::Win32::Foundation::LRESULT;
-    use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus;
+    use windows_sys::Win32::System::DataExchange::{
+        CloseClipboard, GetClipboardSequenceNumber, IsClipboardFormatAvailable, OpenClipboard,
+    };
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetFocus, GetKeyState, SetFocus};
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
     use super::*;
@@ -75,6 +79,85 @@ mod host {
     }
 
     static CONTROLS: [AtomicIsize; 6] = [const { AtomicIsize::new(0) }; 6];
+    /// The window procedures of these controls.
+    static PROCEDURES: [AtomicIsize; 6] = [const { AtomicIsize::new(0) }; 6];
+
+    /// Tell the test what arrives here, in case it waits in vain.
+    fn tell(window: HWND, message: u32, wparam: WPARAM) {
+        // SAFETY: only questions about this thread and the clipboard.
+        let (ctrl, focus) = unsafe { (GetKeyState(0x11) < 0, GetFocus()) };
+        let name = match message {
+            WM_KEYDOWN => "key down",
+            WM_KEYUP => "key up",
+            WM_CHAR => "character",
+            WM_SETFOCUS => "focus",
+            WM_KILLFOCUS => "focus lost",
+            WM_ACTIVATE => "activate",
+            WM_COPY => "copy",
+            WM_PASTE => "paste",
+            _ => return,
+        };
+        let at = |window: HWND| {
+            let controls = CONTROLS.iter().map(|c| c.load(Ordering::Relaxed));
+            controls.into_iter().position(|c| c == window as isize)
+        };
+        println!(
+            "\nEVENT {name} {wparam:#x} at {:?}, ctrl {ctrl}, focus {:?}",
+            at(window),
+            at(focus)
+        );
+    }
+
+    unsafe extern "system" fn control_procedure(
+        window: HWND,
+        message: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        let at = CONTROLS
+            .iter()
+            .position(|control| control.load(Ordering::Relaxed) == window as isize)
+            .unwrap();
+        tell(window, message, wparam);
+        // SAFETY: the procedure that the control had, with the arguments as
+        // they came.
+        let call = || unsafe {
+            let procedure = PROCEDURES[at].load(Ordering::Relaxed);
+            let procedure = std::mem::transmute::<isize, WNDPROC>(procedure);
+            CallWindowProcW(procedure, window, message, wparam, lparam)
+        };
+        if message != WM_PASTE {
+            return call();
+        }
+        // SAFETY: opened and closed again at once.
+        let probe = unsafe {
+            if OpenClipboard(window) == 0 {
+                let error = GetLastError();
+                format!("closed, error {error}, open for {}", clipboard_holder())
+            } else {
+                let text = IsClipboardFormatAvailable(13);
+                CloseClipboard();
+                format!("open, text {text}")
+            }
+        };
+        let length = || unsafe { SendMessageW(window, WM_GETTEXTLENGTH, 0, 0) };
+        let before = length();
+        let revision = unsafe { GetClipboardSequenceNumber() };
+        SetLastErrorNow();
+        let result = call();
+        let error = unsafe { GetLastError() };
+        println!(
+            "\nEVENT pasted: clipboard {probe}, revision {revision}, length {before} -> {}, error {error}, then open for {}",
+            length(),
+            clipboard_holder()
+        );
+        result
+    }
+
+    #[allow(non_snake_case)]
+    fn SetLastErrorNow() {
+        unsafe { windows_sys::Win32::Foundation::SetLastError(0) }
+    }
 
     unsafe extern "system" fn window_procedure(
         window: HWND,
@@ -82,6 +165,7 @@ mod host {
         wparam: WPARAM,
         lparam: LPARAM,
     ) -> LRESULT {
+        tell(window, message, wparam);
         match message {
             HANG => std::thread::sleep(Duration::from_millis(wparam as u64)),
             // SAFETY: windows of this thread.
@@ -168,6 +252,11 @@ mod host {
                     SendMessageW(control, EM_SETLIMITTEXT, 0, 0);
                 }
                 CONTROLS[at].store(control as isize, Ordering::Relaxed);
+                let procedure = GetWindowLongPtrW(control, GWLP_WNDPROC);
+                PROCEDURES[at].store(procedure, Ordering::Relaxed);
+                let ours: unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT =
+                    control_procedure;
+                SetWindowLongPtrW(control, GWLP_WNDPROC, ours as usize as isize);
             }
             ShowWindow(window, SW_SHOWNOACTIVATE);
             let handles = CONTROLS.each_ref().map(|c| c.load(Ordering::Relaxed));
@@ -188,7 +277,23 @@ mod host {
     }
 }
 
+/// The program that has the clipboard open.
+fn clipboard_holder() -> String {
+    // SAFETY: questions without pointers.
+    let window = unsafe { windows_sys::Win32::System::DataExchange::GetOpenClipboardWindow() };
+    if window.is_null() {
+        return "nobody".into();
+    }
+    let process = super::window_process(window);
+    let program = process.and_then(super::focus::program_name);
+    format!(
+        "{program:?} {process:?} class {}",
+        super::focus::class_name(window as isize)
+    )
+}
+
 struct Host {
+    events: std::sync::Arc<Mutex<Vec<(Instant, String)>>>,
     child: Child,
     window: isize,
     controls: Vec<isize>,
@@ -214,10 +319,15 @@ impl Host {
         let lines = BufReader::new(child.stdout.take().unwrap()).lines();
         let (found, handles) = mpsc::channel();
         // To its end: someone has to read what else it prints.
+        let events = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let seen = events.clone();
         std::thread::spawn(move || {
             for line in lines.map_while(Result::ok) {
                 if let Some(handles) = line.strip_prefix("HANDLES ") {
                     let _ = found.send(handles.to_string());
+                } else if let Some(event) = line.strip_prefix("EVENT ") {
+                    let mut seen = seen.lock().unwrap();
+                    seen.push((Instant::now(), event.to_string()));
                 }
             }
         });
@@ -229,6 +339,7 @@ impl Host {
             .split(|c: char| !c.is_ascii_digit() && c != '-')
             .filter_map(|number| number.parse::<isize>().ok());
         Self {
+            events,
             child,
             window: numbers.next().unwrap(),
             controls: numbers.collect(),
@@ -954,12 +1065,64 @@ fn replace_with_keystrokes(host: &Host) {
         PasteDisposition::TargetChanged
     );
     assert!(host.come_forward(EDIT));
-    assert_eq!(
-        io.paste_if_target_current(target, source).unwrap(),
-        PasteDisposition::Pasted
-    );
-    until("the paste arrives", || {
-        host.text(EDIT) == "Hallo,\nGood morning!"
+    let started = Instant::now();
+    let watching = std::sync::atomic::AtomicBool::new(true);
+    let state = || {
+        use windows_sys::Win32::System::DataExchange::GetClipboardSequenceNumber;
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+        let down: Vec<i32> = (1..255)
+            .filter(|key| unsafe { GetAsyncKeyState(*key) } < 0)
+            .collect();
+        let control = Focus::now().map(|f| f.control);
+        let at = control.and_then(|c| host.controls.iter().position(|h| *h == c));
+        format!(
+            "focus {at:?}, keys {down:x?}, revision {}, clipboard open for {}",
+            unsafe { GetClipboardSequenceNumber() },
+            clipboard_holder()
+        )
+    };
+    let (sent, arrived, watched) = std::thread::scope(|scope| {
+        let watcher = scope.spawn(|| {
+            let mut watched: Vec<(Duration, String)> = Vec::new();
+            while watching.load(std::sync::atomic::Ordering::Relaxed) {
+                let now = state();
+                if watched.last().is_none_or(|(_, last)| *last != now) {
+                    watched.push((started.elapsed(), now));
+                }
+                std::thread::yield_now();
+            }
+            watched
+        });
+        std::thread::sleep(Duration::from_millis(20));
+        let result = io.paste_if_target_current(target, source).unwrap();
+        let sent = started.elapsed();
+        assert_eq!(result, PasteDisposition::Pasted);
+        let arrived = within(Duration::from_secs(2), || {
+            host.text(EDIT) == "Hallo,\nGood morning!"
+        });
+        watching.store(false, std::sync::atomic::Ordering::Relaxed);
+        (sent, arrived, watcher.join().unwrap())
     });
+    println!(
+        "DIAG arrived {arrived} {:?}, sent {sent:?}",
+        started.elapsed()
+    );
+    if !arrived || std::env::var_os("DIAG_ALL").is_some() {
+        println!(
+            "DIAG text {:?}, one line {:?}",
+            host.text(EDIT),
+            host.text(ONE_LINE)
+        );
+        println!("DIAG clipboard {:?}", io.read_clipboard_text());
+        for (at, line) in &watched {
+            println!("DIAG watched {at:?} {line}");
+        }
+        for (at, line) in host.events.lock().unwrap().iter() {
+            let at = at.duration_since(started).as_secs_f64()
+                - started.duration_since(*at).as_secs_f64();
+            println!("DIAG event {at:.4} {line}");
+        }
+    }
+    assert!(arrived, "never happened: the paste arrives");
     assert_eq!(host.text(ONE_LINE), "");
 }

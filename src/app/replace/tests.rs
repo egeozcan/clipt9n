@@ -583,7 +583,11 @@ fn a_selection_over_the_threshold_asks_first_and_is_then_copied() {
         panic!("2,001 characters ask: {}", f.app.app_state.label());
     };
     assert_eq!((job.slot, *char_count), (2, 2001));
-    assert!(job.replaces, "the question says that the selection stays");
+    assert_eq!(
+        f.app.replace_confirm,
+        Some(f.app.size_confirm_seq),
+        "the question says that the selection stays"
+    );
     assert_eq!(f.clipboard().as_deref(), Some("mine"));
     assert_eq!(f.app.dispatch_gen, 0, "nothing sent yet");
 
@@ -619,10 +623,8 @@ fn esc_on_the_question_for_a_long_selection_sends_nothing() {
     f.app.prompt_model.clipboard_text = "a".repeat(2001);
     let job = job(&"a".repeat(2001), false);
     f.app.submit_job(&ctx(), job, None, None);
-    let AppState::ConfirmingSize { job, .. } = &f.app.app_state else {
-        panic!("{}", f.app.app_state.label());
-    };
-    assert!(!job.replaces);
+    assert!(matches!(f.app.app_state, AppState::ConfirmingSize { .. }));
+    assert_ne!(f.app.replace_confirm, Some(f.app.size_confirm_seq));
 }
 
 fn native(text: &str, focused: bool) -> SelectionRead {

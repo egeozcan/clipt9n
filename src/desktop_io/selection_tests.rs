@@ -473,38 +473,10 @@ fn the_capture_waits_before_it_looks_at_the_focus() {
         DesktopTarget::for_test(41, 9),
         "the window that has the focus once the keys are up"
     );
-    // Once more after the wait, and before anything else.
     let log = desk.log.borrow();
-    assert_eq!(
-        log[..6],
-        ["keys", "identity", "keys", "keys", "identity", "read"]
-    );
-}
-
-/// The keys come up after 0.6 or 1.4 s.
-#[test]
-fn whoever_holds_the_shortcut_longer_means_the_window_it_was_pressed_in() {
-    for (held_for, purpose) in [(60, CapturePurpose::Picker), (140, CapturePurpose::Replace)] {
-        let desk = desk();
-        desk.keys_held_for.set(held_for);
-        let snapshot = desk.capture(purpose).unwrap();
-        assert_eq!(snapshot.selected_text, SOURCE);
-        assert_eq!(desk.count("ctrl+c"), 1);
-
-        // Another window has the focus by then: nothing in it is read.
-        for other in [9, TERMINAL] {
-            let desk = self::desk();
-            desk.selects(live(SOURCE));
-            desk.keys_held_for.set(held_for);
-            desk.focus_after_keys.set(Some(other));
-            assert!(matches!(
-                desk.capture(purpose),
-                Err(TranslateError::NoSelectedText)
-            ));
-            assert_eq!(desk.count("ctrl+c") + desk.count("read"), 0);
-            assert_eq!(desk.revision.get(), 1, "the clipboard was not touched");
-        }
-    }
+    let first_look = log.iter().position(|w| *w == "identity").unwrap();
+    let looks_at_keys = log[..first_look].iter().filter(|w| **w == "keys").count();
+    assert_eq!(looks_at_keys, 3);
 }
 
 #[test]
