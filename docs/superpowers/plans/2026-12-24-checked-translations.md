@@ -50,7 +50,7 @@ attempt is **never copied or pasted automatically**. Copy stays one keystroke aw
 | Window visible | The existing Review window opens with a warning banner. Enter copies, Esc keeps it for later. |
 | Window hidden | Held, listed as `Check result` instead of `Result ready`. Notification `Check the result` / `Translate to Deutsch — check it before you use it`. |
 | Inline replacement | Nothing written, neither to the selection nor to the clipboard. Held. Notification `Result not pasted` / `Translate to Deutsch — check it before you use it`. |
-| CLI | Written as today, plus one stderr line `warning: check the result before you use it (2 possible problems)`. Exit code 0. |
+| CLI | Written as today, plus one stderr line `warning: check the result before you use it (2 possible problems)`. Exit code 0. If a long text fails, one line says how many parts were done in vain: nothing is kept there. |
 
 Why not copy or paste, then warn: people paste blind as soon as the window closes, and inline replacement overwrites the only
 visible copy of the source.

@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- **Long texts and a warning for obvious damage.** Texts of more than about
+  5,000 characters are sent in parts. The progress window shows how far it is,
+  and the question before a large text how many requests it takes. If a part
+  fails or you cancel, the finished parts are kept and Retry sends only the
+  rest.
+- Before a result is copied, clipt9n compares it with your text. If a number, a
+  link, an @name, a placeholder or a paragraph seems to be missing or changed,
+  it asks the model once more. If that doesn't help, the result opens in Review
+  with a warning, or waits as held work, and never replaces a selection. A
+  wrong word or a changed name isn't noticed.
+- `clipt9n` on the command line writes such a result and prints a warning to
+  stderr.
+- With an edited prompt template and for your own instructions, texts are sent
+  in one piece as before and hardly compared.
+- The timeout now counts the time without any answer from the provider, so a
+  long answer that keeps coming is no longer cut off.
+- Quit asks while a translation runs.
 - **Your own actions.** Settings › Actions replaces the five language slots
   with a list you can add to, reorder and shorten: more languages and styles,
   and instructions you use often. The first nine run with one digit; with more

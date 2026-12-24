@@ -229,7 +229,7 @@ pub async fn run() -> anyhow::Result<()> {
     if let Ok(input) = std::env::var("CLIPT9N_TEST_INPUT") {
         let print_result = std::env::var("CLIPT9N_TEST_PRINT_RESULT").is_ok();
         let translator = Translator::new(&run_cfg, provider.as_ref(), &templates, &glossary);
-        let result = translator.execute(&action, &input).await?;
+        let result = cli_result(&translator, &action, &input).await?;
         if print_result {
             println!("{result}");
         }
@@ -243,7 +243,7 @@ pub async fn run() -> anyhow::Result<()> {
     }
 
     let translator = Translator::new(&run_cfg, provider.as_ref(), &templates, &glossary);
-    let result = translator.execute(&action, &source_text).await?;
+    let result = cli_result(&translator, &action, &source_text).await?;
 
     clipboard.write_text(&result)?;
 
@@ -254,6 +254,34 @@ pub async fn run() -> anyhow::Result<()> {
         "translation complete"
     );
     Ok(())
+}
+
+/// The result, with a word on stderr if it looks damaged or if parts of a
+/// long text were done in vain. Never what is damaged: that quotes the text.
+async fn cli_result(
+    translator: &Translator<'_>,
+    action: &Action,
+    text: &str,
+) -> Result<String, TranslateError> {
+    let parts = crate::translator::JobParts::default();
+    let result = translator.run(action, text, &parts).await;
+    match &result {
+        Ok(translated) => match translated.findings.len() {
+            0 => {}
+            1 => eprintln!("warning: check the result before you use it (1 possible problem)"),
+            n => eprintln!("warning: check the result before you use it ({n} possible problems)"),
+        },
+        Err(_) => {
+            let progress = parts.progress();
+            if progress.finished > 0 {
+                eprintln!(
+                    "{} of {} parts were done. They are not kept, and the clipboard is unchanged.",
+                    progress.finished, progress.parts
+                );
+            }
+        }
+    }
+    result.map(|translated| translated.text)
 }
 
 fn action_kind(a: &Action) -> &'static str {
