@@ -43,6 +43,8 @@ clap = { version = "4", features = ["derive"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 whatlang = "0.18"
+# The version egui uses.
+unicode-segmentation = "1.13"
 zeroize = { version = "1.9", features = ["zeroize_derive"] }
 directories = "6"
 keyring = "4"

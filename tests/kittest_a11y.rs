@@ -232,6 +232,7 @@ fn translating_overlay_reduced_motion_renders_without_panic() {
         provider_model: "claude-3-5-sonnet".into(),
         elapsed: Duration::from_millis(200),
         reduced_motion: true, // Exercise the static path.
+        progress: Default::default(),
     };
     let mut harness = Harness::builder()
         .allow_missing_glyphs()
@@ -265,6 +266,7 @@ fn translating_overlay_animated_path_renders_without_panic() {
         provider_model: "gpt-4o".into(),
         elapsed: Duration::from_millis(640),
         reduced_motion: false, // Exercise the spinner path.
+        progress: Default::default(),
     };
     let mut harness = Harness::builder()
         .allow_missing_glyphs()

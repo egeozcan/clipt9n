@@ -158,6 +158,7 @@ impl super::ClipApp {
         let kind = HeldKind::Result {
             text,
             reason: Some(reason.to_string()),
+            findings: Vec::new(),
         };
         let item = self.held_item(job, kind);
         self.hold(item);
