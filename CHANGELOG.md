@@ -22,6 +22,12 @@
 - Replacing a long selection (`[ui] confirm_size_threshold`, 2,000 characters)
   asks before anything is sent. Its result is copied.
 - White space around the selected text is kept when it is replaced.
+- Fixed: copy, cut and paste in clipt9n's own text fields didn't reach the
+  system clipboard, so an API key, an instruction or a template couldn't be
+  pasted, and no part of a result copied. An API key can be pasted but not
+  copied or cut, also while it is shown.
+- Fixed (Linux): on some Wayland desktops, such as Sway, the picker found
+  nothing to translate, although text had been copied.
 - Fixed (Windows, Linux): in terminals, the selection shortcuts pressed `Ctrl+C`,
   which could stop the running command. On Linux, the picker now shows the text
   highlighted last there.

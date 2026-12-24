@@ -1353,18 +1353,21 @@ fn draw_new_key_field(ui: &mut egui::Ui, f: Form, model: &mut SettingsModel) {
                 ui.spacing_mut().item_spacing.x = space::XS;
                 let h = theme::control_height(ui.ctx());
                 let key_str: &mut String = &mut model.api_key;
-                let input = ui.add(
-                    TextEdit::singleline(key_str)
-                        .id(session.field_id(("api_key.new", &binding)))
-                        .password(!model.show_key)
-                        .font(egui::TextStyle::Monospace)
-                        .desired_width(field_width(ui, FIELD_MAX) - h - space::XS)
-                        .hint_text(if has_stored {
-                            "leave blank to keep current key"
-                        } else {
-                            "sk-…"
-                        }),
-                );
+                let id = session.field_id(("api_key.new", &binding));
+                let input = widgets::secret_field(ui, id, |ui| {
+                    ui.add(
+                        TextEdit::singleline(key_str)
+                            .id(id)
+                            .password(!model.show_key)
+                            .font(egui::TextStyle::Monospace)
+                            .desired_width(field_width(ui, FIELD_MAX) - h - space::XS)
+                            .hint_text(if has_stored {
+                                "leave blank to keep current key"
+                            } else {
+                                "sk-…"
+                            }),
+                    )
+                });
                 if model.focus_key_field {
                     widgets::focus_and_reveal(ui, &input);
                     model.focus_key_field = false;
