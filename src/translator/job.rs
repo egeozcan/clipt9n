@@ -16,13 +16,16 @@ pub type QuietTerms = HashSet<(String, String)>;
 pub struct Translated {
     pub text: String,
     pub findings: Vec<Finding>,
+    /// The text in the formatting of the source, if there was one and the
+    /// result fits it.
+    pub html: Option<String>,
 }
 
 impl From<String> for Translated {
     fn from(text: String) -> Self {
         Self {
             text,
-            findings: Vec::new(),
+            ..Self::default()
         }
     }
 }
@@ -38,6 +41,7 @@ impl fmt::Debug for Translated {
         f.debug_struct("Translated")
             .field("chars", &self.text.chars().count())
             .field("findings", &self.findings.len())
+            .field("formatted", &self.html.is_some())
             .finish()
     }
 }

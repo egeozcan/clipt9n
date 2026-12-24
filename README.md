@@ -141,7 +141,11 @@ The most common cases in which clipt9n copies the result instead of replacing th
 
 Good to know:
 
-- The result is inserted as plain text. Bold words, links and lists inside the selection lose their formatting.
+- In web pages and in apps built like them, such as Gmail and Slack, a replaced text keeps bold and italic words, links, lists and headings. The text is sent with small numbered marks around such words, and never with the address behind a link.
+- If you select one line or a part of it, only what differs within the selection is written. A part of a heading stays in its heading and a part of a link in its link, but if you select all the words of a link, the link is gone afterwards.
+- If the formatting is too complex, the result is pasted as plain text. A notification says so if links or lists are lost with it, or if only some of the words were emphasized or in a heading, but not for colors, fonts and code. The same happens, always with a notification, if the model loses the marks or puts another address into the words of a link. Undo brings the old text back with its formatting.
+- If pieces of the marks are left in the result, it isn't pasted. The review window or held work has it, with a warning.
+- In Word, Pages, Notes, TextEdit and similar apps, mixed formatting is usually lost: the whole result looks like the start of the selection.
 - Password fields are not read.
 - If the clipboard holds something clipt9n can't put back, such as files or an entry from a password manager, clipt9n leaves it alone and tells you. In apps where the selection has to be copied, copy the text yourself then and press `Cmd+Option+T`.
 - Some editors (Obsidian, Overleaf, VS Code) copy the whole line when nothing is selected. On Windows, with `--selection=copy`, and in macOS apps that don't say what is selected, clipt9n can't tell, so the shortcut sends that line. In web editors a replacement is then inserted at the caret; one undo removes it. On Linux, `Super+Alt+U` sends such a line too, but only copies the result.

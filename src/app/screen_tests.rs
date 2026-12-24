@@ -1435,6 +1435,7 @@ fn a_screen_text_survives_a_click_elsewhere() {
         job: job.clone(),
         kind: HeldKind::Result {
             text: "done".into(),
+            html: None,
             reason: None,
             findings: Vec::new(),
         },
@@ -2002,6 +2003,7 @@ fn held_result() -> HeldWork {
         job: super::flow_tests::job("something else", false),
         kind: HeldKind::Result {
             text: "done".into(),
+            html: None,
             reason: None,
             findings: Vec::new(),
         },

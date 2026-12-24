@@ -172,7 +172,7 @@ About 5 minutes. Select the text and press Replace.
 | # | Where | Expect | Result |
 |---|---|---|---|
 | 1 | macOS TextEdit and Notes / Windows Notepad / Linux gedit | Replaced; undo restores it. macOS and Windows: the clipboard still holds the web content | [ ] |
-| 2 | Chrome text box; Slack or Gmail with bold words and a link | Replaced, as plain text; one undo restores it | [ ] |
+| 2 | Chrome text box; Slack or Gmail with bold words, a list and a link | Replaced; bold words, list and link are kept and the link opens the same page; one undo restores it | [ ] |
 | 3 | Same as 2, click another field while the request runs | Nothing replaced, `Result copied` | [ ] |
 | 4 | Same as 2, hold Alt (Mac: Cmd) and press Tab as the result arrives | Nothing lands in the other app | [ ] |
 | 5 | Same as 2, copy something else while the request runs | `Result held`; the clipboard holds your copy | [ ] |
