@@ -163,7 +163,7 @@ Some text can't be selected: in pictures, videos, dialogs and remote desktops, f
 
 - **Check the text first.** The picker shows what was read, and says so if words were hard to read or some text may be missing. **Edit text** opens all of it, so you can correct it. If you click elsewhere to compare, the picker stays open; Esc closes it.
 - **Shortcut.** Turn one on in **Settings › Hotkeys**. It is off at first and works right after you save.
-- **If you were typing.** The picker opens by itself, maybe while you type somewhere else. What you type then runs nothing: choose with `↑`/`↓` and Enter, or with the mouse. A digit works if it is the first key you press.
+- **If you were typing.** The picker opens by itself, maybe while you type somewhere else. What you type then runs nothing: choose with `↑`/`↓` and Enter, or with the mouse. A digit works if it is the first key you press. `Shift+Enter` shows the result before it is copied.
 
 **What happens to the picture.** It never leaves your device, isn't put on the clipboard and isn't kept. Where a system tool has to write it to a file, the file is in a folder only you can read and is deleted before the text is recognized. Drag only over what you want to read: password dots become a few junk characters. Results you copy go to History when it is on, together with the text that was read.
 
