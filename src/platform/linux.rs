@@ -96,6 +96,7 @@ impl Platform for LinuxPlatform {
                 focused: false,
                 writable: false,
                 web: false,
+                may_be_cut: false,
             }),
             None => SelectionRead::Unavailable,
         }

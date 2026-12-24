@@ -551,6 +551,66 @@ pub(super) mod test_support {
         let element = session.element(&application, "AXFocusedUIElement")?;
         session.text(&element, "AXValue")
     }
+
+    #[link(name = "ApplicationServices", kind = "framework")]
+    extern "C" {
+        fn AXUIElementCreateApplication(pid: i32) -> CFTypeRef;
+    }
+
+    /// An attribute, or what macOS says instead.
+    fn ask(element: &Element, name: &str) -> Result<Cf, String> {
+        let attribute = Cf::string(name).unwrap();
+        let mut value = null();
+        // SAFETY: a live element and string, and a place for the result,
+        // which "Copy" hands over.
+        let (error, value) = unsafe {
+            AXUIElementSetMessagingTimeout(element.0 .0, 5.0);
+            let error = AXUIElementCopyAttributeValue(element.0 .0, attribute.0, &mut value);
+            (error, Cf::owned(value))
+        };
+        value.ok_or_else(|| format!("{name}: error {error}"))
+    }
+
+    /// What there is to see of the focus, for the message of a test that
+    /// waits for it: that of the whole system and that of `apps`.
+    pub(in crate::platform::macos) fn describe_focus(apps: &[i32]) -> String {
+        let element = |found: Result<Cf, String>| {
+            found.and_then(|found| Element::from_cf(found).ok_or_else(|| "no element".into()))
+        };
+        let short = |element: &Element, name: &str| {
+            let text = ask(element, name).map(|value| value.to_text());
+            text.map_or_else(|error| error, |text| format!("{text:?}"))
+        };
+        let focus_in = |application: &Element| {
+            let windows = ask(application, "AXWindows").map(|windows| {
+                let windows = windows.to_items().unwrap_or_default();
+                let windows = windows.into_iter().filter_map(Element::from_cf);
+                let kinds = windows.map(|window| short(&window, "AXSubrole"));
+                kinds.collect::<Vec<_>>().join(", ")
+            });
+            let focused = element(ask(application, "AXFocusedUIElement"))
+                .map(|focused| short(&focused, "AXRole"));
+            format!("focused {focused:?}, windows {windows:?}")
+        };
+        // SAFETY: the new element belongs to the caller.
+        let everything = unsafe { Cf::owned(AXUIElementCreateSystemWide()) };
+        let everything = everything.and_then(Element::from_cf).unwrap();
+        let mut seen = match element(ask(&everything, "AXFocusedApplication")) {
+            Err(error) => format!("system: {error}"),
+            Ok(application) => format!(
+                "system: process {:?}, {}",
+                application.process_id(),
+                focus_in(&application)
+            ),
+        };
+        for pid in apps {
+            // SAFETY: as above.
+            let application = unsafe { Cf::owned(AXUIElementCreateApplication(*pid)) };
+            let application = application.and_then(Element::from_cf).unwrap();
+            seen += &format!("\nprocess {pid}: {}", focus_in(&application));
+        }
+        seen
+    }
 }
 
 #[cfg(test)]

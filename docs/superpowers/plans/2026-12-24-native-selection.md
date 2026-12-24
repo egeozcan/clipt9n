@@ -116,6 +116,7 @@ instead of `was copied`. Reasons:
 - `ProtectedField`: `this field is protected, so its text was not read` (the picker shows only this sentence, without
   "select the text and try again")
 - `NoSelectedText`: `no text is selected`
+- `AppReportsNoSelection`: `the app says that nothing is selected; if that is wrong, copy the text yourself`
 - `KeysHeld`: `the shortcut keys are still pressed; release them and try again`
 - `AccessibilityPermissionDenied` (macOS, asked before anything else): the notification says `Accessibility permission is not granted`,
   the picker also where to turn it on. Without the permission every question to the OS stays unanswered, which would read as
@@ -170,6 +171,8 @@ pub struct NativeSelection {
     pub writable: bool,
     /// Web content, or text with something embedded in it: only a copy shows what else is selected.
     pub web: bool,
+    /// `text` may be a part of the selection (editors in web pages): only a copy has all of it.
+    pub may_be_cut: bool,
 }
 pub enum SelectionRead { Text(NativeSelection), Protected, Empty, Unavailable } // Empty: the control answers "nothing selected"
 /// Keystrokes that are harmless in the focused app.
@@ -292,10 +295,12 @@ trait DesktopIo {
   on X11 its owner), the copy route looks every 10 ms, up to 500 ms after the keystroke, and gives a late copy 50 ms to finish. A copy that
   arrived after the clipboard was put back would take its place for good. If nothing was copied, the clipboard isn't
   written at all (macOS, Windows; on X11 the probe has to go).
-- **No keystroke of ours sets off a shortcut.** Before `Ctrl+C` and `Ctrl+V` all keys must be up, the shortcut's own letter too; after
-  500 ms nothing is sent. Otherwise `Ctrl+Alt+Shift+C`, a shortcut of another action, would run it and send the text to its provider.
+- **No keystroke of ours sets off a shortcut.** Before `Ctrl+C` and `Ctrl+V` all keys must be up on X11, the shortcut's own letter
+  too. On Windows only `Ctrl`, `Alt`, `Shift` and the Windows keys: it compares the exact modifiers, and a letter that is still down
+  changes nothing. On macOS nothing is waited for, because a keystroke brings its own modifiers. After 500 ms nothing is sent. Otherwise `Ctrl+Alt+Shift+C`, a shortcut of another action, would run it and send the text to its provider.
   For a shortcut on the bare keys, or a modifier pressed in the last moment (Windows), `own_keys.rs` marks the time from the
-  keystroke to 300 ms after it; the hotkey handler in `main.rs` drops what is reported then.
+  keystroke to 300 ms after it, and to 300 ms after the end of the capture, check or paste that sent it: on Windows and macOS the
+  shortcuts are reported on the main thread, which is busy until then. The hotkey handler in `main.rs` drops what is reported then.
 - `capture_with(open_clipboard, platform, purpose, mode, delay)` is the tree in §5.4. It waits for the keys, then takes the
   identity, and only then asks what the app is and what is selected. The keystroke goes to that identity or to nobody, so an app that gets the
   focus during the wait is never sent a `Ctrl+C` that was meant for another one. Without a focused window (X11, Windows)
@@ -326,14 +331,16 @@ wait for the keys → identity                            keys still held: a nat
 read_selection()                                        bounded: AX 300 ms in total, UIA 400 ms
 ├─ Protected                                → error ProtectedField, no copy, no paste
 ├─ Empty                                    → like Unavailable: some apps say so wrongly, a copy settles it.
-│                                             Replace: a copy that may be the caret's line → NoSelectedText
+│                                             Replace: a copy that may be the caret's line → AppReportsNoSelection
 ├─ Text, focused                              the live selection
+│  ├─ may_be_cut, and Picker or
+│  │  gestures ≠ CopyAndPaste               → copy route; without a copy: its error
 │  ├─ Picker                                → use it; clipboard untouched
 │  ├─ writable                              → use it, Recheck::Native; clipboard untouched
 │  ├─ gestures ≠ CopyAndPaste               → use it, Never (CopyOnly's reason, else Unsafe)
 │  ├─ not web                               → use it, Recheck::Native, no formatting
 │  └─ web                                   → copy route for the HTML; without a copy: use Text, plain, Never(Unsafe),
-│                                             because the text doesn't show a picture in it
+│                                             because the text doesn't show a picture in it. may_be_cut: the copy's error
 ├─ gestures = Neither                       → PRIMARY text, last_highlighted | none: NoSelectedText. No Ctrl+C
 └─ copy route
    ├─ copied                                → use it, with HTML for Replace. Recheck:
@@ -354,7 +361,7 @@ Replace, whatever the route: loses_content(text, html) → Never(Objects), unles
   like a selected part of a line in any text box. What the system says about the selection decides:
   - X11: apps announce what the user selects as `PRIMARY`. One line without HTML that it doesn't confirm → `Never(Unsafe)`.
     Text that a page selects by script isn't announced, so it is only copied.
-  - The system says that nothing is selected (macOS, UIA): one line without HTML, or a whole line, → `NoSelectedText` for Replace.
+  - The system says that nothing is selected (macOS, UIA): one line without HTML, or a whole line, → `AppReportsNoSelection` for Replace.
     Other copies are used as before, because some apps say so wrongly.
   - Windows browsers are not asked (§5.7), so there the result is inserted at the caret. One undo removes it. The README says so.
 - *`loses_content(text, html)`* (in `markup.rs`, pure): the text contains U+FFFC, U+FFF9 to U+FFFB (RichEdit's table rows) or U+0007
@@ -395,6 +402,8 @@ check_selection
 └─ No(why)                        → "…pictures or tables…" / "…built-in terminal…" / "clipt9n can't safely replace…"
 ```
 
+- **An empty result is a failed request**, for every action (`EmptyReply`, as in checked translations). `""` or a bare
+  `Translation:` leaves nothing after the clean-up, and written in place it would delete the selection.
 - **White space around the selection stays.** The provider's reply is trimmed, so in place of a whole line it would be joined with
   the next one. What is written in place or pasted gets the source's leading and trailing white space. History, Review, held work
   and a result that is only copied stay trimmed. After a paste the clipboard keeps the text as it was pasted, because the app may
@@ -424,6 +433,8 @@ check_selection
   `ax.rs` only asks; what follows from the answers is decided in `platform/focused.rs`, which is tested on every OS.
   Several selected pieces (`AXSelectedTextRanges`) are `Unavailable`, because only a copy has all of them.
 - `web`: role `AXWebArea`, or the element lists `AXDOMIdentifier`/`AXDOMClassList` (WebKit and Chromium do).
+- `may_be_cut`: `web`, but not the `AXWebArea` itself. Ace, Monaco and old CodeMirror keep the focus in a hidden field that holds
+  the caret's line and a neighbour, or the start and the end of a long selection. `AXSelectedText` then reports that part.
 - `writable`: not web, not a terminal, role `AXTextField`/`AXTextArea`/`AXComboBox`, range known, and
   `AXUIElementIsAttributeSettable(AXSelectedText)`.
 - `write_selection` works on the `AXUIElement` retained in the identity, not on "whatever has focus now", so a
@@ -475,8 +486,9 @@ check_selection
   main thread an STA, and UIA calls from a UI thread can deadlock. Only strings and the runtime id leave the
   thread, never COM pointers. One probe at a time (`AtomicBool`): a hung app costs one parked thread.
 - UIA read: `GetFocusedElement` → `CurrentIsPassword` → `Protected`; `TextPattern.GetSelection` with exactly one
-  range → `Text`, CR/CRLF normalised to LF. An empty selection is `Empty`, as on macOS. No runtime id → no identity →
-  no replacement.
+  range → `Text`, CR/CRLF normalised to LF. An empty selection is `Empty`, as on macOS. No runtime id, or a
+  focus that moved while it was asked for → an identity from the window handles alone (`is_exact()` is false). A copy goes there only
+  as long as these have the focus, so a switch to another app is noticed, and nothing is ever written there.
 - **Pictures in Windows apps.** A UIA range with embedded objects (`GetChildren`, or no answer to it) and a `RichEdit` selection
   with one (`EM_SELECTIONTYPE`) count as `web`: the copy has to tell, and without it nothing is replaced. A copy with RTF but
   without HTML is `Unreadable` if the RTF has `\pict`, `\object` or `\trowd`.

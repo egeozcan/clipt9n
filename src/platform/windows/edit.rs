@@ -193,6 +193,7 @@ impl EditControl {
                     focused: true,
                     writable: !self.has_style(ES_READONLY) && !embedded,
                     web: embedded,
+                    may_be_cut: false,
                 })
             }
         }

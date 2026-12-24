@@ -9,6 +9,8 @@ mod edit_text;
 mod clipboard;
 #[cfg(all(target_os = "windows", test))]
 mod control_tests;
+#[cfg(all(target_os = "windows", test))]
+mod diagnosis;
 #[cfg(target_os = "windows")]
 mod edit;
 #[cfg(target_os = "windows")]
@@ -278,10 +280,20 @@ fn program_name_in(path: &str) -> Option<&str> {
 pub(super) struct Destination {
     focus: focus::Focus,
     process: u32,
-    /// UI Automation's id of the control. `None` if the window handle
-    /// names the control already, and for browser engines, where the
-    /// whole page is one window to us.
-    element: Option<Vec<i32>>,
+    control: Control,
+}
+
+/// Which control inside the focused window.
+#[cfg(target_os = "windows")]
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Control {
+    /// The window handle names it already. Also for browser engines, where
+    /// the whole page is one window to us.
+    Window,
+    /// UI Automation's id of it.
+    Id(Vec<i32>),
+    /// The app doesn't say.
+    Unknown,
 }
 
 #[cfg(target_os = "windows")]
@@ -289,16 +301,30 @@ impl Destination {
     fn now() -> Option<Self> {
         let focus = focus::Focus::now()?;
         let process = focus.process()?;
-        let element = match control_kind(&focus.control_class()) {
-            ControlKind::Edit(_) | ControlKind::Browser => None,
-            ControlKind::Other => Some(uia::focused_element_id()?),
+        let control = match control_kind(&focus.control_class()) {
+            ControlKind::Edit(_) | ControlKind::Browser => Control::Window,
+            // Asking may take a second. If the focus has moved by then, the
+            // id may be that of a control in another window.
+            ControlKind::Other => uia::focused_element_id()
+                .filter(|_| focus::Focus::now() == Some(focus))
+                .map_or(Control::Unknown, Control::Id),
         };
-        // The focus may have moved while the app was asked.
-        (focus::Focus::now() == Some(focus)).then_some(Self {
+        Some(Self {
             focus,
             process,
-            element,
+            control,
         })
+    }
+
+    pub(super) fn is_exact(&self) -> bool {
+        self.control != Control::Unknown
+    }
+
+    /// Whether the focus is still here, as far as that can be told.
+    fn has_the_focus(&self) -> bool {
+        // Asked last: finding out the control's name may take a while.
+        let same_control = !self.is_exact() || Self::now().as_ref() == Some(self);
+        same_control && focus::Focus::now() == Some(self.focus)
     }
 
     pub(super) fn app_key(&self) -> u64 {
@@ -470,7 +496,8 @@ impl Platform for WindowsPlatform {
     }
 
     /// As the default, but the focus is looked at once more right before the
-    /// keystroke: naming the control may take a while.
+    /// keystroke: naming the control may take a while. If the app didn't
+    /// name it at first, only the windows are compared.
     #[cfg(target_os = "windows")]
     fn send_chord(
         &self,
@@ -478,15 +505,15 @@ impl Platform for WindowsPlatform {
         expected: Option<&super::DestinationIdentity>,
     ) -> Result<super::ChordResult, crate::error::TranslateError> {
         use super::{Chord, ChordResult};
-        if expected.is_some() && self.active_destination_identity().as_ref() != expected {
+        let expected = expected.map(super::DestinationIdentity::windows);
+        if expected.is_some_and(|at| !at.is_some_and(Destination::has_the_focus)) {
             return Ok(ChordResult::FocusChanged);
         }
         if !self.keys_released() {
             return Ok(ChordResult::KeysHeld);
         }
         if let Some(expected) = expected {
-            let expected = expected.windows().map(|destination| destination.focus);
-            if focus::Focus::now() != expected {
+            if focus::Focus::now() != expected.map(|destination| destination.focus) {
                 return Ok(ChordResult::FocusChanged);
             }
         } else if self.gestures() == Gestures::Neither {

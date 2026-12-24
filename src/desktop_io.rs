@@ -2,9 +2,11 @@
 //! replacement.
 //!
 //! The rule for every write into another app: the same window (and the
-//! same control, where the OS names it) still has the focus, no shortcut
-//! key is held, and the text selected there was read again and equals the
-//! captured source. Whatever can't be established counts as "no".
+//! same control, where the OS names it) still has the focus, and the text
+//! selected there was read again and equals the captured source. On Windows
+//! and X11, no key may be held either that would change the keystroke; on
+//! macOS a keystroke brings its own modifiers, so that isn't asked.
+//! Whatever can't be established counts as "no".
 
 use std::borrow::Cow;
 use std::cell::Cell;
@@ -43,6 +45,13 @@ enum Recheck {
 }
 
 impl DesktopTarget {
+    /// Where something may be written, if that place can be found again.
+    fn exact_identity(&self) -> Option<&DestinationIdentity> {
+        self.identity
+            .as_ref()
+            .filter(|identity| identity.is_exact())
+    }
+
     /// The app this is in, for things to be said once per app.
     pub fn app_key(&self) -> Option<u64> {
         self.identity.as_ref().map(DestinationIdentity::app_key)
@@ -223,13 +232,15 @@ impl DesktopIo for SystemDesktopIo {
         purpose: CapturePurpose,
         copy_delay: Duration,
     ) -> Result<SelectionSnapshot, TranslateError> {
-        capture_with(
-            || Self::open(&mut self.kept_open),
-            &crate::platform::current(),
-            purpose,
-            self.mode,
-            copy_delay,
-        )
+        own_keys::count_from_the_end(|| {
+            capture_with(
+                || Self::open(&mut self.kept_open),
+                &crate::platform::current(),
+                purpose,
+                self.mode,
+                copy_delay,
+            )
+        })
     }
 
     fn write_selection(
@@ -247,13 +258,15 @@ impl DesktopIo for SystemDesktopIo {
         source: &str,
         copy_delay: Duration,
     ) -> Checked {
-        check_selection_with(
-            || Self::open(&mut self.kept_open),
-            &crate::platform::current(),
-            target,
-            source,
-            copy_delay,
-        )
+        own_keys::count_from_the_end(|| {
+            check_selection_with(
+                || Self::open(&mut self.kept_open),
+                &crate::platform::current(),
+                target,
+                source,
+                copy_delay,
+            )
+        })
     }
 
     fn write_clipboard(&mut self, text: &str) -> Result<(), TranslateError> {
@@ -286,16 +299,18 @@ impl DesktopIo for SystemDesktopIo {
         source: &str,
     ) -> Result<PasteDisposition, TranslateError> {
         let platform = crate::platform::current();
-        match paste_if_target_current_with(&platform, target)? {
-            PasteDisposition::Pasted => Ok(paste_outcome(
-                &platform,
-                target,
-                source,
-                &mut std::thread::sleep,
-                &Instant::now,
-            )),
-            not_sent => Ok(not_sent),
-        }
+        own_keys::count_from_the_end(|| {
+            Ok(match paste_if_target_current_with(&platform, target)? {
+                PasteDisposition::Pasted => paste_outcome(
+                    &platform,
+                    target,
+                    source,
+                    &mut std::thread::sleep,
+                    &Instant::now,
+                ),
+                not_sent => not_sent,
+            })
+        })
     }
 }
 
@@ -657,7 +672,12 @@ fn capture_live<P: Platform + ?Sized>(
     from: Option<DestinationIdentity>,
     live: NativeSelection,
 ) -> Captured {
-    if live.text.trim().is_empty() {
+    if live.may_be_cut
+        && (purpose == CapturePurpose::Picker || platform.gestures() != Gestures::CopyAndPaste)
+    {
+        return capture_by_copy(copy, platform, purpose, Hint::None);
+    }
+    if live.text.trim().is_empty() && !live.may_be_cut {
         return ("native", Err(TranslateError::NoSelectedText));
     }
     let snapshot = |text: String, html, identity, recheck| {
@@ -681,22 +701,27 @@ fn capture_live<P: Platform + ?Sized>(
         Gestures::CopyAndPaste => {
             if !live.web {
                 native
-            } else if let Ok(copied) = copy(true, Some(&live.text)) {
-                let recheck = if same_text(&copied.text, &live.text) {
-                    native
-                } else {
-                    Recheck::Copy
-                };
-                let (html, recheck) = without_objects(&copied.text, copied.html, recheck);
-                // A browser may add a line break that isn't selected.
-                let text = match recheck {
-                    Recheck::Native { .. } => live.text,
-                    _ => copied.text,
-                };
-                return ("copy", snapshot(text, html, copied.from, recheck));
             } else {
-                // The text says nothing about a picture in between.
-                Recheck::Never(NoWrite::Unsafe)
+                match copy(true, Some(&live.text)) {
+                    Ok(copied) => {
+                        let recheck = if same_text(&copied.text, &live.text) {
+                            native
+                        } else {
+                            Recheck::Copy
+                        };
+                        let (html, recheck) = without_objects(&copied.text, copied.html, recheck);
+                        // A browser may add a line break that isn't selected.
+                        let text = match recheck {
+                            Recheck::Native { .. } => live.text,
+                            _ => copied.text,
+                        };
+                        return ("copy", snapshot(text, html, copied.from, recheck));
+                    }
+                    // Half a selection isn't what the user asked to send.
+                    Err(error) if live.may_be_cut => return ("copy", Err(error)),
+                    // The text says nothing about a picture in between.
+                    Err(_) => Recheck::Never(NoWrite::Unsafe),
+                }
             }
         }
     };
@@ -769,7 +794,7 @@ fn capture_by_copy<P: Platform + ?Sized>(
             let may_be_caret_line = purpose == CapturePurpose::Replace
                 && hint.allows_caret_line(&copied.text, &copied.html);
             if may_be_caret_line && hint == Hint::Empty {
-                return ("copy", Err(TranslateError::NoSelectedText));
+                return ("copy", Err(TranslateError::AppReportsNoSelection));
             }
             let recheck = match gestures {
                 Gestures::CopyOnly(why) => Recheck::Never(why),
@@ -855,7 +880,7 @@ fn compare_selection<C: DesktopClipboard, P: Platform + ?Sized>(
     if let Recheck::Never(why) = target.recheck {
         return SelectionCheck::No(why);
     }
-    let Some(identity) = target.identity.as_ref() else {
+    let Some(identity) = target.exact_identity() else {
         return SelectionCheck::No(NoWrite::Unsafe);
     };
     let revision = platform.clipboard_revision();
@@ -864,6 +889,8 @@ fn compare_selection<C: DesktopClipboard, P: Platform + ?Sized>(
     }
     match platform.active_destination_identity() {
         None => return SelectionCheck::No(NoWrite::Unsafe),
+        // It did name its control at capture.
+        Some(current) if !current.is_exact() => return SelectionCheck::No(NoWrite::NoAnswer),
         Some(current) if current != *identity => return SelectionCheck::Different,
         Some(_) => {}
     }
@@ -935,7 +962,7 @@ pub(crate) fn write_selection_with<P: Platform + ?Sized>(
     source: &str,
     result: &str,
 ) -> NativeWrite {
-    let (Recheck::Native { range }, Some(identity)) = (&target.recheck, target.identity.as_ref())
+    let (Recheck::Native { range }, Some(identity)) = (&target.recheck, target.exact_identity())
     else {
         return NativeWrite::NotWritten;
     };
@@ -1367,7 +1394,7 @@ fn paste_if_target_current_with<P: Platform + ?Sized>(
     target: &DesktopTarget,
 ) -> Result<PasteDisposition, TranslateError> {
     let (Some(identity), Recheck::Native { .. } | Recheck::Copy) =
-        (target.identity.as_ref(), &target.recheck)
+        (target.exact_identity(), &target.recheck)
     else {
         return Ok(PasteDisposition::Unsupported);
     };

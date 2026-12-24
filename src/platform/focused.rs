@@ -58,7 +58,8 @@ fn read(control: &dyn FocusedControl) -> Option<SelectionRead> {
     }
     let range = control.selected_range();
     let role = control.text("AXRole")?;
-    let web = role == "AXWebArea"
+    let page = role == "AXWebArea";
+    let web = page
         || control
             .attribute_names()?
             .iter()
@@ -74,6 +75,8 @@ fn read(control: &dyn FocusedControl) -> Option<SelectionRead> {
         focused: true,
         writable,
         web,
+        // The page itself knows all of its selected text.
+        may_be_cut: web && !page,
     }))
 }
 
@@ -167,6 +170,7 @@ mod tests {
             focused: true,
             writable,
             web,
+            may_be_cut: web,
         })
     }
 
@@ -235,7 +239,11 @@ mod tests {
             role: Some("AXWebArea"),
             ..field()
         };
-        assert_eq!(page.read(), selection(false, true));
+        let SelectionRead::Text(read) = page.read() else {
+            panic!("the text is known");
+        };
+        assert_eq!((read.writable, read.web), (false, true));
+        assert!(!read.may_be_cut, "a page knows all of its selection");
     }
 
     #[test]

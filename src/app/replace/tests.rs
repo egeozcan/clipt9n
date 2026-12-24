@@ -600,6 +600,7 @@ fn native(text: &str, focused: bool) -> SelectionRead {
         focused,
         writable: false,
         web: false,
+        may_be_cut: false,
     })
 }
 

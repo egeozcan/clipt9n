@@ -100,7 +100,13 @@ impl<'a> Translator<'a> {
         );
         let system = render(self.templates, kind, &ctx)?;
         let model_output = self.provider.complete(&system, clipboard_text).await?;
-        Ok(post_process(&model_output, clipboard_text))
+        let result = post_process(&model_output, clipboard_text);
+        if result.trim().is_empty() {
+            // Nothing is left of `""` or a bare "Translation:" either.
+            // Delivered, it would delete the text it stands for.
+            return Err(TranslateError::EmptyReply);
+        }
+        Ok(result)
     }
 
     #[allow(clippy::type_complexity)]
@@ -386,6 +392,36 @@ mod tests {
         let (system, user) = provider.captured();
         assert!(system.contains("Translate the user's text into Deutsch."));
         assert_eq!(user, "Hello, world.");
+    }
+
+    #[tokio::test]
+    async fn a_reply_with_nothing_left_in_it_is_an_error() {
+        let cfg = Config::default();
+        let templates = templates();
+        let glossary = empty_glossary();
+        for (reply, empty) in [
+            ("", true),
+            (" \n", true),
+            ("\"\"", true),
+            ("\u{201C} \u{201D}", true),
+            ("Translation:", true),
+            ("Übersetzung: \n", true),
+            ("-", false),
+        ] {
+            let provider = CapturingProvider::new(reply);
+            let translator = Translator::new(&cfg, &provider, &templates, &glossary);
+            let custom = Action::Custom {
+                instruction: "make it formal".into(),
+            };
+            for action in [Action::FixGrammar, Action::Rewrite, custom] {
+                let result = translator.execute(&action, "Hello").await;
+                assert_eq!(
+                    matches!(result, Err(TranslateError::EmptyReply)),
+                    empty,
+                    "{reply:?} {result:?}"
+                );
+            }
+        }
     }
 
     /// B4: default slots 2 and 3 share `de`; picking slot 3 must run

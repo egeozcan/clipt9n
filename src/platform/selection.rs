@@ -20,6 +20,10 @@ pub struct NativeSelection {
     /// Web content, or text with something embedded in it: only a copy
     /// shows what else is selected, and what HTML there is.
     pub web: bool,
+    /// `text` may be a part of the selection. Editors in web pages (Ace,
+    /// Monaco) keep the focus in a hidden field with only some of its lines,
+    /// and only a copy has all of them.
+    pub may_be_cut: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
