@@ -663,6 +663,17 @@ impl<'a> Side<'a> {
     /// does: "お" in "お客様".
     fn is_joined(&self, places: &[Vec<Range<usize>>]) -> Option<bool> {
         let mut is_joined = false;
+        // "E-Auto", "S-Bahn"
+        let has_hyphen = |(i, places): (usize, &Vec<Range<usize>>)| {
+            let (text, words) = (self.texts[i], &self.words[i]);
+            places.iter().any(|at| {
+                text[..words[at.start].at.start].ends_with('-')
+                    || text[words[at.end - 1].at.end..].starts_with('-')
+            })
+        };
+        if places.iter().enumerate().all(has_hyphen) {
+            return None;
+        }
         for is_left in [true, false] {
             for word in self.beside(places, is_left) {
                 let c = word.folded.chars().next()?;
@@ -1065,8 +1076,11 @@ fn shares_more(targets: &[Vec<Word>], places: &[Range<usize>], is_phrase: bool) 
                     is_form(word) && is_form(other)
                 })
             };
-            let is_same =
-                |other: &Word| are_alike(&other.folded, &word.folded) || is_irregular(other);
+            let is_same = |other: &Word| {
+                are_alike(&other.folded, &word.folded)
+                    || is_irregular(other)
+                    || is_near(&other.folded, &word.folded)
+            };
             return (0..targets.len()).all(|i| rest(i).any(|(_, other)| is_same(other)));
         }
         // A single sign is in many words. Two are one.
@@ -1076,6 +1090,9 @@ fn shares_more(targets: &[Vec<Word>], places: &[Range<usize>], is_phrase: bool) 
                 .filter(|_| !places[i].contains(&(at + 1)));
             next.filter(|next| next.is_sign() && is_said(next))
         };
+        if (0..targets.len()).all(|i| rest(i).any(|(_, other)| other.folded == word.folded)) {
+            return true;
+        }
         let Some(second) = next(i, at) else {
             return false;
         };
@@ -1104,6 +1121,12 @@ impl std::fmt::Debug for Suggestion {
             .field("count", &self.count)
             .finish_non_exhaustive()
     }
+}
+
+/// "city" and "cities", "cena" and "cenę".
+fn is_near(a: &str, b: &str) -> bool {
+    let same = a.chars().zip(b.chars()).take_while(|(a, b)| a == b).count();
+    same >= 3 && a.chars().count().max(b.chars().count()) <= same + 3
 }
 
 #[cfg(test)]

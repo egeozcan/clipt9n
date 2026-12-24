@@ -525,7 +525,7 @@ Aimed cases found wrong terms after that, so rules 3 and 5 to 8 are stricter now
 | 25 written after this change | – | 12, all true to the corrections; 4 terms missed |
 
 `tests/corpora/memory/suggest.toml` and `suggest_more.toml` hold all but the last sets. With 2,000 entries it takes 0.1 s, with
-long ones 0.4 s, and `lessons` up to 0.2 s for a long text: neither runs on the UI thread.
+long ones up to 2 s, on a busy machine up to 5 s, and `lessons` up to 0.2 s for a long text: neither runs on the UI thread.
 
 ### 5.7 Does it help? Measured before anything is sent
 
@@ -659,7 +659,7 @@ impl Memory {
     pub fn terms(&self) -> Terms;                             // the entries as of now, for a thread
     pub fn dismiss(&self, suggestion: &Suggestion);
 }
-impl suggest::Terms { pub fn suggest(&self, glossary: &Glossary) -> Vec<Suggestion>; }   // up to 0.4 s
+impl suggest::Terms { pub fn suggest(&self, glossary: &Glossary) -> Vec<Suggestion>; }   // can take seconds
 pub struct Suggestion { pub lang: String, pub code: String, pub source: String, pub target: String,
                         pub instead: String, pub count: usize }
 /// Pure: which entries go along. `similar` is found once per part, for all rows of the picker.
