@@ -921,35 +921,81 @@ pub fn lost(source: &str, output: &str, often: Often) -> Vec<Lost> {
     lost
 }
 
-/// How often `text` has what [`lost`] named, as a whole.
-pub(crate) fn count(text: &str, span: &str) -> usize {
-    let spans = with_handles(span);
-    let [first] = spans.as_slice() else {
-        return 0;
-    };
-    let (kind, wanted) = (first.kind, &span[first.range.clone()]);
-    let text = unboxed(text);
-    let found = with_handles(&text);
-    let mut texts = of_kind(kind, (&text, &found)).map(|(_, text)| text);
-    match kind {
-        SpanKind::Fence => 0,
-        SpanKind::Placeholder | SpanKind::Tag => {
-            let wanted = Syntax::of((first, wanted)).key();
-            let all = of_kind(kind, (&text, &found)).map(Syntax::of);
-            all.filter(|syntax| syntax.key() == wanted).count()
-        }
-        SpanKind::Handle => usize::from(texts.any(|text| {
-            let text = text.to_lowercase();
-            let rest = text.strip_prefix(&wanted.to_lowercase());
-            rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
-        })),
-        // Code can have lost its marks.
-        SpanKind::InlineCode | SpanKind::Url | SpanKind::Email => {
-            let core = core(kind, wanted);
-            let mut places = text.match_indices(core);
-            let is_there = texts.any(|text| key(kind, text) == key(kind, wanted))
-                || places.any(|(at, _)| is_whole(&text, at..at + core.len()));
-            usize::from(is_there)
+/// What [`lost`] named, to be counted.
+pub(crate) struct Name<'a> {
+    kind: SpanKind,
+    text: &'a str,
+    key: String,
+}
+
+impl<'a> Name<'a> {
+    pub(crate) fn of(name: &'a str) -> Option<Self> {
+        let [span]: [Span; 1] = with_handles(name).try_into().ok()?;
+        let text = &name[span.range.clone()];
+        let key = counted_as((&span, text));
+        let kind = span.kind;
+        Some(Self { kind, text, key })
+    }
+}
+
+/// Equal for two that count as the same.
+fn counted_as((span, text): (&Span, &str)) -> String {
+    match span.kind {
+        SpanKind::Placeholder | SpanKind::Tag => Syntax::of((span, text)).key(),
+        SpanKind::Handle => text.to_lowercase(),
+        kind => key(kind, text),
+    }
+}
+
+/// A text in which names are counted.
+pub(crate) struct Counted<'a> {
+    text: std::borrow::Cow<'a, str>,
+    spans: Vec<Span>,
+}
+
+impl<'a> Counted<'a> {
+    pub(crate) fn source(text: &'a str) -> Self {
+        let mut counted = Self::line(text);
+        let in_code = addresses_in_code(&counted.text);
+        counted.spans.extend(in_code);
+        counted
+    }
+
+    /// A line of the result.
+    pub(crate) fn line(text: &'a str) -> Self {
+        let text = unboxed(text);
+        let spans = with_handles(&text);
+        Self { text, spans }
+    }
+
+    fn all(&self, kind: SpanKind) -> impl Iterator<Item = String> + '_ {
+        of_kind(kind, (&self.text, &self.spans)).map(counted_as)
+    }
+
+    /// How often it has exactly this.
+    pub(crate) fn times(&self, name: &Name<'_>) -> usize {
+        self.all(name.kind).filter(|key| *key == name.key).count()
+    }
+
+    /// How often it has this as a whole, maybe without the marks for code
+    /// or with what German glues to a handle.
+    pub(crate) fn times_kept(&self, name: &Name<'_>) -> usize {
+        match name.kind {
+            SpanKind::Fence => 0,
+            SpanKind::Placeholder | SpanKind::Tag => self.times(name),
+            SpanKind::Handle => {
+                let is_it = |key: &String| {
+                    let rest = key.strip_prefix(&name.key);
+                    rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
+                };
+                self.all(name.kind).filter(is_it).count()
+            }
+            SpanKind::InlineCode | SpanKind::Url | SpanKind::Email => {
+                let core = core(name.kind, name.text);
+                let places = self.text.match_indices(core);
+                let places = places.filter(|(at, _)| is_whole(&self.text, *at..at + core.len()));
+                self.times(name).max(places.count())
+            }
         }
     }
 }
@@ -1460,8 +1506,36 @@ mod tests {
             ("</b>", "<b>fett", 0),
             ("@anna_b", "@Anna_B-Konto, @anna_bc", 1),
             ("@anna_b", "@anna_bc", 0),
+            (
+                "https://a.example/1",
+                "https://a.example/1 (https://a.example/1)",
+                2,
+            ),
+            ("`npm test`", "`npm test` und npm test", 2),
+            ("@anna_b", "@anna_b und @anna_b-Konto", 2),
         ] {
-            assert_eq!(count(text, span), times, "{span}: {text}");
+            let name = Name::of(span).unwrap();
+            let count = Counted::line(text).times_kept(&name);
+            assert_eq!(count, times, "{span}: {text}");
+        }
+        for (span, text, times) in [
+            (
+                "https://a.example/1",
+                "https://a.example/1, HTTPS://A.example/1",
+                2,
+            ),
+            (
+                "https://a.example/1",
+                "https://a.example/1\n```\nhttps://a.example/1\n```",
+                2,
+            ),
+            ("`cancel`", "`cancel` und cancel", 1),
+            ("@anna_b", "@anna_b, @Anna_B", 2),
+            ("{name}", "{name} und {name}", 2),
+        ] {
+            let name = Name::of(span).unwrap();
+            let count = Counted::source(text).times(&name);
+            assert_eq!(count, times, "{span}: {text}");
         }
     }
 

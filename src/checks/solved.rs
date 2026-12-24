@@ -10,11 +10,16 @@
 //! A change never adds a problem either: the user knows what they wrote, and
 //! a shorter text may lack a number because that is what they asked for.
 
+use std::cell::LazyCell;
 use std::cmp::Reverse;
 use std::collections::HashMap;
+use std::ops::Range;
 
-use super::{check, Finding, Issue, Scope};
+use super::{check, is_used, Finding, Issue, Scope};
+use crate::actions::fold;
 use crate::diff;
+use crate::numbers::counting::{self, One};
+use crate::spans::{self, Counted, Name};
 
 /// Those of `findings`, which the text `before` has, that are still true of
 /// the text `after`.
@@ -25,74 +30,279 @@ pub(crate) fn remaining(
     scope: &Scope<'_>,
 ) -> Vec<Finding> {
     let now = check(source, after, scope).findings;
-    let lines = Lines::compare(before, after);
+    let change = Change::between(before, after);
+    let numbers = LazyCell::new(|| Numbers::of(source, [before, after], &change, scope));
+    let names = LazyCell::new(|| Names::of(source, &change));
     let is_solved = |finding: &&Finding| {
-        if let Issue::Marker(marker) = &finding.issue {
-            return !after.contains(marker);
-        }
         let same = |other: &&Finding| other.issue == finding.issue;
+        let put_back = match &finding.issue {
+            Issue::Marker(marker) => return !after.contains(marker),
+            Issue::Number(number) => numbers.put_back(number),
+            Issue::Span(name) => names.put_back(name),
+            // Not as often as in the source: a pronoun can stand for it.
+            Issue::Term { source, target } => {
+                let [old, new] = change.touched().map(|lines| -> Vec<(usize, usize)> {
+                    let has_it = |line: &&Line<'_>| has_term(line.text, [source, target], scope);
+                    let lines = lines.into_iter().filter(has_it);
+                    lines.map(|line| (line.at, 1)).collect()
+                });
+                change.gained(&old, &new)
+            }
+            _ => 0,
+        };
         // Two paragraphs can lack the same number.
         let missing = findings.iter().filter(same).count();
-        let put_back = lines.gained(|line| finding.issue.times_put_back(line, scope));
         put_back >= missing && !now.iter().any(|other| same(&other))
     };
     let left = findings.iter().filter(|finding| !is_solved(finding));
     left.cloned().collect()
 }
 
-/// The lines that differ between two versions of a text. One that was only
-/// moved isn't among them.
-struct Lines<'a> {
-    /// In the old version only.
-    gone: Vec<&'a str>,
-    /// In the new version only, and made from a line of the old one. An
-    /// added line isn't among them.
-    changed: Vec<&'a str>,
+/// Whether `text` has what the glossary wants for `source`.
+fn has_term(text: &str, [source, target]: [&str; 2], scope: &Scope<'_>) -> bool {
+    let entries = scope.terms.iter().filter(|entry| entry.source == source);
+    let mut targets = entries.map(|entry| entry.target.as_str()).chain([target]);
+    let (folded, to) = (fold(text), scope.target.as_deref().unwrap_or_default());
+    targets.any(|target| is_used(target, text, &folded, to))
 }
 
-impl<'a> Lines<'a> {
-    fn compare(before: &'a str, after: &'a str) -> Self {
+// ===================================================================
+// Numbers and names
+// ===================================================================
+
+/// The numbers of the source and of both versions.
+struct Numbers<'a> {
+    change: &'a Change<'a>,
+    source: counting::Text,
+    before: counting::Text,
+    after: counting::Text,
+    languages: [Option<&'a str>; 2],
+}
+
+/// Without those that say the same as another.
+fn distinct<'a>(all: impl Iterator<Item = One<'a>>) -> Vec<One<'a>> {
+    let mut distinct: Vec<One<'a>> = Vec::new();
+    for one in all {
+        if !distinct.iter().any(|known| known.is(one)) {
+            distinct.push(one);
+        }
+    }
+    distinct
+}
+
+impl<'a> Numbers<'a> {
+    fn of(
+        source: &str,
+        [before, after]: [&str; 2],
+        change: &'a Change<'a>,
+        scope: &'a Scope<'_>,
+    ) -> Self {
+        let languages = [scope.source, scope.target.as_deref().or(scope.source)];
+        let read = |text: &str, lines: &[Line<'_>]| {
+            let masked = spans::mask(text);
+            let lines = lines.iter().map(|line| &masked[line.place.clone()]);
+            counting::Text::of(lines, languages)
+        };
+        Self {
+            change,
+            source: read(source, &Line::all(source)),
+            before: read(before, &change.old),
+            after: read(after, &change.new),
+            languages,
+        }
+    }
+
+    /// How often the change has put `number` back, or 0 in doubt: if the
+    /// source has it more often than the lines that were there before, or
+    /// if it stands beside the wrong one.
+    fn put_back(&self, number: &str) -> usize {
+        let alone = counting::Line::of(number, self.languages);
+        let mut wanted = distinct(self.source.named(number));
+        if wanted.is_empty() {
+            wanted.extend(alone.all().next());
+        }
+        let [old, new] = [&self.before, &self.after].map(|text| text.lines_with(&wanted));
+        let put_back = self.change.gained(&old, &new);
+        let is_often_enough = |one: &One<'_>| {
+            self.change.kept(&self.after.lines_with(&[*one])) >= self.source.times(*one)
+        };
+        let is_beside_the_wrong_one = |(at, times): &(usize, usize)| {
+            let Origin::Changed(from) = self.change.origins[*at] else {
+                return false;
+            };
+            let (old, new) = (self.before.line(from), self.after.line(*at));
+            *times > old.times(&wanted) && !self.corrects(old, new)
+        };
+        let in_doubt = put_back == 0
+            || !wanted.iter().all(is_often_enough)
+            || new.iter().any(is_beside_the_wrong_one);
+        if in_doubt {
+            0
+        } else {
+            put_back
+        }
+    }
+
+    /// Whether `new` has lost as many wrong numbers as it got right ones, or
+    /// all that `old` had. "35 euros from 25 May" corrects nothing. Wrong is
+    /// a number that the result has more often than the source.
+    fn corrects(&self, old: &counting::Line, new: &counting::Line) -> bool {
+        let is_wrong =
+            |one: One<'_>, text: &counting::Text| text.times(one) > self.source.times(one);
+        let (mut wrong, mut gone, mut back) = (0, 0, 0);
+        for one in distinct(old.all()) {
+            if is_wrong(one, &self.before) {
+                let [had, has] = [old, new].map(|line| line.times(&[one]));
+                wrong += had;
+                if has == 0 || !is_wrong(one, &self.after) {
+                    gone += had.saturating_sub(has);
+                }
+            }
+        }
+        for one in distinct(new.all()) {
+            if self.source.times(one) > 0 {
+                back += new.times(&[one]).saturating_sub(old.times(&[one]));
+            }
+        }
+        gone >= wrong.min(back.max(1))
+    }
+}
+
+/// Links, placeholders and all else that must come back as it is.
+struct Names<'a> {
+    change: &'a Change<'a>,
+    source: Counted<'a>,
+    before: Vec<Counted<'a>>,
+    after: Vec<Counted<'a>>,
+}
+
+impl<'a> Names<'a> {
+    fn of(source: &'a str, change: &'a Change<'a>) -> Self {
+        let read = |lines: &[Line<'a>]| {
+            let lines = lines.iter().map(|line| Counted::line(line.text));
+            lines.collect()
+        };
+        Self {
+            change,
+            source: Counted::source(source),
+            before: read(&change.old),
+            after: read(&change.new),
+        }
+    }
+
+    /// How often the change has put `name` back, or 0 if the source has it
+    /// more often than the lines that were there before.
+    fn put_back(&self, name: &str) -> usize {
+        let Some(name) = Name::of(name) else {
+            return 0;
+        };
+        let [old, new] = [&self.before, &self.after].map(|lines| -> Vec<(usize, usize)> {
+            let lines = lines.iter().map(|line| line.times_kept(&name));
+            lines.enumerate().collect()
+        });
+        if self.change.kept(&new) < self.source.times(&name) {
+            return 0;
+        }
+        self.change.gained(&old, &new)
+    }
+}
+
+// ===================================================================
+// Two versions of a text
+// ===================================================================
+
+/// What a change did to the lines of a text.
+struct Change<'a> {
+    old: Vec<Line<'a>>,
+    new: Vec<Line<'a>>,
+    /// The old lines that the new version doesn't have.
+    is_gone: Vec<bool>,
+    /// Where each new line comes from.
+    origins: Vec<Origin>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Origin {
+    /// It was there, maybe in another place.
+    Kept,
+    /// It was made from this old line.
+    Changed(usize),
+    Added,
+}
+
+impl<'a> Change<'a> {
+    fn between(before: &'a str, after: &'a str) -> Self {
         let (old, new) = (Line::all(before), Line::all(after));
         let gone = Line::missing(&old, &new);
         let fresh = Line::missing(&new, &old);
         let mut pairs = Vec::new();
-        for (g, old_line) in gone.iter().enumerate() {
-            for (f, new_line) in fresh.iter().enumerate() {
+        for old_line in gone.iter().map(|at| &old[*at]) {
+            for new_line in fresh.iter().map(|at| &new[*at]) {
                 let same_place = old.len() == new.len() && old_line.at == new_line.at;
                 if let Some(shared) = old_line.became(new_line, same_place) {
                     let distance = old_line.at.abs_diff(new_line.at);
-                    pairs.push((Reverse(shared), distance, g, f));
+                    pairs.push((Reverse(shared), distance, old_line.at, new_line.at));
                 }
             }
         }
         // The most similar ones belong together.
         pairs.sort_unstable();
-        let mut taken = vec![false; gone.len()];
-        let mut is_changed = vec![false; fresh.len()];
-        for (_, _, g, f) in pairs {
-            if !taken[g] && !is_changed[f] {
-                (taken[g], is_changed[f]) = (true, true);
+        let mut is_gone = vec![false; old.len()];
+        let mut origins = vec![Origin::Kept; new.len()];
+        for at in gone {
+            is_gone[at] = true;
+        }
+        for at in fresh {
+            origins[at] = Origin::Added;
+        }
+        let mut is_taken = vec![false; old.len()];
+        for (_, _, from, to) in pairs {
+            if !is_taken[from] && origins[to] == Origin::Added {
+                is_taken[from] = true;
+                origins[to] = Origin::Changed(from);
             }
         }
-        let changed = fresh.iter().zip(is_changed).filter(|(_, changed)| *changed);
         Self {
-            changed: changed.map(|(line, _)| line.text).collect(),
-            gone: gone.iter().map(|line| line.text).collect(),
+            old,
+            new,
+            is_gone,
+            origins,
         }
     }
 
-    /// How often something was put into a line that was there before.
-    /// `count` is how often it is in a line. What a line had that is gone
-    /// may only have moved.
-    fn gained(&self, count: impl Fn(&str) -> usize) -> usize {
-        let sum = |lines: &[&str]| -> usize { lines.iter().map(|line| count(line)).sum() };
-        sum(&self.changed).saturating_sub(sum(&self.gone))
+    /// The old lines that are gone, and what became of them.
+    fn touched(&self) -> [Vec<&Line<'a>>; 2] {
+        let is_changed = |line: &Line<'_>| matches!(self.origins[line.at], Origin::Changed(_));
+        let old = self.old.iter().filter(|line| self.is_gone[line.at]);
+        let new = self.new.iter().filter(|line| is_changed(line));
+        [old.collect(), new.collect()]
+    }
+
+    /// How often something was put into lines that were there before. `old`
+    /// and `new` say how often it is in which line. What a line had that is
+    /// gone may only have moved.
+    fn gained(&self, old: &[(usize, usize)], new: &[(usize, usize)]) -> usize {
+        let is_changed = |at: usize| matches!(self.origins[at], Origin::Changed(_));
+        let new = new.iter().filter(|(at, _)| is_changed(*at));
+        let old = old.iter().filter(|(at, _)| self.is_gone[*at]);
+        let new: usize = new.map(|(_, times)| times).sum();
+        new.saturating_sub(old.map(|(_, times)| times).sum())
+    }
+
+    /// How often something is in the lines that aren't added.
+    fn kept(&self, new: &[(usize, usize)]) -> usize {
+        let new = new
+            .iter()
+            .filter(|(at, _)| self.origins[*at] != Origin::Added);
+        new.map(|(_, times)| times).sum()
     }
 }
 
 struct Line<'a> {
     text: &'a str,
     at: usize,
+    /// Where it is in its text.
+    place: Range<usize>,
     /// Sorted, without the numbers.
     words: Vec<String>,
 }
@@ -100,17 +310,22 @@ struct Line<'a> {
 impl<'a> Line<'a> {
     fn all(text: &'a str) -> Vec<Self> {
         let lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
-        let line = |(at, text)| {
-            let words = diff::words(text).filter(|word| !word.contains(char::is_numeric));
+        let line = |(at, line)| {
+            let words = diff::words(line).filter(|word| !word.contains(char::is_numeric));
             let mut words: Vec<String> = words.map(str::to_lowercase).collect();
             words.sort_unstable();
-            Self { text, at, words }
+            Self {
+                text: line,
+                at,
+                place: super::place(line, text),
+                words,
+            }
         };
         lines.enumerate().map(line).collect()
     }
 
     /// Those of `lines` that `other` doesn't have, word for word.
-    fn missing<'b>(lines: &'b [Self], other: &[Self]) -> Vec<&'b Self> {
+    fn missing(lines: &[Self], other: &[Self]) -> Vec<usize> {
         let mut there: HashMap<&str, usize> = HashMap::new();
         for line in other {
             *there.entry(line.text).or_default() += 1;
@@ -122,12 +337,14 @@ impl<'a> Line<'a> {
             }
             _ => true,
         };
-        lines.iter().filter(is_missing).collect()
+        let missing = lines.iter().filter(is_missing);
+        missing.map(|line| line.at).collect()
     }
 
     /// How many words this line and `new` have in common, if `new` can be
-    /// this line after a change: with most of its words, or one of two. A heading of one word or a number on its own has nothing else to
-    /// be known by than its place.
+    /// this line after a change: with most of its words, or one of two. A
+    /// heading of one word or a number on its own has nothing else to be
+    /// known by than its place.
     fn became(&self, new: &Self, same_place: bool) -> Option<usize> {
         let shared = shared(&self.words, &new.words);
         let most =
@@ -199,10 +416,14 @@ mod tests {
     /// Whether the warning about `issue` in `before`, which no check of the
     /// whole text finds, is still there in `after`.
     fn stays(issue: Issue, before: &str, after: &str) -> bool {
+        stays_in(SOURCE, issue, before, after)
+    }
+
+    fn stays_in(source: &str, issue: Issue, before: &str, after: &str) -> bool {
         let (action, templates) = (to_german(), Templates::built_in());
         let scope = Scope::of(&action, &templates, Some("en"), Vec::new());
         let findings = [Finding { issue, near: None }];
-        !remaining(&findings, SOURCE, [before, after], &scope).is_empty()
+        !remaining(&findings, source, [before, after], &scope).is_empty()
     }
 
     const GOOD: &str = "Der Laptop kostet 1.234 Euro.\n\
@@ -366,6 +587,142 @@ mod tests {
         assert_eq!(still, found);
     }
 
+    /// One finding stands for all of them.
+    #[test]
+    fn a_number_or_a_link_has_to_be_back_as_often_as_before() {
+        let source = "A seat costs 25 euros, a table also costs 25 euros.";
+        let bad = "Ein Sitz kostet 35 Euro, ein Tisch kostet auch 35 Euro.";
+        let lines = |text: &str| text.replace(", ", ".\n\n");
+        let more = |text: &str| format!("Hallo!\n{text}");
+        for (source, bad) in [
+            (source.to_string(), bad.to_string()),
+            (lines(source), lines(bad)),
+        ] {
+            for right in [
+                bad.replacen("35", "25", 1),
+                bad.replacen("auch 35", "auch 25", 1),
+            ] {
+                for after in [
+                    &right,
+                    &more(&right),
+                    &format!("{right}\nEs sind 25 Stück."),
+                ] {
+                    let [found, still] = left(&source, &bad, after);
+                    assert_eq!(found[0], Issue::Number("25".into()));
+                    assert_eq!(still, found, "{after}");
+                }
+            }
+            let right = bad.replace("35", "25");
+            for after in [&right, &more(&right)] {
+                assert_eq!(left(&source, &bad, after)[1], [], "{after}");
+            }
+        }
+
+        for name in [
+            "https://a.example/x",
+            "`cargo.toml`",
+            "anna@a.example",
+            "@anna_b",
+        ] {
+            let source = format!("Look at {name} first, then at {name} again.");
+            let bad = "Schau erst bei X nach, dann noch einmal bei X.";
+            let once = bad.replacen('X', name, 1);
+            let [found, still] = left(&source, bad, &once);
+            assert_eq!(found, [Issue::Span(name.into())]);
+            assert_eq!(still, found, "{once}");
+            assert_eq!(left(&source, bad, &bad.replace('X', name))[1], []);
+        }
+
+        // A pronoun can stand for a term.
+        let source = "The invoice is here. Please pay the invoice.";
+        let bad = "Die Quittung ist da. Bitte bezahle sie.";
+        let after = bad.replace("Quittung", "Rechnung");
+        assert_eq!(left(source, bad, bad)[0].len(), 1);
+        assert_eq!(left(source, bad, &after)[1], []);
+    }
+
+    #[test]
+    fn a_number_beside_the_wrong_one_solves_nothing() {
+        let source = "The chair costs 25 euros and is 80 cm high.\nThe table costs 35 euros.";
+        for (bad, after, is_solved) in [
+            // "35" is in the source, but only once.
+            ("kostet 35 Euro", "kostet 35 Euro ab 25. Mai", false),
+            ("kostet 45 Euro", "kostet 45 Euro ab 25. Mai", false),
+            ("kostet 45 Euro", "kostet 45 (25) Euro", false),
+            ("kostet 45 Euro", "kostet 25 Euro ab 25. Mai", true),
+            ("kostet 45 Euro", "kostet ab 25. Mai 25 Euro", true),
+            ("kostet 35 Euro", "kostet 25 Euro", true),
+            ("kostet 45 Euro", "kostet 25 Euro", true),
+            // It was only missing.
+            ("kostet Euro", "kostet 25 Euro", true),
+            ("kostet viel", "kostet ab 25. Mai viel", true),
+            // Another number of the source is there more often than before.
+            ("kostet 45 Euro", "kostet 25 statt 45 Euro", false),
+            ("kostet 45 Euro", "kostet 25 statt 80 Euro", true),
+        ] {
+            let text = |price: &str| {
+                format!("Der Stuhl {price} und ist 80 cm hoch.\nDer Tisch kostet 35 Euro.")
+            };
+            let still = stays_in(source, Issue::Number("25".into()), &text(bad), &text(after));
+            assert_eq!(still, !is_solved, "{bad}: {after}");
+        }
+        let still = |source: &str, bad: &str, after: &str| {
+            stays_in(source, Issue::Number("25".into()), bad, after)
+        };
+        // The model wrote the 25 that is still wrong somewhere else.
+        let source = "A seat costs 25 euros, a table costs 25 euros.\nThere are many.";
+        let bad = "Ein Sitz kostet 35 Euro, ein Tisch kostet 35 Euro.\nEs gibt 25.";
+        assert!(still(source, bad, &bad.replacen("35", "25", 1)));
+        assert!(!still(source, bad, &bad.replace("35", "25")));
+        // The 35 is right where it stays.
+        let source = "A seat costs 25 euros, a table costs 35 euros.";
+        let bad = "Ein Sitz kostet 35 Euro, ein Tisch kostet 35 Euro.";
+        assert!(!still(source, bad, &bad.replacen("35", "25", 1)));
+        // In an address it is no number.
+        let bad = "Ein Sitz kostet viel, ein Tisch kostet 35 Euro.";
+        let after = bad.replace("viel", "viel (https://a.example/25)");
+        assert!(still(source, bad, &after));
+
+        // Two wrong ones in a line, one of them corrected, and the other
+        // written beside what is still wrong.
+        let source = "We need 340 screws for 18 shelves.";
+        let bad = "Wir brauchen 430 Schrauben für 81 Regale.";
+        for (after, expected) in [
+            ("Wir brauchen 340 Schrauben für 81 Regale.", 1),
+            ("Wir brauchen 340 Schrauben für 81 (18) Regale.", 2),
+            ("Wir brauchen 340 Schrauben für 18 Regale.", 0),
+        ] {
+            let [found, still] = left(source, bad, after);
+            assert_eq!((found.len(), still.len()), (2, expected), "{after}");
+        }
+    }
+
+    /// The whole number, with its sign, separators, range and scale.
+    #[test]
+    fn a_part_of_another_number_solves_nothing() {
+        let text = |number: &str| format!("Es sind {number} Euro.");
+        for (right, wrong, still_wrong, also_right) in [
+            ("25", "35", "25.000", "25,00"),
+            ("25", "35", "-25", "25"),
+            ("25", "35", "25-30", "25,0"),
+            ("25", "35", "25 Mio.", "25"),
+            ("25-30", "35-40", "25", "25 bis 30"),
+            ("-25", "-35", "25", "−25"),
+            ("25 million", "35 Mio.", "25", "25 Mio."),
+            ("25,000", "35.000", "25", "25.000"),
+        ] {
+            let source = format!("It is {right} euros.");
+            let bad = text(wrong);
+            assert!(
+                !left(&source, &bad, &text(still_wrong))[1].is_empty(),
+                "{still_wrong}"
+            );
+            let [found, still] = left(&source, &bad, &text(also_right));
+            assert!(!found.is_empty(), "{right}");
+            assert_eq!(still, [], "{also_right}");
+        }
+    }
+
     struct Random(u64);
 
     impl Random {
@@ -379,6 +736,114 @@ mod tests {
         fn one_of<T: Copy>(&mut self, all: &[T]) -> T {
             all[self.below(all.len())]
         }
+    }
+
+    /// The same number two or three times in the source, and all of them
+    /// wrong: only when every one is right does the warning go.
+    #[test]
+    fn every_wrong_number_has_to_be_corrected() {
+        const LINES: [(&str, &str); 6] = [
+            (
+                "A seat costs # euros, a table also costs # euros.",
+                "Ein Sitz kostet # Euro, ein Tisch kostet auch # Euro.",
+            ),
+            ("The lamp costs # euros.", "Die Lampe kostet # Euro."),
+            (
+                "It takes # days to deliver it.",
+                "Die Lieferung dauert # Tage.",
+            ),
+            ("The table is in the shop.", "Der Tisch steht im Laden."),
+            ("We need 340 screws.", "Wir brauchen 340 Schrauben."),
+            ("Best, Tom", "Gruß, Tom"),
+        ];
+        const WRONG: [&str; 6] = ["35", "52", "255", "2,5", "340", "18"];
+        let action = to_german();
+        let templates = Templates::built_in();
+        let scope = Scope::of(&action, &templates, Some("en"), Vec::new());
+        let mut random = Random(0x2545_f491_4f6c_dd1d);
+        let mut seen = [0; 6];
+        let mut solved = 0;
+        for round in 0..4_000 {
+            let first = random.below(2);
+            let mut lines = LINES[first..].to_vec();
+            if first == 1 || random.below(3) > 0 {
+                lines.remove(1 + random.below(2));
+            }
+            for i in (1..lines.len()).rev() {
+                lines.swap(i, random.below(i + 1));
+            }
+            let end = ["\n", "\n\n"][random.below(2)];
+            let source: Vec<_> = lines.iter().map(|(line, _)| *line).collect();
+            let source = source.join(end).replace('#', "25");
+            let slots = source.matches("25").count();
+            if slots < 2 {
+                continue;
+            }
+            // Now and then the model writes the same wrong number each time.
+            let same = random.one_of(&WRONG);
+            let wrong: Vec<&str> = (0..slots)
+                .map(|_| {
+                    if round % 2 == 0 {
+                        same
+                    } else {
+                        random.one_of(&WRONG)
+                    }
+                })
+                .collect();
+            let corrected: Vec<bool> = (0..slots).map(|_| random.below(2) == 0).collect();
+            let write = |is_right: &[bool]| {
+                let mut slot = 0;
+                let line = |(_, line): &(&str, &str)| {
+                    let mut out = String::new();
+                    for piece in line.split_inclusive('#') {
+                        out.push_str(piece.trim_end_matches('#'));
+                        if piece.ends_with('#') {
+                            out.push_str(if is_right[slot] { "25" } else { wrong[slot] });
+                            slot += 1;
+                        }
+                    }
+                    out
+                };
+                lines.iter().map(line).collect::<Vec<_>>()
+            };
+            let before = write(&vec![false; slots]).join(end);
+            let findings = [Finding {
+                issue: Issue::Number("25".into()),
+                near: None,
+            }];
+            let is_left =
+                |after: &str| !remaining(&findings, &source, [&before, after], &scope).is_empty();
+
+            let mut after = write(&corrected);
+            let all = corrected.iter().all(|right| *right);
+            if all {
+                assert!(!is_left(&after.join(end)), "{round}: {before}");
+                solved += 1;
+                continue;
+            }
+            for _ in 0..random.below(4) {
+                let at = random.below(after.len());
+                let what = random.below(seen.len());
+                let has_slot = wrong.iter().any(|wrong| after[at].contains(wrong));
+                match what {
+                    0 => after.insert(at, "Es sind 25 Stück.".into()),
+                    1 => after.insert(at, "Hallo!".into()),
+                    2 => {
+                        let line = after.remove(at);
+                        after.insert(random.below(after.len() + 1), line);
+                    }
+                    3 if has_slot => after[at] = after[at].replace('.', " ab 25. Mai."),
+                    4 if has_slot => after[at] = after[at].replace('.', " (25.000)."),
+                    5 => after[at] = after[at].replace('.', ", ja."),
+                    _ => continue,
+                }
+                seen[what] += 1;
+            }
+            let after = after.join(end);
+            assert!(is_left(&after), "{round}:\n{before}\n\n{after}");
+        }
+        assert!(solved > 300, "{solved}");
+        assert!(seen.iter().all(|count| *count > 100), "{seen:?}");
     }
 
     /// Whatever happens to the other lines, the warning about a wrong number
