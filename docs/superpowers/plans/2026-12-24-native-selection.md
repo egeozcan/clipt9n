@@ -702,9 +702,9 @@ its format is kept because the control applies the format at the start of the se
   real `<b>` and a `{name}` inside a formatted selection pass the checks, and a missing `{name}` still causes a second attempt; a lost
   numbered tag causes none; 6,001 weight goes out plain in parts; plain requests are byte-identical to before.
 - `state.toml`: `selection` missing, `copy`, and an unknown value, each with `last_slot` and `tray.visible` intact.
-- Key choice as a pure function over a keymap table: the cases of the X11 layout table below, a letter that exists only on a
-  shifted or third level (not used), a keymap without `Control_L` (nothing sent), and
-  "lowest keycode that is not down" while the lowest one is held.
+- Key choice as a pure function over a keymap table: the cases of the X11 layout table below, a keymap whose left `Ctrl` key is
+  something else (the right one is used), one without any (nothing sent), and one whose usual key types another Latin letter
+  (nothing sent). Shifted and third levels are never read from the server, so there is nothing to choose there.
 - Tables: `app_kind` with one row per root class, per focus class and per exe, incl. Windows Terminal (root only), Hyper and Tabby
   (exe only), Slack and Chrome (not terminals), unreadable exe; `WM_CLASS`; bundle ids; format allowlists incl. Firefox's OLE
   entries; `CF_HTML` offsets; LF offset conversion; notification texts.
