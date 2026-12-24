@@ -31,6 +31,8 @@ pub use own_keys::may_be_own_keystroke;
 pub struct DesktopTarget {
     identity: Option<DestinationIdentity>,
     recheck: Recheck,
+    /// The text came from a copy with HTML next to it.
+    formatted: bool,
 }
 
 /// How the selected text is read a second time before anything is written.
@@ -52,6 +54,12 @@ impl DesktopTarget {
             .filter(|identity| identity.is_exact())
     }
 
+    /// Whether the line breaks around the text may stand for paragraphs: as
+    /// plain text, an app adds an empty line after each.
+    pub fn is_formatted(&self) -> bool {
+        self.formatted
+    }
+
     /// The app this is in, for things to be said once per app.
     pub fn app_key(&self) -> Option<u64> {
         self.identity.as_ref().map(DestinationIdentity::app_key)
@@ -62,6 +70,15 @@ impl DesktopTarget {
         Self {
             identity: Some(DestinationIdentity::for_test(process_id, destination_id)),
             recheck: Recheck::Copy,
+            formatted: false,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn formatted_for_test(process_id: i32, destination_id: u64) -> Self {
+        Self {
+            formatted: true,
+            ..Self::for_test(process_id, destination_id)
         }
     }
 
@@ -79,6 +96,7 @@ impl DesktopTarget {
         Self {
             identity: None,
             recheck: Recheck::Copy,
+            formatted: false,
         }
     }
 }
@@ -680,11 +698,16 @@ fn capture_live<P: Platform + ?Sized>(
     if live.text.trim().is_empty() && !live.may_be_cut {
         return ("native", Err(TranslateError::NoSelectedText));
     }
-    let snapshot = |text: String, html, identity, recheck| {
+    let snapshot = |text: String, html: Option<String>, identity, recheck| {
+        let target = DesktopTarget {
+            identity,
+            recheck,
+            formatted: html.is_some(),
+        };
         Ok(SelectionSnapshot {
             selected_text: text,
             html,
-            target: DesktopTarget { identity, recheck },
+            target,
             last_highlighted: false,
         })
     };
@@ -768,6 +791,7 @@ fn capture_by_copy<P: Platform + ?Sized>(
             target: DesktopTarget {
                 identity: None,
                 recheck: Recheck::Never(NoWrite::Unsafe),
+                formatted: false,
             },
             last_highlighted: true,
         })
@@ -804,11 +828,12 @@ fn capture_by_copy<P: Platform + ?Sized>(
             let (html, recheck) = without_objects(&copied.text, copied.html, recheck);
             SelectionSnapshot {
                 selected_text: copied.text,
-                html,
                 target: DesktopTarget {
                     identity: copied.from,
                     recheck,
+                    formatted: html.is_some(),
                 },
+                html,
                 last_highlighted: false,
             }
         }
@@ -956,12 +981,22 @@ fn compare_selection<C: DesktopClipboard, P: Platform + ?Sized>(
 }
 
 /// Replace `source` through the OS, if everything about it is as captured.
+/// `Refused` also goes for a paste.
 pub(crate) fn write_selection_with<P: Platform + ?Sized>(
     platform: &P,
     target: &DesktopTarget,
     source: &str,
     result: &str,
 ) -> NativeWrite {
+    let may_be_written = !matches!(target.recheck, Recheck::Never(_));
+    if may_be_written
+        && with_lf(result).contains('\n')
+        && target
+            .exact_identity()
+            .is_some_and(|at| platform.takes_one_line(at))
+    {
+        return NativeWrite::Refused(NoWrite::OneLine);
+    }
     let (Recheck::Native { range }, Some(identity)) = (&target.recheck, target.exact_identity())
     else {
         return NativeWrite::NotWritten;
@@ -1075,6 +1110,7 @@ pub(crate) fn capture_selection_with<C: DesktopClipboard, P: Platform + ?Sized>(
         target: DesktopTarget {
             identity: copied.from,
             recheck: Recheck::Copy,
+            formatted: false,
         },
         last_highlighted: false,
     })
@@ -1349,7 +1385,7 @@ fn finish_attributed_capture<C: DesktopClipboard, P: Platform + ?Sized>(
         && !(ours && probe.is_some())
         && !snapshot
             .owner
-            .is_some_and(|owner| copy_targets.contains(&owner))
+            .is_some_and(|owner| platform.copies_for(owner, copy_targets))
     {
         return fail_closed(restore, "clipboard owner isn't the copied-from app");
     }

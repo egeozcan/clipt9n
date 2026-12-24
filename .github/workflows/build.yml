@@ -26,4 +26,5 @@ jobs:
         env:
           CLIPT9N_DESKTOP_TESTS: "1"
           RUST_BACKTRACE: "1"
-        run: cargo test --locked --all-features --lib -- --nocapture platform:: desktop_io::
+        run: |
+          cargo test --locked --all-features --lib -- --nocapture platform:: desktop_io:: app::replace

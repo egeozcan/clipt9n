@@ -405,7 +405,9 @@ check_selection
 - **An empty result is a failed request**, for every action (`EmptyReply`, as in checked translations). `""` or a bare
   `Translation:` leaves nothing after the clean-up, and written in place it would delete the selection.
 - **White space around the selection stays.** The provider's reply is trimmed, so in place of a whole line it would be joined with
-  the next one. What is written in place or pasted gets the source's leading and trailing white space. History, Review, held work
+  the next one. What is written in place or pasted gets the source's leading and trailing white space, and CRLF line breaks if the
+  source has any. If the copy came with HTML, at most one line break stays at the end: apps add an empty line after a paragraph,
+  which would come back as an empty paragraph. History, Review, held work
   and a result that is only copied stay trimmed. After a paste the clipboard keeps the text as it was pasted, because the app may
   still be about to read it; if nothing was pasted after all, it gets the trimmed one.
 - Of web content, the captured text is what the system says is selected, not the copy: a browser may add a line break to it.
@@ -468,7 +470,8 @@ check_selection
   all the same. A registered message, posted to its window, fails with `ERROR_ACCESS_DENIED`; `ensure_selection_access` then
   says why, instead of "no text is selected".
 - **Whose copy it is.** The clipboard must be written by the process of the focused control or by the one of the window around it.
-  In apps built on WebView2 (new Outlook, Teams) the browser's process copies, not the one of the window.
+  In apps built on WebView2 (new Outlook, Teams) the browser's process copies, not the one of the window. Where the app draws the
+  view itself (WinUI), that process has no focused window at all: `msedgewebview2`, started by one of the two, counts as well.
 - **`Edit` and `RichEdit*` never go through UIA.** `EditControl` reads them with `EM_GETSEL` and `WM_GETTEXT` through
   `SendMessageTimeoutW(SMTO_ABORTIFHUNG, 300 ms)`, 2 s for all messages of one read or write, 1 s for the write itself. So a
   slow first UIA start can't delay Notepad. The classes of Windows Forms (`WindowsForms10.EDIT.app…`) count as well.
@@ -495,7 +498,8 @@ check_selection
 - **UIA has no "replace the selection" call.** `ValuePattern.SetValue` replaces the whole field and drops undo, so it is not
   used. `EditControl` implements `TextControl` with `EM_REPLACESEL` (undo flag set); not for `ES_READONLY`, nor for texts
   over 1 M characters. A result with several lines for a control that takes one → `NativeWrite::Refused(OneLine)`: a paste would
-  drop all but the first, so it is only copied. `SendMessageTimeoutW` failing with `ERROR_TIMEOUT`
+  drop all but the first, so it is only copied. Because of the paste, `takes_one_line` is asked also if the selection was read by
+  copying. `SendMessageTimeoutW` failing with `ERROR_TIMEOUT`
   (or without an error code) is `MayStillArrive`, any other error `Refused`.
   Offsets are converted to LF units; a mismatch ends as `NotWritten` in §5.2 step 1.
 - Rich clipboard: allowlist of the text formats, `HTML Format`, `Rich Text Format`, `Chromium internal source *`,

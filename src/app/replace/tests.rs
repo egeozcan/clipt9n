@@ -420,6 +420,38 @@ fn the_space_around_the_selection_stays() {
 }
 
 #[test]
+fn line_breaks_become_those_of_the_source() {
+    let plain = DesktopTarget::for_test(41, 7);
+    let formatted = DesktopTarget::formatted_for_test(41, 7);
+    for (source, result, target, expected) in [
+        ("a\r\nb\r\n", "c\nd", &plain, "c\r\nd\r\n"),
+        ("a\r\nb", "c\r\nd\n", &plain, "c\r\nd"),
+        ("a\nb", "c\r\nd", &plain, "c\nd"),
+        // An app writes an empty line after each paragraph that it copies.
+        ("a\n\n", "c", &formatted, "c\n"),
+        ("a\r\n\r\n", "c", &formatted, "c\r\n"),
+        ("a \n \n", "c", &formatted, "c \n"),
+        ("a\n\nb", "c\n\nd", &formatted, "c\n\nd"),
+        ("\n a ", "c", &formatted, "\n c "),
+    ] {
+        let mut f = fixture();
+        f.app
+            .deliver_replacement(job(source, false), result.into(), target);
+        let offered = f.desktop.lock().unwrap().offered_in_place.clone();
+        assert_eq!(offered.as_deref(), Some(expected), "{source:?}");
+        assert_eq!(f.clipboard().as_deref(), Some(expected));
+    }
+
+    // The empty line alone is no change.
+    let mut f = fixture();
+    let outcome = f
+        .app
+        .deliver_replacement(job("Hallo\n\n", false), "Hallo".into(), &formatted);
+    assert!(matches!(outcome, Replacement::NothingToChange { .. }));
+    assert!(f.calls().is_empty());
+}
+
+#[test]
 fn a_newer_copy_wins_whatever_the_check_finds() {
     for revision in [Some(1), None] {
         for check in [

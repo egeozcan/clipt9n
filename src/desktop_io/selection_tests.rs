@@ -21,6 +21,8 @@ struct DeskState {
     focus: Cell<Option<u64>>,
     /// The app names its control.
     exact: Cell<bool>,
+    /// The control has room for one line only.
+    one_line: Cell<bool>,
     /// `keys_released` says no this many times.
     keys_held_for: Cell<usize>,
     /// The focus moves here once the keys are up.
@@ -73,6 +75,7 @@ fn desk() -> Desk {
         log: RefCell::default(),
         focus: Cell::new(Some(7)),
         exact: Cell::new(true),
+        one_line: Cell::new(false),
         keys_held_for: Cell::new(0),
         focus_after_keys: Cell::new(None),
         copied_before_release: RefCell::new(None),
@@ -244,6 +247,10 @@ impl Platform for Desk {
         self.gestures.get()
     }
 
+    fn takes_one_line(&self, _: &DestinationIdentity) -> bool {
+        self.one_line.get()
+    }
+
     fn write_selection(&self, _: &DestinationIdentity, _: &str, _: &str) -> NativeWrite {
         self.note("write");
         self.native_write.get()
@@ -367,6 +374,15 @@ fn target(recheck: Recheck) -> DesktopTarget {
     DesktopTarget {
         identity: Some(DestinationIdentity::for_test(41, 7)),
         recheck,
+        formatted: false,
+    }
+}
+
+/// The copy came with HTML.
+fn formatted(recheck: Recheck) -> DesktopTarget {
+    DesktopTarget {
+        formatted: true,
+        ..target(recheck)
     }
 }
 
@@ -778,7 +794,7 @@ fn web_content_is_copied_for_its_html_and_checked_through_the_os() {
     let snapshot = desk.capture(CapturePurpose::Replace).unwrap();
     assert_eq!(snapshot.html.as_deref(), Some(html));
     assert_eq!(snapshot.selected_text, SOURCE, "without the copy's break");
-    assert_eq!(snapshot.target, target(native()));
+    assert_eq!(snapshot.target, formatted(native()));
     assert_eq!(*desk.clipboard.borrow(), "mine");
 
     // The copy says something else than the OS: check it by copying.
@@ -941,7 +957,7 @@ fn a_copy_asks_for_html_only_to_replace() {
     desk.copies(SOURCE, html);
     let snapshot = desk.capture(CapturePurpose::Replace).unwrap();
     assert_eq!(snapshot.html.as_deref(), Some("<i>Guten Morgen</i>"));
-    assert_eq!(snapshot.target, target(Recheck::Copy));
+    assert_eq!(snapshot.target, formatted(Recheck::Copy));
 }
 
 #[test]
@@ -1307,7 +1323,7 @@ fn no_key_goes_to_an_app_the_user_moved_to_or_that_has_no_name() {
         );
         let nameless = DesktopTarget {
             identity: None,
-            recheck,
+            ..target(recheck)
         };
         assert_eq!(desk.check(&nameless), SelectionCheck::No(NoWrite::Unsafe));
         assert_eq!(desk.count("ctrl+c"), 0);
@@ -1337,7 +1353,7 @@ fn an_app_that_does_not_name_its_control_is_only_copied_from() {
         let desk = desk();
         let unnamed = DesktopTarget {
             identity: Some(DestinationIdentity::inexact_for_test(41, 7)),
-            recheck: recheck.clone(),
+            ..target(recheck.clone())
         };
         // Whether or not it says it now.
         for exact in [false, true] {
@@ -1366,6 +1382,39 @@ fn an_app_that_does_not_name_its_control_is_only_copied_from() {
             assert_eq!(desk.count(key), 0, "{key}");
         }
     }
+}
+
+#[test]
+fn several_lines_never_go_to_a_field_for_one() {
+    let desk = desk();
+    desk.one_line.set(true);
+    desk.selects(NativeSelection {
+        writable: true,
+        ..live(SOURCE)
+    });
+    let write = |recheck, result: &str| {
+        let outcome = write_selection_with(&desk, &target(recheck), SOURCE, result);
+        (outcome, desk.log.take().contains(&"write"))
+    };
+    let refused = (NativeWrite::Refused(NoWrite::OneLine), false);
+    let left_to_paste = (NativeWrite::NotWritten, false);
+    // Whichever way it was read: a paste would be cut as well.
+    for recheck in [native(), Recheck::Copy] {
+        for result in ["Good\nmorning", "Good\r\nmorning", "Good\rmorning"] {
+            assert_eq!(write(recheck.clone(), result), refused, "{result:?}");
+        }
+    }
+    assert_eq!(
+        write(native(), "Good morning"),
+        (NativeWrite::Replaced, true)
+    );
+    assert_eq!(write(Recheck::Copy, "Good morning"), left_to_paste);
+    // For another reason, which is the one to tell.
+    let recheck = never(NoWrite::BuiltInTerminal);
+    assert_eq!(write(recheck, "Good\nmorning"), left_to_paste);
+
+    desk.one_line.set(false);
+    assert_eq!(write(Recheck::Copy, "Good\nmorning"), left_to_paste);
 }
 
 #[test]

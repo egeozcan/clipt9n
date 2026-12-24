@@ -2,7 +2,12 @@
 
 use std::sync::OnceLock;
 
-use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ACCESS_DENIED, HWND};
+use windows_sys::Win32::Foundation::{
+    CloseHandle, GetLastError, ERROR_ACCESS_DENIED, HWND, INVALID_HANDLE_VALUE,
+};
+use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+};
 use windows_sys::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
 };
@@ -135,4 +140,26 @@ pub(super) fn program_name(process: u32) -> Option<String> {
     }
     let path = String::from_utf16_lossy(path.get(..len as usize)?);
     super::program_name_in(&path).map(str::to_string)
+}
+
+/// The process that started this one.
+pub(super) fn parent(process: u32) -> Option<u32> {
+    let mut entry = PROCESSENTRY32W {
+        dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: the handle is checked and closed. `entry` is writable and says
+    // how large it is.
+    unsafe {
+        let processes = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if processes == INVALID_HANDLE_VALUE {
+            return None;
+        }
+        let mut more = Process32FirstW(processes, &mut entry) != 0;
+        while more && entry.th32ProcessID != process {
+            more = Process32NextW(processes, &mut entry) != 0;
+        }
+        CloseHandle(processes);
+        more.then_some(entry.th32ParentProcessID)
+    }
 }

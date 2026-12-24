@@ -199,9 +199,14 @@ impl EditControl {
         }
     }
 
+    /// Anything after the first line break is dropped, without a word.
+    pub(super) fn takes_one_line(&self) -> bool {
+        !self.has_style(ES_MULTILINE)
+    }
+
     pub(super) fn replace(&self, expected: &str, replacement: &str) -> NativeWrite {
         let replacement = with_lf(replacement);
-        if replacement.contains('\n') && !self.has_style(ES_MULTILINE) {
+        if replacement.contains('\n') && self.takes_one_line() {
             return NativeWrite::Refused(NoWrite::OneLine);
         }
         replace_verified(self, expected, &replacement, &mut std::thread::sleep)
