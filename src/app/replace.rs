@@ -23,7 +23,8 @@ impl super::ClipApp {
         text: String,
         target: &DesktopTarget,
     ) -> Replacement {
-        if same_text(&text, &job.source_text) {
+        let in_place = with_outer_space(&text, &job.source_text);
+        if same_text(&in_place, &job.source_text) {
             self.schedule_history_insert(&job, &text);
             return Replacement::NothingToChange {
                 action: job.action_label,
@@ -31,7 +32,7 @@ impl super::ClipApp {
         }
         match self
             .desktop_io
-            .write_selection(target, &job.source_text, &text)
+            .write_selection(target, &job.source_text, &in_place)
         {
             NativeWrite::Replaced => {
                 // The clipboard was never involved, whatever is on it now.
@@ -59,7 +60,12 @@ impl super::ClipApp {
         if check.put_back_at.is_some() {
             job.clipboard_mark.revision = check.put_back_at;
         }
-        if let Err(reason) = self.write_result_if_unchanged(&job.clipboard_mark, &text) {
+        // Only what is pasted needs the space around it.
+        let to_copy = match check.selection {
+            SelectionCheck::Same => &in_place,
+            _ => &text,
+        };
+        if let Err(reason) = self.write_result_if_unchanged(&job.clipboard_mark, to_copy) {
             return self.hold_replacement(job, text, reason);
         }
         self.schedule_history_insert(&job, &text);
@@ -70,10 +76,22 @@ impl super::ClipApp {
                 return Replacement::Changed;
             }
         }
-        match self
+        let written = self.capture_clipboard_mark();
+        let pasted = self
             .desktop_io
-            .paste_if_target_current(target, &job.source_text)
-        {
+            .paste_if_target_current(target, &job.source_text);
+        let sent = matches!(
+            pasted,
+            Ok(PasteDisposition::Confirmed
+                | PasteDisposition::Pasted
+                | PasteDisposition::NotAccepted)
+        );
+        if !sent && in_place != text {
+            // Now it is for the user to paste. After a paste it stays as it
+            // is, because the app may still be about to read it.
+            let _ = self.write_result_if_unchanged(&written, &text);
+        }
+        match pasted {
             Ok(PasteDisposition::Confirmed) => {
                 self.last_replaced = Some(job.source_text);
                 Replacement::Pasted { hint: false }
@@ -164,6 +182,16 @@ impl super::ClipApp {
             self.replace_confirm = Some(self.size_confirm_seq);
         }
     }
+}
+
+/// `text` with the white space that `source` has around it. A provider's
+/// reply comes without: in place of a whole line it would be joined with
+/// the next one.
+fn with_outer_space(text: &str, source: &str) -> String {
+    let after_start = source.trim_start();
+    let start = &source[..source.len() - after_start.len()];
+    let end = &after_start[after_start.trim_end().len()..];
+    format!("{start}{}{end}", text.trim())
 }
 
 #[cfg(test)]

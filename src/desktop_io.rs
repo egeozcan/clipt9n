@@ -668,7 +668,12 @@ fn capture_live<P: Platform + ?Sized>(
                     Recheck::Copy
                 };
                 let (html, recheck) = without_objects(&copied.text, copied.html, recheck);
-                return ("copy", snapshot(copied.text, html, copied.from, recheck));
+                // A browser may add a line break that isn't selected.
+                let text = match recheck {
+                    Recheck::Native { .. } => live.text,
+                    _ => copied.text,
+                };
+                return ("copy", snapshot(text, html, copied.from, recheck));
             } else {
                 // The text says nothing about a picture in between.
                 Recheck::Never(NoWrite::Unsafe)

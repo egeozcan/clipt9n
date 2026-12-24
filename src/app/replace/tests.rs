@@ -350,6 +350,62 @@ fn a_copy_made_before_or_during_the_check_holds_the_result() {
 }
 
 #[test]
+fn the_space_around_the_selection_stays() {
+    for (source, expected) in [
+        ("Hallo\n", "Hello\n"),
+        ("Hallo\r\n", "Hello\r\n"),
+        ("\t  Hallo \n\n", "\t  Hello \n\n"),
+        ("Hallo", "Hello"),
+        ("\u{a0}Hallo", "\u{a0}Hello"),
+    ] {
+        let deliver = |change: &dyn Fn(&mut FakeDesktop)| {
+            let mut f = fixture();
+            f.set(change);
+            let target = DesktopTarget::for_test(41, 7);
+            let outcome = f
+                .app
+                .deliver_replacement(job(source, false), "Hello".into(), &target);
+            let offered = f.desktop.lock().unwrap().offered_in_place.clone();
+            assert_eq!(offered.as_deref(), Some(expected));
+            // What is shown and kept is the result alone.
+            assert_eq!(f.recorded(), ["Hello"]);
+            (outcome, f.clipboard().unwrap())
+        };
+        let (outcome, _) = deliver(&|d| d.native_write = NativeWrite::Replaced);
+        assert_eq!(outcome, Replacement::InPlace);
+        for disposition in [
+            PasteDisposition::Pasted,
+            PasteDisposition::Confirmed,
+            PasteDisposition::NotAccepted,
+        ] {
+            let (_, clipboard) = deliver(&|d| d.disposition = disposition);
+            assert_eq!(clipboard, expected, "it may still be read");
+        }
+
+        // Not pasted: a result for the user to paste.
+        let (outcome, clipboard) = deliver(&|d| d.disposition = PasteDisposition::TargetChanged);
+        assert_eq!(
+            (outcome, clipboard.as_str()),
+            (Replacement::Changed, "Hello")
+        );
+        let (outcome, clipboard) = deliver(&|d| d.check = SelectionCheck::Different);
+        assert_eq!(
+            (outcome, clipboard.as_str()),
+            (Replacement::Changed, "Hello")
+        );
+    }
+
+    // The same words with the same space around them are no change.
+    let mut f = fixture();
+    let target = DesktopTarget::for_test(41, 7);
+    let outcome = f
+        .app
+        .deliver_replacement(job("  Hallo\n", false), "Hallo".into(), &target);
+    assert!(matches!(outcome, Replacement::NothingToChange { .. }));
+    assert!(f.calls().is_empty());
+}
+
+#[test]
 fn a_newer_copy_wins_whatever_the_check_finds() {
     for revision in [Some(1), None] {
         for check in [

@@ -79,6 +79,8 @@ pub(super) struct FakeDesktop {
     pub(super) gestures: Gestures,
     /// What replacing in place, and the check before a paste, answer.
     pub(super) native_write: NativeWrite,
+    /// The text that was to be put in place.
+    pub(super) offered_in_place: Option<String>,
     pub(super) check: SelectionCheck,
     /// The check copies the selection and puts the clipboard back.
     pub(super) check_copies: bool,
@@ -113,6 +115,7 @@ impl Default for FakeDesktop {
             native: SelectionRead::Unavailable,
             gestures: Gestures::CopyAndPaste,
             native_write: NativeWrite::NotWritten,
+            offered_in_place: None,
             check: SelectionCheck::Same,
             check_copies: false,
             copy_during_check: None,
@@ -304,10 +307,11 @@ impl crate::desktop_io::DesktopIo for FakeDesktopIo {
         &mut self,
         _target: &crate::desktop_io::DesktopTarget,
         _source: &str,
-        _result: &str,
+        result: &str,
     ) -> NativeWrite {
         let mut d = self.0.lock().unwrap();
         d.calls.push("write");
+        d.offered_in_place = Some(result.to_string());
         d.native_write
     }
 

@@ -386,6 +386,11 @@ check_selection
 └─ No(why)                        → "…pictures or tables…" / "…built-in terminal…" / "clipt9n can't safely replace…"
 ```
 
+- **White space around the selection stays.** The provider's reply is trimmed, so in place of a whole line it would be joined with
+  the next one. What is written in place or pasted gets the source's leading and trailing white space. History, Review, held work
+  and a result that is only copied stay trimmed. After a paste the clipboard keeps the text as it was pasted, because the app may
+  still be about to read it; if nothing was pasted after all, it gets the trimmed one.
+- Of web content, the captured text is what the system says is selected, not the copy: a browser may add a line break to it.
 - `ClipApp` gains `last_replaced: Option<String>` (the tray item) and `paste_hinted: HashSet<u64>` (by `app_key`).
   `HeldKind::Original` holds the source of an unconfirmed write; Copy on it adds nothing to History, Quit treats it like any
   other held item.

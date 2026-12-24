@@ -761,6 +761,7 @@ fn web_content_is_copied_for_its_html_and_checked_through_the_os() {
         .copies("Guten Morgen\r\n", CopiedHtml::Html(html.into()));
     let snapshot = desk.capture(CapturePurpose::Replace).unwrap();
     assert_eq!(snapshot.html.as_deref(), Some(html));
+    assert_eq!(snapshot.selected_text, SOURCE, "without the copy's break");
     assert_eq!(snapshot.target, target(native()));
     assert_eq!(*desk.clipboard.borrow(), "mine");
 
