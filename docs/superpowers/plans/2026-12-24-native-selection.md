@@ -170,6 +170,8 @@ pub struct NativeSelection {
     pub writable: bool,
     /// Web content, or text with something embedded in it: only a copy shows what else is selected.
     pub web: bool,
+    /// `text` may be a part of the selection (editors in web pages): only a copy has all of it.
+    pub may_be_cut: bool,
 }
 pub enum SelectionRead { Text(NativeSelection), Protected, Empty, Unavailable } // Empty: the control answers "nothing selected"
 /// Keystrokes that are harmless in the focused app.
@@ -328,12 +330,14 @@ read_selection()                                        bounded: AX 300 ms in to
 ├─ Empty                                    → like Unavailable: some apps say so wrongly, a copy settles it.
 │                                             Replace: a copy that may be the caret's line → NoSelectedText
 ├─ Text, focused                              the live selection
+│  ├─ may_be_cut, and Picker or
+│  │  gestures ≠ CopyAndPaste               → copy route; without a copy: its error
 │  ├─ Picker                                → use it; clipboard untouched
 │  ├─ writable                              → use it, Recheck::Native; clipboard untouched
 │  ├─ gestures ≠ CopyAndPaste               → use it, Never (CopyOnly's reason, else Unsafe)
 │  ├─ not web                               → use it, Recheck::Native, no formatting
 │  └─ web                                   → copy route for the HTML; without a copy: use Text, plain, Never(Unsafe),
-│                                             because the text doesn't show a picture in it
+│                                             because the text doesn't show a picture in it. may_be_cut: the copy's error
 ├─ gestures = Neither                       → PRIMARY text, last_highlighted | none: NoSelectedText. No Ctrl+C
 └─ copy route
    ├─ copied                                → use it, with HTML for Replace. Recheck:
@@ -424,6 +428,8 @@ check_selection
   `ax.rs` only asks; what follows from the answers is decided in `platform/focused.rs`, which is tested on every OS.
   Several selected pieces (`AXSelectedTextRanges`) are `Unavailable`, because only a copy has all of them.
 - `web`: role `AXWebArea`, or the element lists `AXDOMIdentifier`/`AXDOMClassList` (WebKit and Chromium do).
+- `may_be_cut`: `web`, but not the `AXWebArea` itself. Ace, Monaco and old CodeMirror keep the focus in a hidden field that holds
+  the caret's line and a neighbour, or the start and the end of a long selection. `AXSelectedText` then reports that part.
 - `writable`: not web, not a terminal, role `AXTextField`/`AXTextArea`/`AXComboBox`, range known, and
   `AXUIElementIsAttributeSettable(AXSelectedText)`.
 - `write_selection` works on the `AXUIElement` retained in the identity, not on "whatever has focus now", so a

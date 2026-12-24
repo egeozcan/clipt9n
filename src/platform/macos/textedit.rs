@@ -108,6 +108,7 @@ fn textedit_is_read_and_replaced_in_place_and_by_pasting() {
         focused: true,
         writable: true,
         web: false,
+        may_be_cut: false,
     });
     wait_until("the selection is read", || {
         platform.read_selection() == expected

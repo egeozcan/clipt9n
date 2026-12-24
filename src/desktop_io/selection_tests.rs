@@ -353,6 +353,7 @@ fn live(text: &str) -> NativeSelection {
         focused: true,
         writable: false,
         web: false,
+        may_be_cut: false,
     }
 }
 
@@ -790,6 +791,55 @@ fn web_content_without_a_copy_is_never_replaced() {
         assert_eq!(snapshot.target, target(never(NoWrite::Unsafe)));
         assert_eq!(*desk.clipboard.borrow(), "mine");
     }
+}
+
+#[test]
+fn a_text_that_may_be_cut_is_never_used_without_a_copy() {
+    const ALL: &str = "eins\nzwei\ndrei";
+    let editor = |seen: &str| NativeSelection {
+        may_be_cut: true,
+        ..web(seen)
+    };
+    // Some of its lines, or nothing but a line break in place of a long one.
+    for seen in ["drei", "\n"] {
+        for purpose in [CapturePurpose::Picker, CapturePurpose::Replace] {
+            let desk = desk();
+            desk.selects(editor(seen)).copies(ALL, CopiedHtml::None);
+            let snapshot = desk.capture(purpose).unwrap();
+            assert_eq!(snapshot.selected_text, ALL, "{purpose:?} {seen:?}");
+            assert_eq!(snapshot.target, target(Recheck::Copy));
+            assert_eq!(*desk.clipboard.borrow(), "mine");
+
+            // Also where nothing may be pasted.
+            desk.gestures.set(Gestures::CopyOnly(NoWrite::Unsafe));
+            let snapshot = desk.capture(purpose).unwrap();
+            assert_eq!(snapshot.selected_text, ALL, "{purpose:?} {seen:?}");
+            assert_eq!(snapshot.target.recheck, never(NoWrite::Unsafe));
+
+            // Without a copy the user hears why, and nothing is sent.
+            let plain = desk.plain.replace(false);
+            assert!(matches!(
+                desk.capture(purpose),
+                Err(TranslateError::ClipboardNotPlain)
+            ));
+            desk.gestures.set(Gestures::CopyAndPaste);
+            assert!(matches!(
+                desk.capture(purpose),
+                Err(TranslateError::ClipboardNotPlain)
+            ));
+            desk.plain.set(plain);
+            *desk.copied.borrow_mut() = None;
+            assert!(matches!(
+                desk.capture(purpose),
+                Err(TranslateError::NoSelectedText)
+            ));
+        }
+    }
+    // All of it was there after all.
+    let desk = desk();
+    desk.selects(editor(SOURCE));
+    let snapshot = desk.capture(CapturePurpose::Replace).unwrap();
+    assert_eq!(snapshot.target, target(native()));
 }
 
 fn highlighted(text: &str) -> NativeSelection {

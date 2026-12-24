@@ -2,9 +2,11 @@
 //! replacement.
 //!
 //! The rule for every write into another app: the same window (and the
-//! same control, where the OS names it) still has the focus, no shortcut
-//! key is held, and the text selected there was read again and equals the
-//! captured source. Whatever can't be established counts as "no".
+//! same control, where the OS names it) still has the focus, and the text
+//! selected there was read again and equals the captured source. On Windows
+//! and X11, no key may be held either that would change the keystroke; on
+//! macOS a keystroke brings its own modifiers, so that isn't asked.
+//! Whatever can't be established counts as "no".
 
 use std::borrow::Cow;
 use std::cell::Cell;
@@ -657,7 +659,12 @@ fn capture_live<P: Platform + ?Sized>(
     from: Option<DestinationIdentity>,
     live: NativeSelection,
 ) -> Captured {
-    if live.text.trim().is_empty() {
+    if live.may_be_cut
+        && (purpose == CapturePurpose::Picker || platform.gestures() != Gestures::CopyAndPaste)
+    {
+        return capture_by_copy(copy, platform, purpose, Hint::None);
+    }
+    if live.text.trim().is_empty() && !live.may_be_cut {
         return ("native", Err(TranslateError::NoSelectedText));
     }
     let snapshot = |text: String, html, identity, recheck| {
@@ -681,22 +688,27 @@ fn capture_live<P: Platform + ?Sized>(
         Gestures::CopyAndPaste => {
             if !live.web {
                 native
-            } else if let Ok(copied) = copy(true, Some(&live.text)) {
-                let recheck = if same_text(&copied.text, &live.text) {
-                    native
-                } else {
-                    Recheck::Copy
-                };
-                let (html, recheck) = without_objects(&copied.text, copied.html, recheck);
-                // A browser may add a line break that isn't selected.
-                let text = match recheck {
-                    Recheck::Native { .. } => live.text,
-                    _ => copied.text,
-                };
-                return ("copy", snapshot(text, html, copied.from, recheck));
             } else {
-                // The text says nothing about a picture in between.
-                Recheck::Never(NoWrite::Unsafe)
+                match copy(true, Some(&live.text)) {
+                    Ok(copied) => {
+                        let recheck = if same_text(&copied.text, &live.text) {
+                            native
+                        } else {
+                            Recheck::Copy
+                        };
+                        let (html, recheck) = without_objects(&copied.text, copied.html, recheck);
+                        // A browser may add a line break that isn't selected.
+                        let text = match recheck {
+                            Recheck::Native { .. } => live.text,
+                            _ => copied.text,
+                        };
+                        return ("copy", snapshot(text, html, copied.from, recheck));
+                    }
+                    // Half a selection isn't what the user asked to send.
+                    Err(error) if live.may_be_cut => return ("copy", Err(error)),
+                    // The text says nothing about a picture in between.
+                    Err(_) => Recheck::Never(NoWrite::Unsafe),
+                }
             }
         }
     };

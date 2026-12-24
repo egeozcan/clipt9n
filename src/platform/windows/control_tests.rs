@@ -301,6 +301,7 @@ fn selected(marked: &str, writable: bool) -> SelectionRead {
         focused: true,
         writable,
         web: false,
+        may_be_cut: false,
     })
 }
 
@@ -455,6 +456,7 @@ fn a_picture_in_the_selection_is_noticed() {
                 focused: true,
                 writable: true,
                 web: false,
+                may_be_cut: false,
             })
         );
     }

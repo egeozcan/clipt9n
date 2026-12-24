@@ -191,6 +191,8 @@ unsafe fn selection_of(element: &IUIAutomationElement) -> windows::core::Result<
             // undone.
             writable: false,
             web: embedded.map_or(true, |count| count > 0),
+            // Browser engines aren't asked.
+            may_be_cut: false,
         }))
     }
 }
