@@ -7,6 +7,7 @@
 //! captured source. Whatever can't be established counts as "no".
 
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::time::{Duration, Instant};
 
 use crate::error::TranslateError;
@@ -42,12 +43,6 @@ impl DesktopTarget {
     /// The app this is in, for things to be said once per app.
     pub fn app_key(&self) -> Option<u64> {
         self.identity.as_ref().map(DestinationIdentity::app_key)
-    }
-
-    /// Whether [`DesktopIo::check_selection`] copies, and so moves the
-    /// clipboard's revision itself.
-    pub fn check_uses_clipboard(&self) -> bool {
-        self.recheck == Recheck::Copy
     }
 
     #[cfg(test)]
@@ -107,6 +102,16 @@ pub enum SelectionCheck {
     ClipboardChanged,
 }
 
+/// What [`DesktopIo::check_selection`] found, and what it did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Checked {
+    pub selection: SelectionCheck,
+    /// The clipboard's revision after its contents were put back, which
+    /// counts as a change of its own. `None`: the check changed nothing,
+    /// or there are no revisions.
+    pub put_back_at: Option<i64>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PasteDisposition {
     /// Sent, and the app no longer has the source selected.
@@ -141,7 +146,7 @@ pub trait DesktopIo: Send {
         target: &DesktopTarget,
         source: &str,
         copy_delay: Duration,
-    ) -> SelectionCheck;
+    ) -> Checked;
 
     fn write_clipboard(&mut self, text: &str) -> Result<(), TranslateError>;
 
@@ -238,7 +243,7 @@ impl DesktopIo for SystemDesktopIo {
         target: &DesktopTarget,
         source: &str,
         copy_delay: Duration,
-    ) -> SelectionCheck {
+    ) -> Checked {
         check_selection_with(
             || Self::open(&mut self.kept_open),
             &crate::platform::current(),
@@ -432,14 +437,21 @@ struct ClipboardRestoreGuard<'a, C: DesktopClipboard, P: Platform + ?Sized> {
     clipboard: &'a mut C,
     platform: &'a P,
     original: Option<Saved>,
+    put_back_at: &'a Cell<Option<i64>>,
 }
 
 impl<'a, C: DesktopClipboard, P: Platform + ?Sized> ClipboardRestoreGuard<'a, C, P> {
-    fn new(clipboard: &'a mut C, platform: &'a P, original: Saved) -> Self {
+    fn new(
+        clipboard: &'a mut C,
+        platform: &'a P,
+        original: Saved,
+        put_back_at: &'a Cell<Option<i64>>,
+    ) -> Self {
         Self {
             clipboard,
             platform,
             original: Some(original),
+            put_back_at,
         }
     }
 
@@ -454,10 +466,12 @@ impl<'a, C: DesktopClipboard, P: Platform + ?Sized> ClipboardRestoreGuard<'a, C,
     }
 
     fn put_back(&mut self, original: Saved) -> Result<(), TranslateError> {
-        match original {
+        let result = match original {
             Saved::Contents(contents) => self.clipboard.restore(contents),
             Saved::Rich(rich) => self.platform.restore_rich_clipboard(&rich),
-        }
+        };
+        self.put_back_at.set(self.platform.clipboard_revision());
+        result
     }
 }
 
@@ -568,6 +582,8 @@ pub(crate) fn capture_with<C: DesktopClipboard, P: Platform + ?Sized>(
             CopyRequest {
                 from: from.as_ref(),
                 with_html,
+                unchanged_since: None,
+                put_back_at: &Cell::new(None),
             },
         )
     };
@@ -742,6 +758,29 @@ pub(crate) fn check_selection_with<C: DesktopClipboard, P: Platform + ?Sized>(
     target: &DesktopTarget,
     source: &str,
     copy_delay: Duration,
+) -> Checked {
+    let put_back_at = Cell::new(None);
+    let selection = compare_selection(
+        open_clipboard,
+        platform,
+        target,
+        source,
+        copy_delay,
+        &put_back_at,
+    );
+    Checked {
+        selection,
+        put_back_at: put_back_at.get(),
+    }
+}
+
+fn compare_selection<C: DesktopClipboard, P: Platform + ?Sized>(
+    open_clipboard: impl FnOnce() -> Result<C, TranslateError>,
+    platform: &P,
+    target: &DesktopTarget,
+    source: &str,
+    copy_delay: Duration,
+    put_back_at: &Cell<Option<i64>>,
 ) -> SelectionCheck {
     if let Recheck::Never(why) = target.recheck {
         return SelectionCheck::No(why);
@@ -749,6 +788,7 @@ pub(crate) fn check_selection_with<C: DesktopClipboard, P: Platform + ?Sized>(
     let Some(identity) = target.identity.as_ref() else {
         return SelectionCheck::No(NoWrite::Unsafe);
     };
+    let revision = platform.clipboard_revision();
     if !wait_for_keys(|| platform.keys_released(), std::thread::sleep) {
         return SelectionCheck::Different;
     }
@@ -790,6 +830,8 @@ pub(crate) fn check_selection_with<C: DesktopClipboard, P: Platform + ?Sized>(
                     CopyRequest {
                         from: Some(identity),
                         with_html: false,
+                        unchanged_since: revision,
+                        put_back_at,
                     },
                 )
             });
@@ -899,6 +941,11 @@ struct CopyRequest<'a> {
     /// name it.
     from: Option<&'a DestinationIdentity>,
     with_html: bool,
+    /// Copy only if the clipboard still is at this revision: what the user
+    /// has copied while the keys were waited for is theirs.
+    unchanged_since: Option<i64>,
+    /// Where to note the revision that putting the clipboard back led to.
+    put_back_at: &'a Cell<Option<i64>>,
 }
 
 struct Copied {
@@ -917,6 +964,8 @@ pub(crate) fn capture_selection_with<C: DesktopClipboard, P: Platform + ?Sized>(
     let request = CopyRequest {
         from: None,
         with_html: false,
+        unchanged_since: None,
+        put_back_at: &Cell::new(None),
     };
     copy_selection(clipboard, platform, copy_delay, request).map(|copied| SelectionSnapshot {
         selected_text: copied.text,
@@ -957,6 +1006,10 @@ fn copy_selection<C: DesktopClipboard, P: Platform + ?Sized>(
 ) -> Result<Copied, TranslateError> {
     if !wait_for_keys(|| platform.keys_released(), std::thread::sleep) {
         return Err(TranslateError::KeysHeld);
+    }
+    if request.unchanged_since.is_some() && platform.clipboard_revision() != request.unchanged_since
+    {
+        return Err(TranslateError::ClipboardChangedDuringCapture);
     }
     // Destination identity must be captured before Copy: Copy itself can
     // trigger focus changes in applications with custom clipboard handling.
@@ -1015,7 +1068,7 @@ fn copy_selection<C: DesktopClipboard, P: Platform + ?Sized>(
         }
         (before_change_count, original)
     };
-    let restore = ClipboardRestoreGuard::new(clipboard, platform, original);
+    let restore = ClipboardRestoreGuard::new(clipboard, platform, original, request.put_back_at);
     // Linux does not expose a clipboard generation through the platform
     // seam (and Windows can report none without clipboard access). Put a
     // unique non-secret probe on the clipboard before Copy so a no-op

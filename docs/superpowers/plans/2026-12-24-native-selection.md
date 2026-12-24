@@ -269,12 +269,13 @@ enum Recheck {
     Never(NoWrite),
 }
 pub enum SelectionCheck { Same, Different, No(NoWrite), ClipboardChanged } // unknown = No(Unsafe)
+pub struct Checked { pub selection: SelectionCheck, pub put_back_at: Option<i64> } // revision after the check's own copy
 pub enum PasteDisposition { Confirmed, Pasted, NotAccepted, TargetChanged, Unsupported }
 
 trait DesktopIo {
     fn capture_selection(&mut self, purpose: CapturePurpose, copy_delay: Duration) -> Result<SelectionSnapshot, TranslateError>;
     fn write_selection(&mut self, target: &DesktopTarget, source: &str, result: &str) -> NativeWrite;
-    fn check_selection(&mut self, target: &DesktopTarget, source: &str, copy_delay: Duration) -> SelectionCheck;
+    fn check_selection(&mut self, target: &DesktopTarget, source: &str, copy_delay: Duration) -> Checked;
     fn write_clipboard_html(&mut self, text: &str, html: &str) -> Result<(), TranslateError>; // with §6
     fn paste_if_target_current(&mut self, target: &DesktopTarget, source: &str) -> Result<PasteDisposition, TranslateError>;
     // write_clipboard, read_clipboard_text, clipboard_revision, clipboard_print unchanged
@@ -299,6 +300,9 @@ trait DesktopIo {
   clipboard state machine exists. A clipboard that can't be put back now, but could at capture, counts as `ClipboardChanged`;
   A control that doesn't answer the native read is asked once more with 1 s instead of 0.3 to 0.4 s; after that it is
   `No(NoAnswer)`, because silence says nothing about the selection.
+- **A newer copy always wins.** The check says at which revision it left the clipboard, and only that change is let through. A
+  revision that moves while the keys are waited for is a copy of the user: no keystroke, `ClipboardChanged`. Where there
+  are no revisions (X11), contents are compared, and they are the same again after the check.
 - `check_selection` also asks `gestures()` again: at capture the focus may still have been on its way to a terminal.
 - `paste_if_target_current` is `send_chord(Paste, identity)` and has no wait of its own, so no 500 ms can pass between the
   selection check and the paste.
@@ -363,7 +367,8 @@ write_selection                    only for Recheck::Native, and focus, range an
 clipboard changed since capture    → hold (existing rule)
 check_selection
 ├─ ClipboardChanged               → hold
-├─ any other                      → new clipboard mark if the check copied, write result (HTML + text if §6 produced it), history
+├─ any other                      → write result (HTML + text if §6 produced it), history. The clipboard mark moves only to
+│                                    `put_back_at`, the revision the check itself left; any other change is a newer copy
 │    write failed / mark changed  → hold
 ├─ Same                           → paste → Confirmed / Pasted / NotAccepted / TargetChanged; remember original if the
 │                                    keystroke was sent (NotAccepted too: the paste may still arrive)

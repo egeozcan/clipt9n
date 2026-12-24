@@ -23,6 +23,8 @@ struct DeskState {
     keys_held_for: Cell<usize>,
     /// The focus moves here once the keys are up.
     focus_after_keys: Cell<Option<u64>>,
+    /// The user copies this just before the keys are up.
+    copied_before_release: RefCell<Option<String>>,
     /// The focus moves here after the app was asked for its selection.
     focus_after_read: Cell<Option<u64>>,
     /// Keys go down again after this many looks at them.
@@ -64,6 +66,7 @@ fn desk() -> Desk {
         focus: Cell::new(Some(7)),
         keys_held_for: Cell::new(0),
         focus_after_keys: Cell::new(None),
+        copied_before_release: RefCell::new(None),
         focus_after_read: Cell::new(None),
         keys_down_after: Cell::new(None),
         read: RefCell::new(SelectionRead::Unavailable),
@@ -139,6 +142,10 @@ impl Desk {
     }
 
     fn check(&self, target: &DesktopTarget) -> SelectionCheck {
+        self.checked(target).selection
+    }
+
+    fn checked(&self, target: &DesktopTarget) -> Checked {
         self.log.borrow_mut().clear();
         let open = || Ok(self.clone());
         check_selection_with(open, self, target, SOURCE, Duration::ZERO)
@@ -253,6 +260,9 @@ impl Platform for Desk {
         if held_for > 0 {
             self.keys_held_for.set(held_for - 1);
             return false;
+        }
+        if let Some(text) = self.copied_before_release.take() {
+            self.write(&text, CopiedHtml::None);
         }
         if let Some(focus) = self.focus_after_keys.take() {
             self.focus.set(Some(focus));
@@ -483,6 +493,46 @@ fn a_key_pressed_after_the_wait_counts_as_changed() {
         PasteDisposition::TargetChanged
     );
     assert_eq!(*desk.log.borrow(), ["identity", "keys"], "one look, no key");
+}
+
+#[test]
+fn a_check_tells_its_own_change_of_the_clipboard_from_the_users() {
+    // Copied and put back.
+    let desk = desk();
+    let checked = desk.checked(&target(Recheck::Copy));
+    assert_eq!(checked.selection, SelectionCheck::Same);
+    assert_eq!(checked.put_back_at, Some(desk.revision.get()));
+    assert_ne!(desk.revision.get(), 1);
+
+    // Nothing was copied, or it wasn't even asked for.
+    let untouched = |change: &dyn Fn(&DeskState), at: &DesktopTarget, expected| {
+        let desk = self::desk();
+        change(&desk);
+        let checked = desk.checked(at);
+        assert_eq!(checked.selection, expected);
+        assert_eq!(checked.put_back_at, None);
+    };
+    let (copy, changed) = (&target(Recheck::Copy), SelectionCheck::Different);
+    untouched(&|desk| *desk.copied.borrow_mut() = None, copy, changed);
+    untouched(&|desk| desk.focus.set(Some(9)), copy, changed);
+    untouched(&|desk| desk.keys_held_for.set(usize::MAX), copy, changed);
+    untouched(
+        &|desk| {
+            desk.selects(live(SOURCE));
+        },
+        &target(native()),
+        SelectionCheck::Same,
+    );
+
+    // The user's own copy, with the keys that are waited for.
+    let desk = self::desk();
+    desk.keys_held_for.set(3);
+    *desk.copied_before_release.borrow_mut() = Some("newer".into());
+    let checked = desk.checked(&target(Recheck::Copy));
+    assert_eq!(checked.selection, SelectionCheck::ClipboardChanged);
+    assert_eq!(checked.put_back_at, None);
+    assert_eq!(desk.count("ctrl+c"), 0);
+    assert_eq!(*desk.clipboard.borrow(), "newer");
 }
 
 #[test]

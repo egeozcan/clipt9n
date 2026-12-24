@@ -350,6 +350,52 @@ fn a_copy_made_before_or_during_the_check_holds_the_result() {
 }
 
 #[test]
+fn a_newer_copy_wins_whatever_the_check_finds() {
+    for revision in [Some(1), None] {
+        for check in [
+            SelectionCheck::Same,
+            SelectionCheck::Different,
+            SelectionCheck::No(NoWrite::Unsafe),
+        ] {
+            for check_copies in [false, true] {
+                let mut f = fixture();
+                f.set(|d| {
+                    d.revision = revision;
+                    d.check = check;
+                    d.check_copies = check_copies;
+                    d.copy_during_check = Some("newer".into());
+                });
+                let mut job = job("Hallo", false);
+                job.clipboard_mark = f.app.capture_clipboard_mark();
+                let target = DesktopTarget::for_test(41, 7);
+                let outcome = f.app.deliver_replacement(job, "Hello".into(), &target);
+                assert_eq!(outcome, held_because(CLIPBOARD_CHANGED), "{check:?}");
+                assert_eq!(f.clipboard().as_deref(), Some("newer"));
+                assert_eq!(f.calls(), ["write", "check"]);
+                assert_eq!(f.held(), ["result"]);
+            }
+        }
+    }
+}
+
+#[test]
+fn the_checks_own_copy_is_no_newer_copy() {
+    for revision in [Some(1), None] {
+        let mut f = fixture();
+        f.set(|d| {
+            d.revision = revision;
+            d.check_copies = true;
+        });
+        let mut job = job("Hallo", false);
+        job.clipboard_mark = f.app.capture_clipboard_mark();
+        let target = DesktopTarget::for_test(41, 7);
+        let outcome = f.app.deliver_replacement(job, "Hello".into(), &target);
+        assert_eq!(outcome, Replacement::Pasted { hint: true });
+        assert_eq!(f.clipboard().as_deref(), Some("Hello"));
+    }
+}
+
+#[test]
 fn a_copy_during_a_check_through_the_os_is_noticed_as_well() {
     // That check doesn't touch the clipboard, so the mark from the capture
     // still counts afterwards.

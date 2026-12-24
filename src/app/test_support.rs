@@ -80,6 +80,8 @@ pub(super) struct FakeDesktop {
     /// What replacing in place, and the check before a paste, answer.
     pub(super) native_write: NativeWrite,
     pub(super) check: SelectionCheck,
+    /// The check copies the selection and puts the clipboard back.
+    pub(super) check_copies: bool,
     /// Another app's copy that lands during the check.
     pub(super) copy_during_check: Option<String>,
     /// Calls that touch the selection, in order.
@@ -112,6 +114,7 @@ impl Default for FakeDesktop {
             gestures: Gestures::CopyAndPaste,
             native_write: NativeWrite::NotWritten,
             check: SelectionCheck::Same,
+            check_copies: false,
             copy_during_check: None,
             calls: Vec::new(),
         }
@@ -313,13 +316,21 @@ impl crate::desktop_io::DesktopIo for FakeDesktopIo {
         _target: &crate::desktop_io::DesktopTarget,
         _source: &str,
         _copy_delay: Duration,
-    ) -> SelectionCheck {
+    ) -> crate::desktop_io::Checked {
         let mut d = self.0.lock().unwrap();
         d.calls.push("check");
+        let put_back_at = d.check_copies.then(|| {
+            // Its copy, then what was there before.
+            d.revision = d.revision.map(|revision| revision + 2);
+            d.revision
+        });
         if let Some(text) = d.copy_during_check.take() {
             d.external_copy(&text);
         }
-        d.check
+        crate::desktop_io::Checked {
+            selection: d.check,
+            put_back_at: put_back_at.flatten(),
+        }
     }
 
     fn write_clipboard(&mut self, text: &str) -> Result<(), crate::error::TranslateError> {

@@ -149,7 +149,7 @@ fn textedit_is_read_and_replaced_in_place_and_by_pasting() {
     assert_eq!(io.read_clipboard_text().unwrap(), "mine");
     let (target, source) = (&snapshot.target, &snapshot.selected_text);
     assert_eq!(
-        io.check_selection(target, source, COPY_DELAY),
+        io.check_selection(target, source, COPY_DELAY).selection,
         SelectionCheck::Same
     );
     io.write_clipboard("Good morning").unwrap();

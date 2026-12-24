@@ -51,19 +51,19 @@ impl super::ClipApp {
         let check = self
             .desktop_io
             .check_selection(target, &job.source_text, copy_delay);
-        if check == SelectionCheck::ClipboardChanged {
+        if check.selection == SelectionCheck::ClipboardChanged {
             return self.hold_replacement(job, text, CLIPBOARD_CHANGED);
         }
-        if target.check_uses_clipboard() {
-            // The check copied and put the clipboard back, which counts as
-            // a change of its own.
-            job.clipboard_mark = self.capture_clipboard_mark();
+        // Only the check's own change is let through. Whatever else has
+        // moved the clipboard meanwhile is a copy of the user.
+        if check.put_back_at.is_some() {
+            job.clipboard_mark.revision = check.put_back_at;
         }
         if let Err(reason) = self.write_result_if_unchanged(&job.clipboard_mark, &text) {
             return self.hold_replacement(job, text, reason);
         }
         self.schedule_history_insert(&job, &text);
-        match check {
+        match check.selection {
             SelectionCheck::Same => {}
             SelectionCheck::No(why) => return Replacement::NotHere(why),
             SelectionCheck::Different | SelectionCheck::ClipboardChanged => {

@@ -221,7 +221,7 @@ fn a_selection_is_read_checked_and_replaced() {
     let source = &snapshot.selected_text;
     let target = &snapshot.target;
     assert_eq!(
-        io.check_selection(target, source, COPY_DELAY),
+        io.check_selection(target, source, COPY_DELAY).selection,
         SelectionCheck::Same
     );
     assert_eq!(clipboard_text().as_deref(), Some("mine"));
@@ -272,13 +272,13 @@ fn a_changed_selection_or_window_is_noticed() {
     // Another field of the same window: X11 sees no difference.
     app.select(0, 1, "something else");
     assert_eq!(
-        io.check_selection(target, source, COPY_DELAY),
+        io.check_selection(target, source, COPY_DELAY).selection,
         SelectionCheck::Different
     );
     // Nothing selected.
     app.state().fields[0][1].selected = 0..0;
     assert_eq!(
-        io.check_selection(target, source, COPY_DELAY),
+        io.check_selection(target, source, COPY_DELAY).selection,
         SelectionCheck::Different
     );
     let copies = app.meanings().len();
@@ -287,7 +287,7 @@ fn a_changed_selection_or_window_is_noticed() {
     app.select(1, 0, "Guten Morgen");
     app.focus(1);
     assert_eq!(
-        io.check_selection(target, source, COPY_DELAY),
+        io.check_selection(target, source, COPY_DELAY).selection,
         SelectionCheck::Different
     );
     assert_eq!(
@@ -366,7 +366,8 @@ fn an_editor_with_a_terminal_is_copied_from_once_and_never_pasted_into() {
     let snapshot = capture(&mut io, CapturePurpose::Replace).unwrap();
     assert_eq!(snapshot.selected_text, "Guten Morgen");
     assert_eq!(
-        io.check_selection(&snapshot.target, &snapshot.selected_text, COPY_DELAY),
+        io.check_selection(&snapshot.target, &snapshot.selected_text, COPY_DELAY)
+            .selection,
         SelectionCheck::No(clipt9n::platform::NoWrite::BuiltInTerminal)
     );
     editor.settle();
@@ -593,6 +594,7 @@ fn a_window_switch_while_alt_is_held_sends_no_key_anywhere() {
             key(&keyboard, KEY_RELEASE_EVENT, ALT);
         });
         io.check_selection(&snapshot.target, &snapshot.selected_text, COPY_DELAY)
+            .selection
     });
     assert_eq!(check, SelectionCheck::Different);
     assert_eq!(
@@ -648,8 +650,9 @@ fn a_terminal_that_gets_the_focus_during_the_capture_gets_no_key() {
             assert_eq!(other.meanings(), vec!["ctrl+c"; copies]);
             if let Ok(snapshot) = captured {
                 // The app that was copied from is the one that was judged.
-                let check =
-                    io.check_selection(&snapshot.target, &snapshot.selected_text, COPY_DELAY);
+                let check = io
+                    .check_selection(&snapshot.target, &snapshot.selected_text, COPY_DELAY)
+                    .selection;
                 assert!(matches!(check, SelectionCheck::No(_)), "{check:?}");
             }
             other.settle();
