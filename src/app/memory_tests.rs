@@ -349,9 +349,9 @@ fn delete_all_asks_and_takes_the_key_along() {
     rig.until(|memory| memory.notice().is_some());
     rig.frame(vec![]);
     assert_eq!(rig.model().notice, Some(Notice::Deleted));
-    let new = rig.keys.ids();
-    assert_eq!(new.len(), 1);
-    assert_ne!(new, old);
+    // The keychain is asked only after the texts are gone.
+    let keys = Arc::clone(&rig.keys);
+    rig.until(|_| matches!(&keys.ids()[..], [new] if *new != old[0]));
     // It is still on.
     rig.learn(vec![corrected("Frist", "Notice")]);
     rig.start_again();
