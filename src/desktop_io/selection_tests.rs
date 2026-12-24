@@ -535,7 +535,8 @@ fn web_content_is_copied_for_its_html_and_checked_through_the_os() {
 }
 
 #[test]
-fn web_content_without_a_copy_is_plain() {
+fn web_content_without_a_copy_is_never_replaced() {
+    // It may hold a picture that the text doesn't show.
     // The clipboard can't be put back, or nothing was copied.
     for (plain, copied) in [(false, true), (true, false)] {
         let desk = desk();
@@ -547,7 +548,7 @@ fn web_content_without_a_copy_is_plain() {
         let snapshot = desk.capture(CapturePurpose::Replace).unwrap();
         assert_eq!(snapshot.selected_text, SOURCE);
         assert_eq!(snapshot.html, None);
-        assert_eq!(snapshot.target, target(native()));
+        assert_eq!(snapshot.target, target(never(NoWrite::Unsafe)));
         assert_eq!(*desk.clipboard.borrow(), "mine");
     }
 }

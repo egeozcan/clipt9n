@@ -9,7 +9,7 @@ use windows_sys::Win32::Foundation::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetWindowLongW, SendMessageTimeoutW, ES_MULTILINE, ES_PASSWORD, ES_READONLY, GWL_STYLE,
-    SMTO_ABORTIFHUNG, WM_GETTEXT, WM_GETTEXTLENGTH,
+    SMTO_ABORTIFHUNG, WM_GETTEXT, WM_GETTEXTLENGTH, WM_USER,
 };
 
 use super::edit_text::{with_crlf, EditText, LineBreaks};
@@ -17,12 +17,16 @@ use super::wide_null_terminated;
 use crate::platform::selection::{replace_verified, with_lf, TextControl, WriteCall};
 use crate::platform::{NativeSelection, NativeWrite, SelectionRead};
 
-pub(super) const EM_GETSEL: u32 = 0x00b0;
+const EM_GETSEL: u32 = 0x00b0;
 const EM_GETLINECOUNT: u32 = 0x00ba;
 const EM_LINEINDEX: u32 = 0x00bb;
 const EM_LINELENGTH: u32 = 0x00c1;
 const EM_REPLACESEL: u32 = 0x00c2;
 const EM_GETPASSWORDCHAR: u32 = 0x00d2;
+/// Only `RichEdit` knows it.
+pub(super) const EM_SELECTIONTYPE: u32 = WM_USER + 66;
+pub(super) const SEL_OBJECT: usize = 2;
+const SEL_MULTIOBJECT: usize = 8;
 
 /// How long the control may take to answer one message.
 const ANSWER: Duration = Duration::from_millis(300);
@@ -142,6 +146,15 @@ impl EditControl {
         Some(units)
     }
 
+    /// Whether a picture or another object is selected. The text has at
+    /// most a space in its place.
+    fn has_objects_selected(&self) -> bool {
+        self.breaks == LineBreaks::OneUnit
+            && self
+                .ask(EM_SELECTIONTYPE, 0)
+                .is_none_or(|kinds| kinds & (SEL_OBJECT | SEL_MULTIOBJECT) != 0)
+    }
+
     fn text(&self) -> Option<EditText> {
         let selected = self.selected()?;
         let text = self.read_text()?;
@@ -167,13 +180,16 @@ impl EditControl {
         match text.selected() {
             None => SelectionRead::Unavailable,
             Some(selected) if selected.is_empty() => SelectionRead::Empty,
-            Some(selected) => SelectionRead::Text(NativeSelection {
-                text: selected,
-                range: Some(text.selection()),
-                focused: true,
-                writable: !self.has_style(ES_READONLY),
-                web: false,
-            }),
+            Some(selected) => {
+                let embedded = self.has_objects_selected();
+                SelectionRead::Text(NativeSelection {
+                    text: selected,
+                    range: Some(text.selection()),
+                    focused: true,
+                    writable: !self.has_style(ES_READONLY) && !embedded,
+                    web: embedded,
+                })
+            }
         }
     }
 

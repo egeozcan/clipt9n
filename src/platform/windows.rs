@@ -751,18 +751,28 @@ fn locked_clipboard_read(
         }
     }
 
-    /// The HTML, while the clipboard is open.
-    fn read_html(open: &clipboard::Open) -> super::CopiedHtml {
-        let format = clipboard::registered("HTML Format");
+    /// A registered format, while the clipboard is open. The inner `None`:
+    /// it is there, but can't be read.
+    fn read_format(open: &clipboard::Open, name: &str) -> Option<Option<Vec<u8>>> {
         // SAFETY: a plain getter.
-        let Some(format) = format.filter(|f| unsafe { IsClipboardFormatAvailable(*f) } != 0) else {
-            return super::CopiedHtml::None;
-        };
-        // SAFETY: this format is a block of bytes.
-        let data = unsafe { open.bytes(format, super::formats::MAX_BYTES) };
-        match data.and_then(|data| super::formats::cf_html_fragment(&data)) {
-            Some(html) => super::CopiedHtml::Html(html),
-            None => super::CopiedHtml::Unreadable,
+        let format = clipboard::registered(name)
+            .filter(|f| unsafe { IsClipboardFormatAvailable(*f) } != 0)?;
+        // SAFETY: the formats asked for here are blocks of bytes.
+        Some(unsafe { open.bytes(format, super::formats::MAX_BYTES) })
+    }
+
+    fn read_html(open: &clipboard::Open) -> super::CopiedHtml {
+        use super::formats::{cf_html_fragment, rtf_has_objects};
+        if let Some(html) = read_format(open, "HTML Format") {
+            return match html.and_then(|html| cf_html_fragment(&html)) {
+                Some(html) => super::CopiedHtml::Html(html),
+                None => super::CopiedHtml::Unreadable,
+            };
+        }
+        // Apps without HTML say it in RTF, if they say it at all.
+        match read_format(open, "Rich Text Format") {
+            Some(rtf) if rtf_has_objects(rtf.as_deref()) => super::CopiedHtml::Unreadable,
+            _ => super::CopiedHtml::None,
         }
     }
 

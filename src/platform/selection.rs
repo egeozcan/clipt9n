@@ -17,7 +17,8 @@ pub struct NativeSelection {
     pub focused: bool,
     /// `Platform::write_selection` may be tried here.
     pub writable: bool,
-    /// Web content: a copy may carry HTML worth keeping.
+    /// Web content, or text with something embedded in it: only a copy
+    /// shows what else is selected, and what HTML there is.
     pub web: bool,
 }
 

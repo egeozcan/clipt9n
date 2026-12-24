@@ -171,8 +171,11 @@ unsafe fn selection_of(element: &IUIAutomationElement) -> windows::core::Result<
             // Only a copy has all of them.
             _ => return Ok(SelectionRead::Unavailable),
         }
+        let range = ranges.GetElement(0)?;
+        // Pictures, tables, links. The text shows none of them.
+        let embedded = range.GetChildren().and_then(|children| children.Length());
         const ALL: i32 = -1;
-        let selected = ranges.GetElement(0)?.GetText(ALL)?;
+        let selected = range.GetText(ALL)?;
         let Ok(selected) = String::from_utf16(&selected) else {
             return Ok(SelectionRead::Unavailable);
         };
@@ -186,7 +189,7 @@ unsafe fn selection_of(element: &IUIAutomationElement) -> windows::core::Result<
             // UI Automation can only set the whole text, which can't be
             // undone.
             writable: false,
-            web: false,
+            web: embedded.map_or(true, |count| count > 0),
         }))
     }
 }

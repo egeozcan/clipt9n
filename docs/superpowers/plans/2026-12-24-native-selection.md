@@ -164,7 +164,7 @@ pub struct NativeSelection {
     pub focused: bool,
     /// `write_selection` may be tried here.
     pub writable: bool,
-    /// Web content: a copy may carry HTML worth keeping.
+    /// Web content, or text with something embedded in it: only a copy shows what else is selected.
     pub web: bool,
 }
 pub enum SelectionRead { Text(NativeSelection), Protected, Empty, Unavailable } // Empty: the control answers "nothing selected"
@@ -302,7 +302,8 @@ read_selection()                                        bounded: AX 300 ms in to
 │  ├─ writable                              → use it, Recheck::Native; clipboard untouched
 │  ├─ gestures ≠ CopyAndPaste               → use it, Never (CopyOnly's reason, else Unsafe)
 │  ├─ not web                               → use it, Recheck::Native, no formatting
-│  └─ web                                   → copy route for the HTML; without a copy: use Text, plain, Recheck::Native
+│  └─ web                                   → copy route for the HTML; without a copy: use Text, plain, Never(Unsafe),
+│                                             because the text doesn't show a picture in it
 ├─ gestures = Neither                       → PRIMARY text, last_highlighted | none: NoSelectedText. No Ctrl+C
 └─ copy route
    ├─ copied                                → use it, with HTML for Replace. Recheck:
@@ -419,6 +420,9 @@ check_selection
 - UIA read: `GetFocusedElement` → `CurrentIsPassword` → `Protected`; `TextPattern.GetSelection` with exactly one
   range → `Text`, CR/CRLF normalised to LF. An empty selection is `Empty`, as on macOS. No runtime id → no identity →
   no replacement.
+- **Pictures in Windows apps.** A UIA range with embedded objects (`GetChildren`, or no answer to it) and a `RichEdit` selection
+  with one (`EM_SELECTIONTYPE`) count as `web`: the copy has to tell, and without it nothing is replaced. A copy with RTF but
+  without HTML is `Unreadable` if the RTF has `\pict`, `\object` or `\trowd`.
 - **UIA has no "replace the selection" call.** `ValuePattern.SetValue` replaces the whole field and drops undo, so it is not
   used. `EditControl` implements `TextControl` with `EM_REPLACESEL` (undo flag set); not for `ES_READONLY`, nor for texts
   over 1 M characters, nor with a line break in a control that has one line. `SendMessageTimeoutW` failing with `ERROR_TIMEOUT`
@@ -740,7 +744,7 @@ If a row fails: repeat it with `--selection=copy` and send the two log lines (§
 | The user clicks into another field of the same window (browser, X11) between the second copy and the paste, about 150 ms | Accepted: the result is inserted there; one undo. The original: §4, with a hidden tray icon only History |
 | Same text selected in a second field of the same window | Accepted: identical selected text is replaced, one undo |
 | `Ctrl+C` in a terminal inside another app | Known editors are never copied from twice (§5.4). Remainder: a web terminal in a browser tab, a terminal pane in an app that isn't on the list. There, moving into the terminal while a replacement runs can interrupt a command. README note |
-| A native app shows no sign of a picture or table in its text (RichEdit, TextEdit tables) | Undo works in both. The original text: §4, with a hidden tray icon only History |
+| A native app shows no sign of a picture or table in its text (TextEdit tables; on Windows, apps that don't report embedded objects) | Undo works in both. The original text: §4, with a hidden tray icon only History |
 | An X11 server grab that hangs would freeze the desktop | Held 5.5 ms at most in the test; guard, own connection, nothing else called inside it (§5.8) |
 | The layout switch for one keystroke makes a layout indicator flicker | Only if the active layout has no `c`/`v`; restored in the same grab |
 | Layouts set only on the physical keyboard: the user is back on the first one after a keystroke | As with `xdotool` today; `setxkbmap` at login avoids it, README line |

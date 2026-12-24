@@ -11,10 +11,12 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::{HWND, LPARAM, WPARAM};
-use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, SendMessageW, WM_APP, WM_SETTEXT};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    PostMessageW, SendMessageW, WM_APP, WM_PASTE, WM_SETTEXT,
+};
 
 use super::clipboard::{restore, snapshot};
-use super::edit::EditControl;
+use super::edit::{EditControl, EM_SELECTIONTYPE, SEL_OBJECT};
 use super::edit_text::LineBreaks;
 use super::{focus::Focus, uia, wide_null_terminated, WindowsPlatform};
 use crate::desktop_io::{
@@ -380,6 +382,33 @@ fn protected_and_read_only_controls_stay_as_they_are() {
         NativeWrite::Replaced
     );
     assert_eq!(host.text(ONE_LINE), "one row only");
+}
+
+#[test]
+fn a_picture_in_the_selection_is_noticed() {
+    let host = Host::start();
+    const RTF: &[u8] = b"{\\rtf1 Guten {\\pict\\dibitmap0\\picw1\\pich1\\picwgoal300\\pichgoal300 \
+        2800000001000000010000000100180000000000040000000000000000000000000000000000000000ff0000} Morgen}";
+    // As another app would find it.
+    assert!(restore(&rich(&[
+        ("#13", &utf16("Guten Morgen")),
+        ("Rich Text Format", RTF)
+    ])));
+    let read = WindowsPlatform.read_attributed_clipboard_text(true);
+    assert_eq!(read.unwrap().html, CopiedHtml::Unreadable);
+
+    let rich_edit = host.controls[RICH_EDIT];
+    assert!(restore(&rich(&[("Rich Text Format", RTF)])));
+    host.send(rich_edit, WM_PASTE, 0, 0);
+    host.send(rich_edit, EM_SETSEL, 0, -1);
+    let kinds = host.send(rich_edit, EM_SELECTIONTYPE, 0, 0) as usize;
+    assert_ne!(kinds & SEL_OBJECT, 0, "the picture is there");
+    match host.control(RICH_EDIT).read() {
+        // The copy tells, as above.
+        SelectionRead::Text(read) => assert!(read.web && !read.writable, "{read:?}"),
+        // Its text has less than its offsets say.
+        read => assert_eq!(read, SelectionRead::Unavailable),
+    }
 }
 
 #[test]

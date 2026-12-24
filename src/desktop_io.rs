@@ -593,19 +593,20 @@ fn capture_live<P: Platform + ?Sized>(
         Gestures::CopyOnly(why) => Recheck::Never(why),
         Gestures::Neither => Recheck::Never(NoWrite::Unsafe),
         Gestures::CopyAndPaste => {
-            if live.web {
-                // The copy brings the HTML along.
-                if let Ok(copied) = copy(true) {
-                    let recheck = if same_text(&copied.text, &live.text) {
-                        native
-                    } else {
-                        Recheck::Copy
-                    };
-                    let (html, recheck) = without_objects(&copied.text, copied.html, recheck);
-                    return ("copy", snapshot(copied.text, html, copied.from, recheck));
-                }
+            if !live.web {
+                native
+            } else if let Ok(copied) = copy(true) {
+                let recheck = if same_text(&copied.text, &live.text) {
+                    native
+                } else {
+                    Recheck::Copy
+                };
+                let (html, recheck) = without_objects(&copied.text, copied.html, recheck);
+                return ("copy", snapshot(copied.text, html, copied.from, recheck));
+            } else {
+                // The text says nothing about a picture in between.
+                Recheck::Never(NoWrite::Unsafe)
             }
-            native
         }
     };
     let (_, recheck) = without_objects(&live.text, CopiedHtml::None, recheck);

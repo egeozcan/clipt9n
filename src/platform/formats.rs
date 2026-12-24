@@ -115,9 +115,32 @@ pub(super) fn cf_html_fragment(data: &[u8]) -> Option<String> {
     String::from_utf8(part.to_vec()).ok()
 }
 
+/// Whether RTF holds a picture, an embedded object or a table, or can't be
+/// read. Only for copies without HTML.
+pub(super) fn rtf_has_objects(data: Option<&[u8]>) -> bool {
+    const OBJECTS: &[&[u8]] = &[b"\\pict", b"\\object", b"\\trowd"];
+    data.is_none_or(|data| {
+        OBJECTS
+            .iter()
+            .any(|word| data.windows(word.len()).any(|part| part == *word))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rtf_with_more_than_text_is_noticed() {
+        let has = |rtf: &str| rtf_has_objects(Some(rtf.as_bytes()));
+        assert!(!has(
+            r"{\rtf1{\fonttbl{\f0 Arial;}}\b Guten\b0  Morgen\par}"
+        ));
+        assert!(has(r"{\rtf1 a{\pict\pngblip 00}b}"));
+        assert!(has(r"{\rtf1 a{\object\objemb}b}"));
+        assert!(has(r"{\rtf1 \trowd\cellx1000 a\cell\row}"));
+        assert!(rtf_has_objects(None), "too much, or not readable");
+    }
 
     #[test]
     fn browser_and_editor_copies_can_be_put_back() {
