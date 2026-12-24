@@ -79,8 +79,8 @@ pub fn copy_enabled(ctx: &egui::Context) -> bool {
 /// Height of the expanded Source block, if there is room for it.
 const SOURCE_BLOCK: f32 = 84.0;
 const SOURCE_BLOCK_MIN: f32 = 40.0;
-/// Smallest height of the result card, and what the warning leaves it as
-/// long as it can be shown shorter.
+/// Smallest height of the result card, and what it keeps as long as the
+/// warning and Source can be shorter.
 const CARD_MIN: f32 = 48.0;
 const CARD_WANTED: f32 = 72.0;
 
@@ -154,7 +154,7 @@ fn body(ui: &mut egui::Ui, model: &ResultModel) {
                 widgets::banner(ui, Tone::Bad, banner);
             }
             if open && !model.original {
-                let left = ui.available_height() - below - CARD_MIN;
+                let left = ui.available_height() - below - CARD_WANTED;
                 source_h = left.clamp(SOURCE_BLOCK_MIN, SOURCE_BLOCK);
             }
             let card_h = (ui.available_height() - below - source_h).max(CARD_MIN);
