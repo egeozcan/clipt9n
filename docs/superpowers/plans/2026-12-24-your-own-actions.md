@@ -221,7 +221,7 @@ pub struct Entry {                                     // one [[action]]
 }
 pub enum Item<T> { Ok(T), Broken { raw: toml::Value, why: String } }   // broken: keeps its place, written back as it was
 pub struct Actions { pub rows: Vec<Item<Entry>>, pub connections: Vec<Item<ProviderConfig>>, extra: toml::Table }
-pub enum Problem { Unreadable(String), Gone, UnknownTables(Vec<String>) }                // §3.6
+pub enum Problem { Unreadable { why: String, standard: bool }, Gone, UnknownTables(Vec<String>) }   // §3.6
 pub struct Loaded { pub actions: Actions, pub baseline: FileBaseline, pub problem: Option<Problem> }
 
 impl Actions {
@@ -230,7 +230,10 @@ impl Actions {
     pub fn rows_for_picker(&self, cfg: &Config) -> Vec<PickerRow>;          // same length and order as `rows`
     pub fn prepare(&self, id: &str, cfg: &Config) -> Result<Prepared, Unusable>;
 }
-pub struct Prepared { pub id: String, pub slot: u8, pub intent: Intent, pub output: Output, pub cfg: Arc<Config> }
+pub struct Prepared {
+    pub id: String, pub slot: u8, pub intent: Intent, pub name: Option<String>,          // the user's own name for it
+    pub output: Output, pub cfg: Arc<Config>,
+}
 ```
 
 `Prepared.slot` is 1–8 for standard actions and **0 for own ones**, because `start_translation` records 1–7 as
@@ -376,7 +379,7 @@ a broken file, a copy is kept as `actions.last-good.toml`, written only when it 
 |---|---|---|
 | never existed | standard list | nothing |
 | gone, last good copy exists | standard list | picker header: `actions.toml is gone. Showing the standard actions.` Settings adds **Bring back the last list** and **Keep the standard actions** (saves the standard list, which ends the message) |
-| not valid TOML or UTF-8, unreadable, or no action in it | the **last good list**; without one, the standard list. The file is not touched. | picker header: `actions.toml has an error. Using the last version that worked.` Settings: the existing banner for a broken file (open, reload, or replace) |
+| not valid TOML or UTF-8, unreadable, or no action in it | the **last good list**; without one, the standard list. The file is not touched. | picker header: `actions.toml has an error. Using the last version that worked.` (without one: `Showing the standard actions.`) Settings: the existing banner for a broken file (open, reload, or replace) |
 | unknown top-level name, such as `[[acton]]` | the rest works; kept and written back | picker header: `actions.toml: "acton" is unknown and was ignored.` |
 | one action invalid (unknown `does`, no instruction, duplicate id) | that row is disabled **in its place**; kept and written back | reason in the picker and at the row, with **Open actions.toml** |
 | one `[[connection]]` invalid, or two for one provider | actions that need it can't run (no guess between two); kept and written back | reason at those rows and in the list of connections: `OpenAI is listed twice. Keep one.` |

@@ -328,7 +328,7 @@ pub struct Config {
     pub history: HistoryConfig,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ProviderConfig {
     /// One of: "anthropic", "openai", "gemini", "ollama", "deepseek".

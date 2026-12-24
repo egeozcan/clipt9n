@@ -1,5 +1,6 @@
 //! Public library surface.
 
+pub mod actions;
 pub mod app;
 pub mod clipboard;
 pub mod config;

@@ -1,61 +1,9 @@
 //! Pure helpers — testable in isolation, no `egui::Context` or `ClipApp`
 //! dependency. Extracted from `app/mod.rs` Step 1 of the improvement plan.
 
+pub(super) use crate::actions::{decide_intent, Intent};
 use crate::config::Config;
 use crate::translator::Action;
-
-/// What the user implicitly asked for by picking a slot. The state machine
-/// in `update()` switches on this to decide whether to enter custom-prompt
-/// mode, show the size-confirm modal, or dispatch immediately.
-#[derive(Debug, Clone)]
-pub(super) enum Intent {
-    /// Run the action against the current clipboard.
-    Translate {
-        action: Action,
-        action_label: String,
-        overlay_label: String,
-    },
-    /// Slot 8 — open the custom prompt window first, the action is built
-    /// from user input.
-    EnterCustom,
-}
-
-pub(super) fn decide_intent(slot: u8, cfg: &Config) -> Option<Intent> {
-    match slot {
-        1 => Some(translate_intent(&cfg.languages.slot_1)),
-        2 => Some(translate_intent(&cfg.languages.slot_2)),
-        3 => Some(translate_intent(&cfg.languages.slot_3)),
-        4 => Some(translate_intent(&cfg.languages.slot_4)),
-        5 => Some(translate_intent(&cfg.languages.slot_5)),
-        6 => Some(Intent::Translate {
-            action: Action::FixGrammar,
-            action_label: "Fix grammar".into(),
-            overlay_label: "Fixing grammar…".into(),
-        }),
-        7 => Some(Intent::Translate {
-            action: Action::Rewrite,
-            action_label: "Rewrite for clarity".into(),
-            overlay_label: "Rewriting for clarity…".into(),
-        }),
-        8 => Some(Intent::EnterCustom),
-        _ => None,
-    }
-}
-
-/// The slot's own label travels with the action (B4): slots may share a
-/// code ("Deutsch" / "Deutsch (formell)"), so the code alone can't say
-/// which one the user picked.
-fn translate_intent(slot: &crate::config::LanguageSlot) -> Intent {
-    let lang_label = &slot.label;
-    Intent::Translate {
-        action: Action::Translate {
-            code: slot.code.clone(),
-            label: Some(slot.label.clone()),
-        },
-        action_label: format!("Translate to {lang_label}"),
-        overlay_label: format!("Translating to {lang_label}…"),
-    }
-}
 
 /// Slot the inline-replace hotkey runs: the last *inlineable* send, or the
 /// configured default. Slot 8 (Custom) is never inlineable, so a Custom
