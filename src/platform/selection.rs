@@ -4,8 +4,6 @@
 //! Only types and logic without OS calls live here, so all of it is tested
 //! on every OS. The per-OS modules supply the calls.
 
-#![allow(dead_code)]
-
 use std::time::Duration;
 
 /// Selected text as the OS reports it.
@@ -184,6 +182,11 @@ pub(crate) fn utf16_len(text: &str) -> usize {
     text.encode_utf16().count()
 }
 
+/// With LF as the only line break.
+pub(crate) fn with_lf(text: &str) -> String {
+    text.replace("\r\n", "\n").replace('\r', "\n")
+}
+
 /// Terminals, by exe name on Windows and `WM_CLASS` on X11. `Ctrl+C` is an
 /// interrupt in all of them.
 const TERMINALS: &[&str] = &[
@@ -212,17 +215,21 @@ const TERMINALS: &[&str] = &[
     "rio",
     "rxvt",
     "sakura",
+    "securecrt",
     "st",
     "st-256color",
     "tabby",
     "terminator",
     "terminology",
     "termite",
+    "termius",
     "tilda",
     "tilix",
     "urxvt",
     "warp",
+    "wave",
     "wezterm-gui",
+    "xshell",
     "yakuake",
 ];
 

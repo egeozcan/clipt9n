@@ -4,6 +4,7 @@
 
 use crate::error::TranslateError;
 
+#[allow(dead_code)] // Each system uses its own part.
 pub(crate) mod selection;
 pub use selection::{
     Chord, ChordResult, CopiedHtml, Gestures, NativeSelection, NativeWrite, NoWrite, RichClipboard,
@@ -26,6 +27,8 @@ enum DestinationIdentityInner {
     MacOs(macos::MacOsDestinationIdentity),
     #[cfg(target_os = "linux")]
     X11(x11::Focus),
+    #[cfg(target_os = "windows")]
+    Windows(windows::Destination),
     #[cfg(test)]
     Test {
         process_id: i32,
@@ -62,6 +65,20 @@ impl DestinationIdentity {
         }
     }
 
+    #[cfg(target_os = "windows")]
+    fn from_windows(destination: windows::Destination) -> Self {
+        Self(DestinationIdentityInner::Windows(destination))
+    }
+
+    #[cfg(target_os = "windows")]
+    fn windows(&self) -> Option<&windows::Destination> {
+        match &self.0 {
+            DestinationIdentityInner::Windows(destination) => Some(destination),
+            #[cfg(test)]
+            DestinationIdentityInner::Test { .. } => None,
+        }
+    }
+
     #[cfg(test)]
     pub(crate) fn for_test(process_id: i32, destination_id: u64) -> Self {
         Self(DestinationIdentityInner::Test {
@@ -78,6 +95,8 @@ impl DestinationIdentity {
             DestinationIdentityInner::MacOs(ref identity) => identity.app_key(),
             #[cfg(target_os = "linux")]
             DestinationIdentityInner::X11(ref focus) => focus.app_key(),
+            #[cfg(target_os = "windows")]
+            DestinationIdentityInner::Windows(ref destination) => destination.app_key(),
             #[cfg(test)]
             DestinationIdentityInner::Test { process_id, .. } => process_id as u64,
         }

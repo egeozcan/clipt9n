@@ -387,7 +387,7 @@ check_selection
   unknown types refuse as today. A trial `NSPasteboardItem` is filled **before** the copy; a rejected type
   refuses there, while the clipboard is still intact.
 
-### 5.7 Windows (`windows.rs`, new `windows_uia.rs`)
+### 5.7 Windows (`windows.rs`, new `windows/{focus,edit,edit_text,uia,clipboard}.rs`)
 
 - Focus: `GetForegroundWindow` + `GetGUIThreadInfo().hwndFocus`.
 - **What kind of app it is** comes from three facts, because no single one is enough: the class of the root window, the class of
@@ -402,20 +402,27 @@ check_selection
     `Xshell`.
   Editors by exe (§5.4) → `CopyOnly(BuiltInTerminal)`. An exe that can't be read (elevated app) → `CopyOnly(Unsafe)`.
 - **`Edit` and `RichEdit*` never go through UIA.** `EditControl` reads them with `EM_GETSEL` and `WM_GETTEXT` through
-  `SendMessageTimeoutW(SMTO_ABORTIFHUNG, 300 ms)`. So a slow first UIA start can't delay Notepad. `ES_PASSWORD` → `Protected`.
+  `SendMessageTimeoutW(SMTO_ABORTIFHUNG, 300 ms)`, 2 s for all messages of one read or write, 1 s for the write itself. So a
+  slow first UIA start can't delay Notepad. The classes of Windows Forms (`WindowsForms10.EDIT.app…`) count as well.
+  `ES_PASSWORD` or an `EM_GETPASSWORDCHAR` → `Protected`.
+- **The offsets are proven, not assumed.** `Edit` counts a line break as two units, `RichEdit` as one, while `WM_GETTEXT` returns
+  CR LF from both. Where the last line starts plus its length (`EM_GETLINECOUNT`, `EM_LINEINDEX`, `EM_LINELENGTH`) must equal the
+  length of the text counted that way. If not, the read is `Unavailable` and the copy route takes over.
 - **Browser engines are never asked through UIA** (focus class `Chrome_*` or `MozillaWindowClass`). A UIA client
   can switch them into accessibility mode; VS Code then changes its editor to screen-reader mode. They take the
   copy route, with a window-level identity plus the selection check.
 - UIA otherwise: a short-lived worker thread, `CoInitializeEx(COINIT_MULTITHREADED)`, `CUIAutomation8` with
-  connection/transaction timeouts of 300 ms, result over a channel, `recv_timeout(400 ms)`. winit has made the
+  connection/transaction timeouts of 300 ms, result over a channel, `recv_timeout` of 400 ms for a read and 1 s for the
+  identity, without which nothing can be replaced. winit has made the
   main thread an STA, and UIA calls from a UI thread can deadlock. Only strings and the runtime id leave the
   thread, never COM pointers. One probe at a time (`AtomicBool`): a hung app costs one parked thread.
 - UIA read: `GetFocusedElement` → `CurrentIsPassword` → `Protected`; `TextPattern.GetSelection` with exactly one
-  range → `Text`, CR/CRLF normalised to LF. An empty selection is `Unavailable`, as on macOS. No runtime id → no identity →
+  range → `Text`, CR/CRLF normalised to LF. An empty selection is `Empty`, as on macOS. No runtime id → no identity →
   no replacement.
 - **UIA has no "replace the selection" call.** `ValuePattern.SetValue` replaces the whole field and drops undo, so it is not
   used. `EditControl` implements `TextControl` with `EM_REPLACESEL` (undo flag set); not for `ES_READONLY`, nor for texts
-  over 1 M characters. `SendMessageTimeoutW` failing with `ERROR_TIMEOUT` is `MayStillArrive`, any other error `Refused`.
+  over 1 M characters, nor with a line break in a control that has one line. `SendMessageTimeoutW` failing with `ERROR_TIMEOUT`
+  (or without an error code) is `MayStillArrive`, any other error `Refused`.
   Offsets are converted to LF units; a mismatch ends as `NotWritten` in §5.2 step 1.
 - Rich clipboard: allowlist of the text formats, `HTML Format`, `Rich Text Format`, `Chromium internal source *`,
   `Chromium Web Custom MIME Data Format`, `text/html`, `text/_moz_htmlcontext`, `text/_moz_htmlinfo`, `text/x-moz-url-priv`;
@@ -668,14 +675,15 @@ its format is kept because the control applies the format at the start of the se
   workflow notice. The step fails if neither line is there. It never changes the permission database. **Before step 3 is merged, the log is read:** if it ran, the step
   is blocking from then on; if not, the manual script below is the only evidence for macOS writes, and the changelog calls them
   new.
-- **Windows child process** (new `src/platform/windows_control_tests.rs`, because
+- **Windows child process** (new `src/platform/windows/control_tests.rs`, because
   `windows_desktop_io_has_no_process_launch_path` rightly allows no process start in `windows.rs`): the test starts its
-  own binary again (`current_exe()`, `--ignored --exact platform::windows_control_tests::control_host`). The child
+  own binary again (`current_exe()`, `--ignored --exact platform::windows::control_tests::control_host`). The child
   creates the controls, prints their handles, runs a message loop and ends when its stdin closes. The messages carry
   pointers, and Windows has to translate them between processes; inside one process the test would prove nothing. Cases:
   read, replace, read-only, password, undo (`EM_UNDO`), astral characters, CRLF, 100 k characters, a child that stops
-  answering (`Unconfirmed`). Reading by handle needs no focus. The full path with focus and `Ctrl+V` runs if the child
-  can get the foreground, and prints `RAN` or `SKIPPED`.
+  answering (nothing read or written; `Unconfirmed` if it stops just before the write). Reading by handle needs no focus. The full
+  path with focus and `Ctrl+V` runs if the child can get the foreground, and prints `WINDOWS: RAN` or `WINDOWS: SKIPPED, …`. The
+  tests run under Wine 9 as well, all but the two UIA ones: Wine has no UIA client yet.
 
 Without the variable, the desktop tests print why they did nothing, so plain `cargo test` still needs no display. The
 Windows job is limited to these modules because the full suite has never run there.

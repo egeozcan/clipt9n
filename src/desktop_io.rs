@@ -10,6 +10,7 @@ use std::borrow::Cow;
 use std::time::{Duration, Instant};
 
 use crate::error::TranslateError;
+use crate::platform::selection::with_lf;
 use crate::platform::{
     Chord, ChordResult, CopiedHtml, DestinationIdentity, Gestures, NativeSelection, NativeWrite,
     NoWrite, Platform, RichClipboard, SelectionRead,
@@ -509,10 +510,6 @@ pub(crate) fn same_text(a: &str, b: &str) -> bool {
         text.strip_suffix('\n').map(str::to_string).unwrap_or(text)
     };
     normalized(a) == normalized(b)
-}
-
-fn with_lf(text: &str) -> String {
-    text.replace("\r\n", "\n").replace('\r', "\n")
 }
 
 /// Read the selected text of the focused app: through the OS where it

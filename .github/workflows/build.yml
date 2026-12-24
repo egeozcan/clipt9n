@@ -132,3 +132,26 @@ jobs:
           expected=$(grep -c "^#\[test\]" tests/x11_selection.rs)
           echo "$ran ran, at least $expected expected"
           test "$ran" -ge "$expected"
+
+  test-windows:
+    name: test (Windows)
+    runs-on: windows-2025
+    needs: fmt-and-clippy
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: 1.97.1
+      # The other modules have never been tested on Windows.
+      - name: cargo test of the desktop modules
+        shell: bash # with pipefail
+        timeout-minutes: 40
+        run: |
+          cargo test --locked --all-features --lib -- \
+            --nocapture platform:: desktop_io:: markup:: 2>&1 | tee test.log
+      # Focus and keystrokes need a desktop that lets a test have them.
+      - name: say whether the keystrokes ran
+        shell: bash
+        run: |
+          grep -o "WINDOWS: \(RAN\|SKIPPED\).*" test.log
+          grep -q "control_tests::a_selection_in_another_process_is_read_replaced_and_undone ... ok" test.log

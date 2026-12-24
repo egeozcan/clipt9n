@@ -1,0 +1,98 @@
+//! Which window and control has the focus, and what kind of app it is in.
+
+use windows_sys::Win32::Foundation::{CloseHandle, HWND};
+use windows_sys::Win32::System::Threading::{
+    OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    GetClassNameW, GetForegroundWindow, GetGUIThreadInfo, GetWindowThreadProcessId, GUITHREADINFO,
+};
+
+use super::window_process;
+
+/// The windows that keystrokes go to. Handles are kept as numbers: they
+/// are only compared, or handed back to Windows, which knows stale ones.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Focus {
+    pub(super) foreground: isize,
+    /// The control inside it, or the window itself if it has none.
+    pub(super) control: isize,
+}
+
+impl Focus {
+    pub(super) fn now() -> Option<Self> {
+        // SAFETY: no arguments; NULL when no window is in the foreground.
+        let foreground = unsafe { GetForegroundWindow() };
+        if foreground.is_null() {
+            return None;
+        }
+        // SAFETY: a stale handle makes the call return 0; the process id
+        // isn't asked for.
+        let thread = unsafe { GetWindowThreadProcessId(foreground, std::ptr::null_mut()) };
+        if thread == 0 {
+            return None;
+        }
+        let mut info = GUITHREADINFO {
+            cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: `info` is writable and says how large it is.
+        if unsafe { GetGUIThreadInfo(thread, &mut info) } == 0 {
+            return None;
+        }
+        let control = if info.hwndFocus.is_null() {
+            foreground
+        } else {
+            info.hwndFocus
+        };
+        Some(Self {
+            foreground: foreground as isize,
+            control: control as isize,
+        })
+    }
+
+    /// The process that the focused control belongs to.
+    pub(super) fn process(&self) -> Option<u32> {
+        window_process(self.control as HWND)
+    }
+
+    pub(super) fn control_class(&self) -> String {
+        class_name(self.control)
+    }
+
+    pub(super) fn window_class(&self) -> String {
+        class_name(self.foreground)
+    }
+}
+
+/// Empty if the window is gone.
+pub(super) fn class_name(window: isize) -> String {
+    // Class names have at most 256 characters.
+    let mut name = [0u16; 257];
+    // SAFETY: `name` is writable, and its length is given. A stale handle
+    // makes the call return 0.
+    let len = unsafe { GetClassNameW(window as HWND, name.as_mut_ptr(), name.len() as i32) };
+    String::from_utf16_lossy(&name[..usize::try_from(len).unwrap_or(0)])
+}
+
+/// The name of a process' program, without folder and `.exe`.
+pub(super) fn program_name(process: u32) -> Option<String> {
+    let mut path = vec![0u16; 32_768];
+    let mut len = path.len() as u32;
+    // SAFETY: the handle is checked, used once and closed. `path` is
+    // writable, and `len` says how long it is.
+    let ok = unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, process);
+        if handle.is_null() {
+            return None;
+        }
+        let ok = QueryFullProcessImageNameW(handle, 0, path.as_mut_ptr(), &mut len);
+        CloseHandle(handle);
+        ok
+    };
+    if ok == 0 {
+        return None;
+    }
+    let path = String::from_utf16_lossy(path.get(..len as usize)?);
+    super::program_name_in(&path).map(str::to_string)
+}
