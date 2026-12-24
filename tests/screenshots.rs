@@ -621,6 +621,7 @@ fn render_transient_windows() {
             snippet: snippet.into(),
             is_problem: problem,
             check: status == "Check result",
+            stopped: false,
             can_retry: problem,
             can_open_settings: problem && status == "Key rejected",
             destination: "sends to api.anthropic.com".into(),
@@ -667,7 +668,7 @@ fn render_transient_windows() {
     let pm = ui::held::ProblemModel {
         action_label: "Translate to English".into(),
         snippet: "Guten Morgen. Bitte sende mir die Rechnung, sobald sie fertig ist.".into(),
-        cause: "Couldn't reach api.anthropic.com".into(),
+        cause: "The connection to https://api.anthropic.com failed".into(),
         primary: Some(ui::held::ProblemPrimary::Retry),
         can_retry: true,
         retry_line: "Retry Translate to English — sends to api.anthropic.com".into(),

@@ -29,9 +29,6 @@ pub enum TranslateError {
     NoReply {
         seconds: u64,
     },
-    /// The provider took the request, but the connection ended before the
-    /// reply was complete.
-    BrokeOff,
     /// The model stopped at its output limit, so the reply is only the
     /// first part of the answer. Never delivered as a result.
     IncompleteReply,
@@ -90,9 +87,6 @@ impl fmt::Display for TranslateError {
             Self::NoReply { seconds } => format!(
                 "the provider sent nothing for {seconds} s; if this model needs longer, raise Timeout in Settings"
             ),
-            Self::BrokeOff => {
-                "the connection to the provider broke off before the reply was complete".to_string()
-            }
             Self::IncompleteReply => "the reply was cut off at the model's length limit, so it was not used; try again with a shorter text".to_string(),
             Self::Declined => "the provider declined to process this text".to_string(),
             Self::EmptyReply => {
@@ -137,7 +131,8 @@ impl TranslateError {
             Self::MissingApiKey { .. } => "no API key is set".into(),
             Self::Config(_) => "the configuration is invalid".into(),
             Self::Template(_) => "the prompt template is invalid".into(),
-            Self::Network(_) => "the provider couldn't be reached".into(),
+            // Whether it was never made or broke off in the middle of a reply.
+            Self::Network(_) => "the connection to the provider failed".into(),
             Self::Provider {
                 status: 401 | 403, ..
             } => "the provider rejected the API key".into(),
@@ -155,7 +150,6 @@ impl TranslateError {
             }
             Self::Timeout => "the request timed out".into(),
             Self::NoReply { seconds } => format!("the provider sent nothing for {seconds} s"),
-            Self::BrokeOff => "the connection to the provider broke off".into(),
             Self::IncompleteReply => "the reply was cut off at the model's length limit".into(),
             Self::Declined => "the provider declined to process the text".into(),
             Self::EmptyReply => "the model returned an empty reply".into(),

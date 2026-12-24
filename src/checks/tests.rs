@@ -719,6 +719,11 @@ fn near_is_the_start_of_a_paragraph() {
     assert_eq!(first_words("Short  one\nhere"), "Short one here");
     let exact = "a".repeat(40);
     assert_eq!(first_words(&exact), exact);
+    let number = "Vielen Dank für Ihre neue Bestellung Nr. 12345";
+    assert_eq!(
+        first_words(number),
+        "Vielen Dank für Ihre neue Bestellung Nr…"
+    );
     assert_eq!(
         first_words(&"漢".repeat(41)),
         format!("{}…", "漢".repeat(40))
@@ -859,6 +864,30 @@ fn a_long_span_is_shortened_in_the_middle() {
     ] {
         let line = format!("{line} is missing or changed");
         assert_eq!(span(text).line(), line);
+    }
+}
+
+/// The end of the line may be cut off.
+#[test]
+fn a_line_without_room_begins_with_what_is_wrong() {
+    let term = Issue::Term {
+        source: "Vorgang".into(),
+        target: "case".into(),
+    };
+    let link = "https://www.example.com/overview?page=17";
+    for (issue, line) in [
+        (
+            Issue::Number("1,234.56".into()),
+            "number missing or changed: 1,234.56",
+        ),
+        (
+            Issue::Span(link.into()),
+            "missing or changed: https://www.ex…view?page=17",
+        ),
+        (term, "glossary term not used: “case” (for “Vorgang”)"),
+        (Issue::Missing, "a paragraph or line may be missing"),
+    ] {
+        assert_eq!(issue.cut_line(), line);
     }
 }
 

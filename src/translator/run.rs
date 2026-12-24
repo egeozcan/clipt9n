@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use super::job::{is_quiet, is_quiet_term, JobParts, Phase, Progress, Translated};
+use super::job::{is_quiet, is_quiet_term, JobParts, PartCount, Phase, Progress, Translated};
 use super::{
     is_likelier_answer, post_process, shows_nothing, strip_unopened_thinking, Action, Translator,
 };
@@ -190,18 +190,24 @@ impl Translator<'_> {
         Ok(join(text, &pieces, results.into_iter().flatten().collect()))
     }
 
-    /// How many parts [`Self::run`] would send, and how many the text has.
+    /// What [`Self::run`] would send.
     pub fn count_parts(
         &self,
         action: &Action,
         text: &str,
         parts: &JobParts,
-    ) -> Result<(usize, usize), TranslateError> {
+    ) -> Result<PartCount, TranslateError> {
         let pieces = self.pieces(action, text)?;
-        let missing = pieces
-            .iter()
-            .filter(|piece| parts.find(&piece.system, piece.source).is_none());
-        Ok((missing.count(), pieces.len()))
+        let is_missing = |piece: &Piece| parts.find(&piece.system, piece.source).is_none();
+        let first = pieces.iter().position(is_missing).unwrap_or(0);
+        let before = pieces[..first].iter();
+        Ok(PartCount {
+            missing: pieces.iter().filter(|piece| is_missing(piece)).count(),
+            parts: pieces.len(),
+            from: before
+                .map(|piece| piece.source.len() + piece.after.len())
+                .sum(),
+        })
     }
 
     /// The parts of the text, each with its prompt: a mistake in a
@@ -360,15 +366,12 @@ impl Asker<'_> {
                     self.shown.waiting(Instant::now() + pause);
                     pause
                 }
-                // No reply has come that can be used, or will. After a
+                // Either way nobody has answered, or will. After a
                 // timeout the server hasn't even got the text.
-                Err(
-                    error @ (TranslateError::Network(_)
-                    | TranslateError::BrokeOff
-                    | TranslateError::Timeout),
-                ) if self.patient
-                    && !self.resent
-                    && (matches!(error, TranslateError::Timeout) || self.repeats.take()) =>
+                Err(error @ (TranslateError::Network(_) | TranslateError::Timeout))
+                    if self.patient
+                        && !self.resent
+                        && (matches!(error, TranslateError::Timeout) || self.repeats.take()) =>
                 {
                     self.resent = true;
                     pauses.dropped

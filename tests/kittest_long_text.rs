@@ -251,6 +251,7 @@ fn the_held_list_shows_a_damaged_result_instead_of_copying_it() {
         snippet: "Good morning.".into(),
         is_problem: false,
         check,
+        stopped: false,
         can_retry: false,
         can_open_settings: false,
         destination: String::new(),
@@ -269,15 +270,166 @@ fn the_held_list_shows_a_damaged_result_instead_of_copying_it() {
     }
 }
 
-/// The window of a small screen, at 125 %.
+fn numbers(count: usize) -> Vec<Finding> {
+    let finding = |n| Finding {
+        issue: Issue::Number(format!("{}", 1_000 + n)),
+        near: Some("The laptop costs 1,234.56 dollars and…".into()),
+    };
+    (1..=count).map(finding).collect()
+}
+
+/// Down to the window of a very small screen, whatever is shown. A button
+/// that is off would have no visible reason.
 #[test]
 fn copy_is_within_reach_in_a_small_window() {
-    let model = review(&findings(), None);
-    let harness = window(vec2(416.0, 304.0), move |ui| {
-        let _ = ui::result::draw(ui, &model);
-    });
-    harness.get_by_label_contains("Check this before you use it:");
-    assert!(ui::result::copy_enabled(&harness.ctx));
+    for size in [vec2(416.0, 304.0), vec2(480.0, 300.0)] {
+        for (found, banner) in [
+            (findings(), None),
+            (numbers(1), None),
+            (numbers(20), None),
+            (findings(), Some(COPY_FAILED)),
+            (numbers(20), Some(COPY_FAILED)),
+            (Vec::new(), Some(COPY_FAILED)),
+        ] {
+            let what = format!("{size}, {} findings, {banner:?}", found.len());
+            let model = review(&found, banner);
+            let mut harness = window(size, move |ui| {
+                let _ = ui::result::draw(ui, &model);
+            });
+            let copy = |harness: &Harness<'_>, state: &str| {
+                assert!(ui::result::copy_enabled(&harness.ctx), "{what}, {state}");
+                let warning = harness.query_by_label_contains("Check this before you use it:");
+                if let Some(warning) = warning {
+                    let inside = body(harness, size).contains_rect(warning.rect());
+                    assert!(inside, "{what}, {state}: {:?}", warning.rect());
+                }
+            };
+            copy(&harness, "as opened");
+            // Under both banners there is no room for Source.
+            let source = harness.query_by_label("Source").is_some();
+            assert_eq!(source, banner.is_none() || found.is_empty(), "{what}");
+            if source {
+                harness.get_by_label("Source").click();
+                harness.run_steps(3);
+                copy(&harness, "Source open");
+            }
+            if found.len() > 1 {
+                harness.get_by_label_contains("Show all").click();
+                harness.run_steps(3);
+                copy(&harness, "all shown");
+                harness.get_by_label("Show less");
+            }
+        }
+    }
+}
+
+/// With the keyboard alone: the button says how many there are and whether
+/// they are shown, and the list scrolls to the last one.
+#[test]
+fn every_finding_can_be_read() {
+    for width in WIDTHS {
+        for count in [5, 20] {
+            let size = vec2(width, 380.0);
+            let model = review(&numbers(count), None);
+            let mut harness = window(size, move |ui| {
+                let _ = ui::result::draw(ui, &model);
+            });
+            let all = format!("Show all {count}");
+            let button = harness.get_by_label(&all);
+            assert_eq!(button.accesskit_node().data().is_expanded(), Some(false));
+            let list = format!("{count} possible problems");
+            assert!(harness.query_by_label(&list).is_none());
+
+            let focus = |harness: &mut Harness<'_>, label: &str| {
+                for _ in 0..12 {
+                    harness.key_press(egui::Key::Tab);
+                    harness.run_steps(2);
+                    let node = harness.query_all_by_label(label).next();
+                    if node.is_some_and(|node| node.is_focused()) {
+                        return;
+                    }
+                }
+                panic!("{label} can't have the focus");
+            };
+            focus(&mut harness, &all);
+            harness.key_press(egui::Key::Enter);
+            harness.run_steps(3);
+            let button = harness.get_by_label("Show less");
+            assert_eq!(button.accesskit_node().data().is_expanded(), Some(true));
+            assert!(ui::result::copy_enabled(&harness.ctx));
+            let warning = harness.get_by_label_contains("Check this before you use it:");
+            let warning = warning.rect();
+            assert!(body(&harness, size).contains_rect(warning));
+
+            let last = format!("the number {} is missing or changed", 1_000 + count);
+            let text = |harness: &Harness<'_>| {
+                let all = harness.get_all_by_label_contains(&last);
+                let texts = all.map(|node| node.rect());
+                texts
+                    .max_by(|a, b| a.height().total_cmp(&b.height()))
+                    .unwrap()
+            };
+            if count > 5 {
+                assert!(text(&harness).bottom() > warning.bottom());
+                focus(&mut harness, &list);
+                let first = text(&harness).top();
+                let press = |harness: &mut Harness<'_>, key| {
+                    harness.key_press(key);
+                    harness.run_steps(2);
+                    text(harness)
+                };
+                let page = first - press(&mut harness, egui::Key::PageDown).top();
+                assert!(page > 18.0 && page < warning.height(), "{page}");
+                let end = press(&mut harness, egui::Key::End);
+                assert!(end.bottom() <= warning.bottom());
+                assert_eq!(press(&mut harness, egui::Key::Home).top(), first);
+                // One right after the other.
+                let twice = press(&mut harness, egui::Key::PageDown).top();
+                assert_eq!(first - twice, page);
+                let row = twice - press(&mut harness, egui::Key::ArrowDown).top();
+                assert!(row > 0.0 && row < page, "{row}");
+                assert_eq!(press(&mut harness, egui::Key::ArrowUp).top(), twice);
+                assert_eq!(press(&mut harness, egui::Key::PageUp).top(), first);
+            }
+
+            harness.get_by_label("Show less").click();
+            harness.run_steps(3);
+            harness.get_by_label(&all);
+        }
+    }
+}
+
+/// Whenever the list scrolls it can have the focus, also if only its last
+/// row is out of sight.
+#[test]
+fn a_list_that_scrolls_can_have_the_focus() {
+    let mut seen = [0; 2];
+    // One of these lines is always about to need another row.
+    let findings: Vec<Finding> = (0..5)
+        .map(|n| Finding {
+            issue: Issue::Number(format!("{}", 1_000 + n)),
+            near: Some("n".repeat(8 + 2 * n)),
+        })
+        .collect();
+    for width in (400..=440).step_by(5) {
+        for height in [380, 400, 440] {
+            let model = review(&findings, None);
+            let mut harness = window(vec2(width as f32, height as f32), move |ui| {
+                let _ = ui::result::draw(ui, &model);
+            });
+            harness.get_by_label("Show all 5").click();
+            harness.run_steps(3);
+            let warning = harness.get_by_label_contains("Check this before you use it:");
+            let end = warning.rect().bottom() - widgets::BANNER_PAD_Y;
+            let mut texts = harness.get_all_by_label_contains("the number 1004 is missing");
+            let text = texts.find(|node| node.accesskit_node().role() != Role::Status);
+            let scrolls = text.unwrap().rect().bottom() > end + 0.5;
+            let list = harness.query_by_label("5 possible problems").is_some();
+            assert_eq!(list, scrolls, "{width} x {height}");
+            seen[usize::from(scrolls)] += 1;
+        }
+    }
+    assert!(seen.iter().all(|count| *count > 0), "{seen:?}");
 }
 
 // ---------------------------------------------------------------------
@@ -287,8 +439,14 @@ fn copy_is_within_reach_in_a_small_window() {
 #[test]
 fn a_problem_tells_what_is_kept_next_to_retry() {
     let kept = "6 of 12 parts are done and kept. Retry continues from there.";
+    let changed = "The glossary or a template has changed, so Retry sends the whole text again \
+                   and copies the result.";
     for width in WIDTHS {
-        for (stopped, title) in [(false, "Request failed"), (true, "Stopped")] {
+        for (stopped, title, kept) in [
+            (false, "Request failed", kept),
+            (true, "Stopped", kept),
+            (false, "Request failed", changed),
+        ] {
             let model = ProblemModel {
                 action_label: "Translate to English".into(),
                 snippet: "Guten Morgen. ".repeat(8),

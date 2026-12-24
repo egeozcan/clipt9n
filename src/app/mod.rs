@@ -303,6 +303,9 @@ pub struct ClipApp {
     /// glossary changes. In memory only.
     quiet_terms: crate::translator::QuietTerms,
 
+    /// Kept until the glossary changes; `held::Counted` knows the rest.
+    counted: std::cell::RefCell<Vec<held::Counted>>,
+
     /// Set to true at startup iff `Glossary::load` returned an error
     /// (file existed but was malformed). Cleared by `reload_glossary`
     /// when a SIGHUP-triggered reload succeeds with at least one entry.
@@ -313,6 +316,9 @@ pub struct ClipApp {
     hotkey_rx: CrossbeamReceiver<HotkeyEvent>,
     /// Taken from `hotkey_rx`, to be handled before what is still in it.
     hotkey_backlog: std::collections::VecDeque<HotkeyEvent>,
+    held_shortcut: crate::hotkeys::HeldShortcut,
+    /// When a shortcut last finished reading a selection.
+    captured_at: Option<std::time::Instant>,
     result_tx: mpsc::Sender<translation::TranslationOutcome>,
     result_rx: mpsc::Receiver<translation::TranslationOutcome>,
 
@@ -412,6 +418,10 @@ pub struct ClipApp {
     /// The slot row that last held keyboard focus in this picker session
     /// — where focus returns after Held work's Back (`None` → last used).
     picker_focus: Option<u8>,
+    /// In this picker session no row is selected until the user chooses one:
+    /// the row it would start on sends to another provider than the shortcut
+    /// that opened it.
+    picker_starts_without_row: bool,
     /// The picker's search field, empty at every summon.
     picker_search: crate::ui::prompt::Search,
 
@@ -610,10 +620,13 @@ impl ClipApp {
             glossary,
             glossary_path,
             quiet_terms: Default::default(),
+            counted: Default::default(),
             glossary_malformed: std::sync::atomic::AtomicBool::new(false),
             runtime,
             hotkey_rx,
             hotkey_backlog: Default::default(),
+            held_shortcut: Default::default(),
+            captured_at: None,
             result_tx,
             result_rx,
             desktop_io,
@@ -640,6 +653,7 @@ impl ClipApp {
             has_been_focused: false,
             initial_focus_pending: false,
             picker_focus: None,
+            picker_starts_without_row: false,
             picker_search: Default::default(),
             dispatch_gen: 0,
             last_translation_at: None,
@@ -694,6 +708,18 @@ impl ClipApp {
         self.key_arming.filter(&mut raw_input.events);
         if self.app_state.has_modal() {
             keys::strip_window_shortcuts(&mut raw_input.events);
+        }
+        if matches!(self.app_state, AppState::Showing) {
+            let events = &mut raw_input.events;
+            let search = &mut self.picker_search;
+            if self
+                .key_arming
+                .hold_back_blind_keys(self.last_focus, events)
+            {
+                search.enter_again = true;
+            } else if events.iter().any(keys::is_press) {
+                search.enter_again = false;
+            }
         }
         let routed = keys::route_keys(
             self.app_state.label(),

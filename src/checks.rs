@@ -316,6 +316,8 @@ pub(crate) fn first_words(text: &str) -> String {
     {
         start.truncate(space);
     }
+    // "Nr.…" looks like four dots.
+    start.truncate(start.trim_end_matches(['.', '…']).len());
     start.push('…');
     start
 }
@@ -1116,9 +1118,9 @@ impl Issue {
             Self::NotTranslated => "a paragraph was not translated".into(),
             Self::Refusal => "this may be a refusal, not a result".into(),
             Self::Number(number) => {
-                format!("the number {} is missing or changed", shortened(number))
+                format!("the number {} is missing or changed", shortened(number, 24))
             }
-            Self::Span(text) => format!("{} is missing or changed", shortened(text)),
+            Self::Span(text) => format!("{} is missing or changed", shortened(text, 24)),
             Self::CodeBlock => "a code block is missing or changed".into(),
             Self::Term { source, target } => {
                 format!("the glossary term “{target}” (for “{source}”) was not used")
@@ -1128,6 +1130,19 @@ impl Issue {
                 "a part could not be processed and is still the original text".into()
             }
             Self::UnknownEnd => "the provider ended the reply for an unknown reason".into(),
+        }
+    }
+
+    /// [`Self::line`] where its end may be cut off: what is wrong comes
+    /// before the text it is about.
+    pub fn cut_line(&self) -> String {
+        match self {
+            Self::Number(number) => format!("number missing or changed: {}", shortened(number, 14)),
+            Self::Span(text) => format!("missing or changed: {}", shortened(text, 14)),
+            Self::Term { source, target } => {
+                format!("glossary term not used: “{target}” (for “{source}”)")
+            }
+            _ => self.line(),
         }
     }
 
@@ -1169,18 +1184,19 @@ fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Short enough for a line of the warning, with the end: links on one site
-/// begin alike.
-fn shortened(text: &str) -> String {
-    const START: usize = 24;
+/// Short enough for a line of the warning: the first `start` characters and
+/// the end, since links on one site begin alike.
+fn shortened(text: &str, start: usize) -> String {
     const END: usize = 12;
     let line = one_line(text);
     let length = line.chars().count();
-    if length <= START + END + 4 {
+    if length <= start + END + 4 {
         return line;
     }
-    let start: String = line.chars().take(START).collect();
+    let start: String = line.chars().take(start).collect();
     let end: String = line.chars().skip(length - END).collect();
+    // "repo….html" looks like four dots.
+    let (start, end) = (start.trim_end_matches('.'), end.trim_start_matches('.'));
     format!("{start}…{end}")
 }
 

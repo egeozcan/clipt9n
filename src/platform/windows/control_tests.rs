@@ -8,7 +8,7 @@
 use std::io::{BufRead, BufReader};
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::process::{Child, Command, Stdio};
-use std::sync::{mpsc, Mutex, MutexGuard};
+use std::sync::{mpsc, Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::{HWND, LPARAM, WPARAM};
@@ -39,6 +39,8 @@ const EM_UNDO: u32 = 0x00c7;
 const HANG: u32 = WM_APP + 1;
 /// Take the foreground, with the focus in control number `wparam`.
 const COME_FORWARD: u32 = WM_APP + 2;
+/// Keep the clipboard open for `wparam` milliseconds.
+const HOLD_CLIPBOARD: u32 = WM_APP + 3;
 
 const HOST_VARIABLE: &str = "CLIPT9N_CONTROL_HOST";
 
@@ -50,6 +52,31 @@ const PASSWORD: usize = 3;
 const RICH_EDIT: usize = 4;
 /// What Windows Forms uses. It treats tables and links in its own ways.
 const OLD_RICH_EDIT: usize = 5;
+
+/// A shortcut pressed while the app is busy says how long ago that was.
+#[test]
+fn a_message_that_waited_is_as_old_as_it_is() {
+    use windows_sys::Win32::System::Threading::GetCurrentThreadId;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        PeekMessageW, PostThreadMessageW, MSG, PM_NOREMOVE, PM_REMOVE,
+    };
+    let mut message = MSG::default();
+    let thread_messages = -1 as _;
+    // SAFETY: `message` outlives the calls. The first one makes the queue.
+    unsafe {
+        PeekMessageW(&mut message, thread_messages, 0, 0, PM_NOREMOVE);
+        assert_ne!(PostThreadMessageW(GetCurrentThreadId(), WM_APP, 0, 0), 0);
+        std::thread::sleep(Duration::from_millis(300));
+        assert_ne!(
+            PeekMessageW(&mut message, thread_messages, 0, 0, PM_REMOVE),
+            0
+        );
+    }
+    let waited = WindowsPlatform.event_waited();
+    // The clock moves in steps of 16 ms.
+    assert!(waited >= Duration::from_millis(270), "{waited:?}");
+    assert!(waited < Duration::from_secs(30), "{waited:?}");
+}
 
 #[test]
 #[ignore = "the other process of the tests in this file"]
@@ -63,7 +90,8 @@ mod host {
     use std::ptr::{null, null_mut};
     use std::sync::atomic::{AtomicIsize, Ordering};
 
-    use windows_sys::Win32::Foundation::LRESULT;
+    use windows_sys::Win32::Foundation::{GetLastError, SetLastError, LRESULT};
+    use windows_sys::Win32::System::DataExchange::{CloseClipboard, OpenClipboard};
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus;
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
@@ -75,6 +103,37 @@ mod host {
     }
 
     static CONTROLS: [AtomicIsize; 6] = [const { AtomicIsize::new(0) }; 6];
+    /// What handled their messages before [`control_procedure`].
+    static PROCEDURES: [AtomicIsize; 6] = [const { AtomicIsize::new(0) }; 6];
+
+    /// Tells the test which keys and pastes arrive. A control that can't
+    /// open the clipboard drops a paste without a word.
+    unsafe extern "system" fn control_procedure(
+        window: HWND,
+        message: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        let at = CONTROLS
+            .iter()
+            .position(|control| control.load(Ordering::Relaxed) == window as isize)
+            .unwrap();
+        // SAFETY: the procedure that the control had, with the arguments as
+        // they came.
+        unsafe {
+            let procedure = PROCEDURES[at].load(Ordering::Relaxed);
+            let procedure = std::mem::transmute::<isize, WNDPROC>(procedure);
+            SetLastError(0);
+            let result = CallWindowProcW(procedure, window, message, wparam, lparam);
+            let error = GetLastError();
+            match message {
+                WM_KEYDOWN => println!("\nEVENT key {wparam:#x} in control {at}"),
+                WM_PASTE => println!("\nEVENT paste in control {at}, error {error}"),
+                _ => {}
+            }
+            result
+        }
+    }
 
     unsafe extern "system" fn window_procedure(
         window: HWND,
@@ -93,6 +152,20 @@ mod host {
                 }
                 SetFocus(CONTROLS[wparam].load(Ordering::Relaxed) as HWND);
             },
+            HOLD_CLIPBOARD => {
+                let window = window as isize;
+                let (opened, wait) = mpsc::channel();
+                std::thread::spawn(move || {
+                    // SAFETY: a window of this process. The clipboard is
+                    // closed by the thread that opened it.
+                    unsafe {
+                        let _ = opened.send(OpenClipboard(window as HWND) != 0);
+                        std::thread::sleep(Duration::from_millis(wparam as u64));
+                        CloseClipboard();
+                    }
+                });
+                return LRESULT::from(wait.recv() == Ok(true));
+            }
             // SAFETY: ends the loop of this thread.
             WM_DESTROY => unsafe { PostQuitMessage(0) },
             // SAFETY: the arguments as they came.
@@ -168,6 +241,13 @@ mod host {
                     SendMessageW(control, EM_SETLIMITTEXT, 0, 0);
                 }
                 CONTROLS[at].store(control as isize, Ordering::Relaxed);
+                let procedure = GetWindowLongPtrW(control, GWLP_WNDPROC);
+                PROCEDURES[at].store(procedure, Ordering::Relaxed);
+                SetWindowLongPtrW(
+                    control,
+                    GWLP_WNDPROC,
+                    control_procedure as *const () as isize,
+                );
             }
             ShowWindow(window, SW_SHOWNOACTIVATE);
             let handles = CONTROLS.each_ref().map(|c| c.load(Ordering::Relaxed));
@@ -189,6 +269,8 @@ mod host {
 }
 
 struct Host {
+    /// What has arrived at the controls, and when.
+    events: Arc<Mutex<Vec<(Instant, String)>>>,
     child: Child,
     window: isize,
     controls: Vec<isize>,
@@ -213,11 +295,16 @@ impl Host {
             .unwrap();
         let lines = BufReader::new(child.stdout.take().unwrap()).lines();
         let (found, handles) = mpsc::channel();
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let arrived = Arc::clone(&events);
         // To its end: someone has to read what else it prints.
         std::thread::spawn(move || {
             for line in lines.map_while(Result::ok) {
                 if let Some(handles) = line.strip_prefix("HANDLES ") {
                     let _ = found.send(handles.to_string());
+                } else if let Some(event) = line.strip_prefix("EVENT ") {
+                    let event = (Instant::now(), event.to_string());
+                    arrived.lock().unwrap().push(event);
                 }
             }
         });
@@ -229,6 +316,7 @@ impl Host {
             .split(|c: char| !c.is_ascii_digit() && c != '-')
             .filter_map(|number| number.parse::<isize>().ok());
         Self {
+            events,
             child,
             window: numbers.next().unwrap(),
             controls: numbers.collect(),
@@ -295,6 +383,44 @@ impl Host {
             std::thread::sleep(Duration::from_millis(100));
             Focus::now().map(|focus| focus.control) == Some(self.controls[at])
         })
+    }
+
+    /// Another program than the test has the clipboard open for that long.
+    fn hold_clipboard_for(&self, time: Duration) {
+        let held = three_times(|| {
+            let time = time.as_millis() as usize;
+            (self.send(self.window, HOLD_CLIPBOARD, time, 0) == 1).then_some(())
+        });
+        held.expect("the clipboard can be opened");
+    }
+
+    /// Wait until `at` shows `text`. If it never does, say what happened
+    /// instead since `sent`.
+    fn until_it_shows(&self, at: usize, text: &str, sent: Instant) {
+        if within(Duration::from_secs(30), || self.text(at) == text) {
+            return;
+        }
+        let events: Vec<String> = self
+            .events
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(when, event)| {
+                let when = when.saturating_duration_since(sent).as_millis();
+                format!("{when} ms: {event}")
+            })
+            .collect();
+        let focus = Focus::now().map(|focus| focus.control);
+        panic!(
+            "never happened: the paste arrives. Control {at} shows {:?}. Arrived after the keystroke: {events:?}. Focus in control {:?}. The clipboard {}.",
+            self.text(at),
+            self.controls.iter().position(|control| Some(*control) == focus),
+            match SystemDesktopIo::new(SelectionMode::Auto).read_clipboard_text() {
+                Ok(now) if text.contains(&now) => "holds the result".to_string(),
+                Ok(_) => "holds another text".to_string(),
+                Err(error) => format!("can't be read: {error}"),
+            }
+        );
     }
 
     fn hang_for(&self, time: Duration) {
@@ -645,6 +771,26 @@ fn a_write_without_an_answer_may_still_arrive() {
     assert!(["Guten Morgen", "Good morning"].contains(&text.as_str()));
 }
 
+/// Copy, cut and paste in clipt9n's own windows.
+#[test]
+fn text_fields_share_the_clipboard_with_other_apps() {
+    let _desktop = desktop();
+    let mut field = crate::platform::text_field_clipboard();
+    let mut io = SystemDesktopIo::new(SelectionMode::Auto);
+    let pasted = three_times(|| {
+        io.write_clipboard("from another app").ok()?;
+        (field.get()? == "from another app").then_some(())
+    });
+    pasted.expect("a field pastes what another app copied");
+    let before = io.clipboard_revision();
+    let copied = three_times(|| {
+        field.set_text("from a field".into());
+        (io.read_clipboard_text().ok()? == "from a field").then_some(())
+    });
+    copied.expect("another app gets what a field copied");
+    assert_ne!(io.clipboard_revision(), before, "it counts as a copy");
+}
+
 #[test]
 fn ui_automation_reads_the_selection_of_another_process() {
     let host = Host::start();
@@ -882,6 +1028,96 @@ fn a_clipboard_that_would_lose_something_is_not_taken() {
     assert_eq!(copied().html, CopiedHtml::Unreadable);
 }
 
+/// The counter of the clipboard is 0 before the first copy, and also without
+/// access to the clipboard. A window station has a clipboard of its own, so a
+/// new one is like a session that has just begun. It belongs to a whole
+/// process: this test, started once more.
+#[test]
+fn an_untouched_clipboard_is_told_from_a_refused_one() {
+    #[link(name = "user32")]
+    extern "system" {
+        fn CreateWindowStationW(
+            name: *const u16,
+            flags: u32,
+            access: u32,
+            security: *const std::ffi::c_void,
+        ) -> isize;
+        fn SetProcessWindowStation(station: isize) -> i32;
+    }
+    /// `WINSTA_ALL_ACCESS`, and in it the right to use the clipboard.
+    const ALL: u32 = 0x37f;
+    const CLIPBOARD: u32 = 0x4;
+
+    const VARIABLE: &str = "CLIPT9N_NEW_STATION";
+    if std::env::var_os(VARIABLE).is_none() {
+        let run = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "--nocapture"])
+            .arg("platform::windows::control_tests::an_untouched_clipboard_is_told_from_a_refused_one")
+            .env(VARIABLE, "1")
+            .output()
+            .unwrap();
+        let output = String::from_utf8_lossy(&run.stdout) + String::from_utf8_lossy(&run.stderr);
+        assert!(run.status.success(), "{output}");
+        assert!(output.contains("1 passed"), "{output}");
+        return;
+    }
+    // Without a name, the second call opens the station of the first.
+    let enter = |access| {
+        // SAFETY: no pointers but null ones, which stand for the defaults.
+        unsafe {
+            let station = CreateWindowStationW(std::ptr::null(), 0, access, std::ptr::null());
+            assert_ne!(station, 0);
+            assert_ne!(SetProcessWindowStation(station), 0);
+        }
+    };
+    let revisions = || {
+        let baseline = WindowsPlatform.read_clipboard_baseline();
+        (
+            WindowsPlatform.clipboard_revision(),
+            baseline.map(|baseline| (baseline.plain, baseline.text, baseline.revision)),
+            snapshot().map(|(_, revision)| revision),
+        )
+    };
+    enter(ALL);
+    assert_eq!(revisions(), (Some(0), Some((true, None, 0)), Some(0)));
+    enter(ALL & !CLIPBOARD);
+    assert_eq!(revisions(), (None, None, None));
+
+    enter(ALL);
+    let mut io = SystemDesktopIo::new(SelectionMode::Copy);
+    io.write_clipboard("mine").unwrap();
+    let now = io.clipboard_revision().unwrap();
+    assert!(now > 0);
+    let text = Some("mine".to_string());
+    assert_eq!(revisions(), (Some(now), Some((true, text, now)), Some(now)));
+    enter(ALL & !CLIPBOARD);
+    assert_eq!(revisions(), (None, None, None));
+}
+
+/// Only for a session in which nothing has been copied yet: the workflow
+/// runs it before all others.
+#[test]
+fn the_first_copy_of_a_session_is_read() {
+    let host = Host::start();
+    if WindowsPlatform.clipboard_revision() != Some(0) {
+        println!("something has been copied in this session");
+        return;
+    }
+    host.fill(EDIT, "Hallo,\r\n[Guten Morgen]!");
+    if !host.come_forward(EDIT) {
+        say("SKIPPED the first copy, the test's window didn't get the focus");
+        return;
+    }
+    with_the_focus(&host, "the first copy", || {
+        let captured = SystemDesktopIo::new(SelectionMode::Copy)
+            .capture_selection(CapturePurpose::Replace, Duration::from_millis(500));
+        assert_eq!(captured.unwrap().selected_text, "Guten Morgen");
+        assert_eq!(WindowsPlatform.clipboard_is_plain(), Some(true));
+        let now = WindowsPlatform.read_clipboard_baseline().unwrap();
+        assert_eq!(now.text, None, "empty, as it was");
+    });
+}
+
 /// With the focus and real keystrokes, if this desktop lets a test have
 /// them. It says which of these happened.
 #[test]
@@ -947,19 +1183,51 @@ fn replace_with_keystrokes(host: &Host) {
         SelectionCheck::Same
     );
     write(&mut io, "Good morning");
+    let written = io.clipboard_revision();
     // Another control of the same window.
     assert!(host.come_forward(ONE_LINE));
     assert_eq!(
-        io.paste_if_target_current(target, source).unwrap(),
+        io.paste_if_target_current(target, source, written).unwrap(),
         PasteDisposition::TargetChanged
     );
     assert!(host.come_forward(EDIT));
-    assert_eq!(
-        io.paste_if_target_current(target, source).unwrap(),
-        PasteDisposition::Pasted
-    );
-    until("the paste arrives", || {
-        host.text(EDIT) == "Hallo,\nGood morning!"
-    });
+    // As the app does it: checked, written and pasted without a pause. About
+    // 200 ms after a change Windows itself opens the clipboard, and a copy
+    // or paste that arrives just then is lost. What was written before is out
+    // of the way after a pause.
+    let write_and_paste = |io: &mut SystemDesktopIo, delay: Duration, hold: Option<Duration>| {
+        std::thread::sleep(Duration::from_millis(300));
+        host.fill(EDIT, "Hallo,\r\n[Guten Morgen]!");
+        assert_eq!(
+            io.check_selection(target, source, delay).selection,
+            SelectionCheck::Same
+        );
+        write(io, "Good morning");
+        let written = io.clipboard_revision();
+        if let Some(hold) = hold {
+            host.hold_clipboard_for(hold);
+        }
+        let sent = Instant::now();
+        host.events.lock().unwrap().clear();
+        let outcome = io.paste_if_target_current(target, source, written);
+        (outcome.unwrap(), sent)
+    };
+    // The last one would put the paste there.
+    for delay in [500, 80, 200] {
+        let (outcome, sent) = write_and_paste(&mut io, Duration::from_millis(delay), None);
+        assert_eq!(outcome, PasteDisposition::Sent);
+        host.until_it_shows(EDIT, "Hallo,\nGood morning!", sent);
+    }
+
+    // Another program has the clipboard open.
+    let hold = Some(Duration::from_millis(100));
+    let (outcome, sent) = write_and_paste(&mut io, COPY_DELAY, hold);
+    assert_eq!(outcome, PasteDisposition::Sent, "waited for");
+    host.until_it_shows(EDIT, "Hallo,\nGood morning!", sent);
+    let hold = Some(Duration::from_millis(1000));
+    let (outcome, _) = write_and_paste(&mut io, COPY_DELAY, hold);
+    assert_eq!(outcome, PasteDisposition::ClipboardInUse);
+    std::thread::sleep(Duration::from_millis(1200));
+    assert_eq!(host.text(EDIT), "Hallo,\nGuten Morgen!", "nothing was sent");
     assert_eq!(host.text(ONE_LINE), "");
 }

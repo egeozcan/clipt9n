@@ -116,9 +116,12 @@ impl Number {
     }
 
     /// Other ways to write a year: 90 for 1990, the 20th century for the
-    /// 1900s, 2533 in Thailand.
+    /// 1900s, 2533 in Thailand. `1,990` is none.
     fn as_year(&self) -> Vec<Value> {
         let mut found = Vec::new();
+        if !self.token.chars().all(char::is_numeric) {
+            return found;
+        }
         for year in self.values.iter().filter_map(Value::as_small) {
             if (1000..=2999).contains(&year) {
                 found.push(Value::of(year % 100));
@@ -1407,6 +1410,13 @@ mod tests {
                 "750 Reihen zu 4, insgesamt 4.570",
             ),
             ("en", "de", "1,250,250 bricks", "1.520.250 Ziegel"),
+            // It is no year, of which 14 would be the short form.
+            (
+                "en",
+                "de",
+                "Model 14 costs $1,214.",
+                "Modell 14 kostet 2.214 $.",
+            ),
             ("ja", "zh", "3万649点", "36,649份"),
             ("en", "ar", "4,750 bricks", "٤٬٥٧٠ لبنة"),
             ("en", "cs", "at 400 ft", "ve výšce 1200 m"),

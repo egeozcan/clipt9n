@@ -48,8 +48,8 @@ attempt is **never copied or pasted automatically**. Copy stays one keystroke aw
 | Path | Behaviour |
 |---|---|
 | Window visible | The existing Review window opens with a warning banner. Enter copies, Esc keeps it for later. |
-| Window hidden | Held, listed as `Check result` instead of `Result ready`. Notification `Check the result` / `Translate to Deutsch — check it before you use it`. |
-| Inline replacement | Nothing written, neither to the selection nor to the clipboard. Held. Notification `Result not pasted` / `Translate to Deutsch — check it before you use it`. |
+| Window hidden | Held, listed as `Check result` instead of `Result ready`. Notification `Check the result` / `Translate to Deutsch — check it in Held work before you use it`. |
+| Inline replacement | Nothing written, neither to the selection nor to the clipboard. Held. Notification `Result not pasted` / `Translate to Deutsch — check it in Held work before you use it`. |
 | CLI | Written as today, then one stderr line `warning: check the result before you use it (2 possible problems)`, left out if nobody reads it any more. Exit code 0. If a long text fails, one line says how many parts were done in vain: nothing is kept there. |
 
 Why not copy or paste, then warn: people paste blind as soon as the window closes, and inline replacement overwrites the only
@@ -62,8 +62,11 @@ Check this before you use it:
 • a paragraph or line may be missing
 • the number 1,234.56 is missing or changed, near “The laptop costs…”
 • {name} is missing or changed, near “Hello {name}, your…”
-and 2 more
 ```
+
+If something is left out, a button stands beside the title: `Show all 5`, or `Show in full` if only the ends of lines are missing.
+It opens the list of all findings, which scrolls inside the banner, with the pointer or with the arrow keys, Page Up, Page Down,
+Home and End while it has the focus. `Show less` closes it. Copy stays where it is.
 
 `near “…”` = the first words (≤ 40 characters) of the source paragraph the finding belongs to, whenever it is known. If not (a
 missing paragraph), several-part jobs name the start of the part, one-part jobs say nothing.
@@ -84,9 +87,12 @@ missing paragraph), several-part jobs name the start of the part, one-part jobs 
 
 **Room for it.** Copy is enabled only when everything fits (`result::copy_enabled`). This plan adds **no window size**: Review
 gets one from review-that-learns, whose `wanted_height` measures the banner. Until that lands, 520×380 has to do. The banner takes
-the first of these that leaves the result card 72 pt: whole lines; lines cut with `…`; one line and the count; with a second
-banner and Source open, two rows, `Check before you use it (5 possible problems):` and the first finding. The full text is the
-tooltip and the accessible name. The Source block takes what is left, 40 to 84 pt. A test holds Copy enabled in the worst case.
+the first of these that leaves the result card 72 pt: whole lines; three, two or one of them cut with `…`. If a line would be cut,
+it says first what is wrong: `missing or changed: https://exampl…html?page=17`, `number missing or changed: 1,234.56`, `glossary term
+not used: “case” (for “Vorgang”)`. The accessible name has the first 12 findings and the number of the others. An open list takes
+more, down to 48 pt for the card. The Source block takes what is left, 84 pt down to 20. In a very low window with two banners there
+is no room for Source at all, so it isn't offered there; Copy would be off without a visible reason. A test holds Copy enabled at
+480×300 and 416×304 with everything open.
 
 The gravest findings come first, in the order refusal, text that is gone or untranslated, cut short, added, changed, glossary.
 
@@ -99,32 +105,38 @@ not checked again until the glossary changes or the app quits. The terms still g
 ### 2.3 A job that fails
 
 Service failures (network, silence, 5xx, 429, 4xx) end the job in the existing Problem view. If parts are done, one line is
-added above the retry line: `6 of 12 parts are done and kept. Retry continues from there.`, and in Held work `6 of 12 parts are
-done, sends the rest to api.openai.com`. Finished parts live in memory with the held item, exactly as long as it. An inline job with finished parts is held the same way as `KeyMissing` is today
-(`repair_only: false`); its Retry copies the result and never pastes. Its notification, like that of every hidden job, adds
-`6 of 12 parts are kept in Held work.`
+added above the retry line: `6 of 12 parts are done and kept. Retry continues from there.`, and in Held work `Retry sends the rest to
+https://api.openai.com (6 of 12 parts are done)`. Retry goes by the prompt of each part, and so do these numbers: a part that a
+changed glossary or template would now ask for differently doesn't count. If none is left, the line says `The glossary or a template
+has changed, so Retry sends the whole text again.` Finished parts live in memory with the held item, exactly as long as it. An
+inline job with finished parts is held the same way as `KeyMissing` is today (`repair_only: false`); its Retry copies the result and
+never pastes. Its notification, like that of every hidden job, adds `6 of 12 parts are kept in Held work.`
 
 **Cancel** with finished parts opens the same view, titled `Stopped`: the parts are paid for, and only the user knows whether
 they are still wanted. Retry goes on, Esc again keeps it for later, Discard drops it. Cancelled from the tray menu while the
-window is hidden, it is held with a notification instead. Without finished parts Cancel leaves nothing behind, as today.
+window is hidden, it is held with a notification instead. Without finished parts Cancel leaves nothing behind, as today. In the
+picker the button reads `Translation stopped`, since `Stopped` alone could mean the app; in Held work the word isn't red. If
+all parts were there already, Retry asks nothing, because it sends nothing.
 
 **Quit** while a job runs used to show its progress and nothing else. Now it asks: `Quit and stop Translate to Deutsch? It isn't
 finished yet.`, with held work `Quit, stop Translate to Deutsch and discard 2 held results or failed requests?` The job goes on
 behind the question. Cancel, Esc, a click elsewhere and every other entry point lead back to it, hidden if it was hidden; an
 outcome that comes meanwhile takes the place of the question.
 
-New cause text when the provider accepted the request and then stayed silent (today "Couldn't reach …", which is wrong):
+New cause text when the provider accepted the request and then stayed silent ("Couldn't reach …" would be wrong):
 `api.openai.com sent nothing for 30 s. If this model needs longer, raise Timeout in Settings.` Notification: `the provider sent
 nothing for 30 s`. Held list: `No reply`.
 
-If the connection ends before the reply is complete, the provider was reached as well, and in a long text this is the most likely
-failure: `The connection to api.openai.com broke off`. Notification: `the connection to the provider broke off`. Held list:
-`Connection lost`.
+"Couldn't reach …" is also wrong when the connection breaks off in the middle of a reply, the most likely failure of a long text, and
+when the server answers with an error. So both sentences go: `The connection to https://api.openai.com failed` covers every
+failed connection, `https://api.openai.com had a server error (503)` the 5xx. Notifications: `the connection to the provider failed`,
+`the provider had a server error (503)`.
 
 ### 2.4 Size confirmation, Settings, Templates
 
 - One confirmation covers the whole job, including second attempts. When there will be several parts the banner says so:
-  `Large clipboard — 40,000 characters in 12 parts`; on a retry `Large clipboard — 40,000 characters, 6 of 12 parts left`.
+  `Large clipboard — 40,000 characters in 12 parts`; on a retry `Large clipboard — 40,000 characters, 6 of 12 parts left`, and
+  the preview begins at the first of them.
   The sentence with the destination counts the requests: `Translate to Deutsch sends this text to api.openai.com in at least 12
   requests.`, on a retry `… sends the rest of this text to api.openai.com in at least 6 requests.` "At least", because of second
   attempts. When inline replacement asks, and what it says then, is native-selection's (`SizeConfirmModel.replaces`); unchanged
@@ -196,7 +208,7 @@ Both real providers send `"stream": true` from `stream`; their `complete` calls 
   a reason with every piece: after one that came with text, reading goes on for as long as the user's timeout, later text is added
   and the last reason counts. If such a stream then breaks or falls silent, the text gets the finding above. `[DONE]` or the end
   without any reason is complete only from a server that never sends the field; if it did (even `null`), and if the connection
-  closes before a reason, the error is `BrokeOff`.
+  closes before a reason, the error is `Network("connection closed before the reply was complete")`.
 - **`refusal` field** with a text in it → `Declined`, also after the start of an answer. Some servers always send it, empty.
 - **Empty reply** after a normal reason → `EmptyReply` with both providers.
 - **Side fields.** Token counts and reasoning only feed the log and the progress. Whatever they hold must not cost the reply.
@@ -211,9 +223,9 @@ Both real providers send `"stream": true` from `stream`; their `complete` calls 
   longer one is reported through `Waiting` but not waited, and the call returns `RateLimited` at once.
 - **Silence.** `.connect_timeout(min(0.9 × timeout, 15 s))` (reqwest looks at the read timer first, so connecting must give up
   earlier to be told apart) and `.read_timeout(timeout)` replace `.timeout(timeout)`. The latter covers
-  waiting for headers and restarts on every received chunk. Failing to connect stays `Timeout` / `Network` → "Couldn't reach …",
-  which an existing test pins. Everything later is the new `TranslateError::NoReply { seconds }` → `ProblemCause::NoReply`,
-  primary Retry. A connection that ends before the reply does is `BrokeOff`. Since keep-alive pings restart the read timeout, the loop also ends with `NoReply` after `max(5 min, timeout)`
+  waiting for headers and restarts on every received chunk. Failing to connect stays `Timeout` / `Network` →
+  `ProblemCause::ConnectionFailed`. Everything later is the new `TranslateError::NoReply { seconds }` → `ProblemCause::NoReply`,
+  primary Retry. Since keep-alive pings restart the read timeout, the loop also ends with `NoReply` after `max(5 min, timeout)`
   without content or reasoning.
 - **Runaway reply** past `max_reply_chars` → `IncompleteReply`, connection dropped: total time is no longer limited. The same
   after 400,000 characters of reasoning. `<think>…</think>` at the start of the text, as local servers send it, counts as
@@ -429,7 +441,7 @@ often, and such a rule found no real error in 1,528 texts.
 | `51,17` `1,575.76` `24.12.2026` | also its parts, if they are separate numbers there, one after the other: `51:17`, `1,575ドル76セント`, `24 December 2026`; for `41.5` the 41 is enough (`41時間半`), for `0.85` the 85 (cents) |
 | `24.12.` `20.30` `0430` | day and month, or hour and minute; months and hours up to 12 may be words, hours may differ by 12; `21.5.` is also `21.05` |
 | `8.30` `12.30 am` | also `20.30`, unless a word for the morning stands next to it; `0.30` |
-| `1990` | also `90`, the century (`1900s` → `20. Jahrhundert`), and + 543 (Thai years) |
+| `1990`, not `1,990` | also `90`, the century (`1900s` → `20. Jahrhundert`), and + 543 (Thai years) |
 | `5 pm` `5:30 p.m.` `下午5点` | also 17; an hour without either explains a new 17 (`at 5` → `um 17 Uhr`), `5 am` doesn't, nor does a 5 that is still there |
 | `75折` `7.5折` `8折` | also what is taken off: 25, 25, 20 |
 | `$2 ,600` `０．５` `1，686` `١٬٢٥٠٫٥` `५०` | normalised first: stray space, full-width and Arabic separators, digits of other scripts |
@@ -618,7 +630,8 @@ may join lines; code blocks in Fix grammar and Rewrite, and in every action a bl
 as a whole; words in backticks that aren't clearly code (`` `npm start` ``); any whole number up to 12; a small number that
 vanishes; numbers swapped inside a paragraph; most changed times (`14:30` → `15:30`, "8.30 in the morning" → `20.30`); a wrong number written as words, or in digits where the source
 has words; two lines merged and one added; refusals in another language than English, or into English (also in Fix grammar and
-Rewrite of English text), on short text.
+Rewrite of English text), on short text; what stands before a `</think>` alone in a line in the answer to a Custom instruction, if the
+answer goes on behind it (the text itself being about such marks).
 
 **Known false alarms, accepted:** converted units and currencies (the number *is* different, and the user should look), a log line
 or citation deliberately left in the source language, a glossary term used in another sense ("in order to"), an address or `@name`
@@ -714,7 +727,7 @@ only the warning rate of 3.5, not the higher one with a second request.
 | … longer than 120 s | – | Problem at once, parts kept |
 | 429 without it, or again after the wait | Problem, as today | if a part is done in this run: wait 20 s, later 40 s (each once per job), then Problem. If none is (no credit): Problem at once |
 | Silence (`NoReply`) | Problem, new text (2.3) | same, parts kept. **Never resent:** a silent reasoning model may have worked, and billed, all that time |
-| Connection dropped (`BrokeOff`), refused or not made in time | Problem, as today; new text for the first (2.3) | that part once more after 1 s, then Problem |
+| Connection dropped, refused or not made in time | Problem, as today | that part once more after 1 s, then Problem |
 | Reply reads like a refusal, twice | Review with the reply and the warning | reply under half the part's size: source text in place, flagged; otherwise the reply, flagged |
 | Declined (the provider says so) | Problem, as today | source text kept in place, flagged, job continues |
 | Empty reply | Problem | once more, then as Declined |
@@ -758,7 +771,9 @@ language are not stored, so a retry tries them again.
   replace.
 - `ProblemCause::Stopped`. `ConfirmingQuit` gains `running: Option<Box<AppState>>`, the state of the job behind the question;
   `resume_job` puts it back.
-- `Translator::count_parts(action, text, &JobParts) -> (missing, parts)` for the size question, asked once when it opens.
+- `Translator::count_parts(action, text, &JobParts) -> PartCount { missing, parts, from }` for the size question, asked once when
+  it opens, and for the Problem view and Held work, which keep the answer until the glossary, a template or the parts change
+  (`ClipApp.counted`).
 - **Quiet terms.** `ClipApp.quiet_terms: QuietTerms` (`HashSet<(String, String)>`; a term in it is quiet with every translation,
   else a second entry for it would bring the same warning again), filled when Copy is used on a result whose findings are all
   `Term`, cleared where the shared glossary is replaced. Never written to disk.
@@ -863,7 +878,7 @@ average, which adds another 5 to 8 % to their cost.
 OpenAI incl. usage chunk without choices after the finish reason, thinking blocks, refusal, length, mid-stream `overloaded_error`
 then success; finish reason, then an open connection → success; JSON body to a streamed request; 400 naming `stream` → second
 request without it, third call goes straight without; a reply dripping for 3 × the timeout succeeds; silence before headers and
-mid-stream → `NoReply`, one request; close mid-stream → `BrokeOff`; runaway → `IncompleteReply`; a server that breaks off twice before every reply → no more than N + 6 repeats; every reason of 3.1; text after a reason; `[DONE]` without one; `<think>` in the text; `</think>` alone after 500, 3,000 and 15,000 characters; odd side fields; `Retry-After: 60` capped / in full
+mid-stream → `NoReply`, one request; close mid-stream → `Network`; runaway → `IncompleteReply`; a server that breaks off twice before every reply → no more than N + 6 repeats; every reason of 3.1; text after a reason; `[DONE]` without one; `<think>` in the text; `</think>` alone after 500, 3,000 and 15,000 characters; odd side fields; `Retry-After: 60` capped / in full
 / over the limit, with the reported time; aborting the task closes the socket.
 
 **App flow tests:** flagged + visible → Review with warning, clipboard untouched, Enter copies and records history; flagged +
@@ -875,7 +890,7 @@ and a failed or cancelled inline replacement keep the finished parts, Cancel bef
 the question, every way back from it, and an outcome that comes meanwhile.
 
 **kittest:** progress window per row of 2.1 (roles, names, reduced motion, no overflow at 520×176); flagged Review at 520×380 with
-three longest lines, a second banner and Source open → Copy enabled, all reachable by keyboard, full text as tooltip; Problem with
+three longest lines, a second banner and Source open → Copy enabled, all reachable by keyboard; 5 and 20 findings, opened and read to the end with the keyboard alone; Problem with
 `kept_line` and with `NoReply`; size confirmation with parts; Settings help; Templates note. Screenshots for the new states.
 A result without findings: no text in the window, notification or held list differs from today's.
 

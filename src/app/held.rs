@@ -14,11 +14,12 @@ use egui::ViewportCommand;
 
 use crate::actions::{Actions, Intent, Prepared};
 use crate::checks::{Finding, Issue};
-use crate::config::Config;
+use crate::config::{Config, GlossaryConfig};
 use crate::desktop_io::ClipboardPrint;
 use crate::error::TranslateError;
+use crate::llm::templates::Templates;
 use crate::platform::Platform;
-use crate::translator::{Action, JobParts};
+use crate::translator::{Action, JobParts, PartCount};
 use crate::ui::held::{
     HeldItemView, HeldListModel, HeldListOutcome, ProblemModel, ProblemOutcome, ProblemPrimary,
     QuitModel, QuitOutcome,
@@ -128,11 +129,11 @@ impl Job {
         }
     }
 
-    /// "6 of 12": what is finished of a text with several parts, if
-    /// anything is.
+    /// "6 of 12 parts are": what is finished of a text with several parts,
+    /// if anything is.
     pub(super) fn finished_parts(&self) -> Option<String> {
         let progress = self.parts.progress();
-        (progress.finished > 0).then(|| format!("{} of {}", progress.finished, progress.parts))
+        (progress.finished > 0).then(|| parts_are(progress.finished, progress.parts))
     }
 
     /// Send over `cfg`'s connection from now on.
@@ -141,6 +142,25 @@ impl Job {
         self.connection = cfg.connection_id();
         self.cfg = cfg;
     }
+}
+
+fn parts_are(some: usize, parts: usize) -> String {
+    format!(
+        "{some} of {parts} parts {}",
+        if some == 1 { "is" } else { "are" }
+    )
+}
+
+/// How much of a held text would be sent, and what that depends on besides
+/// the glossary. The views ask in every frame, and a long text takes a
+/// while to count.
+#[derive(Debug)]
+pub(super) struct Counted {
+    item: u64,
+    finished: usize,
+    settings: GlossaryConfig,
+    templates: Arc<Templates>,
+    count: Option<PartCount>,
 }
 
 /// Why a request failed, reduced to what the user can do about it.
@@ -154,12 +174,12 @@ pub(super) enum ProblemCause {
     NotFound,
     /// 429 — rate limited or out of credits.
     RateLimited,
-    /// Network, timeout, 5xx.
-    Unreachable,
+    /// It was never made, or broke off in the middle of the reply.
+    ConnectionFailed,
+    /// 5xx
+    ServerError { status: u16 },
     /// The provider took the request and stayed silent.
     NoReply { seconds: u64 },
-    /// The connection ended in the middle of the reply.
-    BrokeOff,
     /// The user cancelled it when some of its parts were finished.
     Stopped,
     /// Anything else (template, internal, …). `message` is display-safe
@@ -179,10 +199,11 @@ impl ProblemCause {
             TranslateError::Provider { status: 429, .. } | TranslateError::RateLimited => {
                 Self::RateLimited
             }
-            TranslateError::Provider { status, .. } if *status >= 500 => Self::Unreachable,
-            TranslateError::Network(_) | TranslateError::Timeout => Self::Unreachable,
+            TranslateError::Provider { status, .. } if *status >= 500 => {
+                Self::ServerError { status: *status }
+            }
+            TranslateError::Network(_) | TranslateError::Timeout => Self::ConnectionFailed,
             TranslateError::NoReply { seconds } => Self::NoReply { seconds: *seconds },
-            TranslateError::BrokeOff => Self::BrokeOff,
             other => Self::Other {
                 message: other.to_string(),
                 category: other.category(),
@@ -192,17 +213,20 @@ impl ProblemCause {
 
     /// Plain cause line for the Problem view.
     pub(super) fn describe(&self, origin: &str) -> String {
-        let host = origin.trim_start_matches("https://");
         match self {
             Self::KeyRejected => format!("{origin} rejected the API key"),
-            Self::KeyMissing => format!("No API key for {host} yet"),
+            Self::KeyMissing => format!(
+                "No API key for {} yet",
+                origin.trim_start_matches("https://")
+            ),
             Self::NotFound => "Model or endpoint not found".into(),
             Self::RateLimited => "Rate limited or out of credits".into(),
-            Self::Unreachable => format!("Couldn't reach {origin}"),
+            Self::ConnectionFailed => format!("The connection to {origin} failed"),
+            Self::ServerError { status } => format!("{origin} had a server error ({status})"),
             Self::NoReply { seconds } => format!(
-                "{host} sent nothing for {seconds} s. If this model needs longer, raise Timeout in Settings."
+                "{} sent nothing for {seconds} s. If this model needs longer, raise Timeout in Settings.",
+                origin.trim_start_matches("https://")
             ),
-            Self::BrokeOff => format!("The connection to {host} broke off"),
             Self::Stopped => "Cancelled before it was finished".into(),
             Self::Other { message, .. } => format!("The request failed: {message}"),
         }
@@ -216,9 +240,9 @@ impl ProblemCause {
             Self::KeyMissing => "no API key is set".into(),
             Self::NotFound => "the model or endpoint was not found".into(),
             Self::RateLimited => "rate limited or out of credits".into(),
-            Self::Unreachable => "the provider couldn't be reached".into(),
+            Self::ConnectionFailed => "the connection to the provider failed".into(),
+            Self::ServerError { status } => format!("the provider had a server error ({status})"),
             Self::NoReply { seconds } => format!("the provider sent nothing for {seconds} s"),
-            Self::BrokeOff => "the connection to the provider broke off".into(),
             Self::Stopped => "cancelled".into(),
             Self::Other { category, .. } => category.clone(),
         }
@@ -232,9 +256,10 @@ impl ProblemCause {
             Self::NotFound => "Model not found",
             Self::RateLimited => "Rate limited",
             Self::NoReply { .. } => "No reply",
-            Self::BrokeOff => "Connection lost",
             Self::Stopped => "Stopped",
-            Self::Unreachable | Self::Other { .. } => "Request failed",
+            Self::ConnectionFailed | Self::ServerError { .. } | Self::Other { .. } => {
+                "Request failed"
+            }
         }
     }
 
@@ -242,9 +267,9 @@ impl ProblemCause {
         match self {
             Self::KeyRejected | Self::KeyMissing | Self::NotFound => ProblemPrimary::OpenSettings,
             Self::RateLimited
-            | Self::Unreachable
+            | Self::ConnectionFailed
+            | Self::ServerError { .. }
             | Self::NoReply { .. }
-            | Self::BrokeOff
             | Self::Stopped
             | Self::Other { .. } => ProblemPrimary::Retry,
         }
@@ -296,6 +321,11 @@ impl HeldWork {
             HeldKind::Problem { cause, .. } => cause.status(),
             HeldKind::Original => "Original text",
         }
+    }
+
+    fn is_stopped(&self) -> bool {
+        let stopped = |cause: &ProblemCause| *cause == ProblemCause::Stopped;
+        matches!(&self.kind, HeldKind::Problem { cause, .. } if stopped(cause))
     }
 
     /// A result that looks damaged.
@@ -512,6 +542,60 @@ impl super::ClipApp {
             .config_for_retry(&job.action_id, &job.action_label, &job.cfg, &self.cfg)
     }
 
+    /// "6 of 12 parts are": those of a held job that don't have to be sent
+    /// again; `None` if everything is sent. A part counts as long as the
+    /// model would be told the same about it, so with a changed glossary or
+    /// template it can be less than what was finished.
+    fn parts_kept(&self, item: u64, job: &Job, cfg: &Config) -> Option<String> {
+        let finished = job.parts.progress().finished;
+        if finished == 0 {
+            return None;
+        }
+        let mut counted = self.counted.borrow_mut();
+        let known = counted.iter().find(|known| {
+            (known.item, known.finished) == (item, finished)
+                && known.settings == cfg.glossary
+                && Arc::ptr_eq(&known.templates, &self.templates)
+        });
+        let count = match known {
+            Some(known) => known.count,
+            None => {
+                let is_held = |id: u64| self.held.iter().any(|held| held.id == id);
+                counted.retain(|old| old.item != item && is_held(old.item));
+                let count = self.parts_to_send(job, cfg);
+                counted.push(Counted {
+                    item,
+                    finished,
+                    settings: cfg.glossary.clone(),
+                    templates: Arc::clone(&self.templates),
+                    count,
+                });
+                count
+            }
+        };
+        count
+            .filter(|count| count.missing < count.parts)
+            .map(|count| parts_are(count.parts - count.missing, count.parts))
+    }
+
+    /// What Retry does with the parts that are finished, if any are.
+    fn kept_line(&self, item: u64, job: &Job) -> Option<String> {
+        job.finished_parts()?;
+        // Another application may have the focus by then.
+        let then = if job.replaces {
+            " and copies the result"
+        } else {
+            ""
+        };
+        Some(match self.parts_kept(item, job, &job.cfg) {
+            Some(kept) => format!("{kept} done and kept. Retry continues from there{then}."),
+            None => format!(
+                "The glossary or a template has changed, so Retry sends the whole text \
+                 again{then}."
+            ),
+        })
+    }
+
     fn next_held_id(&mut self) -> u64 {
         self.next_held_id += 1;
         self.next_held_id
@@ -545,7 +629,12 @@ impl super::ClipApp {
 
     /// Label for the picker's held-work control, if anything is held.
     pub(super) fn held_button_label(&self) -> Option<String> {
-        crate::ui::held::held_button_label(self.held.len(), self.held.first().map(HeldWork::status))
+        // On its own it could mean the app.
+        let status = |item: &HeldWork| match item.is_stopped() {
+            true => "Translation stopped",
+            false => item.status(),
+        };
+        crate::ui::held::held_button_label(self.held.len(), self.held.first().map(status))
     }
 
     /// A rejected key is waiting somewhere (held or on screen): the tray
@@ -867,10 +956,21 @@ impl super::ClipApp {
                             (true, cause.needs_settings(), item.job.source_text.as_str())
                         }
                     };
-                    let kept = item.job.finished_parts();
-                    let sends = kept.map_or("sends to".into(), |parts| {
-                        format!("{parts} parts are done, sends the rest to")
-                    });
+                    let destination = match self.retry_config(&item.job) {
+                        Ok(cfg) => {
+                            let kept = is_problem
+                                .then(|| self.parts_kept(item.id, &item.job, &cfg))
+                                .flatten();
+                            let origin = origin_of(&cfg);
+                            match kept {
+                                Some(kept) => {
+                                    format!("Retry sends the rest to {origin} ({kept} done)")
+                                }
+                                None => format!("sends to {origin}"),
+                            }
+                        }
+                        Err(_) => "can't be sent right now".into(),
+                    };
                     HeldItemView {
                         id: item.id,
                         status: item.status().to_string(),
@@ -878,12 +978,10 @@ impl super::ClipApp {
                         snippet: snippet(text),
                         is_problem,
                         check: item.is_damaged(),
+                        stopped: item.is_stopped(),
                         can_retry: item.can_retry(),
                         can_open_settings,
-                        destination: match self.retry_config(&item.job) {
-                            Ok(cfg) => format!("{sends} {}", origin_of(&cfg)),
-                            Err(_) => "can't be sent right now".into(),
-                        },
+                        destination,
                     }
                 })
                 .collect(),
@@ -1082,9 +1180,9 @@ impl super::ClipApp {
         };
         // The full routing identity, not just the origin: two tenants on
         // one gateway share it (`retry_origin_change`, which Retry uses).
+        let mut now_job = item.job.clone();
         let (retry_line, origin_change) = match self.retry_config(&item.job) {
             Ok(cfg) => {
-                let mut now_job = item.job.clone();
                 now_job.route_over(cfg);
                 let change =
                     super::prompt::retry_origin_change(&now_job, Some(item)).map(|(was, now)| {
@@ -1106,15 +1204,7 @@ impl super::ClipApp {
             can_retry: item.can_retry(),
             retry_line,
             origin_change,
-            kept_line: item.job.finished_parts().map(|parts| {
-                // Another application may have the focus by then.
-                let then = if item.job.replaces {
-                    " and copies the result"
-                } else {
-                    ""
-                };
-                format!("{parts} parts are done and kept. Retry continues from there{then}.")
-            }),
+            kept_line: self.kept_line(item.id, &now_job),
             stopped: *cause == ProblemCause::Stopped,
             status,
             item_id: item.id,
@@ -1349,7 +1439,8 @@ mod tests {
             ProblemCause::KeyRejected,
             ProblemCause::NotFound,
             ProblemCause::RateLimited,
-            ProblemCause::Unreachable,
+            ProblemCause::ConnectionFailed,
+            ProblemCause::ServerError { status: 503 },
         ] {
             assert!(!cause.notification_category().is_empty());
         }
@@ -1379,17 +1470,43 @@ mod tests {
         );
         assert_eq!(
             ProblemCause::from_error(&provider(503)),
-            ProblemCause::Unreachable
+            ProblemCause::ServerError { status: 503 }
         );
         assert_eq!(
             ProblemCause::from_error(&TranslateError::Timeout),
-            ProblemCause::Unreachable
+            ProblemCause::ConnectionFailed
         );
         assert_eq!(
             ProblemCause::KeyRejected.primary(),
             ProblemPrimary::OpenSettings
         );
-        assert_eq!(ProblemCause::Unreachable.primary(), ProblemPrimary::Retry);
+        for cause in [
+            ProblemCause::ConnectionFailed,
+            ProblemCause::ServerError { status: 503 },
+        ] {
+            assert_eq!(cause.primary(), ProblemPrimary::Retry);
+        }
+    }
+
+    /// The connection may have broken off in the middle of a reply, and a
+    /// server with an error has answered: neither was out of reach.
+    #[test]
+    fn nobody_is_said_to_be_out_of_reach() {
+        for (cause, view, notification) in [
+            (
+                ProblemCause::ConnectionFailed,
+                "The connection to https://api.openai.com failed",
+                "the connection to the provider failed",
+            ),
+            (
+                ProblemCause::ServerError { status: 503 },
+                "https://api.openai.com had a server error (503)",
+                "the provider had a server error (503)",
+            ),
+        ] {
+            assert_eq!(cause.describe("https://api.openai.com"), view);
+            assert_eq!(cause.notification_category(), notification);
+        }
     }
 
     /// The provider can be reached, so "couldn't reach" would send the
@@ -1408,20 +1525,5 @@ mod tests {
         assert_eq!(cause.status(), "No reply");
         assert_eq!(cause.primary(), ProblemPrimary::Retry);
         assert!(!cause.needs_settings());
-    }
-
-    #[test]
-    fn a_reply_that_broke_off_is_its_own_cause() {
-        let cause = ProblemCause::from_error(&TranslateError::BrokeOff);
-        assert_eq!(
-            cause.describe("https://api.openai.com"),
-            "The connection to api.openai.com broke off"
-        );
-        assert_eq!(
-            cause.notification_category(),
-            "the connection to the provider broke off"
-        );
-        assert_eq!(cause.status(), "Connection lost");
-        assert_eq!(cause.primary(), ProblemPrimary::Retry);
     }
 }

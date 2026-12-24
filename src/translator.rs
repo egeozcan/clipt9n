@@ -25,7 +25,7 @@ mod run;
 #[cfg(test)]
 mod run_tests;
 
-pub use job::{JobParts, Phase, Progress, QuietTerms, Translated};
+pub use job::{JobParts, PartCount, Phase, Progress, QuietTerms, Translated};
 
 /// What the user wants to do with their clipboard text.
 #[derive(Debug, Clone)]

@@ -48,6 +48,16 @@ pub(crate) fn is_command_key(key: Key) -> bool {
     )
 }
 
+/// Whether the user does something with this, beyond moving the pointer.
+pub(crate) fn is_press(event: &Event) -> bool {
+    matches!(
+        event,
+        Event::Text(_)
+            | Event::Key { pressed: true, .. }
+            | Event::PointerButton { pressed: true, .. }
+    )
+}
+
 /// Longest gap between two presses of a key that is still one held key's
 /// auto-repeat stream. OS repeat intervals are ~30–80 ms (the initial
 /// delay up to ~250–500 ms on the slowest common settings is covered by
@@ -254,6 +264,59 @@ impl KeyArming {
         #[cfg(test)]
         let now = self.next_test_frame();
         self.filter_at(events, now);
+    }
+
+    /// Take Enter and Space away from the picker's focused row as long as
+    /// letters typed before them may be lost: "tr" and Enter, of which only
+    /// Enter arrives, must not run it. The next Enter does. Without a search
+    /// field nobody types letters. Returns whether it waits for that Enter.
+    pub(crate) fn hold_back_blind_keys(
+        &mut self,
+        focus: FocusKind,
+        events: &mut Vec<Event>,
+    ) -> bool {
+        let FocusKind::Picker { field_focused, .. } = focus else {
+            return false;
+        };
+        let now = self.now();
+        if !self.late_focus.typed_blind(now) {
+            return false;
+        }
+        let mut in_field = field_focused;
+        let (mut dropped, mut enter, mut again) = (false, false, false);
+        events.retain(|event| {
+            let after_dropped = std::mem::take(&mut dropped);
+            match event {
+                Event::Text(_) if after_dropped => return false,
+                // A letter goes to the field, and Enter with it.
+                Event::Text(text) => {
+                    in_field |= !text.trim().is_empty();
+                    again = false;
+                }
+                Event::Key {
+                    key: key @ (Key::Enter | Key::Space),
+                    physical_key,
+                    pressed: true,
+                    ..
+                } if !in_field => {
+                    // Not if its release came in the same batch.
+                    let id = key_id(*key, *physical_key);
+                    if self.down.contains_key(&id) {
+                        self.disarmed.insert(id);
+                    }
+                    again = *key == Key::Enter;
+                    enter |= again;
+                    dropped = true;
+                    return false;
+                }
+                _ => {}
+            }
+            true
+        });
+        if enter {
+            self.late_focus.settled();
+        }
+        again
     }
 
     /// Now, on the clock of the frames.

@@ -59,7 +59,7 @@ pub(crate) fn failure_body(action_label: &str, category: &str) -> String {
 /// Body for a result that looks damaged. What looks damaged is part of the
 /// user's text, so only the window shows it.
 pub(crate) fn check_body(action_label: &str) -> String {
-    format!("{action_label} — check it before you use it")
+    format!("{action_label} — check it in Held work before you use it")
 }
 
 /// Tell the user a hidden job's result or failure is waiting as held work
@@ -93,8 +93,11 @@ pub fn original_not_copied() -> Result<(), TranslateError> {
 pub enum Replacement {
     /// Written through the OS and read back.
     InPlace,
-    /// `hint`: the app can't confirm it, and the user wasn't told so yet.
-    Pasted {
+    /// The app no longer has the old text selected.
+    Pasted,
+    /// The keystroke was sent, but the app can't confirm that it took the
+    /// text. `hint`: the user wasn't told so yet.
+    PasteSent {
         hint: bool,
     },
     /// Written through the OS, but the text wasn't found afterwards. The
@@ -108,6 +111,8 @@ pub enum Replacement {
     // For all others, the selection is untouched.
     /// Another window or selection, or a key is held.
     Changed,
+    /// Another program had the clipboard open, so nothing was pasted.
+    ClipboardInUse,
     NotHere(NoWrite),
     NothingToChange {
         action: String,
@@ -128,9 +133,11 @@ impl Replacement {
     pub fn name(&self) -> &'static str {
         match self {
             Self::InPlace => "replaced in place",
-            Self::Pasted { .. } => "pasted",
+            Self::Pasted => "pasted",
+            Self::PasteSent { .. } => "paste sent, not confirmed",
             Self::Unconfirmed { .. } => "written, not confirmed",
             Self::Changed => "copied: window or selection changed",
+            Self::ClipboardInUse => "copied: clipboard in use",
             Self::NotHere(NoWrite::Unsafe) => "copied: no safe way to write",
             Self::NotHere(NoWrite::BuiltInTerminal) => "copied: app with a built-in terminal",
             Self::NotHere(NoWrite::Objects) => "copied: selection holds more than text",
@@ -152,10 +159,10 @@ impl Replacement {
             Some(("Result copied", body))
         };
         match self {
-            Self::InPlace | Self::Pasted { hint: false } => None,
-            Self::Pasted { hint: true } => Some((
-                "Result pasted",
-                "If the text did not change, paste it yourself. The result is on your clipboard."
+            Self::InPlace | Self::Pasted | Self::PasteSent { hint: false } => None,
+            Self::PasteSent { hint: true } => Some((
+                "Check the replaced text",
+                "This app can't confirm a paste. If the text did not change, paste it yourself. The result is on your clipboard."
                     .into(),
             )),
             Self::Unconfirmed { result_copied } => Some((
@@ -169,6 +176,9 @@ impl Replacement {
             )),
             Self::Changed => {
                 copied("The window or the selection changed, so nothing was replaced.")
+            }
+            Self::ClipboardInUse => {
+                copied("Another program was using the clipboard, so nothing was replaced.")
             }
             Self::NotHere(NoWrite::Objects) => {
                 copied("The selection contains pictures or tables that replacing would delete.")
@@ -387,12 +397,13 @@ mod tests {
         let action = || "Fix grammar".to_string();
         let table = [
             (Replacement::InPlace, None),
-            (Replacement::Pasted { hint: false }, None),
+            (Replacement::Pasted, None),
+            (Replacement::PasteSent { hint: false }, None),
             (
-                Replacement::Pasted { hint: true },
+                Replacement::PasteSent { hint: true },
                 Some((
-                    "Result pasted",
-                    "If the text did not change, paste it yourself. The result is on your clipboard.",
+                    "Check the replaced text",
+                    "This app can't confirm a paste. If the text did not change, paste it yourself. The result is on your clipboard.",
                 )),
             ),
             (
@@ -414,6 +425,13 @@ mod tests {
                 Some((
                     "Result copied",
                     "The window or the selection changed, so nothing was replaced. Paste the result where you need it.",
+                )),
+            ),
+            (
+                Replacement::ClipboardInUse,
+                Some((
+                    "Result copied",
+                    "Another program was using the clipboard, so nothing was replaced. Paste the result where you need it.",
                 )),
             ),
             (
@@ -483,7 +501,7 @@ mod tests {
                 Replacement::Flagged { action: action() },
                 Some((
                     "Result not pasted",
-                    "Fix grammar — check it before you use it",
+                    "Fix grammar — check it in Held work before you use it",
                 )),
             ),
         ];

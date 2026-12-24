@@ -447,6 +447,25 @@ impl Platform for WindowsPlatform {
         }
     }
 
+    fn event_waited(&self) -> std::time::Duration {
+        #[cfg(target_os = "windows")]
+        {
+            use windows_sys::Win32::System::SystemInformation::GetTickCount;
+            use windows_sys::Win32::UI::WindowsAndMessaging::GetMessageTime;
+            // SAFETY: no arguments. The time is that of the message this
+            // thread took last, which is the one it is handling.
+            let (now, posted) = unsafe { (GetTickCount(), GetMessageTime()) };
+            // Both start over after 49 days. A message a moment "newer" than
+            // now, or an absurd age, is no age.
+            let age = now.wrapping_sub(posted as u32);
+            std::time::Duration::from_millis(if age < 60_000 { age.into() } else { 0 })
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            std::time::Duration::ZERO
+        }
+    }
+
     fn keys_released(&self) -> bool {
         #[cfg(target_os = "windows")]
         {
@@ -552,6 +571,21 @@ impl Platform for WindowsPlatform {
     }
 
     #[cfg(target_os = "windows")]
+    fn clipboard_comes_free(&self) -> bool {
+        clipboard::Open::soon().is_some()
+    }
+
+    /// The service of the clipboard history opens it 200 to 220 ms after a
+    /// change, for about half a millisecond, even if the history isn't
+    /// turned on. The room is for the time that the app needs to copy and to
+    /// paste.
+    #[cfg(target_os = "windows")]
+    fn clipboard_is_looked_at(&self) -> Option<std::ops::Range<std::time::Duration>> {
+        use std::time::Duration;
+        Some(Duration::from_millis(150)..Duration::from_millis(280))
+    }
+
+    #[cfg(target_os = "windows")]
     fn snapshot_rich_clipboard(&self) -> Option<(super::RichClipboard, Option<i64>)> {
         clipboard::snapshot().map(|(saved, revision)| (saved, Some(revision)))
     }
@@ -579,16 +613,12 @@ impl Platform for WindowsPlatform {
     }
 
     /// `GetClipboardSequenceNumber` — bumped by every clipboard change in
-    /// this window station. It returns 0 when the process has no
-    /// `WINSTA_ACCESSCLIPBOARD` access, which says nothing about the
-    /// clipboard, so 0 maps to `None` (callers then compare text).
+    /// this window station. `None` when the process has no
+    /// `WINSTA_ACCESSCLIPBOARD` access (callers then compare text).
     fn clipboard_revision(&self) -> Option<i64> {
         #[cfg(target_os = "windows")]
         {
-            // SAFETY: no arguments, no preconditions; reads a counter.
-            let sequence =
-                unsafe { windows_sys::Win32::System::DataExchange::GetClipboardSequenceNumber() };
-            (sequence != 0).then_some(i64::from(sequence))
+            clipboard::sequence_number().map(i64::from)
         }
         #[cfg(not(target_os = "windows"))]
         {
@@ -799,7 +829,7 @@ fn locked_clipboard_read(
     with_html: bool,
 ) -> Option<(Option<Vec<u32>>, super::AttributedClipboardText)> {
     use windows_sys::Win32::System::DataExchange::{
-        GetClipboardData, GetClipboardOwner, GetClipboardSequenceNumber, IsClipboardFormatAvailable,
+        GetClipboardData, GetClipboardOwner, IsClipboardFormatAvailable,
     };
     use windows_sys::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
     const CF_UNICODETEXT: u32 = 13;
@@ -877,9 +907,9 @@ fn locked_clipboard_read(
         // format keeps the owner and may advance the sequence number.
         let same_owner = GetClipboardOwner() == owner_window;
         let owner = window_process(owner_window);
-        let revision = GetClipboardSequenceNumber();
+        let revision = clipboard::sequence_number()?;
         drop(open);
-        if !same_owner || revision == 0 || GetClipboardSequenceNumber() != revision {
+        if !same_owner || clipboard::sequence_number() != Some(revision) {
             return None;
         }
         Some((
