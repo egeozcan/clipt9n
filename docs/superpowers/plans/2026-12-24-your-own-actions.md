@@ -322,7 +322,10 @@ would then send the gateway's key, and the text, to api.openai.com.
   arrive together use the updated list. Space and Enter stay with a focused row.
 - `KeyArming::mute_letter(key)` is called when a shortcut opens a window, with the shortcut's letter. Presses of that
   key (logical or physical) and the text right after them are dropped until its release, or a pause longer than
-  `REPEAT_GAP`. It never filters text today: from now on every press it drops takes its text along, so a digit held
+  `REPEAT_GAP`. The window often can't see the release (it went to the app that had the focus, or on X11 to the
+  shortcut's own grab), so `HotKeyState::Released` of that shortcut ends it as well, before the keys of the same frame
+  are looked at; without it the first letter typed within half a second is lost. If repeats already came to the window,
+  its own release event follows and counts instead. A system that reports no release has the pause. It never filters text today: from now on every press it drops takes its text along, so a digit held
   after it ran a row doesn't type either. This also protects the Custom editor.
 - `pub fn find(rows: &[PickerRow], query: &str) -> Vec<usize>` is pure. Accents are folded with a small table for Latin
   letters plus `to_lowercase`; no dependency.
@@ -592,7 +595,8 @@ reads one key.
 - `find`: ranking; `turk` finds `Türkçe`; 40 rows; an empty query keeps the order.
 - `route_picker`: every row of the digit table with US, AZERTY (`é`, `-`), Czech (`č`) and Lithuanian (`Ą`) events, each
   with empty and non-empty query; `k` and `é` in one batch.
-- `mute_letter`: `t` repeating after the modifiers are released, release, pause, missed release.
+- `mute_letter`: `t` repeating after the modifiers are released, release, pause, missed release; the system's release,
+  then `tr` after 0.15 s and 0.45 s and in the same frame.
 - `reconcile`: swap, one failure among five, existing shortcut wins, freed key, names containing " and ".
 - `backup_if_lossy`: exact bytes, second name, no comments → no file, failure stops the save.
 

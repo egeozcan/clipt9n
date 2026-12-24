@@ -95,9 +95,9 @@ pub(crate) struct KeyArming {
     /// The pass number in which a command last executed, for the
     /// same-frame dedupe.
     executed_in_pass: Option<u64>,
-    /// Letter of the shortcut that opened the window, and when it was last
-    /// seen down: held a moment too long, it would type ([`Self::mute_letter`]).
-    muted: Option<(Key, Instant)>,
+    /// The shortcut that opened the window: held a moment too long, its
+    /// letter would type ([`Self::mute_letter`]).
+    muted: Option<Muted>,
     /// A control (button, checkbox, row — not a text field) held focus at
     /// the end of the last pass: Enter/Space activate it.
     control_focused: bool,
@@ -105,6 +105,22 @@ pub(crate) struct KeyArming {
     /// stretch past [`REPEAT_GAP`]. Their batches arrive on this clock.
     #[cfg(test)]
     test_clock: Option<Instant>,
+}
+
+/// The letter of a shortcut that may still be held.
+#[derive(Debug, Clone, Copy)]
+struct Muted {
+    letter: Key,
+    /// When it was last known to be down.
+    seen: Instant,
+    /// The window has seen it repeat, so it will see the release as well.
+    repeats: bool,
+}
+
+impl Muted {
+    fn is(&self, key: Key, physical_key: Option<Key>) -> bool {
+        key == self.letter || physical_key == Some(self.letter)
+    }
 }
 
 impl KeyArming {
@@ -152,7 +168,8 @@ impl KeyArming {
 
     /// A shortcut opened the window: presses of its letter, by meaning or
     /// by place on the keyboard, don't reach it until the key was released
-    /// or was silent for longer than [`REPEAT_GAP`].
+    /// ([`Self::release_letter`] if the window can't see that) or was silent
+    /// for longer than [`REPEAT_GAP`].
     pub(crate) fn mute_letter(&mut self, letter: Key) {
         #[cfg(not(test))]
         let now = Instant::now();
@@ -162,19 +179,33 @@ impl KeyArming {
     }
 
     fn mute_letter_at(&mut self, letter: Key, now: Instant) {
-        self.muted = Some((letter, now));
+        self.muted = Some(Muted {
+            letter,
+            seen: now,
+            repeats: false,
+        });
+    }
+
+    /// The system says that the shortcut with this letter was released: the
+    /// next press is typed. Not when its repeats already came to the
+    /// window: the last of them may still be on their way, and the release
+    /// follows them.
+    pub(crate) fn release_letter(&mut self, letter: Key) {
+        self.muted
+            .take_if(|muted| muted.letter == letter && !muted.repeats);
     }
 
     /// Whether this press is the muted letter still held.
     fn still_muted(&mut self, key: Key, physical_key: Option<Key>, now: Instant) -> bool {
-        let Some((letter, seen)) = self.muted else {
+        let Some(muted) = self.muted.filter(|muted| muted.is(key, physical_key)) else {
             return false;
         };
-        if key != letter && physical_key != Some(letter) {
-            return false;
-        }
-        let held = now.saturating_duration_since(seen) <= REPEAT_GAP;
-        self.muted = held.then_some((letter, now));
+        let held = now.saturating_duration_since(muted.seen) <= REPEAT_GAP;
+        self.muted = held.then_some(Muted {
+            seen: now,
+            repeats: true,
+            ..muted
+        });
         held
     }
 
@@ -279,8 +310,8 @@ impl KeyArming {
                         self.unconfirmed.insert(*key);
                         *seen = (*seen).max(now);
                     }
-                    if let Some((_, seen)) = &mut self.muted {
-                        *seen = (*seen).max(now);
+                    if let Some(muted) = &mut self.muted {
+                        muted.seen = muted.seen.max(now);
                     }
                 }
                 Event::Key {
@@ -293,11 +324,7 @@ impl KeyArming {
                     self.down.remove(&id);
                     self.disarmed.remove(&id);
                     self.unconfirmed.remove(&id);
-                    if let Some((letter, _)) = self.muted {
-                        if *key == letter || *physical_key == Some(letter) {
-                            self.muted = None;
-                        }
-                    }
+                    self.muted.take_if(|muted| muted.is(*key, *physical_key));
                 }
                 Event::Key {
                     key,
@@ -891,6 +918,30 @@ mod tests {
         assert_eq!(feed(&mut arming, t(), 650), "", "timed from the focus");
         assert_eq!(feed(&mut arming, t(), 1_200), "t", "a new press");
         assert_eq!(feed(&mut arming, t(), 1_240), "t");
+
+        // The system reports it: what comes next is typed, however soon,
+        // and although the window gets the focus only now.
+        for wait in [150, 450] {
+            let mut arming = KeyArming::default();
+            arming.mute_letter_at(Key::T, ms(0));
+            arming.release_letter(Key::G);
+            assert!(arming.muted.is_some(), "another shortcut's");
+            arming.release_letter(Key::T);
+            feed(&mut arming, vec![Event::WindowFocused(true)], wait - 10);
+            assert_eq!(feed(&mut arming, t(), wait), "t", "after {wait} ms");
+        }
+
+        // Held for two seconds, with repeats in the window: the report may
+        // overtake the last of them.
+        let mut arming = KeyArming::default();
+        arming.mute_letter_at(Key::T, ms(0));
+        for at in (400..2_000).step_by(40) {
+            assert_eq!(feed(&mut arming, t(), at), "", "at {at}");
+        }
+        arming.release_letter(Key::T);
+        assert_eq!(feed(&mut arming, t(), 2_000), "");
+        assert_eq!(feed(&mut arming, release(), 2_010), "");
+        assert_eq!(feed(&mut arming, t(), 2_160), "t");
 
         // By place: on AZERTY the A key writes q.
         let mut arming = KeyArming::default();

@@ -656,6 +656,7 @@ impl ClipApp {
     /// `raw_input_hook` body: arm/disarm, then route window commands.
     pub(crate) fn preprocess_input(&mut self, raw_input: &mut egui::RawInput) {
         self.input_view = Some(self.app_state.label());
+        self.drain_hotkey_releases();
         self.key_arming.filter(&mut raw_input.events);
         if self.app_state.has_modal() {
             keys::strip_window_shortcuts(&mut raw_input.events);

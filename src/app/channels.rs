@@ -87,7 +87,7 @@ impl super::ClipApp {
     /// most one app action.
     fn on_hotkey_event(&mut self, ctx: &egui::Context, event: GlobalHotKeyEvent) {
         if event.state != HotKeyState::Pressed {
-            return;
+            return self.on_hotkey_released(event.id);
         }
         if self
             .own_keys_at
@@ -98,6 +98,24 @@ impl super::ClipApp {
         }
         let action = self.hotkey_ids().action(event.id);
         self.on_hotkey(ctx, action);
+    }
+
+    /// Take note of releases before keys of the same frame are looked at:
+    /// what was typed after one is meant for the window.
+    pub(super) fn drain_hotkey_releases(&mut self) {
+        self.hotkey_backlog.extend(self.hotkey_rx.try_iter());
+        while let Some(event) = self
+            .hotkey_backlog
+            .pop_front_if(|event| event.state == HotKeyState::Released)
+        {
+            self.on_hotkey_released(event.id);
+        }
+    }
+
+    fn on_hotkey_released(&mut self, id: u32) {
+        if let Some(letter) = self.letter_of(self.hotkey_ids().action(id)) {
+            self.key_arming.release_letter(letter);
+        }
     }
 
     fn hotkey_ids(&self) -> HotkeyIds {
@@ -168,24 +186,24 @@ impl super::ClipApp {
         if !super::wants_window(&self.app_state) {
             return;
         }
+        if let Some(letter) = self.letter_of(action) {
+            self.key_arming.mute_letter(letter);
+        }
+    }
+
+    fn letter_of(&self, action: HotkeyAction) -> Option<egui::Key> {
         let shortcuts = &self.startup_hotkeys;
         let letter = match action {
             HotkeyAction::Prompt => &shortcuts.key,
             HotkeyAction::History => &shortcuts.history.key,
             HotkeyAction::Selection => &shortcuts.selection.key,
             HotkeyAction::Action(hotkey) => {
-                let id = self.action_hotkeys.action(hotkey);
-                let entry = id.and_then(|id| self.actions.entry(id));
-                match entry.and_then(|entry| entry.usable_hotkey()) {
-                    Some(shortcut) => &shortcut.key,
-                    None => return,
-                }
+                let entry = self.actions.entry(self.action_hotkeys.action(hotkey)?)?;
+                &entry.usable_hotkey()?.key
             }
-            HotkeyAction::Replace | HotkeyAction::Unknown(_) => return,
+            HotkeyAction::Replace | HotkeyAction::Unknown(_) => return None,
         };
-        if let Some(key) = egui::Key::from_name(&letter.to_ascii_uppercase()) {
-            self.key_arming.mute_letter(key);
-        }
+        egui::Key::from_name(&letter.to_ascii_uppercase())
     }
 
     /// The glossary a commit naming `file` installs: `None` when it

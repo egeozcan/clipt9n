@@ -5,6 +5,7 @@
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
+use global_hotkey::{GlobalHotKeyEvent, HotKeyState};
 
 use super::channels::HotkeyAction;
 use super::flow_tests::{frame, frame_focus, key_event};
@@ -689,6 +690,62 @@ fn the_shortcuts_letter_starts_no_search() {
     frame(&mut f.app, &ctx, vec![t(false)]);
     frame(&mut f.app, &ctx, types(egui::Key::T, "t"));
     assert_eq!(f.app.picker_search.query, "t");
+}
+
+/// The picker's shortcut pressed and let go, as the system reports it, and
+/// typed on right away: what was typed is what is looked for.
+#[test]
+fn a_letter_typed_after_the_shortcut_was_let_go_is_kept() {
+    let translate = own(14).replace("\"Own 13\"", "\"Translate slang\"");
+    let list = translate.replace("\"Own 14\"", "\"Rewrite\"");
+    // Frames of 16 ms: 0.15 s and 0.45 s.
+    for (frames, reported) in [(9, true), (28, true), (9, false)] {
+        let mut f = app_on_file(&list);
+        let (system, events) = crossbeam_channel::unbounded();
+        f.app.hotkey_rx = events;
+        f.app.prompt_hotkey_id = Some(7);
+        let send = |state| system.send(GlobalHotKeyEvent { id: 7, state }).unwrap();
+        let ctx = ctx();
+        send(HotKeyState::Pressed);
+        f.app.drain_channels(&ctx);
+        assert!(matches!(f.app.app_state, AppState::Showing));
+        for i in 0..frames {
+            if i == 3 && reported {
+                send(HotKeyState::Released);
+            }
+            // The window is given the focus late.
+            let focus = (i == 6).then_some(egui::Event::WindowFocused(true));
+            frame(&mut f.app, &ctx, Vec::from_iter(focus));
+        }
+        frame(&mut f.app, &ctx, types(egui::Key::T, "t"));
+        frame(&mut f.app, &ctx, types(egui::Key::R, "r"));
+        if !reported {
+            // Without a report the letter may still be the shortcut's.
+            assert_eq!(f.app.picker_search.query, "r");
+            continue;
+        }
+        assert_eq!(f.app.picker_search.query, "tr", "after {frames} frames");
+        f.press(&ctx, egui::Key::Enter);
+        settle(&mut f.app);
+        assert_eq!(f.last_done(), "Do 13.");
+    }
+}
+
+/// The release and the letter reach the app in the same frame.
+#[test]
+fn a_letter_in_the_frame_of_the_release_is_kept() {
+    let mut f = app_on_file(&long_list());
+    let (system, events) = crossbeam_channel::unbounded();
+    f.app.hotkey_rx = events;
+    f.app.prompt_hotkey_id = Some(7);
+    let ctx = ctx();
+    f.open_picker(&ctx);
+    let state = HotKeyState::Released;
+    system.send(GlobalHotKeyEvent { id: 7, state }).unwrap();
+    let mut both = types(egui::Key::T, "t");
+    both.extend(types(egui::Key::W, "w"));
+    frame(&mut f.app, &ctx, both);
+    assert_eq!(f.app.picker_search.query, "tw");
 }
 
 /// Up to nine actions nothing listens to letters.
