@@ -142,6 +142,8 @@ complete. The price: a stray `ı` between two buttons in two dialogs, `Don'tsave
 - **Capture tools.** `maim -s -u -f png` writes to a pipe, exit 1 on Esc. `gnome-screenshot -a -f FILE` can't use a pipe and
   exits 0 without a file on Esc. `spectacle -i -b -n -r -o FILE` also exits 0, and a helper it starts can keep a pipe open
   for minutes.
+- **A click without a drag.** `maim` takes the whole window under the pointer, which is more than the user marked. With `-t 0`
+  it is one pixel. `gnome-screenshot` writes no file, and `spectacle` waits for a drag or for Enter.
 
 Not run, from documentation and field reports: everything on macOS and Windows, `slurp`/`grim`, and
 `gnome-screenshot` on Wayland. §9 says how each is checked.
@@ -508,6 +510,7 @@ output)` is a pure function with the cases of §2.4 as its tests. On Linux the c
   none, the message names the first of its row. `spectacle` gets `-i` (a process of its own): without it, a window of it that is
   open already takes the request, and the picture never comes. An older one that doesn't know the option is started again without.
   `gnome-screenshot` has no such option; if it ends within 600 ms without a file, the message says to close the open window.
+- `maim` gets `-t 0`, and a picture that is under 8 pixels both ways is a click: nothing was chosen, as after Esc.
 - `tesseract stdin stdout -l <codes> --psm 3 -c tessedit_create_tsv=1` (some language folders lack the config file `tsv`),
   picture as PGM on stdin, **`OMP_THREAD_LIMIT=1`** in the child's
   environment (§2.1). Confidence < 50 → `Bad`, < 70 → `Doubtful`.

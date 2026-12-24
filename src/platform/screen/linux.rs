@@ -70,6 +70,9 @@ pub fn sweep() {
 
 // ---------------------------------------------------------------- capture
 
+/// A picture that is smaller both ways is a click, or a hand that shook.
+const SMALLEST: usize = 8;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tool {
     Maim,
@@ -225,7 +228,9 @@ impl Capture {
         };
         let picture = match self.0 {
             Tool::Maim => {
-                let taken = run(Command::new("maim").args(["-s", "-u", "-f", "png"]))?;
+                // `-t 0`: otherwise a click takes the whole window under it.
+                let options = ["-s", "-u", "-t", "0", "-f", "png"];
+                let taken = run(Command::new("maim").args(options))?;
                 judge(&taken, &taken.stdout)?;
                 whole(taken)?
             }
@@ -258,6 +263,9 @@ impl Capture {
             }
         };
         let picture = tool::decode_png(&picture).ok_or(ScreenTextError::Failed(Stage::Capture))?;
+        if picture.w < SMALLEST && picture.h < SMALLEST {
+            return Err(ScreenTextError::Cancelled);
+        }
         Ok((picture, scale))
     }
 }

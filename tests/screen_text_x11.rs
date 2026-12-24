@@ -318,6 +318,24 @@ fn an_area_without_text_says_so() {
 }
 
 #[test]
+fn a_click_without_a_drag_chooses_nothing() {
+    let Some(screen) = screen("a_click_without_a_drag_chooses_nothing") else {
+        return;
+    };
+    let shown = screen.show(&picture("dialog"));
+    let clicked = |moved: i16| {
+        reading(&SystemScreenReader::new(|| true), false, || {
+            screen.wait_for_selection();
+            let (x, y) = (shown.from.0 + 40, shown.from.1 + 40);
+            screen.drag((x, y), (x + moved, y + moved));
+        })
+    };
+    let read = [0, 1, 5].map(clicked);
+    screen.conn.destroy_window(shown.window).unwrap();
+    assert_eq!(read, [const { Err(ScreenTextError::Cancelled) }; 3]);
+}
+
+#[test]
 fn esc_cancels() {
     let Some(screen) = screen("esc_cancels") else {
         return;
