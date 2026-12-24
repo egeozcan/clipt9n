@@ -617,33 +617,48 @@ checks Terminal's Accessibility permission, not clipt9n's.
 
 ## 6. Formatting (`src/markup.rs`)
 
-**Decision: treat the copied HTML as a template and change only its text.** The app gets back its own tags and
-styles, so nothing is re-invented, no HTML dialect has to be understood, and fonts don't change.
+**Decision: treat the copied HTML as a template and change only its text.** The app gets back its own blocks, lists, links,
+fonts and colors, so nothing is re-invented. The HTML is not repeated as it was copied, though: it is **written anew from a short
+list** of elements, attributes and styles, and everything else is left out. That way nothing that runs, loads something or
+hides text can get from a web page into the paste, whatever a parser might have missed.
 
 ```rust
-pub struct Template { /* verbatim markup pieces, text segments, and the plain text's line separators */ }
+pub struct Template { /* elements, lines, the plain text's line separators */ }
 /// None → plain text is used. Never an error for the user.
 pub fn parse(html: &str, plain: &str) -> Option<Template>;
 impl Template {
     pub fn tagged(&self) -> &str;                              // what is sent
+    pub fn has_tags(&self) -> bool;                            // else `tagged` is the plain text, byte for byte
     pub fn merge(&self, reply: &str) -> Option<(String, String)>; // html, plain
     pub fn plain(&self, reply: &str) -> String;                // tags removed
 }
 pub fn loses_content(text: &str, html: Option<&str>) -> bool;  // §5.4
 ```
 
+`src/markup/template.rs` has the template, `src/markup/clean.rs` the list.
+
 - What is sent is the plain text itself, blank lines included, with numbered tags put in. Every block or `<br>`-separated
-  piece is one line. Inside a line, the most common inline wrapper is left untagged; other wrappers become tags:
+  piece is one line. A part of a line gets a tag only if it **looks** different from the rest: link, bold, italic, underlined,
+  struck out, code, raised, small, colored, highlighted. Another font or size makes none, nor does black, white or gray. The words without any
+  format have no tag; if all of a line has one, its most common format has none, but a link always does:
   `Bitte <1>heute</1> den <2>Bericht</2> lesen.` Link addresses, styles and attributes are **not sent**.
-- `parse` gives up on: unknown elements (scripts, `o:p`), comments other than the fragment
-  markers, unknown entities, unbalanced tags, text that already contains `<digit>`, HTML text that differs from the
-  plain flavour (ignoring white space), more than 256 KB, more than 24 tags, or more than 4 tags with fewer than
-  5 words per tag (this is what excludes syntax colours). It also gives up if there is no formatting at all.
+- Lists, headings, quotes and whole lines in bold need no tag. Then the text sent is the plain text and no rule is added,
+  and the formatting comes back by counting lines.
+- `parse` gives up on: unknown elements (scripts, tables, `o:p`), pictures, unknown entities, unbalanced tags, text that
+  already contains `<digit>`, HTML text that differs from the plain flavour (ignoring white space, and a bullet that only the plain
+  text has), more than 256 KB, more than 24 tags, or more than 4 tags with fewer than 5 words per tag (this is what
+  excludes syntax colours). It also gives up if there is no formatting at all.
+- **Hidden text** ends it too: `display: none`, `visibility`, `opacity`, tiny or transparent text, text moved off the page, text in
+  the color of its background, white next to black. The user would send or paste what they can't see.
+- **Kept attributes:** `href` with `http`, `https`, `mailto` or `tel` (read after decoding; other links become plain words), `start`, `type` and `value` of
+  lists, Quill's `data-list` and indent class, `dir` as `auto`, and `style` with 17 properties whose values have a known form. No `url()`, no
+  negative numbers. Comments, ids, classes, titles and event handlers are left out.
 - An emoji image (§5.4) doesn't make it give up. The image is read as the character in its `alt`, which is also what Chrome puts
   into the plain text. It is sent and pasted back as that character; the formatting around it stays.
 - `merge` needs the same number of non-empty lines and each tag exactly once, on its own line, not nested, not
-  empty. Tags may change order within a line. Text is escaped. The plain flavour is derived from the same segments and the
-  original separators, so both flavours always say the same thing.
+  empty. Tags may change order within a line. A tag that swallowed its neighbours is refused by its length, and a link whose words are an address
+  must keep them, or it would show one address and lead to another. Text is escaped. The plain flavour is derived from the same segments and
+  the original separators, so both flavours always say the same thing.
 - If `merge` refuses, `plain` is used: tags removed, and with an unchanged number of non-empty lines the **original separators**
   (blank lines, CRLF) are put back between them; otherwise the reply's own.
 
@@ -685,8 +700,12 @@ its format is kept because the control applies the format at the start of the se
 | Request | Extra input | Extra output | Extra requests |
 |---|---|---|---|
 | Picker, CLI, plain selection | 0 | 0 | 0 |
-| Formatted selection, *n* tagged spans | about 40 + 7*n* | about 7*n* | 0, also on failure |
+| Formatted, but only lists, headings and whole lines | 0 | 0 | 0 |
+| Formatted selection, *n* tagged spans | about 34 + 6*n* | about 6*n* | 0, also on failure |
 
+  Counted with OpenAI's `o200k_base` for a translation into German: a mail of 31 words with one bold part 127 + 39 tokens in and
+  36 + 5 out; an update of 75 words with a list and six parts 183 + 64 in and 92 + 30 out; a newsletter of 100 words with ten parts
+  205 + 92 in and 114 + 58 out. The copied HTML itself would have been 860 to 1,270 tokens each way.
   The tag limits in §6 bound the worst case. Link addresses, often 50 tokens each way, are never
   sent. The size confirmation stops accidental large sends. No provider-specific code is involved.
 - **Time:** native read and write take a few milliseconds plus the read-back. The paste route adds one copy (about
@@ -733,7 +752,8 @@ its format is kept because the control applies the format at the start of the se
   notification for an editor with a terminal; 2,001 characters open the size confirmation for the slot's action, Enter
   sends once and copies, Esc sends nothing; `last_highlighted` opens the picker and sends nothing; a flagged result
   touches neither clipboard nor selection; one history row per delivery.
-- `markup`: the exact HTML recorded in §2; reordered tags; lost, doubled, nested and moved tags; separators put back
+- `markup`: the exact HTML recorded in §2 and 15 more copies made in Chrome from pages with the markup of Gmail, Outlook, Slack,
+  Google Docs and ProseMirror; everything that must not be pasted (§6); reordered tags; lost, doubled, nested and moved tags; separators put back
   when tags are lost; entities; each refusal; each `loses_content` element, U+FFFC; bold text with an emoji `img` keeps
   the bold and the emoji; 10,000 seeded random inputs without a panic; `text(html) == plain`.
 - `translator` (scripted provider): the tagged request sends no URL, uses plain text for the glossary, appends the rule once; a
