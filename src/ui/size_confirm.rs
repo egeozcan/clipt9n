@@ -30,9 +30,9 @@ pub struct SizeConfirmModel {
     pub review: bool,
     /// Where the text comes from.
     pub source: SourceKind,
-    /// The Replace shortcut asked, but this window took the focus from the
-    /// selection, so nothing is replaced.
-    pub replace: bool,
+    /// It was to replace the selection, but this window took the focus from
+    /// there, so nothing is replaced.
+    pub replaces: bool,
     /// Over the size threshold (the "Large …" banner). A retry whose
     /// origin changed asks even when it isn't.
     pub large: bool,
@@ -87,7 +87,9 @@ pub fn banner_text(model: &SizeConfirmModel) -> String {
     format!(
         "Large {} — {} characters",
         match model.source {
-            SourceKind::Selection | SourceKind::LastHighlighted => "selection",
+            SourceKind::Selection | SourceKind::LastHighlighted | SourceKind::MaybeUnselected => {
+                "selection"
+            }
             SourceKind::Clipboard => "clipboard",
             SourceKind::Screen => "screen text",
         },
@@ -104,12 +106,14 @@ pub fn result_line(review: bool) -> &'static str {
     }
 }
 
+/// Also says what becomes of a selection that was to be replaced: with this
+/// window open, the focus isn't there any more.
 fn result_text(model: &SizeConfirmModel) -> String {
-    let line = match (model.replace, model.review) {
+    let line = match (model.replaces, model.review) {
         (true, false) => "The result is copied to your clipboard",
         (_, review) => result_line(review),
     };
-    if model.replace {
+    if model.replaces {
         format!("The selection stays as it is. {line}")
     } else {
         line.to_string()
@@ -376,7 +380,7 @@ mod tests {
             "You'll review the result before it's copied"
         );
         assert_eq!(result_text(&m), result_line(false));
-        m.replace = true;
+        m.replaces = true;
         assert_eq!(
             result_text(&m),
             "The selection stays as it is. The result is copied to your clipboard"
@@ -398,7 +402,7 @@ mod tests {
             destination: "api.anthropic.com".into(),
             review: false,
             source: SourceKind::Clipboard,
-            replace: false,
+            replaces: false,
             large: true,
             origin_change: None,
             confirm_id: 0,

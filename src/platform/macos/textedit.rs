@@ -207,11 +207,19 @@ fn textedit_is_read_and_replaced_in_place_and_by_pasting() {
         SelectionCheck::Same
     );
     io.write_clipboard("Good morning").unwrap();
+    let written = io.clipboard_revision();
     assert_eq!(
-        io.paste_if_target_current(target, source).unwrap(),
-        PasteDisposition::Pasted
+        io.paste_if_target_current(target, source, written).unwrap(),
+        PasteDisposition::Sent
     );
     wait_until("the paste arrives", || shows(AFTER));
+
+    // The app's own text fields copy and paste through the same clipboard.
+    let mut field = super::super::text_field_clipboard();
+    assert_eq!(field.get().as_deref(), Some("Good morning"));
+    field.set_text("from a field".into());
+    assert_eq!(io.read_clipboard_text().unwrap(), "from a field");
+    assert_ne!(io.clipboard_revision(), written, "it counts as a copy");
 
     let undone = if undone { "undoes" } else { "doesn't undo" };
     say(&format!("RAN, Cmd+Z {undone} a replacement in place"));

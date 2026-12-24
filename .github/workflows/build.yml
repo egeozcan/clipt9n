@@ -113,6 +113,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y xvfb xauth x11-xkb-utils openbox maim \
+            libx11-xcb1 libxcursor1 libxi6 libxkbcommon-x11-0 \
             tesseract-ocr tesseract-ocr-deu tesseract-ocr-tur tesseract-ocr-jpn
       - name: cargo test on an X server of its own
         shell: bash # with pipefail, unlike the default
@@ -149,14 +150,22 @@ jobs:
           toolchain: 1.97.1
       - name: build the tests
         run: cargo test --locked --all-features --lib --no-run
-      # The other modules have never been tested on Windows. Those of the screen
-      # come further down: their overlay takes the focus.
-      - name: cargo test of the desktop modules
+      # Only the first test finds a session in which nothing was copied yet.
+      - name: the first copy of the session
+        shell: bash
+        timeout-minutes: 5
+        run: |
+          cargo test --locked --all-features --lib -- \
+            --nocapture the_first_copy_of_a_session_is_read 2>&1 | tee first.log
+          grep "WINDOWS: RAN the first copy" first.log
+      # The tests in tests/ have never run on Windows. Those of the screen come
+      # further down: their overlay takes the focus.
+      - name: cargo test of the library
         shell: bash # with pipefail
         timeout-minutes: 10
         run: |
           cargo test --locked --all-features --lib -- --skip platform::screen:: \
-            --nocapture platform:: desktop_io:: markup:: 2>&1 | tee test.log
+            --nocapture 2>&1 | tee test.log
       # A test skips what the desktop doesn't let it have: the focus, a
       # console window, UI Automation. The runner is known to let it.
       - name: no desktop test was skipped

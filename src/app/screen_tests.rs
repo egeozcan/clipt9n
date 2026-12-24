@@ -258,7 +258,7 @@ impl Test {
         out.textures_delta.clear();
         let nodes = out.platform_output.accesskit_update.unwrap().nodes;
         let live = nodes.iter().filter(|(_, n)| n.live().is_some());
-        live.filter_map(|(_, n)| n.value().map(str::to_string))
+        live.filter_map(|(_, n)| n.value().or(n.label()).map(str::to_string))
             .collect()
     }
 
@@ -705,6 +705,151 @@ fn after_a_letter_the_picker_says_what_the_keys_do() {
     t.assert_text(TEXT);
     t.press(egui::Key::Enter);
     assert_eq!(t.sent(), TEXT);
+}
+
+impl Test {
+    /// More actions than digits, so the picker has its search field.
+    fn with_many_actions(text: &str) -> Self {
+        let mut t = Self::new();
+        let list: String = (1..=12).map(|i| own_action(&format!("Own {i}"))).collect();
+        t.write_actions(&(list + &own_action("Kundenmail")));
+        t.next(Ok(read_of(text)));
+        t.app.translate_from_screen(&ctx(BEHIND), true);
+        t.wait();
+        t.assert_text(text);
+        t
+    }
+
+    fn write_actions(&mut self, toml: &str) {
+        let dir = self.app.cfg_path.parent().unwrap();
+        std::fs::write(dir.join(crate::actions::FILE), toml).unwrap();
+    }
+
+    fn types(&mut self, text: &str) {
+        for batch in typing(text) {
+            frame(&mut self.app, &self.window, batch);
+        }
+    }
+}
+
+fn own_action(name: &str) -> String {
+    format!(
+        "[[action]]\nid = \"{name}\"\nname = \"{name}\"\ndoes = \"instruction\"\n\
+         instruction = \"Do it.\"\n"
+    )
+}
+
+#[test]
+fn letters_search_in_a_screen_text_but_the_first_enter_only_chooses() {
+    let mut t = Test::with_many_actions(TEXT);
+    t.types("kund");
+    assert_eq!(t.app.picker_search.query, "kund");
+    assert_eq!(t.caution(), Some(Caution::Choose));
+    t.press(egui::Key::Enter);
+    t.assert_text(TEXT);
+    assert_eq!(t.app.picker_focus, Some(13));
+    assert_eq!(t.caution(), Some(Caution::Chosen));
+    // Too soon, and then again.
+    t.press(egui::Key::Enter);
+    t.look_for(Duration::from_millis(1500));
+    t.press(egui::Key::Enter);
+    t.assert_text(TEXT);
+    t.look_for(Duration::from_millis(1000));
+    assert_eq!(t.caution(), Some(Caution::Confirm));
+    t.press(egui::Key::Enter);
+    assert_eq!(t.sent(), TEXT);
+    assert_eq!(t.app.state.last_action.as_deref(), Some("Kundenmail"));
+
+    // More letters take the choice back, and so does Esc.
+    for undo in ["o", "esc"] {
+        let mut t = Test::with_many_actions(TEXT);
+        t.types("o2");
+        assert_eq!(t.app.picker_focus, Some(2));
+        t.look_for(Duration::from_millis(1000));
+        if undo == "esc" {
+            t.press(egui::Key::Escape);
+            assert_eq!(t.app.picker_search.query, "");
+        } else {
+            t.types(undo);
+        }
+        t.press(egui::Key::Enter);
+        t.assert_text(TEXT);
+    }
+}
+
+#[test]
+fn what_is_typed_for_another_app_only_searches() {
+    for pause in [600, 1500, 3000] {
+        let mut t = Test::with_many_actions(TEXT);
+        // Sentence after sentence, the first letter of each after a pause.
+        for sentence in [TYPED, "ok", "own 5", "k", TYPED] {
+            t.look_for(Duration::from_millis(pause));
+            for batch in typing(sentence) {
+                t.app.key_arming.let_pass(Duration::from_millis(60));
+                frame(&mut t.app, &t.window, batch);
+            }
+            t.press(egui::Key::Enter);
+            t.assert_text(TEXT);
+        }
+    }
+    // A pasted text and Enter.
+    for mut t in [Test::with_many_actions(TEXT), Test::with_text(TEXT)] {
+        frame(
+            &mut t.app,
+            &t.window,
+            vec![egui::Event::Paste("own".into())],
+        );
+        t.look_for(Duration::from_millis(100));
+        t.press(egui::Key::Enter);
+        t.assert_text(TEXT);
+    }
+}
+
+/// The rule for a window that opens too late for its shortcut has nothing to
+/// say about one that opens by itself.
+#[test]
+fn the_shortcut_that_started_a_reading_asks_for_no_second_enter() {
+    let mut t = Test::new();
+    t.write_actions(&Test::with_many_actions(TEXT).app.actions.to_toml().unwrap());
+    t.next(Ok(read_of(TEXT)));
+    let pressed = t.app.key_arming.now();
+    t.app.key_arming.late_focus.shortcut_pressed(pressed);
+    t.app.translate_from_screen(&ctx(BEHIND), true);
+    t.app.key_arming.let_pass(Duration::from_secs(5));
+    while matches!(t.app.app_state, AppState::ReadingScreen { .. }) {
+        t.app.follow_screen_read(&ctx(BEHIND), Instant::now());
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let focus = egui::Event::WindowFocused(true);
+    frame(&mut t.app, &t.window, vec![focus]);
+    t.types("o");
+    t.look_for(Duration::from_millis(1500));
+    t.types("kund");
+    t.press(egui::Key::Enter);
+    assert!(!t.app.picker_search.enter_again);
+    t.look_for(Duration::from_millis(1000));
+    t.press(egui::Key::Enter);
+    assert_eq!(t.sent(), TEXT);
+}
+
+#[test]
+fn why_an_action_cannot_run_is_not_hidden_by_the_caution() {
+    let mut t = Test::new();
+    t.write_actions("[[action]]\nid = \"nothing\"\ndoes = \"instruction\"\n");
+    t.next(Ok(read_of(TEXT)));
+    t.app.translate_from_screen(&ctx(BEHIND), true);
+    t.wait();
+    t.types("a");
+    t.look_for(Duration::from_millis(1500));
+    t.press(egui::Key::Num1);
+    assert_eq!(t.app.prompt_model.notice, None);
+    t.look_for(Duration::from_millis(1000));
+    t.press(egui::Key::Enter);
+    let why = t.app.prompt_model.notice.clone().expect("the reason");
+    assert_eq!(t.read_out(), [why]);
+    // What is said after that is newer.
+    t.types("a");
+    assert_eq!(t.read_out(), [Caution::Ignored.text()]);
 }
 
 #[test]
@@ -1493,6 +1638,31 @@ fn replace_shortcut_passes_a_resting_text() {
     }
 }
 
+/// The rows of a text that is open keep their numbers, unless the list was
+/// read again for a shortcut.
+#[test]
+fn a_changed_list_is_the_one_that_is_shown() {
+    let mut t = Test::with_text(TEXT);
+    t.write_actions(&(own_action("One") + &own_action("Two")));
+    t.app.on_hotkey(&ctx(BEHIND), HotkeyAction::Prompt);
+    assert_eq!(t.app.prompt_model.actions.len(), 8);
+    t.app
+        .past_screen_text(&ctx(BEHIND), |app| app.refresh_actions());
+    t.assert_text(TEXT);
+    assert_eq!(t.app.prompt_model.actions.len(), 2);
+    t.look();
+    t.press(egui::Key::Num2);
+    assert_eq!(t.app.state.last_action.as_deref(), Some("Two"));
+
+    // The next reading has the list as it is by then.
+    let mut t = Test::new();
+    t.write_actions(&own_action("One"));
+    t.next(Ok(read_of(TEXT)));
+    t.app.translate_from_screen(&ctx(BEHIND), true);
+    t.wait();
+    assert_eq!(t.app.prompt_model.actions.len(), 1);
+}
+
 #[test]
 fn a_large_selection_to_replace_is_not_taken_for_the_screen_text() {
     for mut t in resting() {
@@ -1504,7 +1674,7 @@ fn a_large_selection_to_replace_is_not_taken_for_the_screen_text() {
             panic!("{}", t.state());
         };
         assert_eq!(job.source_text, "the selection");
-        assert_eq!(t.app.replace_confirm, Some(t.app.size_confirm_seq));
+        assert!(job.replaces);
         assert_eq!(t.app.prompt_model.source_kind, SourceKind::Selection);
         assert_eq!(t.app.prompt_model.source_note, None);
         assert_eq!(t.desktop.lock().unwrap().pastes, 0);

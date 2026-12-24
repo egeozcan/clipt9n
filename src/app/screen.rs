@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 use super::held::{ClipboardMark, Job};
 use super::keys::KeyRest;
 use super::{pure, AppState};
+use crate::actions::Item;
 use crate::desktop_io::ClipboardPrint;
 use crate::platform::screen::SYSTEM;
 use crate::screen_text::{
@@ -310,16 +311,10 @@ impl super::ClipApp {
 
     /// Languages to look for first: those of the actions in the picker.
     fn preferred_languages(&self) -> Vec<String> {
-        let slots = &self.cfg.languages;
-        let tags = [
-            &slots.slot_1.code,
-            &slots.slot_2.code,
-            &slots.slot_3.code,
-            &slots.slot_4.code,
-            &slots.slot_5.code,
-        ];
+        let entries = self.actions.rows.iter().filter_map(Item::ok);
+        let tags = entries.filter_map(|entry| entry.code(&self.cfg));
         let mut codes: Vec<String> = Vec::new();
-        for code in tags.into_iter().filter_map(|tag| languages::from_tag(tag)) {
+        for code in tags.filter_map(languages::from_tag) {
             if !codes.iter().any(|c| c == code) {
                 codes.push(code.to_string());
             }
@@ -414,7 +409,15 @@ impl super::ClipApp {
             self.bring_to_front(ctx);
         }
         let typing = self.key_rest.as_ref().is_some_and(KeyRest::is_typing);
-        self.key_rest = Some(KeyRest::new(typing || self.screen.typing));
+        self.rest_keys(typing || self.screen.typing);
+    }
+
+    /// The window opens by itself: the keyboard does nothing at first.
+    /// `typing`: the user is known to type for another app.
+    fn rest_keys(&mut self, typing: bool) {
+        self.key_rest = Some(KeyRest::new(typing));
+        // The shortcut that started this was long ago.
+        self.key_arming.late_focus.settled();
     }
 
     fn finish_screen_read(
@@ -450,6 +453,7 @@ impl super::ClipApp {
                 self.prompt_model.source_kind = SourceKind::Screen;
                 self.prompt_model.clipboard_text = read.text;
                 self.source_mark = mark;
+                self.refresh_actions();
                 self.prepare_picker();
                 self.appear(ctx, moved_on);
             }
@@ -458,7 +462,7 @@ impl super::ClipApp {
                 self.leave_screen_read(ctx);
                 if matches!(self.app_state, AppState::Showing) {
                     // The key that ended the selection can still be down.
-                    self.key_rest = Some(KeyRest::new(false));
+                    self.rest_keys(false);
                 }
             }
             Err(error) => {
@@ -780,10 +784,19 @@ impl super::ClipApp {
         let model = self.prompt_model.clone();
         let mark = self.source_mark.clone();
         let previous = self.previous_app_pid;
+        let list = self.actions_stamp;
         run(self);
         if matches!(self.app_state, AppState::Idle) {
             self.app_state = state;
             self.prompt_model = model;
+            if self.actions_stamp != list {
+                // It was read again just now. The numbers of the rows have to
+                // be those of the list.
+                self.fill_picker_rows();
+                self.picker_search = Default::default();
+                self.picker_focus = None;
+                self.initial_focus_pending = true;
+            }
             self.source_mark = mark;
             self.previous_app_pid = previous;
         } else if !super::wants_window(&self.app_state) {

@@ -1,0 +1,10 @@
+[[entry]]
+source = "Rechnung"
+target = "invoice"
+languages = ["de->en"]
+note = "never bill"
+
+[[entry]]
+source = "clipt9n"
+target = "clipt9n"
+languages = ["*"]

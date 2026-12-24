@@ -14,6 +14,8 @@
 
 #[path = "x11_selection/app.rs"]
 mod app;
+#[path = "x11_selection/field.rs"]
+mod field;
 
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -22,11 +24,13 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use app::{until, App, Symbols};
+use arboard::{GetExtLinux, LinuxClipboardKind};
 use clipt9n::desktop_io::{
     may_be_own_keystroke, CapturePurpose, DesktopIo, PasteDisposition, SelectionCheck,
     SelectionSnapshot, SystemDesktopIo,
 };
 use clipt9n::error::TranslateError;
+use clipt9n::hotkeys::{HeldShortcut, HotkeyEvent};
 use clipt9n::platform::{Chord, ChordResult, NoWrite, Platform, SelectionRead};
 use clipt9n::state::SelectionMode;
 use global_hotkey::hotkey::{Code, HotKey, Modifiers};
@@ -35,7 +39,8 @@ use x11rb::connection::{Connection, RequestConnection};
 use x11rb::protocol::xinput::{self, ConnectionExt as _};
 use x11rb::protocol::xkb::{self, ConnectionExt as _};
 use x11rb::protocol::xproto::{
-    ConnectionExt as _, GrabMode, InputFocus, ModMask, KEY_PRESS_EVENT, KEY_RELEASE_EVENT,
+    AtomEnum, ConnectionExt as _, GrabMode, InputFocus, ModMask, PropMode, KEY_PRESS_EVENT,
+    KEY_RELEASE_EVENT,
 };
 use x11rb::protocol::xtest::ConnectionExt as _;
 use x11rb::protocol::Event;
@@ -51,6 +56,7 @@ const CTRL: u8 = 37;
 const RIGHT_CTRL: u8 = 105;
 const SHIFT: u8 = 50;
 const ALT: u8 = 64;
+const KEY_A: u8 = 38;
 const KEY_C: u8 = 54;
 const KEY_V: u8 = 55;
 const KEY_Y: u8 = 29;
@@ -178,6 +184,8 @@ fn set_layouts(
 /// Shortcuts of the user, handled as the app does it.
 struct Shortcuts {
     manager: GlobalHotKeyManager,
+    /// All that is reported, releases included.
+    reported: Receiver<HotkeyEvent>,
     /// Which one, and whether it may be a keystroke of clipt9n's own.
     pressed: Receiver<(u32, bool)>,
 }
@@ -186,7 +194,11 @@ impl Shortcuts {
     fn register(shortcuts: &[HotKey]) -> Self {
         // The library keeps the first handler that it gets.
         static PRESSED: Mutex<Option<Sender<(u32, bool)>>> = Mutex::new(None);
+        static REPORTED: Mutex<Option<Sender<HotkeyEvent>>> = Mutex::new(None);
         GlobalHotKeyEvent::set_event_handler(Some(|event: GlobalHotKeyEvent| {
+            if let Some(reported) = &*REPORTED.lock().unwrap() {
+                let _ = reported.send(HotkeyEvent::now(event));
+            }
             if event.state == HotKeyState::Released {
                 clipt9n::platform::current().note_released_keys();
             } else if let Some(pressed) = &*PRESSED.lock().unwrap() {
@@ -195,9 +207,15 @@ impl Shortcuts {
         }));
         let (sender, pressed) = channel();
         *PRESSED.lock().unwrap() = Some(sender);
+        let (sender, reported) = channel();
+        *REPORTED.lock().unwrap() = Some(sender);
         let manager = GlobalHotKeyManager::new().unwrap();
         manager.register_all(shortcuts).unwrap();
-        Self { manager, pressed }
+        Self {
+            manager,
+            reported,
+            pressed,
+        }
     }
 
     fn next(&self) -> (u32, bool) {
@@ -279,8 +297,8 @@ fn a_selection_is_read_checked_and_replaced() {
     assert_eq!(clipboard_text().as_deref(), Some("mine"));
     io.write_clipboard("Good morning").unwrap();
     assert_eq!(
-        io.paste_if_target_current(target, source).unwrap(),
-        PasteDisposition::Pasted
+        io.paste_if_target_current(target, source, None).unwrap(),
+        PasteDisposition::Sent
     );
     until("the paste arrives", || app.text(0, 0) == "Good morning");
     assert_eq!(app.meanings(), ["ctrl+c", "ctrl+c", "ctrl+v"]);
@@ -367,7 +385,7 @@ fn a_changed_selection_or_window_is_noticed() {
         SelectionCheck::Different
     );
     assert_eq!(
-        io.paste_if_target_current(target, source).unwrap(),
+        io.paste_if_target_current(target, source, None).unwrap(),
         PasteDisposition::TargetChanged
     );
     app.settle();
@@ -413,13 +431,19 @@ fn the_line_of_a_caret_is_no_selection() {
         highlighted_in.own_primary("Morgen");
         let snapshot = capture(&mut io, CapturePurpose::Replace).unwrap();
         assert_eq!(snapshot.selected_text, "Guten Morgen Welt");
+        for replaces in [false, true] {
+            let purpose = CapturePurpose::Action { replaces };
+            let snapshot = capture(&mut io, purpose).unwrap();
+            assert_eq!(snapshot.selected_text, "Guten Morgen Welt");
+            assert!(snapshot.maybe_unselected, "shown before it is sent");
+        }
         let (target, source) = (&snapshot.target, &snapshot.selected_text);
         assert_eq!(
             io.check_selection(target, source, COPY_DELAY).selection,
             SelectionCheck::No(NoWrite::NotAnnounced)
         );
         assert_eq!(
-            io.paste_if_target_current(target, source).unwrap(),
+            io.paste_if_target_current(target, source, None).unwrap(),
             PasteDisposition::Unsupported
         );
     }
@@ -670,6 +694,69 @@ fn an_owner_that_never_answers_blocks_nothing_for_long() {
         clipt9n::platform::current().clipboard_answers()
     });
     assert_eq!(clipboard_text().as_deref(), Some("mine"));
+}
+
+/// Press and release a key while Ctrl is down.
+fn press_with_ctrl(conn: &RustConnection, code: u8) {
+    key(conn, KEY_PRESS_EVENT, CTRL);
+    key(conn, KEY_PRESS_EVENT, code);
+    key(conn, KEY_RELEASE_EVENT, code);
+    key(conn, KEY_RELEASE_EVENT, CTRL);
+}
+
+/// Copy, cut and paste in clipt9n's own windows. Without a feature of
+/// eframe, egui does it with a clipboard that no other app knows of.
+#[test]
+fn a_text_field_shares_the_clipboard_with_other_apps() {
+    let Some(_desktop) = desktop("a_text_field_shares_the_clipboard_with_other_apps") else {
+        return;
+    };
+    let app = App::start("test-app");
+    let keyboard = connect();
+    let field = field::FieldWindow::start();
+    let focus_field = || {
+        until("the field gets the focus", || {
+            let focus = keyboard.set_input_focus(InputFocus::PARENT, field.id, CURRENT_TIME);
+            focus.unwrap().ignore_error();
+            let focus = keyboard.get_input_focus().unwrap().reply().unwrap();
+            focus.focus == field.id
+        });
+    };
+
+    app.own_clipboard(text("Grüße"));
+    focus_field();
+    press_with_ctrl(&keyboard, KEY_V);
+    until("the text of the app is pasted", || field.text() == "Grüße");
+
+    // A picture is no text, and does no harm.
+    app.own_clipboard(vec![("image/png", vec![1, 2, 3])]);
+    press_with_ctrl(&keyboard, KEY_V);
+    key(&keyboard, KEY_PRESS_EVENT, KEY_K);
+    key(&keyboard, KEY_RELEASE_EVENT, KEY_K);
+    until("the field goes on", || field.text() == "Grüßek");
+
+    press_with_ctrl(&keyboard, KEY_A);
+    until("what is selected can be pasted with the mouse", || {
+        let mut clipboard = arboard::Clipboard::new().unwrap();
+        let primary = clipboard.get().clipboard(LinuxClipboardKind::Primary);
+        primary.text().is_ok_and(|text| text == "Grüßek")
+    });
+    // It belongs to clipt9n, so it isn't what another app highlighted.
+    let selection = clipt9n::platform::current().read_selection();
+    assert_eq!(selection, SelectionRead::Unavailable);
+    press_with_ctrl(&keyboard, KEY_C);
+    until("the text is copied", || {
+        clipboard_text().as_deref() == Some("Grüßek")
+    });
+
+    // Reading a selection puts back what came from the field.
+    app.focus(0);
+    app.select(0, 0, "Guten Morgen");
+    let snapshot = capture(&mut system(), CapturePurpose::Replace).unwrap();
+    assert_eq!(snapshot.selected_text, "Guten Morgen");
+    app.select(0, 0, "");
+    press_with_ctrl(&keyboard, KEY_V);
+    until("the app pastes it", || app.text(0, 0) == "Grüßek");
 }
 
 /// A Wayland session, as far as the environment says. The X server is there
@@ -933,7 +1020,7 @@ fn a_held_shortcut_never_sets_off_another_one() {
         [SHIFT, CTRL, KEY_K, ALT],
         [ALT, KEY_K, CTRL, SHIFT],
     ] {
-        for time in [50, 200, 1_000] {
+        for time in [50, 200, 1_000, 2_000] {
             let what = format!("released {release:?} after {time} ms");
             let mut io = system();
             app.own_clipboard(text("mine"));
@@ -950,7 +1037,7 @@ fn a_held_shortcut_never_sets_off_another_one() {
             };
             assert_eq!(app.meanings(), vec!["ctrl+c"; copies], "{what}");
             assert_eq!(clipboard_text().as_deref(), Some("mine"), "{what}");
-            assert!(time < 1_000 || copies == 0, "it gives up: {what}");
+            assert_eq!(copies == 0, time > 1_500, "it gives up in the end: {what}");
 
             // The next one is pressed just before the result is pasted.
             let snapshot = capture(&mut io, CapturePurpose::Replace).unwrap();
@@ -959,7 +1046,7 @@ fn a_held_shortcut_never_sets_off_another_one() {
             let (target, source) = (&snapshot.target, &snapshot.selected_text);
             let pasted = std::thread::scope(|scope| {
                 scope.spawn(hold(release, time));
-                io.paste_if_target_current(target, source).unwrap()
+                io.paste_if_target_current(target, source, None).unwrap()
             });
             app.settle();
             assert_eq!(set_off(), [0; 0], "pasting, {what}");
@@ -968,6 +1055,57 @@ fn a_held_shortcut_never_sets_off_another_one() {
             app.state().pressed.clear();
         }
     }
+}
+
+/// The same for another shortcut on the letter K itself: the held key
+/// repeats, and without Shift it is that one.
+#[test]
+fn the_rest_of_a_held_shortcut_is_not_another_one() {
+    let Some(_desktop) = desktop("the_rest_of_a_held_shortcut_is_not_another_one") else {
+        return;
+    };
+    let on_k = |modifiers| HotKey::new(Some(modifiers), Code::KeyK);
+    let control_alt = Modifiers::CONTROL | Modifiers::ALT;
+    let (long, short) = (on_k(control_alt | Modifiers::SHIFT), on_k(control_alt));
+    let shortcuts = Shortcuts::register(&[on_k(Modifiers::CONTROL), long, short]);
+    let keyboard = connect();
+    let press = |codes: &[u8], event: u8| {
+        for code in codes {
+            key(&keyboard, event, *code);
+        }
+    };
+    let mut held = HeldShortcut::default();
+    // What the system reports as pressed, and what the app makes of it.
+    let mut pressed = || {
+        // It is looked for every 50 ms.
+        std::thread::sleep(Duration::from_millis(300));
+        let (mut all, mut new) = (Vec::new(), Vec::new());
+        for reported in shortcuts.reported.try_iter() {
+            let id = reported.event.id;
+            if reported.event.state == HotKeyState::Released {
+                held.released(id);
+                continue;
+            }
+            all.push(id);
+            new.extend(held.is_new_press(reported).then_some(id));
+        }
+        (all, new)
+    };
+    for _ in 0..3 {
+        press(&[CTRL, ALT, SHIFT, KEY_K], KEY_PRESS_EVENT);
+        // Until the key repeats.
+        std::thread::sleep(Duration::from_millis(1_000));
+        press(&[SHIFT], KEY_RELEASE_EVENT);
+        std::thread::sleep(Duration::from_millis(200));
+        press(&[KEY_K], KEY_RELEASE_EVENT);
+        let (long, short) = (long.id(), short.id());
+        assert_eq!(pressed(), (vec![long, short], vec![long]));
+        // Pressed for real, right after that.
+        press(&[KEY_K], KEY_PRESS_EVENT);
+        press(&[KEY_K, ALT, CTRL], KEY_RELEASE_EVENT);
+        assert_eq!(pressed(), (vec![short], vec![short]));
+    }
+    shortcuts.give_up(&keyboard, KEY_K);
 }
 
 /// Whatever the user has a shortcut on, the app's own `Ctrl+C` is not one of
@@ -1040,7 +1178,7 @@ fn a_shortcut_that_is_held_too_long_again_and_again_is_not_stuck() {
             capture(&mut io, CapturePurpose::Replace)
         })
     };
-    for (ctrl_for, letter_for) in [(1200, 1200), (50, 1000)] {
+    for (ctrl_for, letter_for) in [(2200, 2200), (50, 2000)] {
         for time in 1..=2 {
             let slow = press(ctrl_for, letter_for);
             assert!(matches!(slow, Err(TranslateError::KeysHeld)), "{time}");
@@ -1082,7 +1220,7 @@ fn a_window_switch_while_alt_is_held_sends_no_key_anywhere() {
     });
     assert_eq!(check, SelectionCheck::Different);
     assert_eq!(
-        io.paste_if_target_current(&snapshot.target, &snapshot.selected_text)
+        io.paste_if_target_current(&snapshot.target, &snapshot.selected_text, None)
             .unwrap(),
         PasteDisposition::TargetChanged
     );
@@ -1091,7 +1229,7 @@ fn a_window_switch_while_alt_is_held_sends_no_key_anywhere() {
     app.focus(0);
     key(&keyboard, KEY_PRESS_EVENT, ALT);
     assert_eq!(
-        io.paste_if_target_current(&snapshot.target, &snapshot.selected_text)
+        io.paste_if_target_current(&snapshot.target, &snapshot.selected_text, None)
             .unwrap(),
         PasteDisposition::TargetChanged
     );
@@ -1141,6 +1279,46 @@ fn a_terminal_that_gets_the_focus_during_the_capture_gets_no_key() {
             }
             other.settle();
             assert_eq!(other.meanings().len(), copies, "not copied from again");
+        }
+    }
+}
+
+#[test]
+fn a_window_switch_while_the_shortcut_is_held_sends_no_key_anywhere() {
+    let Some(_desktop) =
+        desktop("a_window_switch_while_the_shortcut_is_held_sends_no_key_anywhere")
+    else {
+        return;
+    };
+    let terminal = App::start("xterm");
+    let editor = App::start("code");
+    let app = App::start("test-app");
+    app.own_clipboard(text("mine"));
+    let keyboard = connect();
+    // The last one is another window of the same app.
+    for (other, window) in [(&terminal, 0), (&editor, 0), (&app, 1)] {
+        for purpose in [CapturePurpose::Picker, CapturePurpose::Replace] {
+            app.focus(0);
+            app.settle();
+            app.state().pressed.clear();
+            other.state().pressed.clear();
+            let mut io = system();
+            key(&keyboard, KEY_PRESS_EVENT, CTRL);
+            let captured = std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    std::thread::sleep(Duration::from_millis(1_000));
+                    other.focus(window);
+                    std::thread::sleep(Duration::from_millis(200));
+                    key(&keyboard, KEY_RELEASE_EVENT, CTRL);
+                });
+                capture(&mut io, purpose)
+            });
+            assert!(matches!(captured, Err(TranslateError::NoSelectedText)));
+            app.settle();
+            other.settle();
+            assert_eq!(app.meanings(), [""; 0]);
+            assert_eq!(other.meanings(), [""; 0]);
+            assert_eq!(clipboard_text().as_deref(), Some("mine"));
         }
     }
 }
@@ -1495,4 +1673,33 @@ fn a_latched_modifier_counts_as_held() {
     assert_eq!(sent.unwrap(), ChordResult::Sent);
     until("the key arrives", || !app.state().pressed.is_empty());
     assert_eq!(app.meanings(), ["ctrl+c"]);
+}
+
+/// The window manager says what its panels leave free.
+#[test]
+fn the_work_area_comes_from_the_window_manager() {
+    let Some(_desktop) = desktop("the_work_area_comes_from_the_window_manager") else {
+        return;
+    };
+    let conn = connect();
+    let root = conn.setup().roots[0].root;
+    let atom = |name: &[u8]| conn.intern_atom(false, name).unwrap().reply().unwrap().atom;
+    let (area, current) = (atom(b"_NET_WORKAREA"), atom(b"_NET_CURRENT_DESKTOP"));
+    let set = |property, numbers: &[u32]| {
+        let (mode, kind) = (PropMode::REPLACE, AtomEnum::CARDINAL);
+        let set = conn.change_property32(mode, root, property, kind, numbers);
+        set.unwrap().check().unwrap();
+    };
+    let named = || clipt9n::platform::current().desktop_work_area();
+    set(area, &[0, 0, 1280, 760, 0, 30, 1280, 770]);
+    assert_eq!(named(), Some([0, 0, 1280, 760]));
+    set(current, &[1]);
+    assert_eq!(named(), Some([0, 30, 1280, 800]));
+    for property in [area, current] {
+        conn.delete_property(root, property)
+            .unwrap()
+            .check()
+            .unwrap();
+    }
+    assert_eq!(named(), None);
 }

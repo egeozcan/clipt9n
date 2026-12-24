@@ -169,7 +169,9 @@ impl super::ClipApp {
             .any(|c| matches!(c, super::keys::Command::History(HistoryCommand::Escape)));
         if !commands.is_empty() {
             for command in commands {
-                let super::keys::Command::History(command) = command;
+                let super::keys::Command::History(command) = command else {
+                    continue;
+                };
                 let o = crate::ui::history::apply_command(ctx, &mut model, command);
                 outcome = outcome.or(o);
             }

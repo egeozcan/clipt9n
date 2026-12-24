@@ -1103,15 +1103,18 @@ fn draw_key_field(
         let h = theme::control_height(ui.ctx());
         let (session, provider) = (model.session, model.provider.clone());
         let key_str: &mut String = &mut model.key;
-        let resp = ui.add_sized(
-            vec2(ui.available_width() - h - space::S, h),
-            // Per-provider widget identity: undo history of a key typed
-            // for one provider can't restore it into another's draft.
-            TextEdit::singleline(key_str)
-                .id(session.field_id(("api_key", provider.as_str())))
-                .password(!model.show_key)
-                .hint_text("Paste your key"),
-        );
+        // Per-provider widget identity: undo history of a key typed
+        // for one provider can't restore it into another's draft.
+        let id = session.field_id(("api_key", provider.as_str()));
+        let resp = widgets::secret_field(ui, id, |ui| {
+            ui.add_sized(
+                vec2(ui.available_width() - h - space::S, h),
+                TextEdit::singleline(key_str)
+                    .id(id)
+                    .password(!model.show_key)
+                    .hint_text("Paste your key"),
+            )
+        });
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::PasswordInput, true, "API key"));
         widgets::focus_ring(ui, &resp);
         if resp.changed() && matches!(model.phase, WizardPhase::Error) {

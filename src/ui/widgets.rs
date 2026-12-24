@@ -312,6 +312,23 @@ fn is_accesskit_focus(event: &egui::Event) -> bool {
     )
 }
 
+/// Shows the text field `id` for a secret. What is in it never reaches a
+/// clipboard, also not while it is shown as plain text: Copy and Cut do
+/// nothing, and selecting it doesn't offer it to other apps, as X11 and
+/// Wayland do with selected text.
+pub fn secret_field<R>(ui: &mut Ui, id: Id, add: impl FnOnce(&mut Ui) -> R) -> R {
+    if ui.memory(|m| m.has_focus(id)) {
+        ui.input_mut(|i| {
+            i.events
+                .retain(|event| !matches!(event, egui::Event::Copy | egui::Event::Cut));
+        });
+    }
+    let commands = ui.output(|o| o.commands.len());
+    let shown = add(ui);
+    ui.output_mut(|o| o.commands.truncate(commands));
+    shown
+}
+
 pub fn focus_ring(ui: &Ui, resp: &Response) {
     focus_ring_radius(ui, resp, RADIUS_CONTROL);
 }
@@ -724,6 +741,65 @@ pub fn icon_button(ui: &mut Ui, icon: Icon, a11y_label: &str) -> Response {
 }
 
 // ===================================================================
+// Menus and combo boxes
+// ===================================================================
+
+/// An item of an open menu or combo box: `true` when it is chosen, which
+/// closes the menu. egui closes one only for a click of the pointer, not
+/// for Enter, Space or a screen reader.
+pub fn menu_item(ui: &mut Ui, selected: bool, label: impl Into<egui::WidgetText>) -> bool {
+    let label: egui::WidgetText = label.into();
+    let resp = ui.selectable_label(selected, label);
+    focus_ring(ui, &resp);
+    let chosen = resp.clicked();
+    if chosen {
+        ui.close();
+    }
+    chosen
+}
+
+/// [`menu_item`] for one of the values `current` can have.
+pub fn menu_value<T: PartialEq>(
+    ui: &mut Ui,
+    current: &mut T,
+    value: T,
+    label: impl Into<egui::WidgetText>,
+) {
+    if menu_item(ui, *current == value, label) {
+        *current = value;
+    }
+}
+
+/// Show a combo box with [`menu_item`]s, and its focus ring.
+pub fn combo_box(ui: &mut Ui, combo: egui::ComboBox, items: impl FnOnce(&mut Ui)) -> Response {
+    let shown = combo.show_ui(ui, items);
+    let button = shown.response;
+    if shown.inner.is_some() {
+        let open = egui::ComboBox::is_open(ui.ctx(), button.id);
+        menu_shown(ui, &button, open);
+    }
+    focus_ring(ui, &button);
+    button
+}
+
+/// The menu of `button`: opens with it, and has [`menu_item`]s.
+pub fn button_menu(ui: &mut Ui, button: &Response, items: impl FnOnce(&mut Ui)) {
+    if egui::Popup::menu(button).show(items).is_some() {
+        let popup = egui::Popup::default_response_id(button);
+        let open = egui::Popup::is_id_open(ui.ctx(), popup);
+        menu_shown(ui, button, open);
+    }
+}
+
+/// A menu closed by keyboard gives the focus back to its button; it would
+/// otherwise be nowhere, and Tab start from the top of the window.
+fn menu_shown(ui: &Ui, button: &Response, still_open: bool) {
+    if !still_open && !ui.input(|i| i.pointer.any_click()) {
+        button.request_focus();
+    }
+}
+
+// ===================================================================
 // Checkbox
 // ===================================================================
 
@@ -1012,6 +1088,13 @@ pub fn key_spoken(spec: &str, mac: bool) -> String {
 
 fn kbd_font() -> FontId {
     FontId::monospace(size::CAPTION)
+}
+
+/// Text of a shortcut spec as [`kbd`] shows it, without the cap.
+pub fn key_text(ui: &Ui, spec: &str) -> String {
+    let font = kbd_font();
+    ui.ctx()
+        .fonts_mut(|f| key_label(spec, cfg!(target_os = "macos"), |c| f.has_glyph(&font, c)))
 }
 
 /// Platform-aware key cap (`⌘↵` on macOS, `Ctrl+Enter` elsewhere).
@@ -1468,27 +1551,6 @@ pub fn header(
     subtitle: Option<&str>,
     right: impl FnOnce(&mut Ui),
 ) -> Response {
-    header_impl(ui, title, subtitle, false, right)
-}
-
-/// [`header`] with something to know in place of the subtitle. It is read out
-/// as soon as it changes.
-pub fn header_with_status(
-    ui: &mut Ui,
-    title: &str,
-    status: &str,
-    right: impl FnOnce(&mut Ui),
-) -> Response {
-    header_impl(ui, title, Some(status), true, right)
-}
-
-fn header_impl(
-    ui: &mut Ui,
-    title: &str,
-    subtitle: Option<&str>,
-    is_status: bool,
-    right: impl FnOnce(&mut Ui),
-) -> Response {
     let p = theme::palette(ui);
     let (rect, drag) =
         ui.allocate_exact_size(vec2(ui.available_width(), HEADER_HEIGHT), Sense::DRAG);
@@ -1520,19 +1582,22 @@ fn header_impl(
             Stroke::new(1.0, p.accent_text.gamma_multiply(0.5)),
         );
     }
-    child.add(egui::Label::new(text::body_strong(title).color(p.ink)).selectable(false));
-    if let Some(sub) = subtitle {
-        let colour = if is_status { p.accent_text } else { p.ink_3 };
-        let sub = child.add(
-            egui::Label::new(text::small(sub).color(colour))
+    // A name the user gave leaves room for a subtitle.
+    let width = child.available_width() * if subtitle.is_some() { 0.5 } else { 1.0 };
+    child.scope(|ui| {
+        ui.set_max_width(width);
+        ui.add(
+            egui::Label::new(text::body_strong(title).color(p.ink))
                 .truncate()
                 .selectable(false),
         );
-        if is_status {
-            child.ctx().accesskit_node_builder(sub.id, |node| {
-                node.set_live(egui::accesskit::Live::Polite);
-            });
-        }
+    });
+    if let Some(sub) = subtitle {
+        child.add(
+            egui::Label::new(text::small(sub).color(p.ink_3))
+                .truncate()
+                .selectable(false),
+        );
     }
     child.with_layout(Layout::right_to_left(Align::Center), right);
     drag

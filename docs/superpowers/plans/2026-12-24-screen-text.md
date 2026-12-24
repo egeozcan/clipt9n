@@ -184,16 +184,23 @@ text, for a message (§3.3) and for the progress window:
   that goes down in the window says that it has the focus, should the news of that be missing.
 - *Whoever was typing chooses first and confirms with Enter.* No pause is long enough for somebody who types without looking and
   stops to think. A letter means nothing in the picker, so it is the sign of typing; so are a space as the first key, two different
-  digits, an input method, and a key that goes down in another app between the end of the drag and the opening of the window.
+  digits, an input method, copying or pasting (often the last thing before Enter), and a key that goes down in another app
+  between the end of the drag and the opening of the window.
   After it the rest lasts 1.5 s, and from then on a key that would run something (digit, Enter, Space, a button) only chooses it and
   moves the focus there. **Enter** runs it, but not before 1 s has passed. An Enter that comes sooner, and any other letter, start
   this again. Esc closes the picker as always.
+- *With more than nine actions the picker has a search field.* Once the keyboard is awake, letters go there and don't start
+  another rest, but they count as typing: they take back what was chosen, the first Enter or digit after them only chooses, and
+  the footer says so (`Enter  selects the first`). The rule for a window that a shortcut opened too late (your-own-actions,
+  `Enter  again to run`) isn't at work in a picker that opened by itself, and this one isn't at work after a shortcut: there it
+  is about keys that got lost, here about keys that weren't meant.
 
   Any second key would not do: in "on 3 May at 5", "room 11" or "see you at 5" and Enter the second one comes from typing as
   well. Simulated with people who look away for ten seconds, that sends up to every second text with digits. With Enter after a
   second, what is left are people who type with two fingers and end a line as short as "5" a second later (2 to 6 % of such lines).
 - *The picker says so* in the line beside its name, where nothing has to move for it, and to screen readers: `Typing is ignored for
-  a moment.`, `Pick an action, then press Enter.`, `Wait a moment, then press Enter.`, `Press Enter to run it.`
+  a moment.`, `Pick an action, then press Enter.`, `Wait a moment, then press Enter.`, `Press Enter to run.` Why an
+  action didn't run stands there instead, until the next key.
 
 Who just waits and presses a digit or Enter notices nothing of this. That is also its limit: a sentence that goes on with a
 digit after a break, with no key before it since the drag, looks the same. A click, the picker shortcut and the tray item end
@@ -858,9 +865,7 @@ use the new form. `blur_action(Showing)` for a clipboard text stays `Dismiss`.
 5. **Windows:** capture, overlay, OCR, CI steps.
 6. **Edit text** (§3.2). Separate commit; everything else works without it.
 7. **Shortcut:** `[screen]` in actions.toml, `reconcile`, Settings card, hint line. If the picker has the search field of "Your own
-   actions" by then: in a picker that opened by itself, letters are still dropped during the rest (§3.1). After it they may
-   filter, but they count as typing all the same, so the next Enter chooses the first match and only the one after it runs it. A
-   letter that filters doesn't have to start the rest again; it does take back what was chosen.
+   actions" by then: see §3.1.
 8. **Words:** README, CHANGELOG, `TESTING.md`, `LINUX-RUNTIME.txt`.
 
 ## 11. Rejected

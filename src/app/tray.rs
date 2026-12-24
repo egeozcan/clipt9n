@@ -104,7 +104,7 @@ impl super::ClipApp {
                 crate::tray::WarnReason::AccessibilityPermissionRevoked,
             );
         }
-        if self.hotkey_in_use {
+        if self.hotkey_in_use || !self.action_hotkeys.refused().is_empty() {
             return crate::tray::TrayStatus::Warn(crate::tray::WarnReason::HotkeyInUse);
         }
         if self.glossary_was_malformed_at_startup() {
