@@ -240,9 +240,10 @@ fn other_transient_views_never_overlap() {
         banner: Some(ui::result::COPY_FAILED.into()),
         item_id: 1,
         original: false,
+        tools: None,
     };
     check_view("review", 380.0, move |ui| {
-        let _ = ui::result::draw(ui, &rm);
+        let _ = ui::result::draw(ui, &mut rm.clone());
     });
 
     let tr = ui::translating::TranslatingModel {

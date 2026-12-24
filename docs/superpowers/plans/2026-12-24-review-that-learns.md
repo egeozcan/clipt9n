@@ -40,12 +40,15 @@ are shown on the buttons.
 |---|---|---|---|---|---|
 | Text or Changes | copies | copies | Later | act | `↵ copy · E edit · Esc later` |
 | Editor has focus | new line | copies | closes the editor, keeps the edits | are typed | `⌘↵ copy · Esc done` |
+| Editor open, but not focused | copies | copies | closes the editor | do nothing | `⌘↵ copy · Esc done` |
 | Input method composing | belongs to it | same | same | same | |
 
 **Letters act only without Ctrl, Alt, Cmd and Shift,** and not while a menu, `Show` or the question is open or their button
 is hidden. Otherwise Ctrl+S after editing would send the text as `Shorter`: today's handler uses `key_pressed`, which ignores
-modifiers. A letter is what the key writes, not where it is (Dvorak, Turkish F). E calls `mute_letter`, so a held E types
-nothing into the editor.
+modifiers. The same after Ctrl was let go and the held S repeats. A letter is what the key writes, not where it is (Dvorak,
+Turkish F, no AltGr+E); layouts without Latin letters have it where the Latin one is, as for Ctrl+C. A letter that acted is
+disarmed until its release, so a held E types nothing into the editor. (`mute_letter` isn't enough: it ends after 500 ms, and
+X11 waits 660 ms before the first repeat.) If Enter and a letter come in one frame, Enter counts.
 
 ### 2.2 Changes
 
@@ -67,7 +70,9 @@ For Fix grammar, Rewrite and Custom (against the source) and after a refinement 
 | Copy after editing | Copies the edited text. History stores exactly what was copied. |
 | Later | All versions stay with the held item; Copy there copies the one last shown. |
 | Another app gets focus | Editor open: the window stays, no longer on top (like Custom). Otherwise as today: held work. |
-| Undo | Text undo in the editor, and `Previous version`. **The version it leaves is kept and offered beside it: `Your edits  B`** (`Newer text  B` after a refinement). So B twice changes nothing; the icon goes further back, by position in `newer`, not by `made_from`, so every version stays reachable. |
+| The window is closed | Held work, with the edits, also while the editor is open. |
+| Everything deleted | Copy and Enter are off; Copy in the list of held work opens Review. |
+| Undo | Text undo in the editor, and `Previous version`. **The version it leaves is kept and offered beside it: `Your edits  B`** (`Newer text  B` after a refinement). B always goes to the version that was left, so B twice changes nothing; the icon goes further back, by position in `newer`, not by `made_from`, so every version stays reachable. |
 | Edit or refinement of an older version | Becomes the newest version. None is dropped before Copy or Discard. |
 | Flagged result, edited | The checks run again 400 ms after the last key. Solved problems leave the banner; none are added. |
 | Formatted result (native-selection), edited or refined | Copies plain text; the Source row says `Copies without formatting`. |
@@ -378,13 +383,16 @@ pub fn spoken(diff: &Diff<'_>) -> String;
 
 // src/app/held.rs: HeldKind::Result gains `draft: Draft`
 #[derive(Default, Clone)]
-pub struct Draft { pub newer: Vec<Version>, pub shown: usize, pub changes: bool, pub editing: bool }
-// `newer` only grows; 0 = the first result. Part B adds `remember: Option<bool>`: None = no tick was shown
+pub struct Draft { pub newer: Vec<Version>, pub shown: usize, left: Option<usize>, pub changes: bool, pub editing: bool,
+                   session: EditorSession }
+// `newer` only grows, except that an edit that was taken back leaves no version; 0 = the first result. Part B adds `remember: Option<bool>`: None = no tick was shown
 pub struct Version { pub text: String, pub made_from: usize, pub refined: bool }    // A6 adds findings and html
 // AppState::Translating and ConfirmingSize gain `refine_of: Option<Box<HeldWork>>`, handled like `retry_of`
 
 // src/ui/result.rs
-pub enum ResultOutcome { Copy, Later, Discard, Changes(bool), Edit(bool), Edited(String), Show(usize), Refine(Refinement) }
+pub enum ResultOutcome { Copy, Later, Discard, Changes(bool), Edit(bool), Show(usize), Refine(Refinement) }
+// Typing changes `model.result_text`, so text and a click or Ctrl+Enter of the same frame both count.
+pub fn draw(ui: &mut Ui, model: &mut ResultModel) -> Option<ResultOutcome>;
 pub fn wanted_height(ctx: &Context, model: &ResultModel) -> f32;
 ```
 
@@ -392,9 +400,10 @@ pub fn wanted_height(ctx: &Context, model: &ResultModel) -> f32;
   non-letters between them are joined, but not across a line break. Texts with more than 1,500 edits go by line first and
   then 1,500 edits at a time (a long text with one typo per sentence is not "mostly rewritten"); from where less stays than
   changes, the rest is one replacement.
-- **Editor:** a labelled `TextEdit` with an id from `EditorSession`, so undo never crosses into another result. Esc and
-  Cmd/Ctrl+Enter are taken first, as in Custom (`app/prompt.rs:710`). The five letters join `is_command_key`, judged by
-  the logical key; the arming still follows the release by the physical one.
+- **Editor:** a labelled `TextEdit` with an id from `EditorSession` and the version, so undo never crosses into another
+  result or version. Esc and Cmd/Ctrl+Enter are taken first, as in Custom (`app/prompt.rs:710`). `KeyArming::execute` also
+  disarms the five letters, judged by the logical key; the arming still follows the release by the physical one. If an input
+  method keeps the release for itself, the letter is armed again after 2 s without a repeat.
 - `blur_action` returns `Stay` while `editing` or the question is open; `floats_only_when_focused` includes it.
 
 ### 6.2 Memory
@@ -515,7 +524,7 @@ Each step compiles, lints and passes on its own. *Checked* = types needed from c
 | | Step | Checked |
 |---|---|---|
 | A1 | `diff.rs` with corpora | **none** |
-| A2 | `Draft` with versions, Edit, letters, `mute_letter`, blur, History gets the copied text | **none** |
+| A2 | `Draft` with versions, Edit, letters, arming, blur, History gets the copied text | **none** |
 | A3 | `Changes` | **none** |
 | A4 | Refinements as Custom jobs, `refine_of`, size question, glossary terms | **none** |
 | A5 | `wanted_height`, giving way, the height test | **none**; `ResultModel.check` is one more banner text |

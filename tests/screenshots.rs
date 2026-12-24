@@ -162,6 +162,12 @@ fn render_settings_actions() {
 /// History and Setup only (editor windows migrated to the palette).
 #[test]
 #[ignore]
+fn render_review_screens() {
+    render_review();
+}
+
+#[test]
+#[ignore]
 fn render_history_setup_screens() {
     render_history_and_setup();
 }
@@ -504,11 +510,12 @@ fn render_transient_windows() {
         banner: None,
         item_id: 1,
         original: false,
+        tools: None,
     };
     shoot_themed("05_review", Vec2::new(520.0, 380.0), {
         let rm = rm.clone();
         move |ui| {
-            let _ = ui::result::draw(ui, &rm);
+            let _ = ui::result::draw(ui, &mut rm.clone());
         }
     });
     let rm = ui::result::ResultModel {
@@ -519,7 +526,7 @@ fn render_transient_windows() {
         "05b_review_copy_failed",
         Vec2::new(520.0, 380.0),
         move |ui| {
-            let _ = ui::result::draw(ui, &rm);
+            let _ = ui::result::draw(ui, &mut rm.clone());
         },
     );
 
@@ -1145,4 +1152,65 @@ fn render_settings_glossary_templates() {
             let _ = ui::templates::draw(ui, &mut t);
         },
     );
+}
+
+/// The Review window with its tools, in every state.
+fn render_review() {
+    use ui::result::{Next, ResultModel, Tools};
+    let base = ResultModel {
+        result_text: "I went to the office yesterday, and the meeting was cancelled because \
+                      nobody came. Can we meet on Thursday instead?"
+            .into(),
+        action_label: "Fix grammar".into(),
+        source_char_count: 126,
+        source_text: "I has went to the office yesterday and the meeting were cancelled \
+                      becouse nobody have came. Can we meet on thursday instead?"
+            .into(),
+        item_id: 1,
+        tools: Some(Tools::default()),
+        ..Default::default()
+    };
+    let field = egui::Id::unique("screenshot editor");
+    let with = |tools: Tools| ResultModel {
+        tools: Some(tools),
+        ..base.clone()
+    };
+    for (name, model) in [
+        ("30_review_tools", base.clone()),
+        (
+            "31_review_edited",
+            with(Tools {
+                version: 1,
+                ..Default::default()
+            }),
+        ),
+        (
+            "32_review_went_back",
+            with(Tools {
+                version: 1,
+                next: Some(Next::User),
+                switches_to_next: true,
+                ..Default::default()
+            }),
+        ),
+        (
+            "33_review_editor",
+            with(Tools {
+                editing: Some(field),
+                version: 1,
+                ..Default::default()
+            }),
+        ),
+    ] {
+        for (narrow, width) in [("", 520.0), ("_416", 416.0)] {
+            let model = model.clone();
+            shoot_themed(
+                &format!("{name}{narrow}"),
+                Vec2::new(width, 420.0),
+                move |ui| {
+                    let _ = ui::result::draw(ui, &mut model.clone());
+                },
+            );
+        }
+    }
 }

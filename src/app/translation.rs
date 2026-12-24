@@ -349,7 +349,7 @@ impl super::ClipApp {
         tracing::info!(slot = job.slot, "translation complete");
         let review = job.review;
         if review {
-            let item = self.held_item(job, HeldKind::Result { text, reason: None });
+            let item = self.held_item(job, HeldKind::result(text, None));
             self.present_or_hold(ctx, item, None, visible, "Result ready");
             return;
         }
@@ -363,7 +363,7 @@ impl super::ClipApp {
                 self.dismiss_to_idle(ctx);
             }
             Err(reason) => {
-                let item = self.held_item(job, HeldKind::Result { text, reason: None });
+                let item = self.held_item(job, HeldKind::result(text, None));
                 self.present_or_hold(ctx, item, Some(reason), visible, "Result held");
             }
         }

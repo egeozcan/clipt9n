@@ -15,6 +15,7 @@ mod action_shortcut_tests;
 mod action_tests;
 pub(crate) mod atomic;
 mod channels;
+mod draft;
 #[cfg(test)]
 mod flow_tests;
 mod glossary;
@@ -28,6 +29,9 @@ mod prompt;
 mod providers;
 mod pure;
 mod replace;
+mod review;
+#[cfg(test)]
+mod review_tests;
 mod settings;
 mod setup;
 mod templates;

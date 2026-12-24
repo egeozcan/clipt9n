@@ -8,7 +8,7 @@ use egui::{Key, ViewportCommand};
 
 use crate::desktop_io::{CapturePurpose, SelectionSnapshot};
 use crate::translator::Action;
-use crate::ui::{custom_prompt as prompt_custom, prompt, result, size_confirm, translating};
+use crate::ui::{custom_prompt as prompt_custom, prompt, size_confirm, translating};
 
 use super::held::{HeldWork, Job, Request};
 use super::keys::{Command, PickerKey};
@@ -682,67 +682,6 @@ impl super::ClipApp {
             self.hold(*item);
         }
         self.dismiss_to_idle(ctx);
-    }
-
-    pub(super) fn update_showing_result(
-        &mut self,
-        ui: &mut egui::Ui,
-        item: HeldWork,
-        banner: Option<String>,
-    ) {
-        let ctx = &ui.ctx().clone();
-        let Some(text) = item.text() else {
-            self.show_item(item, banner);
-            return;
-        };
-        let model = result::ResultModel {
-            original: matches!(item.kind, super::held::HeldKind::Original),
-            result_text: text.to_string(),
-            action_label: item.job.action_label.clone(),
-            source_char_count: item.job.source_text.chars().count(),
-            source_text: item.job.source_text.clone(),
-            banner: banner.clone(),
-            item_id: item.id,
-        };
-        let click = result::draw(ui, &model);
-        // Esc is never destructive: the result goes to Held work. Enter
-        // copies only when no focused control (Source, a button) owns it.
-        let key = if ctx.input(|i| i.key_pressed(Key::Escape)) {
-            Some(result::ResultOutcome::Later)
-        } else if result::copy_enabled(ctx) && crate::ui::widgets::unowned_enter(ctx) {
-            // Enter copies only once the result is actually visible.
-            Some(result::ResultOutcome::Copy)
-        } else {
-            None
-        };
-        self.app_state = AppState::ShowingResult { item, banner };
-        // `execute` even when the view stays (a failed Copy): the key is
-        // disarmed, so a held Enter doesn't retry the copy on repeat.
-        if let Some(outcome) = click.or(key).filter(|_| self.execute(ctx)) {
-            self.apply_result_outcome(ctx, outcome);
-        }
-    }
-
-    /// Effects of the Review result window, separated from drawing.
-    pub(super) fn apply_result_outcome(
-        &mut self,
-        ctx: &egui::Context,
-        outcome: result::ResultOutcome,
-    ) {
-        match outcome {
-            result::ResultOutcome::Later => self.later(ctx),
-            result::ResultOutcome::Discard => {
-                tracing::info!("result discarded");
-                self.dismiss_to_idle(ctx);
-            }
-            result::ResultOutcome::Copy => {
-                if let AppState::ShowingResult { item, .. } =
-                    std::mem::replace(&mut self.app_state, AppState::Idle)
-                {
-                    self.copy_result(ctx, item);
-                }
-            }
-        }
     }
 
     /// The row a routed key runs, and whether it opens Review: looked up in

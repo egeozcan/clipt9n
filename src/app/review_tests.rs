@@ -1,0 +1,653 @@
+//! Review by keyboard: Enter copies and does nothing else, letters press
+//! their button and nothing more, and no edit is ever lost.
+
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use egui::{Event, ImeEvent, Key, Modifiers};
+
+use super::channels::HotkeyAction;
+use super::flow_tests::{
+    blur, enter, finish, focus, frame, frame_focus, held_kinds, job, key_event, native_close,
+    new_app, tab_to, translating,
+};
+use super::held::{HeldKind, HeldWork};
+use super::test_support::FakeDesktop;
+use super::{AppState, ClipApp};
+use crate::history::store::{History, QueryFilter};
+use crate::ui::held::HeldListOutcome;
+
+/// Review on screen for a result of `Hallo`.
+struct Review {
+    _dir: tempfile::TempDir,
+    app: ClipApp,
+    desktop: Arc<Mutex<FakeDesktop>>,
+    ctx: egui::Context,
+}
+
+impl Review {
+    fn of(result: &str) -> Self {
+        let (dir, mut app, desktop) = new_app();
+        translating(&mut app, job("Hallo", true), true);
+        finish(&mut app, Ok(result.into()));
+        let mut review = Self {
+            _dir: dir,
+            app,
+            desktop,
+            ctx: super::flow_tests::ctx(),
+        };
+        review.frame(vec![]);
+        review
+    }
+
+    fn frame(&mut self, events: Vec<Event>) {
+        frame(&mut self.app, &self.ctx, events);
+    }
+
+    /// Press and release `key`, which writes `text`.
+    fn press(&mut self, key: Key, text: &str) {
+        self.frame(down(key, None, Modifiers::NONE, text));
+        self.frame(vec![key_event(key, false, Modifiers::NONE)]);
+    }
+
+    /// Press and release the key of a letter.
+    fn letter(&mut self, letter: char) {
+        self.press(letter_key(letter), &letter.to_string());
+    }
+
+    /// As a keyboard does it, one frame per press and release.
+    fn write(&mut self, text: &str) {
+        for c in text.chars() {
+            match c {
+                '\n' => self.press(Key::Enter, ""),
+                _ => self.press(letter_key(c), &c.to_string()),
+            }
+        }
+    }
+
+    fn escape(&mut self) {
+        self.press(Key::Escape, "");
+    }
+
+    fn command_enter(&mut self) {
+        self.frame(down(Key::Enter, None, Modifiers::COMMAND, ""));
+        self.frame(vec![key_event(Key::Enter, false, Modifiers::COMMAND)]);
+    }
+
+    /// Click the control labelled `label`.
+    fn click(&mut self, label: &str) {
+        self.ctx.enable_accesskit();
+        let mut input = egui::RawInput::default();
+        self.app.preprocess_input(&mut input);
+        let mut output = self.ctx.run_ui(input, |ui| self.app.render(ui));
+        output.textures_delta.clear();
+        let nodes = output.platform_output.accesskit_update.unwrap().nodes;
+        let (_, node) = nodes
+            .iter()
+            .find(|(_, node)| node.label() == Some(label))
+            .unwrap_or_else(|| panic!("no {label}"));
+        let bounds = node.bounds().unwrap();
+        let pos = egui::pos2(
+            ((bounds.x0 + bounds.x1) / 2.0) as f32,
+            ((bounds.y0 + bounds.y1) / 2.0) as f32,
+        );
+        let button = |pressed| Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        self.frame(vec![Event::PointerMoved(pos)]);
+        self.frame(vec![button(true)]);
+        self.frame(vec![button(false)]);
+    }
+
+    fn item(&self) -> &HeldWork {
+        match &self.app.app_state {
+            AppState::ShowingResult { item, .. } => item,
+            other => panic!("Review is gone: {}", other.label()),
+        }
+    }
+
+    fn text(&self) -> &str {
+        self.item().text().unwrap()
+    }
+
+    fn editing(&self) -> bool {
+        self.item().is_edited_now()
+    }
+
+    fn copied(&self) -> Vec<String> {
+        self.desktop.lock().unwrap().writes.clone()
+    }
+
+    /// Every text that is still there.
+    fn all_texts(&self) -> Vec<String> {
+        all_texts(self.item())
+    }
+}
+
+fn all_texts(item: &HeldWork) -> Vec<String> {
+    let HeldKind::Result { text, draft, .. } = &item.kind else {
+        panic!("not a result");
+    };
+    let newer = draft.newer.iter().map(|version| version.text.clone());
+    std::iter::once(text.clone()).chain(newer).collect()
+}
+
+fn letter_key(c: char) -> Key {
+    Key::from_name(&c.to_ascii_uppercase().to_string()).unwrap_or(Key::Space)
+}
+
+/// What a press sends: the key, and right behind it the text it writes.
+fn down(key: Key, physical_key: Option<Key>, modifiers: Modifiers, text: &str) -> Vec<Event> {
+    let mut events = vec![Event::Key {
+        key,
+        physical_key,
+        pressed: true,
+        repeat: false,
+        modifiers,
+    }];
+    if !text.is_empty() {
+        events.push(Event::Text(text.into()));
+    }
+    events
+}
+
+// ---------------------------------------------------------------------
+// Enter and Esc
+// ---------------------------------------------------------------------
+
+#[test]
+fn edit_and_copy_by_keyboard_alone() {
+    let mut review = Review::of("Hello Tom");
+    review.letter('e');
+    assert!(review.editing());
+    review.press(Key::End, "");
+    review.write("my");
+    assert_eq!(review.text(), "Hello Tommy", "the letters are typed");
+    review.press(Key::Enter, "");
+    review.write("bye");
+    assert_eq!(review.text(), "Hello Tommy\nbye", "Enter is a new line");
+    assert!(review.copied().is_empty());
+
+    review.command_enter();
+    assert_eq!(review.copied(), ["Hello Tommy\nbye"]);
+    assert!(matches!(review.app.app_state, AppState::Idle));
+}
+
+#[test]
+fn esc_closes_the_editor_and_only_the_next_one_the_window() {
+    let mut review = Review::of("Hello");
+    review.letter('e');
+    review.write("x");
+    // Held: its repeats don't go on to the window.
+    for _ in 0..5 {
+        review.frame(vec![key_event(Key::Escape, true, Modifiers::NONE)]);
+    }
+    assert!(!review.editing());
+    assert_eq!(review.text(), "xHello", "the edit stays");
+    review.frame(vec![key_event(Key::Escape, false, Modifiers::NONE)]);
+
+    review.press(Key::Enter, "");
+    assert_eq!(review.copied(), ["xHello"], "Enter copies again");
+
+    let mut review = Review::of("Hello");
+    review.escape();
+    assert_eq!(held_kinds(&review.app), ["result"]);
+}
+
+/// Enter copies unless a button or the editor has the focus, whatever was
+/// clicked before.
+#[test]
+fn enter_copies_after_every_way_to_get_there() {
+    type Step = fn(&mut Review);
+    let ways: [(&str, Step); 7] = [
+        ("nothing", |_| {}),
+        ("the editor closed by Esc", |r| {
+            r.letter('e');
+            r.write("x");
+            r.escape();
+        }),
+        ("the editor closed by its button", |r| {
+            r.click("Edit");
+            r.write("x");
+            r.click("Edit");
+        }),
+        ("the editor open, but not focused", |r| {
+            r.letter('e');
+            r.write("x");
+            r.click("Source");
+        }),
+        ("the previous version by letter", |r| {
+            r.letter('e');
+            r.write("x");
+            r.escape();
+            r.letter('b');
+        }),
+        ("the previous version by its button", |r| {
+            r.letter('e');
+            r.write("x");
+            r.click("Previous version");
+        }),
+        ("the source opened and closed", |r| {
+            r.click("Source");
+            r.click("Source");
+        }),
+    ];
+    for (way, step) in ways {
+        let mut review = Review::of("Hello");
+        step(&mut review);
+        let shown = review.text().to_string();
+        assert!(review.copied().is_empty(), "{way}: nothing copied yet");
+        review.press(Key::Enter, "");
+        assert_eq!(review.copied(), [shown], "{way}");
+    }
+}
+
+#[test]
+fn an_empty_text_is_not_copied() {
+    let mut review = Review::of("a");
+    review.letter('e');
+    review.press(Key::Delete, "");
+    assert_eq!(review.text(), "");
+    review.command_enter();
+    review.escape();
+    review.press(Key::Enter, "");
+    assert!(review.copied().is_empty());
+    assert_eq!(review.all_texts(), ["a", ""]);
+
+    // From the list neither: Review opens, with the way back.
+    review.escape();
+    let id = review.app.held[0].id;
+    review.app.open_held_list(false);
+    review
+        .app
+        .apply_held_list_outcome(&review.ctx, HeldListOutcome::Copy(id));
+    review.frame(vec![]);
+    assert!(review.copied().is_empty());
+    review.letter('b');
+    review.press(Key::Enter, "");
+    assert_eq!(review.copied(), ["a"]);
+}
+
+// ---------------------------------------------------------------------
+// Letters
+// ---------------------------------------------------------------------
+
+/// Ctrl+S after editing is a habit, not a wish for another text.
+#[test]
+fn letters_with_a_modifier_do_nothing() {
+    let mut review = Review::of("Hello");
+    review.letter('e');
+    review.write("x");
+    review.escape();
+    let before = review.item().clone();
+    for modifiers in [
+        Modifiers::CTRL,
+        Modifiers::COMMAND,
+        Modifiers::MAC_CMD | Modifiers::COMMAND,
+        Modifiers::ALT,
+        Modifiers::SHIFT,
+        Modifiers::CTRL | Modifiers::ALT,
+    ] {
+        for letter in ['c', 'e', 's', 'f', 'b'] {
+            let key = letter_key(letter);
+            // Some systems send the text as well.
+            for text in ["", &letter.to_string(), &letter.to_uppercase().to_string()] {
+                review.frame(down(key, None, modifiers, text));
+                // Ctrl is let go first: the letter repeats without it.
+                for _ in 0..3 {
+                    review.frame(down(key, None, Modifiers::NONE, &letter.to_string()));
+                }
+                review.frame(vec![key_event(key, false, Modifiers::NONE)]);
+                assert!(!review.editing(), "{modifiers:?} {letter}");
+                assert_eq!(review.text(), before.text().unwrap());
+                assert_eq!(review.all_texts(), all_texts(&before));
+            }
+        }
+    }
+    assert!(review.copied().is_empty());
+}
+
+/// What the key writes counts, not where it is.
+#[test]
+fn a_letter_is_what_the_key_writes() {
+    let opens = |key, physical, text: &str| {
+        let mut review = Review::of("Hello");
+        review.frame(down(key, Some(physical), Modifiers::NONE, text));
+        review.frame(vec![]);
+        review.editing()
+    };
+    assert!(opens(Key::E, Key::E, "e"));
+    assert!(opens(Key::E, Key::E, "E"), "Caps Lock");
+    assert!(opens(Key::E, Key::D, "e"), "Dvorak");
+    assert!(!opens(Key::Period, Key::E, "."), "Dvorak, where E is");
+    // No Latin letters: the place, as for Ctrl+C.
+    assert!(opens(Key::E, Key::E, "у"));
+    // AltGr isn't among the modifiers on Linux.
+    assert!(!opens(Key::E, Key::E, "€"));
+    assert!(!opens(Key::E, Key::E, "ę"));
+    // A dead key writes nothing yet.
+    assert!(!opens(Key::E, Key::E, ""));
+}
+
+/// The key that opens the editor is still down when the field has the
+/// focus. It types nothing until it was released, however long the system
+/// waits before it repeats.
+#[test]
+fn a_held_e_types_nothing() {
+    for physical in [Key::E, Key::D] {
+        let mut review = Review::of("Hello");
+        let press = down(Key::E, Some(physical), Modifiers::NONE, "e");
+        for _ in 0..60 {
+            review.frame(press.clone());
+        }
+        assert!(review.editing());
+        assert_eq!(review.text(), "Hello");
+        let release = Event::Key {
+            key: Key::E,
+            physical_key: Some(physical),
+            pressed: false,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        review.frame(vec![release]);
+        review.frame(press.clone());
+        assert_eq!(review.text(), "eHello", "typed after its release");
+    }
+}
+
+/// A letter held since before the window showed the result.
+#[test]
+fn a_letter_held_from_the_progress_window_does_nothing() {
+    let (_dir, mut app, _desktop) = new_app();
+    let ctx = super::flow_tests::ctx();
+    translating(&mut app, job("Hallo", true), true);
+    let held = down(Key::E, None, Modifiers::NONE, "e");
+    frame(&mut app, &ctx, held.clone());
+    let mut input = egui::RawInput {
+        events: held.clone(),
+        ..Default::default()
+    };
+    app.preprocess_input(&mut input);
+    finish(&mut app, Ok("Hello".into()));
+    let mut output = ctx.run_ui(input, |ui| app.render(ui));
+    output.textures_delta.clear();
+    for _ in 0..5 {
+        frame(&mut app, &ctx, held.clone());
+    }
+    let AppState::ShowingResult { item, .. } = &app.app_state else {
+        panic!("no Review: {}", app.app_state.label());
+    };
+    assert!(!item.is_edited_now());
+}
+
+/// A press and Enter in one frame: the text is copied, not opened.
+#[test]
+fn enter_goes_before_a_letter_of_the_same_frame() {
+    let mut review = Review::of("Hello");
+    let mut events = down(Key::E, None, Modifiers::NONE, "e");
+    events.push(enter(true));
+    review.frame(events);
+    assert_eq!(review.copied(), ["Hello"]);
+}
+
+// ---------------------------------------------------------------------
+// Input methods
+// ---------------------------------------------------------------------
+
+/// Enter accepts a candidate, Esc takes the composition back: neither
+/// belongs to the window.
+#[test]
+fn an_input_method_has_the_keys_while_it_writes() {
+    let preedit = |text: &str| {
+        Event::Ime(ImeEvent::Preedit {
+            text: text.into(),
+            active_range_chars: None,
+        })
+    };
+    let mut review = Review::of("です");
+    review.letter('e');
+    review.frame(vec![preedit("かいぎ")]);
+    // The Enter that accepts may come with the text, in either order.
+    review.frame(vec![
+        Event::Ime(ImeEvent::Commit("会議".into())),
+        enter(true),
+    ]);
+    review.frame(vec![enter(false)]);
+    assert_eq!(review.text(), "会議です");
+    assert!(review.editing() && review.copied().is_empty());
+
+    review.frame(vec![preedit("かい")]);
+    review.frame(vec![
+        preedit(""),
+        key_event(Key::Escape, true, Modifiers::NONE),
+    ]);
+    review.frame(vec![key_event(Key::Escape, false, Modifiers::NONE)]);
+    assert!(review.editing(), "Esc only took the composition back");
+    review.write("a");
+    assert_eq!(
+        review.text(),
+        "会議aです",
+        "and the field still has the focus"
+    );
+
+    // Cmd+Enter that arrives with the input method's own events is its own.
+    review.frame(vec![preedit("かい")]);
+    let mut events = vec![preedit("かいぎ")];
+    events.extend(down(Key::Enter, None, Modifiers::COMMAND, ""));
+    review.frame(events);
+    assert!(review.copied().is_empty());
+}
+
+// ---------------------------------------------------------------------
+// Versions
+// ---------------------------------------------------------------------
+
+#[test]
+fn b_goes_back_and_forth_and_loses_nothing() {
+    let mut review = Review::of("Hello");
+    review.letter('b');
+    assert_eq!(review.text(), "Hello", "nothing to go back to");
+    review.letter('e');
+    review.write("x");
+    review.escape();
+    review.letter('b');
+    assert_eq!(review.text(), "Hello");
+    review.letter('b');
+    assert_eq!(review.text(), "xHello");
+    review.letter('b');
+
+    // An edit of the older version becomes the newest.
+    review.letter('e');
+    review.write("y");
+    review.escape();
+    assert_eq!(review.text(), "yHello");
+    assert_eq!(review.all_texts(), ["Hello", "xHello", "yHello"]);
+    review.letter('b');
+    assert_eq!(review.text(), "xHello", "the one between is still there");
+    review.click("Previous version");
+    assert_eq!(review.text(), "Hello");
+    review.letter('b');
+    review.letter('b');
+    assert_eq!(review.text(), "Hello", "B twice changes nothing");
+}
+
+/// Undo in the editor never brings back the text of another version.
+#[test]
+fn undo_stays_within_a_version() {
+    let undo = |review: &mut Review| {
+        review.frame(down(Key::Z, None, Modifiers::COMMAND, ""));
+        review.frame(vec![key_event(Key::Z, false, Modifiers::COMMAND)]);
+    };
+    let mut review = Review::of("Hello");
+    review.letter('e');
+    review.write("x");
+    review.escape();
+    review.letter('b');
+    review.letter('e');
+    review.write("y");
+    for _ in 0..5 {
+        undo(&mut review);
+    }
+    assert_eq!(review.text(), "Hello");
+    review.escape();
+    assert_eq!(review.all_texts(), ["Hello", "xHello"]);
+}
+
+/// The keyboard focus stays on a button when the pressed one disappears:
+/// with it nowhere, pressing Enter once more would copy.
+#[test]
+fn going_back_by_enter_on_the_button_never_copies() {
+    let mut review = Review::of("Hello");
+    review.letter('e');
+    review.write("x");
+    review.escape();
+    tab_to(&mut review.app, &review.ctx, "Previous version");
+    review.press(Key::Enter, "");
+    assert_eq!(review.text(), "Hello");
+    let focused = frame_focus(&mut review.app, &review.ctx, vec![]);
+    assert_eq!(focused.as_deref(), Some("Your edits"));
+    review.press(Key::Enter, "");
+    assert_eq!(review.text(), "xHello");
+    let focused = frame_focus(&mut review.app, &review.ctx, vec![]);
+    assert_eq!(focused.as_deref(), Some("Previous version"));
+    assert!(review.copied().is_empty());
+}
+
+// ---------------------------------------------------------------------
+// No edit is lost
+// ---------------------------------------------------------------------
+
+/// Copy after editing: the clipboard and History get the edited text, and
+/// so they do later, from the list of held work.
+#[test]
+fn history_stores_what_was_copied() {
+    for later in [false, true] {
+        let mut review = Review::of("Hello");
+        let store = History::in_memory(zeroize::Zeroizing::new([7u8; 32])).unwrap();
+        let store = Arc::new(store);
+        review.app.history = Some(Arc::clone(&store));
+        review.app.history_disabled = Arc::default();
+        review.app.cfg.history.enabled = true;
+        review.letter('e');
+        review.write("x");
+        if later {
+            review.escape();
+            review.escape();
+            let [item] = review.app.held.as_slice() else {
+                panic!("held: {:?}", held_kinds(&review.app));
+            };
+            let id = item.id;
+            assert_eq!(all_texts(item), ["Hello", "xHello"]);
+            let list = review.app.held_list_model(true);
+            assert_eq!(list.items[0].snippet, "xHello", "the list shows it too");
+            review.app.open_held_list(false);
+            review
+                .app
+                .apply_held_list_outcome(&review.ctx, HeldListOutcome::Copy(id));
+        } else {
+            review.command_enter();
+        }
+        assert_eq!(review.copied(), ["xHello"]);
+
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let entries = loop {
+            let found = store.query(&QueryFilter::default(), 10).unwrap().entries;
+            if !found.is_empty() || Instant::now() > deadline {
+                break found;
+            }
+            // The insert runs on the app's runtime.
+            let wait = async { tokio::time::sleep(Duration::from_millis(5)).await };
+            review.app.runtime.block_on(wait);
+        };
+        let results: Vec<_> = entries
+            .iter()
+            .map(|entry| entry.result.as_deref().map(String::as_str))
+            .collect();
+        assert_eq!(results, [Some("xHello")]);
+    }
+}
+
+/// Another app gets the focus: the open editor stays, like Custom, and
+/// without it the result is held.
+#[test]
+fn blur_keeps_the_editor_and_holds_a_result_that_is_only_shown() {
+    let mut review = Review::of("Hello");
+    review.letter('e');
+    review.write("x");
+    blur(&mut review.app);
+    assert!(review.editing());
+    assert_eq!(review.text(), "xHello");
+    assert_eq!(review.app.last_sent_on_top, Some(false), "not over others");
+    focus(&mut review.app, true);
+    assert_eq!(review.app.last_sent_on_top, Some(true));
+
+    review.escape();
+    blur(&mut review.app);
+    let [item] = review.app.held.as_slice() else {
+        panic!("held: {:?}", held_kinds(&review.app));
+    };
+    assert_eq!(item.text(), Some("xHello"));
+}
+
+/// Whatever would replace or close the window while a text is edited.
+#[test]
+fn nothing_else_takes_an_open_editor_away() {
+    type Way = fn(&mut ClipApp, &egui::Context);
+    let ways: [(&str, Way); 6] = [
+        ("the main shortcut", |app, ctx| {
+            app.on_hotkey(ctx, HotkeyAction::Prompt);
+        }),
+        ("select and replace", |app, ctx| {
+            app.on_hotkey(ctx, HotkeyAction::Replace);
+        }),
+        ("Quit", |app, ctx| app.request_quit(ctx)),
+        ("History", |app, ctx| app.summon_history(ctx)),
+        ("held work", |app, ctx| app.dispatch_open_held(ctx)),
+        ("closing the window", |app, ctx| native_close(app, ctx)),
+    ];
+    for (way, run) in ways {
+        let mut review = Review::of("Hello");
+        review.desktop.lock().unwrap().text = Some("another text".into());
+        review.letter('e');
+        review.write("x");
+        let ctx = review.ctx.clone();
+        run(&mut review.app, &ctx);
+        let texts = match &review.app.app_state {
+            AppState::ShowingResult { item, .. } => all_texts(item),
+            _ => all_texts(&review.app.held[0]),
+        };
+        assert_eq!(texts, ["Hello", "xHello"], "{way}");
+        assert!(!review.app.quitting, "{way}");
+        assert!(review.copied().is_empty(), "{way}");
+    }
+}
+
+/// Typing and a click on Copy that reach the app in one frame.
+#[test]
+fn text_typed_in_the_frame_of_the_click_is_copied() {
+    let mut review = Review::of("Hello");
+    review.letter('e');
+    let mut events = vec![Event::Text("x".into())];
+    events.extend(down(Key::Enter, None, Modifiers::COMMAND, ""));
+    review.frame(events);
+    assert_eq!(review.copied(), ["xHello"]);
+}
+
+/// The clipboard is busy: the editor and the text are still there.
+#[test]
+fn a_failed_copy_keeps_the_edits() {
+    let mut review = Review::of("Hello");
+    review.letter('e');
+    review.write("x");
+    review.desktop.lock().unwrap().fail_writes = true;
+    review.command_enter();
+    assert_eq!(review.text(), "xHello");
+    assert!(review.editing());
+    review.write("y");
+    review.desktop.lock().unwrap().fail_writes = false;
+    review.command_enter();
+    assert_eq!(review.copied(), ["xyHello"]);
+}

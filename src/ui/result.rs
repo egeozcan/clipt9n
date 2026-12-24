@@ -2,15 +2,20 @@
 //! (checkbox or Shift), and wherever a clipboard write failed.
 //!
 //! Header "Review result · <action>", an optional banner (copy failure,
-//! "you copied something else meanwhile"), a scrollable result card in a
-//! reading style, a collapsible **Source** (collapsed by default,
-//! remembered for the session), and a footer with **Discard** (danger
-//! ghost), **Later** (secondary) and **Copy** (primary). Enter = Copy,
-//! Esc = Later — Esc is never destructive; only Discard drops a result.
+//! "you copied something else meanwhile"), the buttons that work on the
+//! result ([`Tools`]), a scrollable result card in a reading style, a
+//! collapsible **Source** (collapsed by default, remembered for the
+//! session), and a footer with **Discard** (danger ghost), **Later**
+//! (secondary) and **Copy** (primary). Enter = Copy, Esc = Later — Esc is
+//! never destructive; only Discard drops a result.
 
-use egui::{Id, Stroke};
+mod tools;
 
-use crate::ui::theme::{self, space, text, RADIUS_CARD};
+use egui::{Context, Id, Stroke};
+
+pub use tools::{Next, Tools};
+
+use crate::ui::theme::{self, size, space, text, RADIUS_CARD};
 use crate::ui::widgets::{self, Icon, Kind, Tone};
 
 /// View model for the Review result window.
@@ -19,7 +24,7 @@ pub struct ResultModel {
     /// `result_text` is the text from before a replacement, not a result:
     /// it has no source of its own to show.
     pub original: bool,
-    /// The result text.
+    /// The result text. Typing into the open editor changes it.
     pub result_text: String,
     /// The action that produced it ("Translate to Deutsch").
     pub action_label: String,
@@ -32,6 +37,8 @@ pub struct ResultModel {
     /// The held result shown: scroll state is keyed by it, so a new
     /// result opens at the top and reopening this one keeps its place.
     pub item_id: u64,
+    /// The buttons that work on the result. An original has none.
+    pub tools: Option<Tools>,
 }
 
 /// Banner text for a failed clipboard write (spec §4.4, B7).
@@ -53,6 +60,10 @@ pub enum ResultOutcome {
     Later,
     /// Explicitly drop the result.
     Discard,
+    /// Open or close the editor.
+    Edit(bool),
+    /// Show another version of the text, counted from 0.
+    Show(usize),
 }
 
 fn source_open_id() -> Id {
@@ -72,10 +83,81 @@ pub fn copy_enabled(ctx: &egui::Context) -> bool {
         .unwrap_or(false)
 }
 
-/// Height of the expanded Source block.
-const SOURCE_BLOCK: f32 = 84.0;
+/// Whether the last [`draw`] had room for the [`Tools`].
+fn tools_shown_id() -> Id {
+    Id::unique("clipt9n.review.tools_shown")
+}
 
-pub fn draw(ui: &mut egui::Ui, model: &ResultModel) -> Option<ResultOutcome> {
+fn source_open(ctx: &Context) -> bool {
+    ctx.data(|d| d.get_temp::<bool>(source_open_id()).unwrap_or(false))
+}
+
+/// Height of the expanded Source block, and what is left of it in a window
+/// that is too small.
+const SOURCE_BLOCK: f32 = 84.0;
+const SOURCE_BLOCK_MIN: f32 = 40.0;
+
+/// Least height of the card with the result, its margins included.
+const CARD_MIN: f32 = 48.0;
+/// The card's margins and border, above and below together.
+const CARD_FRAME: f32 = 22.0;
+
+/// The heights of the rows between the header and the footer.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Rows {
+    /// Whether there is room for the tools.
+    tools: bool,
+    card: f32,
+    /// The Source block, if it is open.
+    source: f32,
+}
+
+/// Divide the body's `height`. If it is not enough, the Source block gets
+/// smaller first, then the tools go: what is left is never more than before
+/// there were any, so they are no reason for Copy to be off.
+fn divide(ctx: &Context, model: &ResultModel, width: f32, height: f32) -> Rows {
+    let width = width - 2.0 * space::L;
+    let below = |height: f32| height + space::S;
+    let banner = |text: &String| below(widgets::banner_height(ctx, width, text));
+    let source_row = if model.original {
+        0.0
+    } else {
+        below(theme::control_height(ctx))
+    };
+    let free =
+        height - space::M - space::S - model.banner.as_ref().map_or(0.0, banner) - source_row;
+    let open = !model.original && source_open(ctx);
+    let tools = model.tools.as_ref();
+    let tools = tools.map(|tools| below(tools.height(ctx, width)));
+
+    let split = |tools: f32| {
+        let left = free - tools;
+        let source = if open {
+            (left - CARD_MIN - space::S).clamp(SOURCE_BLOCK_MIN, SOURCE_BLOCK)
+        } else {
+            0.0
+        };
+        let card = left - if open { below(source) } else { 0.0 };
+        (source, card)
+    };
+    let (source, card) = split(tools.unwrap_or(0.0));
+    if tools.is_some() && card >= CARD_MIN {
+        return Rows {
+            tools: true,
+            card,
+            source,
+        };
+    }
+    let (source, card) = split(0.0);
+    Rows {
+        tools: false,
+        card: card.max(CARD_MIN),
+        source,
+    }
+}
+
+/// Typing changes `model.result_text`; the caller compares.
+pub fn draw(ui: &mut egui::Ui, model: &mut ResultModel) -> Option<ResultOutcome> {
     let mut clicked = None;
     widgets::transient_window(ui, |ui| {
         let title = if model.original {
@@ -84,10 +166,23 @@ pub fn draw(ui: &mut egui::Ui, model: &ResultModel) -> Option<ResultOutcome> {
             "Review result"
         };
         widgets::header(ui, title, Some(&model.action_label), |_| {});
+        let body_size = ui.available_size() - egui::vec2(0.0, widgets::footer_height(ui.ctx()));
+        let rows = divide(ui.ctx(), model, body_size.x, body_size.y);
+        ui.ctx()
+            .data_mut(|d| d.insert_temp(tools_shown_id(), rows.tools));
+        let editing = model.tools.as_ref().is_some_and(|t| t.editing.is_some());
+        let hints: &[widgets::Hint<'_>] = if editing {
+            &[("Cmd+Enter", "copy"), ("Esc", "done")]
+        } else if rows.tools {
+            &[("Enter", "copy"), ("E", "edit"), ("Esc", "later")]
+        } else {
+            &[("Enter", "copy"), ("Esc", "later")]
+        };
+        let mut tool = None;
         widgets::with_footer(
             ui,
-            &[("Enter", "copy"), ("Esc", "later")],
-            |ui| body(ui, model),
+            hints,
+            |ui| tool = body(ui, model, rows),
             |ui| {
                 if widgets::button(ui, Kind::DangerGhost, "Discard", None).clicked() {
                     clicked = Some(ResultOutcome::Discard);
@@ -104,15 +199,24 @@ pub fn draw(ui: &mut egui::Ui, model: &ResultModel) -> Option<ResultOutcome> {
                 }
             },
         );
+        clicked = clicked.or(tool);
     });
     clicked
 }
 
+/// What a letter typed in this pass does: it presses its button, if that is
+/// on screen. Call after [`draw`].
+pub fn typed(ctx: &Context, model: &ResultModel) -> Option<ResultOutcome> {
+    let shown = ctx.data(|d| d.get_temp::<bool>(tools_shown_id())) == Some(true);
+    model.tools.as_ref().filter(|_| shown)?.typed(ctx)
+}
+
 /// Lays out the body and records whether all of it fits inside the body
 /// rect (above the pinned footer) for [`copy_enabled`].
-fn body(ui: &mut egui::Ui, model: &ResultModel) {
+fn body(ui: &mut egui::Ui, model: &mut ResultModel, rows: Rows) -> Option<ResultOutcome> {
     let p = theme::palette(ui);
     let limit = ui.max_rect();
+    let mut clicked = None;
     let frame = egui::Frame::new()
         .inner_margin(egui::Margin {
             left: space::L as i8,
@@ -125,43 +229,14 @@ fn body(ui: &mut egui::Ui, model: &ResultModel) {
             if let Some(banner) = &model.banner {
                 widgets::banner(ui, Tone::Bad, banner);
             }
-            let mut open = ui
-                .ctx()
-                .data(|d| d.get_temp::<bool>(source_open_id()).unwrap_or(false));
-            // Space left for the result card after the fixed rows below.
-            let below = if model.original {
-                0.0
-            } else {
-                theme::control_height(ui.ctx())
-                    + space::S
-                    + if open { SOURCE_BLOCK + space::S } else { 0.0 }
-            };
-            let card_h = (ui.available_height() - below).max(48.0);
-            let w = ui.available_width();
-            egui::Frame::new()
-                .fill(p.surface_2)
-                .stroke(Stroke::new(1.0, p.border_soft))
-                .corner_radius(RADIUS_CARD)
-                .inner_margin(egui::Margin::symmetric(space::M as i8, 10))
-                .show(ui, |ui| {
-                    // Inner size = outer − margins − the 1 px stroke each side.
-                    ui.set_width(w - 2.0 * space::M - 2.0);
-                    egui::ScrollArea::vertical()
-                        .id_salt(("clipt9n.review.result", model.item_id))
-                        .max_height(card_h - 22.0)
-                        .min_scrolled_height(card_h - 22.0)
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| {
-                            ui.add(
-                                egui::Label::new(text::reading(&model.result_text).color(p.ink))
-                                    .wrap()
-                                    .selectable(true),
-                            );
-                        });
-                });
+            if let Some(tools) = model.tools.as_ref().filter(|_| rows.tools) {
+                clicked = tools.draw(ui);
+            }
+            card(ui, model, rows.card);
             if model.original {
                 return;
             }
+            let mut open = source_open(ui.ctx());
             let toggle = ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = space::S;
                 let toggle = widgets::button(
@@ -194,10 +269,11 @@ fn body(ui: &mut egui::Ui, model: &ResultModel) {
                 toggle.id
             });
             let toggle = toggle.inner;
-            let source = open.then(|| {
+            // Opened just now, it gets its room in the next pass.
+            let source = (open && rows.source > 0.0).then(|| {
                 egui::ScrollArea::vertical()
                     .id_salt(("clipt9n.review.source", model.item_id))
-                    .max_height(SOURCE_BLOCK)
+                    .max_height(rows.source)
                     .auto_shrink([false, true])
                     .show(ui, |ui| {
                         ui.add(
@@ -220,8 +296,111 @@ fn body(ui: &mut egui::Ui, model: &ResultModel) {
     let content = frame.response.rect;
     let fits = content.top() >= limit.top() - 0.5 && content.bottom() <= limit.bottom() + 0.5;
     let fits = fits && content.right() <= limit.right() + 0.5;
+    // Everything was deleted: nothing to copy.
+    let copy = fits && !model.result_text.trim().is_empty();
     ui.ctx()
-        .data_mut(|d| d.insert_temp(copy_enabled_id(), fits));
+        .data_mut(|d| d.insert_temp(copy_enabled_id(), copy));
+    clicked
+}
+
+/// The result, to read or to edit.
+fn card(ui: &mut egui::Ui, model: &mut ResultModel, height: f32) {
+    let p = theme::palette(ui);
+    let width = ui.available_width();
+    let editor = model.tools.as_ref().and_then(|tools| tools.editing);
+    let place = model.tools.as_ref().map_or(0, |tools| tools.edited_from);
+    let shown = egui::Frame::new()
+        .fill(if editor.is_some() {
+            p.input_fill()
+        } else {
+            p.surface_2
+        })
+        .stroke(Stroke::new(
+            1.0,
+            if editor.is_some() {
+                p.control_border
+            } else {
+                p.border_soft
+            },
+        ))
+        .corner_radius(RADIUS_CARD)
+        .inner_margin(egui::Margin::symmetric(space::M as i8, 10))
+        .show(ui, |ui| {
+            // Inner size = outer − margins − the 1 px stroke each side.
+            ui.set_width(width - 2.0 * space::M - 2.0);
+            let height = height - CARD_FRAME;
+            egui::ScrollArea::vertical()
+                .id_salt(("clipt9n.review.result", model.item_id, place))
+                .max_height(height)
+                .min_scrolled_height(height)
+                .auto_shrink([false, false])
+                .show(ui, |ui| match editor {
+                    Some(id) => edit(ui, &mut model.result_text, id, height),
+                    None => {
+                        ui.add(
+                            egui::Label::new(text::reading(&model.result_text).color(p.ink))
+                                .wrap()
+                                .selectable(true),
+                        );
+                    }
+                });
+        });
+    if editor.is_some_and(|id| ui.memory(|m| m.has_focus(id))) {
+        ui.painter().rect_stroke(
+            shown.response.rect,
+            RADIUS_CARD,
+            Stroke::new(2.0, p.accent_text),
+            egui::StrokeKind::Inside,
+        );
+    }
+}
+
+/// The text field, which gets the focus when it opens.
+fn edit(ui: &mut egui::Ui, text: &mut String, id: Id, height: f32) {
+    let p = theme::palette(ui);
+    let mut layouter = |ui: &egui::Ui, text: &dyn egui::TextBuffer, width: f32| {
+        let mut job = egui::text::LayoutJob::simple(
+            text.as_str().to_owned(),
+            egui::FontId::proportional(size::READING),
+            p.ink,
+            width,
+        );
+        job.keep_trailing_whitespace = true;
+        for section in &mut job.sections {
+            section.format.line_height = Some(size::READING_LINE);
+        }
+        ui.fonts_mut(|f| f.layout_job(job))
+    };
+    let response = ui.add(
+        egui::TextEdit::multiline(text)
+            .id(id)
+            .layouter(&mut layouter)
+            .frame(egui::Frame::NONE)
+            // The whole card takes a click.
+            .min_size(egui::vec2(0.0, height))
+            .desired_width(f32::INFINITY)
+            .desired_rows(1)
+            // From the start: a long text stays where it was.
+            .cursor_at_end(false)
+            // Esc closes the editor, which is not the field's business.
+            .event_filter(egui::EventFilter {
+                horizontal_arrows: true,
+                vertical_arrows: true,
+                escape: true,
+                tab: false,
+            }),
+    );
+    ui.ctx()
+        .accesskit_node_builder(id, |node| node.set_label("Result"));
+
+    let last_id = Id::unique("clipt9n.review.last_editor");
+    let pass = ui.ctx().cumulative_pass_nr();
+    let last: Option<(Id, u64)> = ui.data(|d| d.get_temp(last_id));
+    let was_open = last.is_some_and(|(last, at)| last == id && at + 1 >= pass);
+    ui.data_mut(|d| d.insert_temp(last_id, (id, pass)));
+    if !was_open {
+        widgets::focus_and_reveal(ui, &response);
+    }
 }
 
 #[cfg(test)]
@@ -238,7 +417,7 @@ mod tests {
             .with_context_setup(crate::ui::theme::install)
             .with_size(egui::vec2(520.0, 380.0))
             .build_ui(move |ui| {
-                if let Some(o) = draw(ui, &model) {
+                if let Some(o) = draw(ui, &mut model.clone()) {
                     *out2.lock().unwrap() = Some(o);
                 }
             });
@@ -263,6 +442,7 @@ mod tests {
             banner: Some(CLIPBOARD_CHANGED.into()),
             item_id: 1,
             original: false,
+            tools: None,
         };
         let mut harness = Harness::builder()
             .with_context_setup(crate::ui::theme::install)
@@ -353,6 +533,7 @@ mod tests {
             banner: banner.map(String::from),
             item_id: 1,
             original: false,
+            tools: None,
         }
     }
 
@@ -372,7 +553,7 @@ mod tests {
             .with_context_setup(crate::ui::theme::install)
             .with_size(egui::vec2(520.0, 380.0))
             .build_ui(move |ui| {
-                if let Some(o) = draw(ui, &m) {
+                if let Some(o) = draw(ui, &mut m.clone()) {
                     *out2.lock().unwrap() = Some(o);
                 }
             });
@@ -391,7 +572,7 @@ mod tests {
             .with_context_setup(crate::ui::theme::install)
             .with_size(egui::vec2(520.0, 380.0))
             .build_ui(move |ui| {
-                let _ = draw(ui, &m);
+                let _ = draw(ui, &mut m.clone());
             });
         harness.run();
         assert!(harness.query_by_label("Hello").is_none());
@@ -409,7 +590,7 @@ mod tests {
             .with_context_setup(crate::ui::theme::install)
             .with_size(egui::vec2(520.0, 380.0))
             .build_ui(move |ui| {
-                let _ = draw(ui, &m);
+                let _ = draw(ui, &mut m.clone());
             });
         harness.run();
         assert!(harness.query_by_label("copy").is_some(), "default: ↵ copy");
@@ -438,7 +619,7 @@ mod tests {
             .with_context_setup(crate::ui::theme::install)
             .with_size(egui::vec2(520.0, 380.0))
             .build_ui(move |ui| {
-                let _ = draw(ui, &m);
+                let _ = draw(ui, &mut m.clone());
             });
         harness.run();
         let node = harness.get_by_label("Source");

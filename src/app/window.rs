@@ -632,6 +632,11 @@ impl super::ClipApp {
                 // Same as the modal's Cancel.
                 self.dismiss_modal_to_idle(ctx);
             }
+            // The edits are kept with the result.
+            AppState::ShowingResult { .. } => {
+                self.previous_app_pid = None;
+                self.later(ctx);
+            }
             _ => match blur_action(&self.app_state) {
                 // Custom (and its size-confirm) keep the draft on screen.
                 BlurAction::Stay => {}
