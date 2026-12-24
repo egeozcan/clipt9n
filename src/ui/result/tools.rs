@@ -73,6 +73,14 @@ pub enum Next {
     Service(usize),
 }
 
+/// A letter that has a button.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Typed {
+    Does(ResultOutcome),
+    /// The button is off.
+    Off,
+}
+
 const PREVIOUS: &str = "Previous version";
 
 struct Entry {
@@ -304,15 +312,18 @@ impl Tools {
         }
     }
 
-    /// The button whose letter was just pressed.
-    pub(super) fn typed(&self, ctx: &Context) -> Option<ResultOutcome> {
+    /// What the letter that was just pressed does.
+    pub(super) fn typed(&self, ctx: &Context) -> Option<Typed> {
         if self.editing.is_some() || Popup::is_any_open(ctx) {
             return None;
         }
         let letter = ctx.input(|i| typed_letter(&i.events))?;
         let entries = self.entries();
         let entry = entries.iter().find(|entry| entry.letter == Some(letter))?;
-        (!self.is_off(entry)).then_some(entry.does)
+        Some(match self.is_off(entry) {
+            true => Typed::Off,
+            false => Typed::Does(entry.does),
+        })
     }
 }
 
@@ -320,36 +331,34 @@ impl Tools {
 /// further apart.
 const GAP: f32 = 2.0;
 
-/// The first letter pressed by itself: no Ctrl, Alt, Cmd or Shift, and no
-/// repeat of a key held down. It is what the key wrote that counts, so it
-/// is the same letter on every keyboard layout; one without Latin letters
-/// has it where the Latin one is, as for Ctrl+C.
+/// The letter pressed first, if that was by itself: no Ctrl, Alt, Cmd or
+/// Shift, and no repeat of a key held down. It is what the key wrote that
+/// counts, so it is the same letter on every keyboard layout; one without
+/// Latin letters has it where the Latin one is, as for Ctrl+C.
 fn typed_letter(events: &[Event]) -> Option<char> {
-    events.windows(2).find_map(|pair| {
-        let [Event::Key {
-            key,
-            pressed: true,
-            repeat: false,
-            modifiers: Modifiers::NONE,
-            ..
-        }, Event::Text(text)] = pair
-        else {
-            return None;
-        };
-        let letter = match key {
-            Key::B => 'B',
-            Key::C => 'C',
-            Key::E => 'E',
-            Key::F => 'F',
-            Key::S => 'S',
-            _ => return None,
-        };
-        let latin = text.chars().eq([letter.to_ascii_lowercase()]) || text.chars().eq([letter]);
-        // One key can write two of them: the one of B in Arabic.
-        let other_alphabet =
-            !text.is_empty() && text.chars().all(|c| c.is_alphabetic() && c >= '\u{370}');
-        (latin || other_alphabet).then_some(letter)
-    })
+    let (first, _) = widgets::first_press(events)?;
+    let [Event::Key {
+        key,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+        ..
+    }, Event::Text(text)] = events.get(first..first + 2)?
+    else {
+        return None;
+    };
+    let letter = match key {
+        Key::B => 'B',
+        Key::C => 'C',
+        Key::E => 'E',
+        Key::F => 'F',
+        Key::S => 'S',
+        _ => return None,
+    };
+    let latin = text.chars().eq([letter.to_ascii_lowercase()]) || text.chars().eq([letter]);
+    // One key can write two of them: the one of B in Arabic.
+    let other_alphabet =
+        !text.is_empty() && text.chars().all(|c| c.is_alphabetic() && c >= '\u{370}');
+    (latin || other_alphabet).then_some(letter)
 }
 
 #[cfg(test)]
@@ -359,7 +368,11 @@ mod tests {
     use egui_kittest::kittest::{NodeT, Queryable};
     use egui_kittest::Harness;
 
-    type View<'a> = Harness<'a, (ResultModel, Option<ResultOutcome>)>;
+    type View<'a> = Harness<'a, (ResultModel, Option<Typed>)>;
+
+    fn does(outcome: ResultOutcome) -> Option<Typed> {
+        Some(Typed::Does(outcome))
+    }
 
     fn view<'a>(tools: Tools, size: egui::Vec2) -> View<'a> {
         let model = ResultModel {
@@ -375,9 +388,10 @@ mod tests {
             .with_context_setup(crate::ui::theme::install)
             .with_size(size)
             .build_ui_state(
-                |ui, (model, outcome): &mut (ResultModel, Option<ResultOutcome>)| {
+                |ui, (model, outcome): &mut (ResultModel, Option<Typed>)| {
                     let clicked = draw(ui, model);
-                    if let Some(new) = clicked.or_else(|| typed(ui.ctx(), model)) {
+                    let typed = typed(ui.ctx(), model);
+                    if let Some(new) = clicked.map(Typed::Does).or(typed) {
                         *outcome = Some(new);
                     }
                 },
@@ -430,12 +444,12 @@ mod tests {
         assert_eq!(shortcut(&view, "Your edits").as_deref(), Some("B"));
         view.get_by_label("Your edits").click();
         view.run();
-        assert_eq!(view.state().1, Some(ResultOutcome::Show(2)));
+        assert_eq!(view.state().1, does(ResultOutcome::Show(2)));
         view.get_by_label("Previous version").click();
         view.run();
-        assert_eq!(view.state().1, Some(ResultOutcome::Show(0)));
+        assert_eq!(view.state().1, does(ResultOutcome::Show(0)));
         press(&mut view, Key::B, "b");
-        assert_eq!(view.state().1, Some(ResultOutcome::Show(2)));
+        assert_eq!(view.state().1, does(ResultOutcome::Show(2)));
     }
 
     #[test]
@@ -488,10 +502,10 @@ mod tests {
         view.get_by_label("Sends to api.anthropic.com");
         press(&mut view, Key::S, "s");
         let shorter = ResultOutcome::Refine(Refinement::Shorter);
-        assert_eq!(view.state().1, Some(shorter));
+        assert_eq!(view.state().1, does(shorter));
         press(&mut view, Key::F, "f");
         let formal = ResultOutcome::Refine(Refinement::MoreFormal);
-        assert_eq!(view.state().1, Some(formal));
+        assert_eq!(view.state().1, does(formal));
 
         view.state_mut().1 = None;
         view.state_mut().0.tools = Some(Tools {
@@ -501,9 +515,9 @@ mod tests {
         view.run();
         assert_eq!(described(&view, "Shorter"), (true, "Too long".into()));
         view.get_by_label("Shorter").click();
-        press(&mut view, Key::S, "s");
-        press(&mut view, Key::F, "f");
         assert_eq!(view.state().1, None);
+        press(&mut view, Key::S, "s");
+        assert_eq!(view.state().1, Some(Typed::Off));
     }
 
     /// Where a text goes is on screen whenever it can be sent: whatever else
@@ -601,7 +615,7 @@ mod tests {
         Popup::close_all(&view.ctx);
         view.run();
         press(&mut view, Key::E, "e");
-        assert_eq!(view.state().1, Some(ResultOutcome::Edit(true)));
+        assert_eq!(view.state().1, does(ResultOutcome::Edit(true)));
     }
 
     #[test]
@@ -626,8 +640,18 @@ mod tests {
             (Key::B, "5", None),
             (Key::A, "a", None),
         ] {
-            let typed = typed_letter(&[press(key), Event::Text(text.into())]);
-            assert_eq!(typed, letter, "{key:?} {text}");
+            let typed = [press(key), Event::Text(text.into())];
+            assert_eq!(typed_letter(&typed), letter, "{key:?} {text}");
+            // In one batch with others: only the first is a command.
+            let after = |key, text: &str| {
+                let first = [press(key), Event::Text(text.into())];
+                typed_letter(&[&first[..], &typed[..]].concat())
+            };
+            assert_eq!(after(Key::A, "a"), None);
+            assert_eq!(after(Key::E, "e"), Some('E'));
+            assert_eq!(after(Key::Space, " "), None);
+            let moved = [&[press(Key::ArrowDown)], &typed[..]].concat();
+            assert_eq!(typed_letter(&moved), letter);
         }
     }
 
@@ -657,6 +681,6 @@ mod tests {
         assert!(view.query_by_label("Hello").is_none());
         assert!(view.query_by_label("edit").is_some());
         press(&mut view, Key::E, "e");
-        assert_eq!(view.state().1, Some(ResultOutcome::Edit(true)));
+        assert_eq!(view.state().1, does(ResultOutcome::Edit(true)));
     }
 }

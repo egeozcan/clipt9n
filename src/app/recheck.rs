@@ -817,6 +817,59 @@ mod tests {
         }
     }
 
+    /// Not while somebody is typing on, and not before the user can have seen
+    /// the warning.
+    #[test]
+    fn enter_copies_a_warned_result_after_a_pause_only() {
+        let hint = |review: &mut Review| {
+            let labels = review.labels();
+            labels.iter().any(|label| label.contains("after a pause"))
+        };
+        for (warned, wait, copied) in [(true, 400, 0), (true, 500, 1), (false, 0, 1)] {
+            let mut review = Review::of("Hello");
+            let item = review.item().clone();
+            if warned {
+                flag(&mut review, Issue::Missing);
+            }
+            // The same result once more: it appears now.
+            let shown = review.item().clone();
+            review.app.app_state = AppState::Idle;
+            review.frame(vec![]);
+            review.pause(5_000);
+            review.app.show_item(shown, None);
+            review.frame(vec![]);
+            assert_eq!(review.text(), item.text().unwrap());
+            review.pause(wait);
+            review.press(Key::Enter, "");
+            assert_eq!(review.copied().len(), copied, "{warned}, {wait}");
+            if copied == 0 {
+                assert!(hint(&mut review));
+                review.pause(500);
+                assert!(!hint(&mut review));
+                review.press(Key::Enter, "");
+                assert_eq!(review.copied().len(), 1);
+            }
+        }
+
+        // The end of a word that is being typed, or came in one batch.
+        let mut review = flagged();
+        review.pause(5_000);
+        review.write("two");
+        review.press(Key::Enter, "");
+        assert_eq!(review.copied().len(), 0);
+        review.pause(5_000);
+        let mut word = super::super::review_tests::down(Key::A, None, Modifiers::NONE, "a");
+        word.extend(super::super::review_tests::down(
+            Key::Enter,
+            None,
+            Modifiers::NONE,
+            "",
+        ));
+        review.frame(word);
+        assert_eq!(review.copied().len(), 0);
+        assert!(hint(&mut review));
+    }
+
     fn answer(review: &mut Review, text: &str, own: Vec<Finding>) {
         let AppState::Translating { job, .. } = &review.app.app_state else {
             panic!("{}", review.app.app_state.label());
@@ -833,6 +886,7 @@ mod tests {
         let ctx = review.ctx.clone();
         review.app.handle_translation_done(outcome, &ctx);
         review.frame(vec![]);
+        review.pause(500);
     }
 
     /// A shorter text may lack what the longer one had. What that one

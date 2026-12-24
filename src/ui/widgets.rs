@@ -49,6 +49,29 @@ pub fn unowned_enter(ctx: &Context) -> bool {
     ctx.input(|i| i.key_pressed(egui::Key::Enter)) && ctx.memory(|m| m.focused().is_none())
 }
 
+/// A key that only moves the focus, a selection or the text: whoever presses
+/// it looks at this window.
+pub(crate) fn only_moves(key: egui::Key) -> bool {
+    use egui::Key::{ArrowDown, ArrowLeft, ArrowRight, ArrowUp, End, Home, PageDown, PageUp, Tab};
+    matches!(
+        key,
+        Tab | ArrowUp | ArrowDown | ArrowLeft | ArrowRight | PageUp | PageDown | Home | End
+    )
+}
+
+/// Where the first key press of a batch is that doesn't only move something.
+/// If the app was busy, a word can come in one batch: what follows the first
+/// letter is no command.
+pub(crate) fn first_press(events: &[egui::Event]) -> Option<(usize, egui::Key)> {
+    let mut events = events.iter().enumerate();
+    events.find_map(|(at, event)| match event {
+        egui::Event::Key {
+            key, pressed: true, ..
+        } if !only_moves(*key) => Some((at, *key)),
+        _ => None,
+    })
+}
+
 fn focused_control_id() -> Id {
     Id::unique("clipt9n.widgets.focused_control")
 }

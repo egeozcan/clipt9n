@@ -46,7 +46,7 @@ In the review window you can also:
 - Make it **Shorter** (`S`) or **More formal** (`F`). This is another request: it sends the text you see, never the source, to the address after `Sends to` in the window. Long texts ask first. Texts over about 6,000 characters can't be changed this way; the limit is 3,000 in Cyrillic, Greek, Arabic and similar alphabets, and 1,500 in Chinese, Japanese and Korean.
 - Go back (`B`) to the text you saw before; `B` again returns to the one you left. The arrow button goes back further. Every version stays until you copy or discard the result.
 
-`Enter` copies unless you are in the editor or on another button. The arrow keys, `Page Up` and `Page Down` scroll the text. If you are still typing when the window appears, the letters press nothing until you pause.
+`Enter` copies unless you are in the editor or on another button. The arrow keys, `Page Up` and `Page Down` scroll the text. If you are still typing when the window or another text in it appears, the letters press nothing until you pause, and `Enter` copies a text with a warning only then.
 
 Nothing you asked for is lost silently. If you switch apps while a translation runs, it keeps going in the background. If you copy something else in the meantime, if writing to the clipboard fails, or if a request fails (for example, a rejected API key or a network error), the result or the failed request is kept as **held work**. The picker then shows a `Held` button that lets you copy, retry, open Settings or discard each item. Held work lives in memory only and is gone when you quit; clipt9n asks before quitting while anything is held or a translation runs.
 

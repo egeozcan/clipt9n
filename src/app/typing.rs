@@ -2,32 +2,18 @@
 //!
 //! Where a letter presses a button, a result can appear under the hands of
 //! somebody who goes on writing. Those letters must not send or change
-//! anything.
+//! anything, and Enter must not copy a result whose warning nobody has read.
 
 use std::time::{Duration, Instant};
 
 use egui::{Event, Key};
 
+use crate::ui::widgets::only_moves;
+
 /// A letter acts only this long after the last key.
 const PAUSE: Duration = Duration::from_millis(500);
 /// After a letter that did nothing: a word is being written, slowly maybe.
 const PAUSE_IN_A_WORD: Duration = Duration::from_millis(1_500);
-
-/// Keys that only move, by somebody who looks at this window.
-fn only_moves(key: Key) -> bool {
-    matches!(
-        key,
-        Key::Tab
-            | Key::ArrowUp
-            | Key::ArrowDown
-            | Key::ArrowLeft
-            | Key::ArrowRight
-            | Key::PageUp
-            | Key::PageDown
-            | Key::Home
-            | Key::End
-    )
-}
 
 #[derive(Debug, Default)]
 pub(super) struct Typing {
@@ -40,7 +26,16 @@ pub(super) struct Typing {
     in_field: bool,
     /// A letter that has a button did nothing.
     held_back: bool,
+    /// Nobody has seen the text yet that comes on screen next.
+    another_text: bool,
+    /// The user went to another version, and no other key was pressed since:
+    /// [`SWITCH`] goes back at once.
+    switched: bool,
 }
+
+/// The letter that switches between two versions of a text. Pressing it
+/// twice changes nothing.
+const SWITCH: Key = Key::B;
 
 impl Typing {
     pub(super) fn new_batch(&mut self) {
@@ -57,7 +52,10 @@ impl Typing {
         if self.in_field {
             return;
         }
-        let paused = self.until.is_none_or(|until| now >= until);
+        if let Event::Key { key, .. } = event {
+            self.switched &= *key == SWITCH;
+        }
+        let paused = self.switched || self.until.is_none_or(|until| now >= until);
         self.after_pause.get_or_insert(paused);
         if paused {
             self.held_back = false;
@@ -68,6 +66,26 @@ impl Typing {
     /// The window has the keyboard now. Whoever types on doesn't know yet.
     pub(super) fn focused(&mut self, now: Instant) {
         self.until = self.until.max(Some(now + PAUSE));
+    }
+
+    /// The window is going to show another text.
+    pub(super) fn another_text(&mut self) {
+        self.another_text = true;
+    }
+
+    /// The same, because the user went to another version.
+    pub(super) fn switched(&mut self) {
+        self.another_text();
+        self.switched = true;
+    }
+
+    /// The window shows its text now. If it is another one, nothing that was
+    /// typed until now was meant for it.
+    pub(super) fn text_on_screen(&mut self, now: Instant) {
+        if std::mem::take(&mut self.another_text) {
+            self.focused(now);
+            self.after_pause = self.after_pause.map(|_| false);
+        }
     }
 
     /// What the user pressed did something: it was meant for this window.
@@ -83,12 +101,18 @@ impl Typing {
         self.in_field = in_field;
     }
 
-    /// Whether the letter of the last batch may press its button. If not,
-    /// the window says so: see [`Self::held_back`].
+    /// Whether the first key of the last batch may do what it does here. If
+    /// not, the window says so: see [`Self::held_back`].
     pub(super) fn lets_act(&mut self) -> bool {
         let acts = self.after_pause != Some(false);
         self.held_back |= !acts;
         acts
+    }
+
+    /// Another key than the first one of the last batch would have done
+    /// something.
+    pub(super) fn hold_back(&mut self) {
+        self.held_back = true;
     }
 
     /// For how long letters still do nothing, if one was pressed that would

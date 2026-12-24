@@ -52,14 +52,16 @@ fn answer(app: &mut ClipApp, ctx: &egui::Context, result: Result<&str, Translate
 }
 
 impl Review {
-    fn answer(&mut self, result: Result<&str, TranslateError>) {
+    pub(super) fn answer(&mut self, result: Result<&str, TranslateError>) {
         let ctx = self.ctx.clone();
         answer(&mut self.app, &ctx, result);
     }
 
-    /// Some time goes by, so that another request isn't a double press.
+    /// Some time goes by, so that another request isn't a double press, and
+    /// letters work on a new text.
     fn wait(&mut self) {
         self.app.last_translation_at = None;
+        self.pause(500);
     }
 
     fn banner(&mut self) -> Option<String> {
@@ -108,6 +110,7 @@ fn the_text_on_screen_is_changed_and_can_be_brought_back() {
 
     // What was changed, against the text before.
     assert!(!review.shows_changes(), "the new text is there to be read");
+    review.pause(500);
     review.letter('c');
     let labels = review.labels();
     let spoken = "Mostly rewritten. “xHello” replaced with “Hi”";
@@ -390,6 +393,7 @@ env_var = "CLIPT9N_REFINE_KEY"
         }
         f.app.last_translation_at = None;
         frame(&mut f.app, &ctx, vec![]);
+        f.app.key_arming.pass_time(Duration::from_millis(500));
         let text = &letter.name().to_lowercase();
         frame(&mut f.app, &ctx, down(letter, None, Modifiers::NONE, text));
         assert_eq!(request(&f.app).cfg.provider.model, model);
@@ -539,6 +543,7 @@ fn a_failure_leaves_the_text_and_says_why() {
         review.app.show_item(failed, None);
         review.frame(vec![]);
         assert!(review.banner().is_some());
+        review.pause(500);
         review.letter('b');
         assert_eq!(review.banner(), None);
         review.press(Key::Enter, "");

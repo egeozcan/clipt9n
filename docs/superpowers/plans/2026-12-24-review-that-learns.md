@@ -49,13 +49,16 @@ is hidden. Otherwise Ctrl+S after editing would send the text as `Shorter`: toda
 modifiers. The same after Ctrl was let go and the held S repeats. A letter is what the key writes, not where it is (Dvorak,
 Turkish F, no AltGr+E); layouts without Latin letters have it where the Latin one is, as for Ctrl+C. A letter that acted is
 disarmed until its release, so a held E types nothing into the editor. (`mute_letter` isn't enough: it ends after 500 ms, and
-X11 waits 660 ms before the first repeat.) If Enter and a letter come in one frame, Enter counts.
+X11 waits 660 ms before the first repeat.) If Enter and a letter come in one frame, Enter counts, unless it has to wait (see below).
 
 **Whoever is typing presses no button.** The window can appear under the hands of somebody who goes on writing. So a letter
 acts only 500 ms after the last key, and 1.5 s after a letter that did nothing. Keys pressed in the progress window count, and
-so does the moment in which the window gets the focus. What acted doesn't count (`C` and then `S` works at once), nor do the
-arrow keys, Tab, Page Up and Down, Home and End, nor what is typed into a field. If a letter was held back, the footer says
-`A–Z after a pause` for that time.
+so do the moment in which the window gets the focus and every moment in which it shows another text (a result, a refinement,
+held work, another version). `B` once more goes back at once: that changes nothing. What acted doesn't count (`C` and then
+`E` works at once), nor a letter whose button is off, nor the arrow keys, Tab, Page Up and Down, Home and End, nor what is
+typed into a field. If several keys come in one frame, only the first can be a letter that acts. `Enter` waits in the same way
+while a warning is on screen, and only then: nobody has read it yet. If a key was held back, the footer says
+`A–Z after a pause` (and `Enter after a pause`) for that time.
 
 **Scrolling.** While nothing has the focus, the arrow keys, Page Up and Down, Home and End scroll the text. Changes, text and
 editor share the place in the text. When Changes opens at the start of the text and the first change is out of sight, it

@@ -22,7 +22,7 @@ use egui::{Context, Id, Stroke};
 
 pub use changes::Changes;
 pub use height::{source_open, wanted_height, WIDTH};
-pub use tools::{Next, Refine, Refinement, Tools};
+pub use tools::{Next, Refine, Refinement, Tools, Typed};
 
 use height::{divide, source_open_id, Rows, CARD_FRAME};
 use place::{reading_job, Scroll, View};
@@ -131,6 +131,14 @@ pub fn draw(ui: &mut egui::Ui, model: &mut ResultModel) -> Option<ResultOutcome>
         // The last ones go when there is no room.
         let hints: &[widgets::Hint<'_>] = if editing {
             &[("Esc", "done"), ("Cmd+Enter", "copy")]
+        } else if waits && model.check.is_some() && !rows.tools {
+            &[("Enter", "after a pause"), ("Esc", "later")]
+        } else if waits && model.check.is_some() {
+            &[
+                ("Enter", "after a pause"),
+                ("A–Z", "after a pause"),
+                ("Esc", "later"),
+            ]
         } else if rows.tools && waits {
             &[
                 ("A–Z", "after a pause"),
@@ -170,7 +178,7 @@ pub fn draw(ui: &mut egui::Ui, model: &mut ResultModel) -> Option<ResultOutcome>
 
 /// What a letter typed in this pass does: it presses its button, if that is
 /// on screen. Call after [`draw`].
-pub fn typed(ctx: &Context, model: &ResultModel) -> Option<ResultOutcome> {
+pub fn typed(ctx: &Context, model: &ResultModel) -> Option<Typed> {
     let shown = ctx.data(|d| d.get_temp::<bool>(tools_shown_id())) == Some(true);
     model.tools.as_ref().filter(|_| shown)?.typed(ctx)
 }

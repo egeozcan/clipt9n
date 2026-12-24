@@ -16,7 +16,7 @@ use crate::split;
 use crate::translator::{Action, JobParts, Translated};
 use crate::ui::check::CheckView;
 use crate::ui::result::{
-    self, Changes, Next, Refine, Refinement, ResultModel, ResultOutcome, Tools, COPY_FAILED,
+    self, Changes, Next, Refine, Refinement, ResultModel, ResultOutcome, Tools, Typed, COPY_FAILED,
 };
 use crate::ui::widgets;
 
@@ -346,6 +346,7 @@ impl super::ClipApp {
             return;
         };
         let editing = item.is_edited_now();
+        self.key_arming.typing.text_on_screen(now);
         let early = early_key(ctx, editing);
         let click = result::draw(ui, &mut model);
         // Before the outcome: what was typed in the same pass belongs to it.
@@ -359,7 +360,11 @@ impl super::ClipApp {
         let copies = result::copy_enabled(ctx);
         let key = match early {
             Some(ResultOutcome::Copy) => copies.then_some(ResultOutcome::Copy),
-            None if copies && widgets::unowned_enter(ctx) => Some(ResultOutcome::Copy),
+            None if copies && widgets::unowned_enter(ctx) => {
+                let warned = !item.findings().is_empty();
+                let copy = !warned || self.reads_first(ctx);
+                copy.then_some(ResultOutcome::Copy)
+            }
             early => early,
         };
         self.app_state = AppState::ShowingResult { item, banner };
@@ -367,16 +372,36 @@ impl super::ClipApp {
         // that opens): the key is disarmed, so holding it doesn't do more.
         let mut outcome = click.or(key);
         if outcome.is_none() {
-            // Not a letter of somebody who goes on typing.
-            outcome = result::typed(ctx, &model);
-            if outcome.is_some() && !self.key_arming.typing.lets_act() {
-                outcome = None;
-                ctx.request_repaint();
+            if let Some(typed) = result::typed(ctx, &model) {
+                let typing = &mut self.key_arming.typing;
+                match typed {
+                    // Of somebody who goes on typing.
+                    _ if !typing.lets_act() => ctx.request_repaint(),
+                    Typed::Does(does) => outcome = Some(does),
+                    // It was meant for this window all the same.
+                    Typed::Off => typing.acted(),
+                }
             }
         }
         if let Some(outcome) = outcome.filter(|_| self.execute(ctx)) {
             self.apply_result_outcome(ctx, outcome);
         }
+    }
+
+    /// Whether Enter may copy a result with a warning: not in the moment it
+    /// appears, and not at the end of a word that somebody types.
+    fn reads_first(&mut self, ctx: &egui::Context) -> bool {
+        let first = ctx.input(|i| widgets::first_press(&i.events));
+        let typing = &mut self.key_arming.typing;
+        let is_first = matches!(first, Some((_, Key::Enter)));
+        if !is_first {
+            typing.hold_back();
+        }
+        let acts = is_first && typing.lets_act();
+        if !acts {
+            ctx.request_repaint();
+        }
+        acts
     }
 
     /// Effects of the Review result window, separated from drawing.
@@ -405,10 +430,13 @@ impl super::ClipApp {
                     draft.close_editor(first);
                 }
             }),
-            ResultOutcome::Show(version) => self.change_draft(ctx, |draft, first| {
-                draft.close_editor(first);
-                draft.show(version);
-            }),
+            ResultOutcome::Show(version) => {
+                self.change_draft(ctx, |draft, first| {
+                    draft.close_editor(first);
+                    draft.show(version);
+                });
+                self.key_arming.typing.switched();
+            }
             ResultOutcome::CloseNotice => self.change_draft(ctx, |_, _| {}),
             ResultOutcome::Refine(refinement) => self.refine(ctx, refinement),
         }
