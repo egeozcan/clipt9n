@@ -469,24 +469,23 @@ pub(super) fn draw_send_to(
         None => same.clone(),
         Some(kind) => provider_label(kind),
     };
-    f.row(ui, "Send to", None, |ui| {
-        egui::ComboBox::from_id_salt(("action_provider", action_key))
+    f.row_plain(ui, "Send to", None, |ui| {
+        let combo = egui::ComboBox::from_id_salt(("action_provider", action_key))
             .selected_text(shown)
             .width(field_width(ui, FIELD_MAX))
-            .truncate()
-            .show_ui(ui, |ui| {
-                let mut item = |ui: &mut egui::Ui, label: &str, kind: Option<&'static str>| {
-                    let current = chosen.as_deref() == kind;
-                    if ui.selectable_label(current, label).clicked() && !current {
-                        *change = Some(Change::SendTo { row, kind });
-                    }
-                };
-                item(ui, &same, None);
-                for (id, label, _) in crate::ui::setup::providers() {
-                    item(ui, label, Some(id));
+            .truncate();
+        widgets::combo_box(ui, combo, |ui| {
+            let mut item = |ui: &mut egui::Ui, label: &str, kind: Option<&'static str>| {
+                let current = chosen.as_deref() == kind;
+                if widgets::menu_item(ui, current, label) && !current {
+                    *change = Some(Change::SendTo { row, kind });
                 }
-            })
-            .response
+            };
+            item(ui, &same, None);
+            for (id, label, _) in crate::ui::setup::providers() {
+                item(ui, label, Some(id));
+            }
+        })
     });
 
     if chosen.is_some() || entry.model.is_some() {
@@ -780,7 +779,7 @@ fn draw_fields(
         .find(|d| d.kind == kind)
         .expect("added above");
 
-    f.row(ui, "Address", None, |ui| {
+    f.row(ui, "Base URL", None, |ui| {
         let resp = ui.add(
             TextEdit::singleline(&mut connection.base_url)
                 .id(id("address"))
@@ -846,25 +845,24 @@ fn draw_fields(
 
     let mut storage = KeyStorage::from_source(&connection.api_key.source);
     let before = storage;
-    f.row(ui, "Key stored in", None, |ui| {
-        let resp = egui::ComboBox::from_id_salt(("connection_storage", row))
+    f.row_plain(ui, "Stored in", None, |ui| {
+        let combo = egui::ComboBox::from_id_salt(("connection_storage", row))
             .selected_text(storage.label())
-            .width(field_width(ui, FIELD_MAX))
-            .show_ui(ui, |ui| {
-                for (choice, enabled) in [
-                    (KeyStorage::Keychain, keychain_available),
-                    (KeyStorage::Env, true),
-                    (
-                        KeyStorage::File,
-                        crate::platform::secure_file_storage_supported(),
-                    ),
-                ] {
-                    ui.add_enabled_ui(enabled, |ui| {
-                        ui.selectable_value(&mut storage, choice, choice.label());
-                    });
-                }
-            })
-            .response;
+            .width(field_width(ui, FIELD_MAX));
+        let resp = widgets::combo_box(ui, combo, |ui| {
+            for (choice, enabled) in [
+                (KeyStorage::Keychain, keychain_available),
+                (KeyStorage::Env, true),
+                (
+                    KeyStorage::File,
+                    crate::platform::secure_file_storage_supported(),
+                ),
+            ] {
+                ui.add_enabled_ui(enabled, |ui| {
+                    widgets::menu_value(ui, &mut storage, choice, choice.label());
+                });
+            }
+        });
         let said = says(ui, Field::Storage);
         if !said && storage == KeyStorage::Keychain && !keychain_available {
             note(

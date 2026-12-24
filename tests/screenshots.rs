@@ -909,7 +909,7 @@ fn render_actions_page() {
     let gateway = |h: &mut Harness<'_>, provider: &str| {
         use egui::accesskit::Role;
         choose(h, provider);
-        h.get_by_role_and_label(Role::TextInput, "Address").focus();
+        h.get_by_role_and_label(Role::TextInput, "Base URL").focus();
         h.run_steps(1);
         h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
         h.run_steps(1);

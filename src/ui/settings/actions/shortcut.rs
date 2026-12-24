@@ -173,22 +173,20 @@ pub(super) fn draw(
                 let now = entry.hotkey.as_ref().map(|h| h.modifier.clone());
                 let shown = now.as_deref().map_or("None".into(), modifier_label);
                 let id = session.field_id(("action", key, "shortcut"));
-                let resp = egui::ComboBox::from_id_salt(id)
+                let combo = egui::ComboBox::from_id_salt(id)
                     .selected_text(shown)
-                    .width(84.0)
-                    .show_ui(ui, |ui| {
-                        if ui.selectable_label(now.is_none(), "None").clicked() {
-                            chosen = Some(None);
+                    .width(84.0);
+                let resp = widgets::combo_box(ui, combo, |ui| {
+                    if widgets::menu_item(ui, now.is_none(), "None") {
+                        chosen = Some(None);
+                    }
+                    for m in MODIFIERS {
+                        let selected = now.as_deref() == Some(m);
+                        if widgets::menu_item(ui, selected, modifier_label(m)) {
+                            chosen = Some(Some(m));
                         }
-                        for m in MODIFIERS {
-                            let selected = now.as_deref() == Some(m);
-                            if ui.selectable_label(selected, modifier_label(m)).clicked() {
-                                chosen = Some(Some(m));
-                            }
-                        }
-                    })
-                    .response;
-                widgets::focus_ring(ui, &resp);
+                    }
+                });
                 focused |= take_focus(Focus::Shortcut(key), &resp);
                 if let Some(hotkey) = &mut entry.hotkey {
                     widgets::checkbox(ui, &mut hotkey.option, "Option");

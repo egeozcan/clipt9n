@@ -612,7 +612,7 @@ pub fn draw(ui: &mut egui::Ui, model: &mut SettingsModel) -> Option<SettingsOutc
     let save_combo = widgets::command_key_pressed(ctx, egui::Key::S);
     // Precedence: an open dropdown swallows its own Esc (dismissing a
     // combo box must not close the form); an open modal owns Esc next.
-    let popup_open = ctx.any_popup_open();
+    let popup_open = egui::Popup::is_any_open(ctx);
     let modal_open = model.has_modal();
     if esc && !popup_open && !modal_open {
         outcome = request_close(model);
@@ -945,17 +945,15 @@ fn draw_header_band(
             ui.horizontal(|ui| {
                 ui.set_min_height(theme::control_height(ui.ctx()));
                 if narrow {
-                    let resp = egui::ComboBox::from_id_salt("settings_page")
+                    let combo = egui::ComboBox::from_id_salt("settings_page")
                         .selected_text(text::body_strong(model.tab.label()).color(p.ink))
-                        .width(180.0)
-                        .show_ui(ui, |ui| {
-                            for tab in SettingsTab::all() {
-                                ui.selectable_value(&mut model.tab, tab, tab.label());
-                            }
-                        })
-                        .response
-                        .accessible_name("Settings page");
-                    widgets::focus_ring(ui, &resp);
+                        .width(180.0);
+                    widgets::combo_box(ui, combo, |ui| {
+                        for tab in SettingsTab::all() {
+                            widgets::menu_value(ui, &mut model.tab, tab, tab.label());
+                        }
+                    })
+                    .accessible_name("Settings page");
                 } else {
                     ui.add(
                         egui::Label::new(text::title(model.tab.label()).color(p.ink))
@@ -1264,27 +1262,22 @@ fn draw_provider_tab(
         .find(|(id, _, _)| *id == model.cfg.provider.kind)
         .map(|(_, label, _)| *label)
         .unwrap_or("(custom)");
-    f.row(ui, "Provider", None, |ui| {
-        egui::ComboBox::from_id_salt("provider_kind")
+    f.row_plain(ui, "Provider", None, |ui| {
+        let combo = egui::ComboBox::from_id_salt("provider_kind")
             .selected_text(current_label)
-            .width(field_width(ui, FIELD_MAX))
-            .show_ui(ui, |ui| {
-                for (id, label, _env_var) in &providers {
-                    let mut selected = model.cfg.provider.kind.clone();
-                    if ui
-                        .selectable_value(&mut selected, (*id).to_string(), *label)
-                        .clicked()
-                        && selected != model.cfg.provider.kind
-                    {
-                        // Switching provider carries its defaults with
-                        // it — same courtesy the setup wizard extends,
-                        // and it keeps `Config::normalize` from having
-                        // to guess on the next load.
-                        switch_provider(model, &selected);
-                    }
+            .width(field_width(ui, FIELD_MAX));
+        widgets::combo_box(ui, combo, |ui| {
+            for (id, label, _env_var) in &providers {
+                let current = model.cfg.provider.kind == *id;
+                if widgets::menu_item(ui, current, *label) && !current {
+                    // Switching provider carries its defaults with
+                    // it — same courtesy the setup wizard extends,
+                    // and it keeps `Config::normalize` from having
+                    // to guess on the next load.
+                    switch_provider(model, id);
                 }
-            })
-            .response
+            }
+        })
     });
 
     for (_, message) in model
@@ -1335,32 +1328,24 @@ fn draw_provider_tab(
     );
 
     let storage_before = model.key_storage;
-    f.row(ui, "Stored in", None, |ui| {
-        egui::ComboBox::from_id_salt("key_storage")
+    f.row_plain(ui, "Stored in", None, |ui| {
+        let combo = egui::ComboBox::from_id_salt("key_storage")
             .selected_text(model.key_storage.label())
-            .width(field_width(ui, FIELD_MAX))
-            .show_ui(ui, |ui| {
-                ui.add_enabled_ui(model.keychain_available, |ui| {
-                    ui.selectable_value(
-                        &mut model.key_storage,
-                        KeyStorage::Keychain,
-                        KeyStorage::Keychain.label(),
-                    );
+            .width(field_width(ui, FIELD_MAX));
+        widgets::combo_box(ui, combo, |ui| {
+            for (choice, enabled) in [
+                (KeyStorage::Keychain, model.keychain_available),
+                (KeyStorage::Env, true),
+                (
+                    KeyStorage::File,
+                    crate::platform::secure_file_storage_supported(),
+                ),
+            ] {
+                ui.add_enabled_ui(enabled, |ui| {
+                    widgets::menu_value(ui, &mut model.key_storage, choice, choice.label());
                 });
-                ui.selectable_value(
-                    &mut model.key_storage,
-                    KeyStorage::Env,
-                    KeyStorage::Env.label(),
-                );
-                ui.add_enabled_ui(crate::platform::secure_file_storage_supported(), |ui| {
-                    ui.selectable_value(
-                        &mut model.key_storage,
-                        KeyStorage::File,
-                        KeyStorage::File.label(),
-                    );
-                });
-            })
-            .response
+            }
+        })
     });
     // Storage first, then key (B11): environment storage is read-only,
     // so switching to it drops a typed key instead of letting Save refuse.
@@ -1684,21 +1669,20 @@ fn draw_hotkeys_tab(ui: &mut egui::Ui, f: Form, model: &mut SettingsModel) {
                         .suffix(" ms"),
                 )
             });
-            f.row(ui, "Otherwise run", None, |ui| {
+            f.row_plain(ui, "Otherwise run", None, |ui| {
                 let shown = usize::from(hr.default_slot)
                     .checked_sub(1)
                     .and_then(|i| slot_names.get(i).cloned())
                     .unwrap_or_else(|| slot_label(&Config::default(), hr.default_slot));
-                egui::ComboBox::from_id_salt("replace_target_slot")
+                let combo = egui::ComboBox::from_id_salt("replace_target_slot")
                     .selected_text(shown)
-                    .width(field_width(ui, 240.0))
-                    .show_ui(ui, |ui| {
-                        for (i, name) in slot_names.iter().enumerate() {
-                            let n = i as u8 + 1;
-                            ui.selectable_value(&mut hr.default_slot, n, name);
-                        }
-                    })
-                    .response
+                    .width(field_width(ui, 240.0));
+                widgets::combo_box(ui, combo, |ui| {
+                    for (i, name) in slot_names.iter().enumerate() {
+                        let n = i as u8 + 1;
+                        widgets::menu_value(ui, &mut hr.default_slot, n, name);
+                    }
+                })
             });
         },
     );
@@ -1767,17 +1751,15 @@ fn hotkey_card(
                 widgets::checkbox(ui, hk.enabled, "Enabled");
                 ui.add_enabled_ui(*hk.enabled, |ui| {
                     ui.spacing_mut().item_spacing.x = space::M;
-                    let resp = egui::ComboBox::from_id_salt(format!("{title}_modifier"))
+                    let combo = egui::ComboBox::from_id_salt(format!("{title}_modifier"))
                         .selected_text(modifier_label(hk.modifier))
-                        .width(84.0)
-                        .show_ui(ui, |ui| {
-                            for m in ["cmd", "ctrl", "alt", "super"] {
-                                ui.selectable_value(hk.modifier, m.to_string(), modifier_label(m));
-                            }
-                        })
-                        .response
-                        .accessible_name(format!("{title} modifier key"));
-                    widgets::focus_ring(ui, &resp);
+                        .width(84.0);
+                    widgets::combo_box(ui, combo, |ui| {
+                        for m in ["cmd", "ctrl", "alt", "super"] {
+                            widgets::menu_value(ui, hk.modifier, m.to_string(), modifier_label(m));
+                        }
+                    })
+                    .accessible_name(format!("{title} modifier key"));
                     widgets::checkbox(ui, hk.option, "Option");
                     widgets::checkbox(ui, hk.shift, "Shift");
                     let key = ui

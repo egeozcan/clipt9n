@@ -13,6 +13,9 @@ use egui::{Key, Modifiers};
 use egui_kittest::kittest::{By, NodeT, Queryable};
 use egui_kittest::Harness;
 
+#[path = "common/menus.rs"]
+mod menus;
+
 struct Rig {
     harness: Harness<'static>,
     model: Arc<Mutex<SettingsModel>>,
@@ -460,6 +463,49 @@ fn the_page_works_by_keyboard() {
     assert_eq!(*page.outcome.lock().unwrap(), Some(SettingsOutcome::Save));
 }
 
+/// Every menu of the page closes when an item is chosen with Enter or
+/// Space.
+#[test]
+fn choosing_by_keyboard_closes_the_menu() {
+    let toml = "[[action]]\nid = \"mail\"\nname = \"Mail\"\ndoes = \"rewrite\"\n\
+                provider = \"openai\"\n[[connection]]\ntype = \"openai\"\n\
+                [connection.api_key]\nsource = \"keychain\"\n";
+    for (button, item) in [
+        ("Send to", "DeepSeek"),
+        ("Shortcut", "Super"),
+        ("Stored in", "Environment variable"),
+    ] {
+        let mut page = page(&[(FILE, toml)]);
+        page.click(match button {
+            "Stored in" => {
+                "OpenAI connection, sends to https://api.openai.com/v1, used by 1 action"
+            }
+            _ => "Mail, sends to https://api.openai.com/v1, position 1 of 1",
+        });
+        menus::choose(&mut page.harness, Role::ComboBox, button, item);
+        if button != "Shortcut" {
+            // That one goes on to the letter when it is new.
+            assert_eq!(page.focused(), button);
+        }
+        let list = page.list();
+        let mail = list.entry("mail").unwrap();
+        let chosen = match button {
+            "Send to" => mail.provider.as_deref() == Some("deepseek"),
+            "Shortcut" => mail.hotkey.as_ref().unwrap().modifier == "super",
+            _ => list.connection("openai").unwrap().api_key.source == "env",
+        };
+        assert!(chosen, "{button}");
+    }
+    let mut page = page(&[]);
+    menus::choose(
+        &mut page.harness,
+        Role::Button,
+        "Add action",
+        "Your own instruction",
+    );
+    assert_eq!(page.names().len(), 10, "once with each key");
+}
+
 /// The list is limited to what the picker shows.
 #[test]
 fn a_full_list_takes_no_more_actions() {
@@ -596,7 +642,7 @@ fn another_address_needs_consent_and_drops_what_was_typed_for_the_old_one() {
     page.row("Fix grammar", 6);
     page.choose("Send to", "OpenAI");
     page.fill("Key", "sk-own");
-    page.fill("Address", "https://llm.example.com/openai");
+    page.fill("Base URL", "https://llm.example.com/openai");
     assert!(page.typed_keys().is_empty(), "typed for another address");
     assert!(page.has("Texts and the key will go to https://llm.example.com."));
     page.fill("Key", "sk-gateway");
@@ -604,10 +650,10 @@ fn another_address_needs_consent_and_drops_what_was_typed_for_the_old_one() {
     page.click(CONSENT);
     assert!(page.enabled("Save"));
     // Another tenant behind the same host is another address.
-    page.fill("Address", "https://llm.example.com/other");
+    page.fill("Base URL", "https://llm.example.com/other");
     page.fill("Key", "sk-other");
     assert!(!page.enabled("Save"), "agreed to for the first one only");
-    page.fill("Address", "http://llm.example.com/");
+    page.fill("Base URL", "http://llm.example.com/");
     assert!(page.has("The address must use HTTPS for remote hosts."));
     assert!(!page.enabled("Save"));
 }
@@ -629,7 +675,7 @@ fn a_connection_is_edited_at_the_end_of_the_page() {
     assert!(page.enabled("Save"), "the stored key stays");
     assert!(!page.enabled("Remove"));
     assert!(page.has("Used by Fix grammar."));
-    page.fill("Address", "https://eu.api.openai.com/v1");
+    page.fill("Base URL", "https://eu.api.openai.com/v1");
     assert!(page.has("Texts and the key will go to https://eu.api.openai.com."));
     page.click("I confirm sending API credentials and text to this new provider origin");
     assert!(page.has("Enter the key for https://eu.api.openai.com."));
@@ -677,7 +723,7 @@ fn a_variable_shared_with_the_main_connection_is_refused() {
     page.click("Rewrite, position 1 of 1");
     assert!(page.has("Uses the connection and the key of the Provider page."));
     page.click("Use another address or key");
-    assert_eq!(page.focused(), "Address", "its fields are right below");
+    assert_eq!(page.focused(), "Base URL", "its fields are right below");
     page.fill("Variable", "CLIPT9N_KITTEST_KEY");
     assert!(page.has(
         "CLIPT9N_KITTEST_KEY is also used for https://llm.example.com. Name another variable."

@@ -692,12 +692,10 @@ fn draw_list_buttons(
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(space::S, space::S);
         let add = row_button(ui, !full, Kind::Secondary, "Add action", Some(Icon::Plus));
-        egui::Popup::menu(&add).show(|ui| {
+        widgets::button_menu(ui, &add, |ui| {
             ui.set_min_width(200.0);
             let mut item = |ui: &mut egui::Ui, label: &str, entry: Entry| {
-                let resp = ui.selectable_label(false, label);
-                widgets::focus_ring(ui, &resp);
-                if resp.clicked() {
+                if widgets::menu_item(ui, false, label) {
                     *change = Some(Change::Add(Box::new(entry)));
                 }
             };

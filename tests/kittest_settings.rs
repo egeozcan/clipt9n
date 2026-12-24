@@ -11,6 +11,9 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::Harness;
 use std::sync::{Arc, Mutex};
 
+#[path = "common/menus.rs"]
+mod menus;
+
 fn model_on(tab: SettingsTab) -> SettingsModel {
     let mut cfg = Config::default();
     // The fixture stores the key in the keychain; keep `original` in
@@ -289,6 +292,70 @@ fn a_narrow_window_swaps_the_nav_for_a_page_selector() {
     let save = harness.get_by_label("Save");
     let r = save.rect();
     assert!(r.max.y <= 420.0 && r.max.x <= 480.0, "Save at {r:?}");
+}
+
+/// Every combo box closes when an item is chosen with Enter or Space, and
+/// has the focus again after that.
+#[test]
+fn choosing_by_keyboard_closes_the_menu() {
+    use egui::accesskit::Role::ComboBox;
+    for (tab, button, item) in [
+        (SettingsTab::Provider, "Provider", "OpenAI"),
+        (SettingsTab::Provider, "Stored in", "Environment variable"),
+        (SettingsTab::Hotkeys, "Prompt window modifier key", "Super"),
+        (SettingsTab::Hotkeys, "Otherwise run", "Rewrite"),
+    ] {
+        let mut model = model_on(tab);
+        model.cfg.hotkey.replace.enabled = true;
+        let (mut harness, model, _) = harness_for(model);
+        harness.run();
+        menus::choose(&mut harness, ComboBox, button, item);
+        assert_eq!(menus::focused(&harness), button);
+        let model = model.lock().unwrap();
+        let chosen = match button {
+            "Provider" => model.cfg.provider.kind == "openai",
+            "Stored in" => model.key_storage == KeyStorage::Env,
+            "Otherwise run" => model.cfg.hotkey.replace.default_slot == 7,
+            _ => model.cfg.hotkey.modifier == "super",
+        };
+        assert!(chosen, "{button}");
+    }
+}
+
+#[test]
+fn choosing_a_page_by_keyboard_closes_the_menu() {
+    let model = Arc::new(Mutex::new(model_on(SettingsTab::Provider)));
+    let shared = Arc::clone(&model);
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(480.0, 420.0))
+        .allow_missing_glyphs()
+        .build_ui(move |ui| {
+            let _ = draw(ui, &mut shared.lock().unwrap());
+        });
+    harness.run();
+    let role = egui::accesskit::Role::ComboBox;
+    menus::choose(&mut harness, role, "Settings page", "Hotkeys");
+    assert_eq!(model.lock().unwrap().tab, SettingsTab::Hotkeys);
+}
+
+/// Esc in an open menu closes the menu, not the window behind it.
+#[test]
+fn escape_closes_an_open_menu_first() {
+    let mut model = model_on(SettingsTab::Provider);
+    model.cfg.ui.theme = "light".into();
+    let (mut harness, model, outcome) = harness_for(model);
+    harness.run();
+    let role = egui::accesskit::Role::ComboBox;
+    menus::open_at(&mut harness, role, "Provider", "OpenAI");
+    harness.key_press(egui::Key::Escape);
+    harness.run();
+    assert!(!egui::Popup::is_any_open(&harness.ctx));
+    assert_eq!(menus::focused(&harness), "Provider");
+    assert!(!model.lock().unwrap().confirm_discard);
+    assert_eq!(*outcome.lock().unwrap(), None);
+    harness.key_press(egui::Key::Escape);
+    harness.run();
+    assert!(model.lock().unwrap().confirm_discard);
 }
 
 /// Finding: with config.toml pointing at another origin than the running
