@@ -217,7 +217,7 @@ fn a_paste_is_checked_first_and_offers_the_original_in_the_tray() {
     let mut f = fixture();
     assert!(!f.tray_offers_original());
     f.set(|d| d.disposition = PasteDisposition::Confirmed);
-    assert_eq!(f.deliver(), Replacement::Pasted { hint: false });
+    assert_eq!(f.deliver(), Replacement::Pasted);
     assert_eq!(f.calls(), ["write", "check", "paste"]);
     assert_eq!(f.clipboard().as_deref(), Some("Hello"));
     assert_eq!(f.recorded(), ["Hello"], "one row per delivery");
@@ -244,17 +244,17 @@ fn a_failed_copy_of_the_last_replaced_text_keeps_it() {
 #[test]
 fn an_app_that_cannot_confirm_a_paste_is_mentioned_once() {
     let mut f = fixture();
-    assert_eq!(f.deliver(), Replacement::Pasted { hint: true });
-    assert_eq!(f.deliver(), Replacement::Pasted { hint: false });
+    assert_eq!(f.deliver(), Replacement::PasteSent { hint: true });
+    assert_eq!(f.deliver(), Replacement::PasteSent { hint: false });
     // Another window of the same app.
-    assert_eq!(f.deliver_to(8), Replacement::Pasted { hint: false });
+    assert_eq!(f.deliver_to(8), Replacement::PasteSent { hint: false });
     // Another app.
     let other = DesktopTarget::for_test(42, 7);
     let mut job = job("Hallo", false);
     job.clipboard_mark.revision = f.desktop.lock().unwrap().revision;
     assert_eq!(
         f.app.deliver_replacement(job, "Hello".into(), &other),
-        Replacement::Pasted { hint: true }
+        Replacement::PasteSent { hint: true }
     );
 }
 
@@ -310,6 +310,10 @@ fn a_paste_that_did_not_happen_is_no_replacement() {
     let rows = [
         (PasteDisposition::TargetChanged, Replacement::Changed),
         (
+            PasteDisposition::ClipboardInUse,
+            Replacement::ClipboardInUse,
+        ),
+        (
             PasteDisposition::Unsupported,
             Replacement::NotHere(NoWrite::Unsafe),
         ),
@@ -322,6 +326,17 @@ fn a_paste_that_did_not_happen_is_no_replacement() {
         assert_eq!(f.recorded(), ["Hello"]);
         assert!(!f.tray_offers_original());
     }
+}
+
+#[test]
+fn a_newer_copy_is_not_pasted_and_the_result_is_held() {
+    let mut f = fixture();
+    f.set(|d| d.disposition = PasteDisposition::ClipboardChanged);
+    let outcome = f.deliver();
+    assert!(matches!(outcome, Replacement::Held { .. }), "{outcome:?}");
+    assert_eq!(f.app.held.len(), 1);
+    assert!(f.recorded().is_empty(), "copying it from there records it");
+    assert!(!f.tray_offers_original());
 }
 
 #[test]
@@ -388,7 +403,7 @@ fn the_space_around_the_selection_stays() {
         let (outcome, _) = deliver(&|d| d.native_write = NativeWrite::Replaced);
         assert_eq!(outcome, Replacement::InPlace);
         for disposition in [
-            PasteDisposition::Pasted,
+            PasteDisposition::Sent,
             PasteDisposition::Confirmed,
             PasteDisposition::NotAccepted,
         ] {
@@ -494,7 +509,7 @@ fn the_checks_own_copy_is_no_newer_copy() {
         job.clipboard_mark = f.app.capture_clipboard_mark();
         let target = DesktopTarget::for_test(41, 7);
         let outcome = f.app.deliver_replacement(job, "Hello".into(), &target);
-        assert_eq!(outcome, Replacement::Pasted { hint: true });
+        assert_eq!(outcome, Replacement::PasteSent { hint: true });
         assert_eq!(f.clipboard().as_deref(), Some("Hello"));
     }
 }
