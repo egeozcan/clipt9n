@@ -182,7 +182,7 @@ pub fn banner(ui: &mut egui::Ui, view: &CheckView, item: u64, height: f32) {
         toggle(ui, &view.open_label(&shown), item, place)
     });
     if open {
-        list(ui, view, item, rows, &shown);
+        list(ui, view, item, rows, &shown, needed > most);
         // The list lies over the lower edge of the ring.
         if let Some(toggle) = toggle {
             widgets::focus_ring(ui, &toggle);
@@ -213,12 +213,11 @@ fn toggle(ui: &mut egui::Ui, open_label: &str, item: u64, place: Rect) -> egui::
     button
 }
 
-/// All lines. If they don't fit `rect`, they scroll: with the pointer, or
-/// with the arrow keys and their neighbours while the list has the focus.
-fn list(ui: &mut egui::Ui, view: &CheckView, item: u64, rect: Rect, lines: &str) {
+/// All lines. If they don't fit `rect` (`scrolls`), they move with the
+/// pointer, or with the arrow keys and their neighbours while the list has
+/// the focus.
+fn list(ui: &mut egui::Ui, view: &CheckView, item: u64, rect: Rect, lines: &str, scrolls: bool) {
     let p = theme::palette(ui);
-    let width = rect.width() + 2.0 * space::M + widgets::BANNER_TEXT_X;
-    let scrolls = widgets::banner_text_height(ui.ctx(), width, lines) > rect.height() + 0.5;
     let mut delta = 0.0;
     if scrolls {
         let id = Id::unique(("clipt9n.check.list", item));

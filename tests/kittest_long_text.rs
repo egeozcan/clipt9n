@@ -399,6 +399,39 @@ fn every_finding_can_be_read() {
     }
 }
 
+/// Whenever the list scrolls it can have the focus, also if only its last
+/// row is out of sight.
+#[test]
+fn a_list_that_scrolls_can_have_the_focus() {
+    let mut seen = [0; 2];
+    // One of these lines is always about to need another row.
+    let findings: Vec<Finding> = (0..5)
+        .map(|n| Finding {
+            issue: Issue::Number(format!("{}", 1_000 + n)),
+            near: Some("n".repeat(8 + 2 * n)),
+        })
+        .collect();
+    for width in (400..=440).step_by(5) {
+        for height in [380, 400, 440] {
+            let model = review(&findings, None);
+            let mut harness = window(vec2(width as f32, height as f32), move |ui| {
+                let _ = ui::result::draw(ui, &model);
+            });
+            harness.get_by_label("Show all 5").click();
+            harness.run_steps(3);
+            let warning = harness.get_by_label_contains("Check this before you use it:");
+            let end = warning.rect().bottom() - widgets::BANNER_PAD_Y;
+            let mut texts = harness.get_all_by_label_contains("the number 1004 is missing");
+            let text = texts.find(|node| node.accesskit_node().role() != Role::Status);
+            let scrolls = text.unwrap().rect().bottom() > end + 0.5;
+            let list = harness.query_by_label("5 possible problems").is_some();
+            assert_eq!(list, scrolls, "{width} x {height}");
+            seen[usize::from(scrolls)] += 1;
+        }
+    }
+    assert!(seen.iter().all(|count| *count > 0), "{seen:?}");
+}
+
 // ---------------------------------------------------------------------
 // Problem, size question, Settings, Templates
 // ---------------------------------------------------------------------
