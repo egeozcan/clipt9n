@@ -27,6 +27,7 @@ use clipt9n::desktop_io::{
     SelectionSnapshot, SystemDesktopIo,
 };
 use clipt9n::error::TranslateError;
+use clipt9n::hotkeys::{HeldShortcut, HotkeyEvent};
 use clipt9n::platform::{Chord, ChordResult, NoWrite, Platform, SelectionRead};
 use clipt9n::state::SelectionMode;
 use global_hotkey::hotkey::{Code, HotKey, Modifiers};
@@ -179,6 +180,8 @@ fn set_layouts(
 /// Shortcuts of the user, handled as the app does it.
 struct Shortcuts {
     manager: GlobalHotKeyManager,
+    /// All that is reported, releases included.
+    reported: Receiver<HotkeyEvent>,
     /// Which one, and whether it may be a keystroke of clipt9n's own.
     pressed: Receiver<(u32, bool)>,
 }
@@ -187,7 +190,11 @@ impl Shortcuts {
     fn register(shortcuts: &[HotKey]) -> Self {
         // The library keeps the first handler that it gets.
         static PRESSED: Mutex<Option<Sender<(u32, bool)>>> = Mutex::new(None);
+        static REPORTED: Mutex<Option<Sender<HotkeyEvent>>> = Mutex::new(None);
         GlobalHotKeyEvent::set_event_handler(Some(|event: GlobalHotKeyEvent| {
+            if let Some(reported) = &*REPORTED.lock().unwrap() {
+                let _ = reported.send(HotkeyEvent::now(event));
+            }
             if event.state == HotKeyState::Released {
                 clipt9n::platform::current().note_released_keys();
             } else if let Some(pressed) = &*PRESSED.lock().unwrap() {
@@ -196,9 +203,15 @@ impl Shortcuts {
         }));
         let (sender, pressed) = channel();
         *PRESSED.lock().unwrap() = Some(sender);
+        let (sender, reported) = channel();
+        *REPORTED.lock().unwrap() = Some(sender);
         let manager = GlobalHotKeyManager::new().unwrap();
         manager.register_all(shortcuts).unwrap();
-        Self { manager, pressed }
+        Self {
+            manager,
+            reported,
+            pressed,
+        }
     }
 
     fn next(&self) -> (u32, bool) {
@@ -969,6 +982,57 @@ fn a_held_shortcut_never_sets_off_another_one() {
             app.state().pressed.clear();
         }
     }
+}
+
+/// The same for another shortcut on the letter K itself: the held key
+/// repeats, and without Shift it is that one.
+#[test]
+fn the_rest_of_a_held_shortcut_is_not_another_one() {
+    let Some(_desktop) = desktop("the_rest_of_a_held_shortcut_is_not_another_one") else {
+        return;
+    };
+    let on_k = |modifiers| HotKey::new(Some(modifiers), Code::KeyK);
+    let control_alt = Modifiers::CONTROL | Modifiers::ALT;
+    let (long, short) = (on_k(control_alt | Modifiers::SHIFT), on_k(control_alt));
+    let shortcuts = Shortcuts::register(&[on_k(Modifiers::CONTROL), long, short]);
+    let keyboard = connect();
+    let press = |codes: &[u8], event: u8| {
+        for code in codes {
+            key(&keyboard, event, *code);
+        }
+    };
+    let mut held = HeldShortcut::default();
+    // What the system reports as pressed, and what the app makes of it.
+    let mut pressed = || {
+        // It is looked for every 50 ms.
+        std::thread::sleep(Duration::from_millis(300));
+        let (mut all, mut new) = (Vec::new(), Vec::new());
+        for reported in shortcuts.reported.try_iter() {
+            let id = reported.event.id;
+            if reported.event.state == HotKeyState::Released {
+                held.released(id);
+                continue;
+            }
+            all.push(id);
+            new.extend(held.is_new_press(reported).then_some(id));
+        }
+        (all, new)
+    };
+    for _ in 0..3 {
+        press(&[CTRL, ALT, SHIFT, KEY_K], KEY_PRESS_EVENT);
+        // Until the key repeats.
+        std::thread::sleep(Duration::from_millis(1_000));
+        press(&[SHIFT], KEY_RELEASE_EVENT);
+        std::thread::sleep(Duration::from_millis(200));
+        press(&[KEY_K], KEY_RELEASE_EVENT);
+        let (long, short) = (long.id(), short.id());
+        assert_eq!(pressed(), (vec![long, short], vec![long]));
+        // Pressed for real, right after that.
+        press(&[KEY_K], KEY_PRESS_EVENT);
+        press(&[KEY_K, ALT, CTRL], KEY_RELEASE_EVENT);
+        assert_eq!(pressed(), (vec![short], vec![short]));
+    }
+    shortcuts.give_up(&keyboard, KEY_K);
 }
 
 /// Whatever the user has a shortcut on, the app's own `Ctrl+C` is not one of

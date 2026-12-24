@@ -51,14 +51,25 @@ impl super::ClipApp {
         self.show_window_with_current_prompt_text(ctx);
     }
 
+    /// Read the selection for a shortcut.
+    pub(super) fn capture(
+        &mut self,
+        purpose: CapturePurpose,
+        copy_delay_ms: u64,
+    ) -> Result<SelectionSnapshot, crate::error::TranslateError> {
+        let copy_delay = Duration::from_millis(copy_delay_ms);
+        let captured = self.desktop_io.capture_selection(purpose, copy_delay);
+        self.captured_at = Some(std::time::Instant::now());
+        captured
+    }
+
     pub(super) fn show_window_from_selection(&mut self, ctx: &egui::Context) {
         self.prompt_model.notice = None;
         self.prompt_model.clipboard_offer = false;
-        let copy_delay = Duration::from_millis(self.cfg.hotkey.selection.copy_delay_ms);
-        match self
-            .desktop_io
-            .capture_selection(CapturePurpose::Picker, copy_delay)
-        {
+        match self.capture(
+            CapturePurpose::Picker,
+            self.cfg.hotkey.selection.copy_delay_ms,
+        ) {
             Ok(snapshot) => self.open_picker_with(ctx, snapshot),
             Err(e) => {
                 // Fail closed, but never silently: nothing is armed
@@ -139,11 +150,10 @@ impl super::ClipApp {
     }
 
     pub(super) fn replace_selection_inline(&mut self, ctx: &egui::Context) {
-        let copy_delay = Duration::from_millis(self.cfg.hotkey.replace.copy_delay_ms);
-        match self
-            .desktop_io
-            .capture_selection(CapturePurpose::Replace, copy_delay)
-        {
+        match self.capture(
+            CapturePurpose::Replace,
+            self.cfg.hotkey.replace.copy_delay_ms,
+        ) {
             // Not known to be selected now: the user sees it first.
             Ok(snapshot) if snapshot.last_highlighted => self.open_picker_with(ctx, snapshot),
             Ok(snapshot) => {

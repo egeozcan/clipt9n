@@ -301,6 +301,9 @@ pub struct ClipApp {
     hotkey_rx: CrossbeamReceiver<HotkeyEvent>,
     /// Taken from `hotkey_rx`, to be handled before what is still in it.
     hotkey_backlog: std::collections::VecDeque<HotkeyEvent>,
+    held_shortcut: crate::hotkeys::HeldShortcut,
+    /// When a shortcut last finished reading a selection.
+    captured_at: Option<std::time::Instant>,
     result_tx: mpsc::Sender<translation::TranslationOutcome>,
     result_rx: mpsc::Receiver<translation::TranslationOutcome>,
 
@@ -601,6 +604,8 @@ impl ClipApp {
             runtime,
             hotkey_rx,
             hotkey_backlog: Default::default(),
+            held_shortcut: Default::default(),
+            captured_at: None,
             result_tx,
             result_rx,
             desktop_io,

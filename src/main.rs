@@ -437,8 +437,9 @@ fn main() -> anyhow::Result<()> {
 fn install_hotkey_handler(ctx: &eframe::egui::Context, tx: crossbeam_channel::Sender<HotkeyEvent>) {
     let ctx = ctx.clone();
     GlobalHotKeyEvent::set_event_handler(Some(move |ev: GlobalHotKeyEvent| {
+        let platform = clipt9n::platform::current();
         if ev.state == HotKeyState::Released {
-            clipt9n::platform::current().note_released_keys();
+            platform.note_released_keys();
         }
         // A release starts nothing, and it may be that of the user's key.
         let pressed = ev.state == HotKeyState::Pressed;
@@ -446,7 +447,10 @@ fn install_hotkey_handler(ctx: &eframe::egui::Context, tx: crossbeam_channel::Se
             tracing::debug!("ignoring a shortcut set off by a keystroke of our own");
             return;
         }
-        if tx.send(HotkeyEvent::now(ev)).is_ok() {
+        if tx
+            .send(HotkeyEvent::reported(ev, platform.event_waited()))
+            .is_ok()
+        {
             ctx.request_repaint();
         }
     }));

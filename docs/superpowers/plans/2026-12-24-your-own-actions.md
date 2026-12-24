@@ -145,6 +145,8 @@ work, whatever the output says.
 | Another clipt9n window is open | It comes to the front. Nothing is sent. |
 | Pressed again within 500 ms of sending | Ignored |
 | A shortcut on the C or V key arrives while clipt9n presses Ctrl+C or Ctrl+V itself, or up to 300 ms later | Ignored: it may be our own keystroke (native-selection §5.3, `own_keys.rs`), and would send the text to that action's provider. Any other shortcut is the user's. |
+| The letter is still held, but Shift is up: the system reports the shortcut without Shift | Ignored until the letter is up (`HeldShortcut`), or for 10 s if the system never says so. The same goes for the shortcuts of config.toml. |
+| Pressed while clipt9n was still reading a selection for an earlier press | Ignored: another window may be in front by now. The picker and history shortcuts, which read no window, work. |
 | Action asks for an instruction | The Custom editor opens with the selection |
 
 ### 2.3 Settings › Actions (replaces the Languages page)

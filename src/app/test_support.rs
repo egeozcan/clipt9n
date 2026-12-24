@@ -5,7 +5,7 @@
 
 use std::path::PathBuf;
 use std::sync::{mpsc, Arc, Mutex, RwLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use global_hotkey::{GlobalHotKeyEvent, HotKeyState};
@@ -150,9 +150,12 @@ impl FakeDesktop {
             if crate::desktop_io::may_be_own_keystroke(id) {
                 return;
             }
+            // X11 is only asked every 50 ms, so it can come after the end
+            // of the capture.
+            let at = Instant::now() + Duration::from_millis(50);
             for state in [HotKeyState::Pressed, HotKeyState::Released] {
                 let event = GlobalHotKeyEvent { id, state };
-                system.send(HotkeyEvent::now(event)).unwrap();
+                system.send(HotkeyEvent { event, at }).unwrap();
             }
         }
     }
@@ -468,6 +471,8 @@ pub(super) fn test_app(glossary_path: PathBuf) -> super::ClipApp {
         runtime,
         hotkey_rx,
         hotkey_backlog: Default::default(),
+        held_shortcut: Default::default(),
+        captured_at: None,
         result_tx,
         result_rx,
         // Never the real clipboard in tests.
