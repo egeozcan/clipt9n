@@ -7,7 +7,7 @@ use super::action_tests::{app_on_file, ctx, Fixture};
 use super::golden_tests::settle;
 use super::AppState;
 use crate::actions::{Actions, FILE, LAST_GOOD_FILE};
-use crate::secrets::KeychainSecrets;
+use crate::secrets::{KeychainSecrets, Secrets};
 use crate::ui::held::ProblemOutcome;
 use crate::ui::settings::{KeyStorage, SettingsModel, SettingsTab};
 
@@ -319,4 +319,134 @@ fn giving_up_a_deleted_list_deletes_its_keys() {
     assert_eq!(model.err_msg, "");
     assert_eq!(stored(service, "openai-actions"), None);
     assert!(f.file(LAST_GOOD_FILE).is_some());
+}
+
+/// How the main connection becomes another one.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum By {
+    Settings,
+    Setup,
+    /// 0.2.0 saved it, and this version starts on what it left.
+    OldVersion,
+}
+
+impl Fixture {
+    /// The main connection is `kind` at `address` from now on, with a new
+    /// key in the place 0.2.0 has always used for that provider.
+    fn switch_main(&mut self, by: By, storage: &str, kind: &str, address: &str, key: &str) {
+        let service = self.app.cfg.provider.api_key.service.clone();
+        let var = format!("CLIPT9N_SWITCH_{}", service.replace('-', "_"));
+        if storage == "env" {
+            std::env::set_var(&var, key);
+        }
+        match by {
+            By::Settings => {
+                let mut model = self.settings();
+                crate::ui::settings::switch_provider(&mut model, kind);
+                model.cfg.provider.base_url = address.into();
+                model.key_storage = KeyStorage::from_source(storage);
+                if storage == "env" {
+                    model.cfg.provider.api_key.env_var = var;
+                } else {
+                    model.api_key = zeroize::Zeroizing::new(key.into());
+                    model.key_draft_for = Some(model.draft_connection());
+                }
+                model.provider_origin_change_confirmed = true;
+                self.save(model);
+            }
+            By::Setup => {
+                let mut model = self.app.rerun_setup_model(true);
+                model.provider = kind.into();
+                model.base_url = address.into();
+                model.model_name = "m".into();
+                model.test_translation = false;
+                if storage == "env" {
+                    // Setup keeps the variable of the same provider only.
+                    let seed = model.file_seed.as_mut().unwrap();
+                    seed.cfg.provider.kind = kind.into();
+                    seed.cfg.provider.api_key.env_var = var;
+                    model.storage = crate::ui::setup::Storage::Env;
+                } else {
+                    model.storage = crate::ui::setup::Storage::Keychain;
+                    model.key = zeroize::Zeroizing::new(key.into());
+                }
+                let mut candidate = self.app.cfg.clone();
+                candidate.provider.kind = kind.into();
+                candidate.provider.base_url = address.into();
+                model.origin_consent = Some(crate::ui::prompt::destination(&candidate).origin);
+                self.app.persist_setup_completion(&model, None).unwrap();
+            }
+            By::OldVersion => {
+                let mut cfg = crate::config::Config::load(&self.app.cfg_path).unwrap();
+                cfg.provider.kind = kind.into();
+                cfg.provider.base_url = address.into();
+                let place = &mut cfg.provider.api_key;
+                place.source = storage.into();
+                place.account = kind.into();
+                place.env_var = var;
+                let file = self.dir.path().join(format!("api-key-{kind}"));
+                place.path = file.to_string_lossy().into_owned();
+                match storage {
+                    "keychain" => store(&service, kind, key),
+                    "file" => crate::secrets::FileSecrets::new(file)
+                        .set_api_key(zeroize::Zeroizing::new(key.into()))
+                        .unwrap(),
+                    _ => {}
+                }
+                std::fs::write(&self.app.cfg_path, toml::to_string(&cfg).unwrap()).unwrap();
+                self.app.cfg = crate::config::Config::load(&self.app.cfg_path).unwrap();
+                self.app.providers.clear();
+                self.app.reload_actions();
+            }
+        }
+    }
+}
+
+/// OpenAI for one action, then OpenAI at a company gateway as the main
+/// provider: the gateway's key and the text sent with it stay there.
+#[test]
+fn the_key_of_a_new_main_connection_never_goes_to_the_address_of_an_action() {
+    let files = crate::platform::secure_file_storage_supported_for_test();
+    for by in [By::Settings, By::Setup, By::OldVersion] {
+        for storage in ["keychain", "file", "env"] {
+            // Setup stores keys in the keychain or reads a variable.
+            if storage == "file" && (by == By::Setup || !files) {
+                continue;
+            }
+            let case = format!("{by:?}, {storage}");
+            let service = format!("clipt9n-switch-{by:?}-{storage}").to_lowercase();
+            // The worst case for a variable: it is the same one.
+            let var = format!("CLIPT9N_SWITCH_{}", service.replace('-', "_"));
+            std::env::set_var(&var, "sk-own");
+            let list = list(OPENAI, storage).replace("CLIPT9N_ACTION_KEY", &var);
+            let mut f = app(&service, &list);
+            if storage != "env" {
+                let mut model = f.settings();
+                model.actions.type_key("openai", "sk-own");
+                f.save(model);
+            }
+            let own = (OPENAI.to_string(), "sk-own".to_string());
+            assert_eq!(f.run(1), own, "{case}");
+
+            f.switch_main(by, storage, "openai", GATEWAY, "sk-gateway");
+            assert_eq!(f.app.cfg.provider.base_url, GATEWAY, "{case}");
+            if storage == "env" {
+                let sent = f.sent().len();
+                f.pick(1);
+                assert_eq!(f.sent().len(), sent, "{case}: {}", f.app.app_state.label());
+                let row = &f.app.actions.rows_for_picker(&f.app.cfg)[0];
+                let why = row.blocked.as_deref().unwrap_or_default();
+                assert!(why.contains("Name another variable"), "{case}: {why}");
+                continue;
+            }
+            assert_eq!(f.run(1), own, "{case}");
+
+            let anthropic = "https://api.anthropic.com/v1";
+            f.switch_main(by, storage, "anthropic", anthropic, "sk-main-2");
+            f.switch_main(by, storage, "openai", GATEWAY, "sk-gateway-2");
+            assert_eq!(f.run(1), own, "{case}, second switch");
+            let leaked = f.sent().into_iter().any(|sent| sent.key != "sk-own");
+            assert!(!leaked, "{case}");
+        }
+    }
 }
