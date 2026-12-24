@@ -371,9 +371,8 @@ fn emails(text: &str, found: &mut Found) {
                 .rev()
                 .take_while(|b| name(b))
                 .count();
-        let mut end = sign + 1;
-        let first = label(end);
-        end += first;
+        let first = label(sign + 1);
+        let mut end = sign + 1 + first;
         let mut dots = 0;
         while bytes.get(end) == Some(&b'.') && label(end + 1) > 0 {
             end += 1 + label(end + 1);
@@ -381,8 +380,11 @@ fn emails(text: &str, found: &mut Found) {
         }
         if start < sign && first > 0 && dots > 0 {
             found.add(start..end, SpanKind::Email);
+            from = end;
+        } else {
+            // In "@anna@host.example" the name comes after this sign.
+            from = sign + 1;
         }
-        from = end;
     }
 }
 
@@ -932,6 +934,11 @@ mod tests {
                 vec![(Email, "anna.b+x@mail.example.org")],
             ),
             ("@anna, me@home", vec![]),
+            ("a@.b, @b.example", vec![]),
+            (
+                "@anna@host.example wrote",
+                vec![(Email, "anna@host.example")],
+            ),
         ] {
             assert_eq!(found(text), expected, "{text}");
         }
