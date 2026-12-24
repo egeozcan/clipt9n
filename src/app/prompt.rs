@@ -2,19 +2,15 @@
 //! modal, and translating overlay. Extracted from `app/mod.rs` Step 5
 //! of the improvement plan.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use egui::{Key, ViewportCommand};
 
-use crate::checks::{Level, Scope};
 use crate::desktop_io::{CapturePurpose, SelectionSnapshot};
-use crate::llm::templates::Templates;
-use crate::translator::{Action, Phase};
-use crate::ui::check::CheckView;
-use crate::ui::translating::{ProgressView, Step};
-use crate::ui::{custom_prompt as prompt_custom, prompt, result, size_confirm, translating};
+use crate::translator::Action;
+use crate::ui::{custom_prompt as prompt_custom, prompt, size_confirm, translating};
 
-use super::held::{HeldKind, HeldWork, Job, ProblemCause, Request};
+use super::held::{HeldWork, Job, Request};
 use super::keys::{Command, PickerKey};
 use super::pure;
 use super::AppState;
@@ -534,21 +530,18 @@ impl super::ClipApp {
         self.app_state = AppState::EnteringCustom { model };
     }
 
-    pub(super) fn update_confirming_size(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn update_confirming_size(
+        &mut self,
+        ui: &mut egui::Ui,
+        job: Job,
+        char_count: usize,
+        preview: String,
+        custom_draft: Option<prompt_custom::CustomPromptModel>,
+        retry_of: Option<Box<HeldWork>>,
+    ) {
         let ctx = &ui.ctx().clone();
-        let AppState::ConfirmingSize {
-            job,
-            char_count,
-            preview,
-            parts,
-            retry_of,
-            ..
-        } = &self.app_state
-        else {
-            return;
-        };
         let model = size_confirm::SizeConfirmModel {
-            char_count: *char_count,
+            char_count,
             preview: preview.clone(),
             action_label: job.action_label.clone(),
             // Destination stated up front, for fresh sends and retries.
@@ -556,9 +549,9 @@ impl super::ClipApp {
             review: job.review,
             replaces: job.replaces,
             selection: self.prompt_model.source_kind != prompt::SourceKind::Clipboard,
+            refines: super::review::refines(retry_of.as_deref()),
             large: pure::requires_size_confirm(&job.source_text, &self.cfg),
-            parts: *parts,
-            origin_change: retry_origin_change(job, retry_of.as_deref()),
+            origin_change: retry_origin_change(&job, retry_of.as_deref()),
             confirm_id: self.size_confirm_seq,
         };
         // Click takes priority over key: when a button is Tab-focused and
@@ -576,6 +569,13 @@ impl super::ClipApp {
             Some(size_confirm::SizeConfirmOutcome::Confirm)
         } else {
             None
+        };
+        self.app_state = AppState::ConfirmingSize {
+            job,
+            char_count,
+            preview,
+            custom_draft,
+            retry_of,
         };
         if let Some(outcome) = click.or(key).filter(|_| self.execute(ctx)) {
             self.apply_size_confirm(ctx, outcome);
@@ -610,10 +610,10 @@ impl super::ClipApp {
                     self.app_state = AppState::EnteringCustom { model };
                     return;
                 }
-                if let Some(item) = retry_of {
-                    self.hold(*item);
+                match retry_of {
+                    Some(item) => self.put_back(ctx, *item, true),
+                    None => self.dismiss_to_idle(ctx),
                 }
-                self.dismiss_to_idle(ctx);
             }
         }
     }
@@ -638,7 +638,6 @@ impl super::ClipApp {
             provider_model: provider_model(&job.cfg),
             elapsed: started_at.elapsed(),
             reduced_motion: self.reduced_motion,
-            progress: progress_view(&job, &self.templates, Instant::now()),
         };
         let click = translating::draw(ui, &model);
         let cancelled_by_key = ctx.input(|i| i.key_pressed(Key::Escape));
@@ -659,11 +658,13 @@ impl super::ClipApp {
 
     /// A running inline replacement, summoned into view: progress and
     /// Cancel. Nothing here touches its paste target.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn update_translating_inline(
         &mut self,
         ui: &mut egui::Ui,
         gen: u64,
-        job: Job,
+        action_label: String,
+        provider_model: String,
         started_at: std::time::Instant,
         target: crate::desktop_io::DesktopTarget,
         visible: bool,
@@ -671,17 +672,17 @@ impl super::ClipApp {
         let ctx = &ui.ctx().clone();
         ctx.request_repaint_after(translating_repaint_interval(self.reduced_motion));
         let model = translating::TranslatingModel {
-            overlay_label: job.action_label.clone(),
-            provider_model: provider_model(&job.cfg),
+            overlay_label: action_label.clone(),
+            provider_model: provider_model.clone(),
             elapsed: started_at.elapsed(),
             reduced_motion: self.reduced_motion,
-            progress: progress_view(&job, &self.templates, Instant::now()),
         };
         let click = translating::draw(ui, &model);
         let cancelled_by_key = ctx.input(|i| i.key_pressed(Key::Escape));
         self.app_state = AppState::TranslatingInline {
             gen,
-            job,
+            action_label,
+            provider_model,
             started_at,
             target,
             visible,
@@ -694,25 +695,18 @@ impl super::ClipApp {
     }
 
     /// Cancel the running job (picker or inline). Bumping the generation
-    /// drops its outcome on arrival. A retried Problem goes back to held
-    /// work; any other job becomes one if parts of it are finished, because
-    /// these are paid for.
+    /// drops its outcome on arrival; a retried Problem goes back to held
+    /// work untouched, a result that was to be changed back to Review.
     pub(super) fn cancel_translation(&mut self, ctx: &egui::Context) {
         let state = std::mem::replace(&mut self.app_state, AppState::Idle);
-        let (gen, job, visible, retry_of) = match state {
+        let (gen, retry_of, visible) = match state {
             AppState::Translating {
                 gen,
-                job,
-                visible,
                 retry_of,
+                visible,
                 ..
-            } => (gen, job, visible, retry_of),
-            AppState::TranslatingInline {
-                gen, job, visible, ..
-            } => {
-                let replaces = true;
-                (gen, Job { replaces, ..job }, visible, None)
-            }
+            } => (gen, retry_of, visible),
+            AppState::TranslatingInline { gen, .. } => (gen, None, false),
             other => {
                 self.app_state = other;
                 return;
@@ -727,82 +721,9 @@ impl super::ClipApp {
             new_gen = self.dispatch_gen,
             "user cancelled translation"
         );
-        if let Some(item) = retry_of {
-            self.hold(*item);
-        } else if job.finished_parts().is_some() {
-            let kind = HeldKind::Problem {
-                cause: ProblemCause::Stopped,
-                repair_only: false,
-            };
-            let item = self.held_item(job, kind);
-            self.present_or_hold(ctx, item, None, visible, "Stopped");
-            return;
-        }
-        self.dismiss_to_idle(ctx);
-    }
-
-    pub(super) fn update_showing_result(
-        &mut self,
-        ui: &mut egui::Ui,
-        item: HeldWork,
-        banner: Option<String>,
-    ) {
-        let ctx = &ui.ctx().clone();
-        let Some(text) = item.text() else {
-            self.show_item(item, banner);
-            return;
-        };
-        let model = result::ResultModel {
-            original: matches!(item.kind, HeldKind::Original),
-            result_text: text.to_string(),
-            action_label: item.job.action_label.clone(),
-            source_char_count: item.job.source_text.chars().count(),
-            source_text: item.job.source_text.clone(),
-            banner: banner.clone(),
-            check: match &item.kind {
-                HeldKind::Result { findings, .. } => CheckView::new(findings),
-                _ => None,
-            },
-            item_id: item.id,
-        };
-        let click = result::draw(ui, &model);
-        // Esc is never destructive: the result goes to Held work. Enter
-        // copies only when no focused control (Source, a button) owns it.
-        let key = if ctx.input(|i| i.key_pressed(Key::Escape)) {
-            Some(result::ResultOutcome::Later)
-        } else if result::copy_enabled(ctx) && crate::ui::widgets::unowned_enter(ctx) {
-            // Enter copies only once the result is actually visible.
-            Some(result::ResultOutcome::Copy)
-        } else {
-            None
-        };
-        self.app_state = AppState::ShowingResult { item, banner };
-        // `execute` even when the view stays (a failed Copy): the key is
-        // disarmed, so a held Enter doesn't retry the copy on repeat.
-        if let Some(outcome) = click.or(key).filter(|_| self.execute(ctx)) {
-            self.apply_result_outcome(ctx, outcome);
-        }
-    }
-
-    /// Effects of the Review result window, separated from drawing.
-    pub(super) fn apply_result_outcome(
-        &mut self,
-        ctx: &egui::Context,
-        outcome: result::ResultOutcome,
-    ) {
-        match outcome {
-            result::ResultOutcome::Later => self.later(ctx),
-            result::ResultOutcome::Discard => {
-                tracing::info!("result discarded");
-                self.dismiss_to_idle(ctx);
-            }
-            result::ResultOutcome::Copy => {
-                if let AppState::ShowingResult { item, .. } =
-                    std::mem::replace(&mut self.app_state, AppState::Idle)
-                {
-                    self.copy_result(ctx, item);
-                }
-            }
+        match retry_of {
+            Some(item) => self.put_back(ctx, *item, visible),
+            None => self.dismiss_to_idle(ctx),
         }
     }
 
@@ -904,31 +825,6 @@ pub(super) fn provider_model(cfg: &crate::config::Config) -> String {
         translating::provider_display(&cfg.provider.kind),
         cfg.provider.model
     )
-}
-
-/// Letters from which on a single request is worth a progress bar.
-const BAR_FROM: usize = 1_000;
-
-/// How far `job` is, for its progress window.
-pub(super) fn progress_view(job: &Job, templates: &Templates, now: Instant) -> ProgressView {
-    let progress = job.parts.progress();
-    let step = match progress.phase {
-        Phase::Waiting { until } if until > now => Step::Waiting {
-            seconds: (until - now).as_secs_f32().ceil() as u64,
-        },
-        Phase::Again => Step::Again,
-        Phase::Working | Phase::Waiting { .. } => Step::Working,
-    };
-    let part = (progress.parts > 1).then_some((progress.part, progress.parts));
-    // Nobody knows how long the result of an own instruction gets.
-    let level = Scope::of(&job.action, templates, None, Vec::new()).level;
-    let known = !matches!(level, Level::OwnTemplate | Level::Custom);
-    let long = job.source_text.chars().nth(BAR_FROM - 1).is_some();
-    ProgressView {
-        step,
-        part,
-        fraction: (known && long).then_some(progress.fraction),
-    }
 }
 
 /// `(previous, now)` when `job` retries a held Problem whose routing

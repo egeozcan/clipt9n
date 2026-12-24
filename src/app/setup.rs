@@ -429,8 +429,15 @@ fn verification_key(
     model: &SetupWizardModel,
 ) -> Result<zeroize::Zeroizing<String>, TranslateError> {
     match model.storage {
-        Storage::Keychain => crate::secrets::entered_key(&model.key)
-            .ok_or_else(|| TranslateError::Config("enter an API key before Verify".into())),
+        Storage::Keychain => {
+            if model.key.is_empty() {
+                Err(TranslateError::Config(
+                    "enter an API key before Verify".into(),
+                ))
+            } else {
+                Ok(model.key.clone())
+            }
+        }
         Storage::Env => {
             let var = model.env_var();
             std::env::var(&var)

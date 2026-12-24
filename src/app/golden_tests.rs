@@ -27,11 +27,7 @@ pub(super) const CASES: [&str; 6] = [
     "replace-slot-6",
 ];
 
-/// A reply that nothing is wrong with, or there would be a second request.
-const REPLY: &str = "Good morning, please send me the invoice for clipt9n by Friday.\n\n\
-                     - Thanks!";
-
-/// Records every request and answers with [`REPLY`].
+/// Records every request and answers with a fixed text.
 #[derive(Default)]
 pub(super) struct Recorder(pub(super) Mutex<Vec<(String, String)>>);
 
@@ -39,7 +35,7 @@ pub(super) struct Recorder(pub(super) Mutex<Vec<(String, String)>>);
 impl crate::llm::LlmProvider for Recorder {
     async fn complete(&self, system: &str, user: &str) -> Result<String, TranslateError> {
         self.0.lock().unwrap().push((system.into(), user.into()));
-        Ok(REPLY.into())
+        Ok("ok".into())
     }
 }
 

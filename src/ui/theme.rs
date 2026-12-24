@@ -342,9 +342,9 @@ pub const ALLOWED_COMBINATIONS: &[(Tok, Tok, Need)] = &[
     (Tok::Warn, WARN_ON_SURFACE, Need::Text),
     (Tok::Warn, WARN_TWICE, Need::Text),
     (Tok::Good, Tok::Surface, Need::Text),
+    (Tok::Good, Tok::Surface2, Need::Text),
     (Tok::Good, GOOD_ON_SURFACE, Need::Text),
     (Tok::Ink, WARN_ON_SURFACE, Need::Text),
-    (Tok::Ink2, WARN_ON_SURFACE, Need::Text), // ghost button in a banner
     (Tok::Ink, BAD_ON_SURFACE, Need::Text),
     (Tok::Ink, GOOD_ON_SURFACE, Need::Text),
     // Control boundaries (WCAG 1.4.11).
@@ -360,7 +360,6 @@ pub const ALLOWED_COMBINATIONS: &[(Tok, Tok, Need)] = &[
     (Tok::AccentText, ACCENT_ON_S3, Need::Ui),
     // Picker row focus ring, drawn inside the accent_soft row fill.
     (Tok::AccentText, ACCENT_ON_SURFACE, Need::Ui),
-    (Tok::AccentText, WARN_ON_SURFACE, Need::Ui),
 ];
 
 /// WCAG 2.x relative luminance of an opaque sRGB colour.

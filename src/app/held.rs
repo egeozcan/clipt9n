@@ -13,19 +13,18 @@ use std::sync::Arc;
 use egui::ViewportCommand;
 
 use crate::actions::{Actions, Intent, Prepared};
-use crate::checks::{Finding, Issue};
-use crate::config::{Config, GlossaryConfig};
+use crate::config::Config;
 use crate::desktop_io::ClipboardPrint;
 use crate::error::TranslateError;
-use crate::llm::templates::Templates;
 use crate::platform::Platform;
-use crate::translator::{Action, JobParts, PartCount};
+use crate::translator::Action;
 use crate::ui::held::{
     HeldItemView, HeldListModel, HeldListOutcome, ProblemModel, ProblemOutcome, ProblemPrimary,
     QuitModel, QuitOutcome,
 };
 use crate::ui::result::{BEFORE_REPLACEMENT, COPY_FAILED};
 
+use super::draft::Draft;
 use super::pure;
 use super::AppState;
 
@@ -63,8 +62,8 @@ pub(super) struct Job {
     /// request used: a 401 is a repair prompt only while this is still
     /// the running connection.
     pub(super) connection: crate::config::ConnectionId,
-    /// Set when this job retries a held Problem: its outcome takes the
-    /// Problem's place instead of becoming a new item.
+    /// Set when this job retries a held Problem or changes a result: its
+    /// outcome takes that item's place instead of becoming a new one.
     pub(super) held_id: Option<u64>,
     /// The action this ran ([`crate::actions::Entry::id`]): a retry uses
     /// the connection that action has by then.
@@ -77,9 +76,6 @@ pub(super) struct Job {
     /// It was to replace the selection: said when it is asked about, since
     /// the result is copied then.
     pub(super) replaces: bool,
-    /// What is finished of a long text. Every copy of the job shares it, so
-    /// a retry sends only the rest.
-    pub(super) parts: Arc<JobParts>,
 }
 
 /// What a job sends, and what the windows call it.
@@ -125,42 +121,15 @@ impl Job {
             // An action that asks is never a repeatable default.
             remember: !matches!(run.intent, Intent::EnterCustom),
             replaces: false,
-            parts: Arc::default(),
         }
     }
 
-    /// "6 of 12 parts are": what is finished of a text with several parts,
-    /// if anything is.
-    pub(super) fn finished_parts(&self) -> Option<String> {
-        let progress = self.parts.progress();
-        (progress.finished > 0).then(|| parts_are(progress.finished, progress.parts))
-    }
-
     /// Send over `cfg`'s connection from now on.
-    fn route_over(&mut self, cfg: Arc<Config>) {
+    pub(super) fn route_over(&mut self, cfg: Arc<Config>) {
         self.origin = origin_of(&cfg);
         self.connection = cfg.connection_id();
         self.cfg = cfg;
     }
-}
-
-fn parts_are(some: usize, parts: usize) -> String {
-    format!(
-        "{some} of {parts} parts {}",
-        if some == 1 { "is" } else { "are" }
-    )
-}
-
-/// How much of a held text would be sent, and what that depends on besides
-/// the glossary. The views ask in every frame, and a long text takes a
-/// while to count.
-#[derive(Debug)]
-pub(super) struct Counted {
-    item: u64,
-    finished: usize,
-    settings: GlossaryConfig,
-    templates: Arc<Templates>,
-    count: Option<PartCount>,
 }
 
 /// Why a request failed, reduced to what the user can do about it.
@@ -174,14 +143,8 @@ pub(super) enum ProblemCause {
     NotFound,
     /// 429 — rate limited or out of credits.
     RateLimited,
-    /// It was never made, or broke off in the middle of the reply.
-    ConnectionFailed,
-    /// 5xx
-    ServerError { status: u16 },
-    /// The provider took the request and stayed silent.
-    NoReply { seconds: u64 },
-    /// The user cancelled it when some of its parts were finished.
-    Stopped,
+    /// Network, timeout, 5xx.
+    Unreachable,
     /// Anything else (template, internal, …). `message` is display-safe
     /// for the in-app Problem view; `category` is the fixed, content-free
     /// text used for anything that leaves the window (OS notifications).
@@ -199,11 +162,8 @@ impl ProblemCause {
             TranslateError::Provider { status: 429, .. } | TranslateError::RateLimited => {
                 Self::RateLimited
             }
-            TranslateError::Provider { status, .. } if *status >= 500 => {
-                Self::ServerError { status: *status }
-            }
-            TranslateError::Network(_) | TranslateError::Timeout => Self::ConnectionFailed,
-            TranslateError::NoReply { seconds } => Self::NoReply { seconds: *seconds },
+            TranslateError::Provider { status, .. } if *status >= 500 => Self::Unreachable,
+            TranslateError::Network(_) | TranslateError::Timeout => Self::Unreachable,
             other => Self::Other {
                 message: other.to_string(),
                 category: other.category(),
@@ -221,13 +181,7 @@ impl ProblemCause {
             ),
             Self::NotFound => "Model or endpoint not found".into(),
             Self::RateLimited => "Rate limited or out of credits".into(),
-            Self::ConnectionFailed => format!("The connection to {origin} failed"),
-            Self::ServerError { status } => format!("{origin} had a server error ({status})"),
-            Self::NoReply { seconds } => format!(
-                "{} sent nothing for {seconds} s. If this model needs longer, raise Timeout in Settings.",
-                origin.trim_start_matches("https://")
-            ),
-            Self::Stopped => "Cancelled before it was finished".into(),
+            Self::Unreachable => format!("Couldn't reach {origin}"),
             Self::Other { message, .. } => format!("The request failed: {message}"),
         }
     }
@@ -240,10 +194,7 @@ impl ProblemCause {
             Self::KeyMissing => "no API key is set".into(),
             Self::NotFound => "the model or endpoint was not found".into(),
             Self::RateLimited => "rate limited or out of credits".into(),
-            Self::ConnectionFailed => "the connection to the provider failed".into(),
-            Self::ServerError { status } => format!("the provider had a server error ({status})"),
-            Self::NoReply { seconds } => format!("the provider sent nothing for {seconds} s"),
-            Self::Stopped => "cancelled".into(),
+            Self::Unreachable => "the provider couldn't be reached".into(),
             Self::Other { category, .. } => category.clone(),
         }
     }
@@ -255,23 +206,14 @@ impl ProblemCause {
             Self::KeyMissing => "No API key",
             Self::NotFound => "Model not found",
             Self::RateLimited => "Rate limited",
-            Self::NoReply { .. } => "No reply",
-            Self::Stopped => "Stopped",
-            Self::ConnectionFailed | Self::ServerError { .. } | Self::Other { .. } => {
-                "Request failed"
-            }
+            Self::Unreachable | Self::Other { .. } => "Request failed",
         }
     }
 
     pub(super) fn primary(&self) -> ProblemPrimary {
         match self {
             Self::KeyRejected | Self::KeyMissing | Self::NotFound => ProblemPrimary::OpenSettings,
-            Self::RateLimited
-            | Self::ConnectionFailed
-            | Self::ServerError { .. }
-            | Self::NoReply { .. }
-            | Self::Stopped
-            | Self::Other { .. } => ProblemPrimary::Retry,
+            Self::RateLimited | Self::Unreachable | Self::Other { .. } => ProblemPrimary::Retry,
         }
     }
 
@@ -290,9 +232,8 @@ pub(super) enum HeldKind {
         /// `COPY_FAILED`), when there was a reason: Review shows it again
         /// as its banner whenever the result is reopened from Held work.
         reason: Option<String>,
-        /// What looks damaged in it. The user sees that before the text goes
-        /// anywhere, and `reason` doesn't replace it.
-        findings: Vec<Finding>,
+        /// What the user made of `text`.
+        draft: Draft,
     },
     /// A failed request with its original source.
     Problem {
@@ -306,6 +247,16 @@ pub(super) enum HeldKind {
     Original,
 }
 
+impl HeldKind {
+    pub(super) fn result(text: String, reason: Option<String>) -> Self {
+        Self::Result {
+            text,
+            reason,
+            draft: Draft::default(),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub(super) struct HeldWork {
     pub(super) id: u64,
@@ -316,29 +267,30 @@ pub(super) struct HeldWork {
 impl HeldWork {
     pub(super) fn status(&self) -> &'static str {
         match &self.kind {
-            HeldKind::Result { .. } if self.is_damaged() => "Check result",
             HeldKind::Result { .. } => "Result ready",
             HeldKind::Problem { cause, .. } => cause.status(),
             HeldKind::Original => "Original text",
         }
     }
 
-    fn is_stopped(&self) -> bool {
-        let stopped = |cause: &ProblemCause| *cause == ProblemCause::Stopped;
-        matches!(&self.kind, HeldKind::Problem { cause, .. } if stopped(cause))
-    }
-
-    /// A result that looks damaged.
-    pub(super) fn is_damaged(&self) -> bool {
-        matches!(&self.kind, HeldKind::Result { findings, .. } if !findings.is_empty())
-    }
-
     /// The text that Review shows and Copy copies; a Problem has none.
     pub(super) fn text(&self) -> Option<&str> {
         match &self.kind {
-            HeldKind::Result { text, .. } => Some(text),
+            HeldKind::Result { text, draft, .. } => Some(draft.text(text)),
             HeldKind::Original => Some(&self.job.source_text),
             HeldKind::Problem { .. } => None,
+        }
+    }
+
+    /// Whether its text is open for editing.
+    pub(super) fn is_edited_now(&self) -> bool {
+        matches!(&self.kind, HeldKind::Result { draft, .. } if draft.editing)
+    }
+
+    /// The user changed the text on screen to `now`.
+    pub(super) fn edit(&mut self, now: &str) {
+        if let HeldKind::Result { text, draft, .. } = &mut self.kind {
+            draft.edit(text, now);
         }
     }
 
@@ -363,6 +315,10 @@ pub(super) fn with_reason(mut item: HeldWork, banner: Option<String>) -> HeldWor
     item
 }
 
+fn is_blank(text: &str) -> bool {
+    text.trim().is_empty()
+}
+
 /// One-line, bounded snippet of a text for list rows and the Problem view.
 fn snippet(text: &str) -> String {
     let line: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -375,24 +331,11 @@ fn snippet(text: &str) -> String {
     }
 }
 
-/// `running`: the action of the job that is stopped by it.
-fn quit_question(running: Option<&str>, held: usize) -> String {
-    let held = match held {
-        0 => None,
-        1 => Some("discard 1 held result or failed request".to_string()),
-        n => Some(format!("discard {n} held results or failed requests")),
-    };
-    match (running, held) {
-        (Some(action), None) => format!("Quit and stop {action}? It isn't finished yet."),
-        (Some(action), Some(held)) => format!("Quit, stop {action} and {held}?"),
-        (None, held) => format!("Quit and {}?", held.unwrap_or_default()),
-    }
-}
-
 /// What a blur does to the current state (plan §5 state table).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum BlurAction {
-    /// Editors, Custom (and its size-confirm), History: stay put.
+    /// Editors, Custom (and its size-confirm), History, a result that is
+    /// being edited: stay put.
     Stay,
     /// Transient pickers/modals: hide, nothing is lost.
     Dismiss,
@@ -415,16 +358,14 @@ pub(super) fn blur_action(state: &AppState) -> BlurAction {
             custom_draft: Some(_),
             ..
         } => BlurAction::Stay,
+        AppState::ShowingResult { item, .. } if item.is_edited_now() => BlurAction::Stay,
         AppState::ConfirmingSize {
             retry_of: Some(_), ..
         }
         | AppState::ShowingResult { .. }
         | AppState::ShowingProblem { .. } => BlurAction::Later,
         AppState::Translating { visible: true, .. }
-        | AppState::TranslatingInline { visible: true, .. }
-        | AppState::ConfirmingQuit {
-            running: Some(_), ..
-        } => BlurAction::HideJob,
+        | AppState::TranslatingInline { visible: true, .. } => BlurAction::HideJob,
         AppState::Translating { visible: false, .. }
         | AppState::Idle
         | AppState::TranslatingInline { visible: false, .. } => BlurAction::Stay,
@@ -437,8 +378,12 @@ pub(super) fn blur_action(state: &AppState) -> BlurAction {
 }
 
 /// Custom is an editor that must not float over other apps while
-/// unfocused, so it (and its size-confirm) drops always-on-top on blur.
+/// unfocused, so it (and its size-confirm) drops always-on-top on blur. So
+/// does a result that is being edited.
 fn floats_only_when_focused(state: &AppState) -> bool {
+    if let AppState::ShowingResult { item, .. } = state {
+        return item.is_edited_now();
+    }
     matches!(
         state,
         AppState::EnteringCustom { .. }
@@ -537,63 +482,9 @@ impl super::ClipApp {
     }
 
     /// Where a retry of `job` goes now, or why it can't.
-    fn retry_config(&self, job: &Job) -> Result<Arc<Config>, String> {
+    pub(super) fn retry_config(&self, job: &Job) -> Result<Arc<Config>, String> {
         self.actions
             .config_for_retry(&job.action_id, &job.action_label, &job.cfg, &self.cfg)
-    }
-
-    /// "6 of 12 parts are": those of a held job that don't have to be sent
-    /// again; `None` if everything is sent. A part counts as long as the
-    /// model would be told the same about it, so with a changed glossary or
-    /// template it can be less than what was finished.
-    fn parts_kept(&self, item: u64, job: &Job, cfg: &Config) -> Option<String> {
-        let finished = job.parts.progress().finished;
-        if finished == 0 {
-            return None;
-        }
-        let mut counted = self.counted.borrow_mut();
-        let known = counted.iter().find(|known| {
-            (known.item, known.finished) == (item, finished)
-                && known.settings == cfg.glossary
-                && Arc::ptr_eq(&known.templates, &self.templates)
-        });
-        let count = match known {
-            Some(known) => known.count,
-            None => {
-                let is_held = |id: u64| self.held.iter().any(|held| held.id == id);
-                counted.retain(|old| old.item != item && is_held(old.item));
-                let count = self.parts_to_send(job, cfg);
-                counted.push(Counted {
-                    item,
-                    finished,
-                    settings: cfg.glossary.clone(),
-                    templates: Arc::clone(&self.templates),
-                    count,
-                });
-                count
-            }
-        };
-        count
-            .filter(|count| count.missing < count.parts)
-            .map(|count| parts_are(count.parts - count.missing, count.parts))
-    }
-
-    /// What Retry does with the parts that are finished, if any are.
-    fn kept_line(&self, item: u64, job: &Job) -> Option<String> {
-        job.finished_parts()?;
-        // Another application may have the focus by then.
-        let then = if job.replaces {
-            " and copies the result"
-        } else {
-            ""
-        };
-        Some(match self.parts_kept(item, job, &job.cfg) {
-            Some(kept) => format!("{kept} done and kept. Retry continues from there{then}."),
-            None => format!(
-                "The glossary or a template has changed, so Retry sends the whole text \
-                 again{then}."
-            ),
-        })
     }
 
     fn next_held_id(&mut self) -> u64 {
@@ -603,7 +494,10 @@ impl super::ClipApp {
 
     /// Wrap a finished job as held work, reusing the id of the Problem it
     /// retried so a retry updates that item in place.
-    pub(super) fn held_item(&mut self, job: Job, kind: HeldKind) -> HeldWork {
+    pub(super) fn held_item(&mut self, job: Job, mut kind: HeldKind) -> HeldWork {
+        if let HeldKind::Result { text, draft, .. } = &mut kind {
+            *draft = Draft::new(&job.action, &job.source_text, text);
+        }
         let id = match job.held_id {
             Some(id) => id,
             None => self.next_held_id(),
@@ -613,7 +507,10 @@ impl super::ClipApp {
 
     /// Put an item into held work, keeping id order (oldest first). An
     /// item with the same id is replaced — that's a retry's outcome.
-    pub(super) fn hold(&mut self, item: HeldWork) {
+    pub(super) fn hold(&mut self, mut item: HeldWork) {
+        if let HeldKind::Result { text, draft, .. } = &mut item.kind {
+            draft.close_editor(text);
+        }
         if let Some(existing) = self.held.iter_mut().find(|h| h.id == item.id) {
             *existing = item;
             return;
@@ -629,12 +526,7 @@ impl super::ClipApp {
 
     /// Label for the picker's held-work control, if anything is held.
     pub(super) fn held_button_label(&self) -> Option<String> {
-        // On its own it could mean the app.
-        let status = |item: &HeldWork| match item.is_stopped() {
-            true => "Translation stopped",
-            false => item.status(),
-        };
-        crate::ui::held::held_button_label(self.held.len(), self.held.first().map(status))
+        crate::ui::held::held_button_label(self.held.len(), self.held.first().map(HeldWork::status))
     }
 
     /// A rejected key is waiting somewhere (held or on screen): the tray
@@ -725,7 +617,6 @@ impl super::ClipApp {
     /// Hide a running job's window; the job keeps going (blur, native
     /// close). The app it was summoned from is forgotten.
     pub(super) fn hide_job(&mut self, ctx: &egui::Context) {
-        self.resume_job();
         self.previous_app_pid = None;
         match &mut self.app_state {
             AppState::Translating { visible, .. } | AppState::TranslatingInline { visible, .. } => {
@@ -785,7 +676,6 @@ impl super::ClipApp {
     /// still the user's draft. Held (hidden) work never blocks; a visible
     /// Problem view is moved to held work so the caller can replace it.
     pub(super) fn guard_open_work(&mut self, ctx: &egui::Context, entry: &'static str) -> bool {
-        self.resume_job();
         let owner = match &self.app_state {
             AppState::Translating { .. } | AppState::TranslatingInline { .. } => {
                 Some("a translation is in flight")
@@ -841,8 +731,8 @@ impl super::ClipApp {
     // Quit
     // ------------------------------------------------------------------
 
-    /// Tray Quit. Open work is focused instead (guard); with held work or a
-    /// running job the user is asked once; otherwise the app quits.
+    /// Tray Quit. Open work is focused instead (guard); with held work the
+    /// user is asked once; otherwise the app quits.
     pub(super) fn request_quit(&mut self, ctx: &egui::Context) {
         if matches!(self.app_state, AppState::ConfirmingQuit { .. }) {
             // The question is already up: bring it back. Only its own
@@ -854,20 +744,19 @@ impl super::ClipApp {
             crate::platform::current().activate_app();
             return;
         }
-        let running = match &self.app_state {
-            AppState::Translating { job, .. } | AppState::TranslatingInline { job, .. } => {
-                Some(job.action_label.clone())
-            }
-            _ => None,
-        };
-        if running.is_none() && self.guard_open_work(ctx, "quit") {
+        if self.guard_open_work(ctx, "quit") {
             return;
         }
-        if running.is_none() && self.held.is_empty() {
+        if self.held.is_empty() {
             self.quit_now(ctx);
             return;
         }
-        let body = quit_question(running.as_deref(), self.held.len());
+        let n = self.held.len();
+        let body = if n == 1 {
+            "Quit and discard 1 held result or failed request?".to_string()
+        } else {
+            format!("Quit and discard {n} held results or failed requests?")
+        };
         ctx.send_viewport_cmd(ViewportCommand::InnerSize(
             crate::ui::tray_modal::TRAY_HIDE_MODAL_SIZE,
         ));
@@ -875,56 +764,26 @@ impl super::ClipApp {
         self.set_window_visible(ctx, true);
         ctx.send_viewport_cmd(ViewportCommand::Focus);
         crate::platform::current().activate_app();
-        let before = std::mem::replace(&mut self.app_state, AppState::Idle);
         self.app_state = AppState::ConfirmingQuit {
             model: QuitModel { body },
-            running: running.map(|_| Box::new(before)),
         };
     }
 
-    /// Put the running job back in place of the question whether to quit.
-    pub(super) fn resume_job(&mut self) {
-        if let AppState::ConfirmingQuit { running, .. } = &mut self.app_state {
-            if let Some(job) = running.take() {
-                self.app_state = *job;
-            }
-        }
-    }
-
-    pub(super) fn update_confirming_quit(
-        &mut self,
-        ui: &mut egui::Ui,
-        model: QuitModel,
-        running: Option<Box<AppState>>,
-    ) {
+    pub(super) fn update_confirming_quit(&mut self, ui: &mut egui::Ui, model: QuitModel) {
         let ctx = &ui.ctx().clone();
         let click = crate::ui::held::draw_quit(ui, &model);
         let esc = ctx.input(|i| i.key_pressed(egui::Key::Escape));
-        self.app_state = AppState::ConfirmingQuit { model, running };
         match click
             .or(esc.then_some(QuitOutcome::Cancel))
             .filter(|_| self.execute(ctx))
         {
             Some(QuitOutcome::Quit) => self.quit_now(ctx),
-            Some(QuitOutcome::Cancel) => self.cancel_modal(ctx),
-            None => {}
+            Some(QuitOutcome::Cancel) => self.dismiss_modal_to_idle(ctx),
+            None => self.app_state = AppState::ConfirmingQuit { model },
         }
     }
 
-    /// Cancel in a modal: hide, or go back to the job that runs behind it.
-    pub(super) fn cancel_modal(&mut self, ctx: &egui::Context) {
-        if matches!(
-            self.app_state,
-            AppState::ConfirmingQuit {
-                running: Some(_),
-                ..
-            }
-        ) {
-            self.resume_job();
-            let visible = super::wants_window(&self.app_state);
-            self.set_window_visible(ctx, visible);
-            return;
-        }
+    pub(super) fn dismiss_modal_to_idle(&mut self, ctx: &egui::Context) {
         ctx.send_viewport_cmd(ViewportCommand::InnerSize(
             crate::ui::prompt_default_inner_size(&self.cfg.ui),
         ));
@@ -949,39 +808,23 @@ impl super::ClipApp {
                 .iter()
                 .rev()
                 .map(|item| {
-                    let (is_problem, can_open_settings, text) = match &item.kind {
-                        HeldKind::Result { text, .. } => (false, false, text.as_str()),
-                        HeldKind::Original => (false, false, item.job.source_text.as_str()),
-                        HeldKind::Problem { cause, .. } => {
-                            (true, cause.needs_settings(), item.job.source_text.as_str())
-                        }
+                    let (is_problem, can_open_settings) = match &item.kind {
+                        HeldKind::Result { .. } | HeldKind::Original => (false, false),
+                        HeldKind::Problem { cause, .. } => (true, cause.needs_settings()),
                     };
-                    let destination = match self.retry_config(&item.job) {
-                        Ok(cfg) => {
-                            let kept = is_problem
-                                .then(|| self.parts_kept(item.id, &item.job, &cfg))
-                                .flatten();
-                            let origin = origin_of(&cfg);
-                            match kept {
-                                Some(kept) => {
-                                    format!("Retry sends the rest to {origin} ({kept} done)")
-                                }
-                                None => format!("sends to {origin}"),
-                            }
-                        }
-                        Err(_) => "can't be sent right now".into(),
-                    };
+                    let text = item.text().unwrap_or(&item.job.source_text);
                     HeldItemView {
                         id: item.id,
                         status: item.status().to_string(),
                         action_label: item.job.action_label.clone(),
                         snippet: snippet(text),
                         is_problem,
-                        check: item.is_damaged(),
-                        stopped: item.is_stopped(),
                         can_retry: item.can_retry(),
                         can_open_settings,
-                        destination,
+                        destination: match self.retry_config(&item.job) {
+                            Ok(cfg) => format!("sends to {}", origin_of(&cfg)),
+                            Err(_) => "can't be sent right now".into(),
+                        },
                     }
                 })
                 .collect(),
@@ -1043,7 +886,10 @@ impl super::ClipApp {
                     return;
                 };
                 match &item.kind {
-                    HeldKind::Result { .. } if item.is_damaged() => self.show_item(item, None),
+                    // Everything in it was deleted: nothing to copy.
+                    HeldKind::Result { .. } if item.text().is_none_or(is_blank) => {
+                        self.show_item(item, None);
+                    }
                     HeldKind::Result { .. } | HeldKind::Original => self.copy_result(ctx, item),
                     HeldKind::Problem { .. } => {
                         if let Err(e) = self.desktop_io.write_clipboard(&item.job.source_text) {
@@ -1123,13 +969,12 @@ impl super::ClipApp {
     /// Copy a Result or an Original. Success: notify, history (an Original
     /// is no result), hide. Failure: the Review window with the copy-failed
     /// banner (Copy stays enabled) — B7.
-    pub(super) fn copy_result(&mut self, ctx: &egui::Context, item: HeldWork) {
+    pub(super) fn copy_result(&mut self, ctx: &egui::Context, mut item: HeldWork) {
         let Some(text) = item.text() else {
             return;
         };
         match self.desktop_io.write_clipboard(text) {
             Ok(()) => {
-                self.accept_terms(&item);
                 let job = &item.job;
                 let notified = if matches!(item.kind, HeldKind::Original) {
                     crate::notify::original_copied(&job.action_label)
@@ -1145,6 +990,9 @@ impl super::ClipApp {
             }
             Err(e) => {
                 tracing::error!(error = %e, "clipboard write failed; result kept for review");
+                if let HeldKind::Result { draft, .. } = &mut item.kind {
+                    draft.failure = None;
+                }
                 self.app_state = AppState::ShowingResult {
                     item,
                     banner: Some(COPY_FAILED.into()),
@@ -1155,18 +1003,15 @@ impl super::ClipApp {
         }
     }
 
-    /// A result was used although it only lacked glossary terms: the user
-    /// doesn't want these here, so they are no reason to warn again.
-    fn accept_terms(&mut self, item: &HeldWork) {
-        let HeldKind::Result { findings, .. } = &item.kind else {
-            return;
-        };
-        let terms = findings.iter().map(|finding| match &finding.issue {
-            Issue::Term { source, target } => Some((source.clone(), target.clone())),
-            _ => None,
-        });
-        if let Some(terms) = terms.collect::<Option<Vec<_>>>() {
-            self.quiet_terms.extend(terms);
+    /// The request that was to retry or change `item` was cancelled: a
+    /// result is back on screen as it was, if the window is; anything else
+    /// is held work again.
+    pub(super) fn put_back(&mut self, ctx: &egui::Context, item: HeldWork, visible: bool) {
+        if visible && matches!(item.kind, HeldKind::Result { .. }) {
+            self.show_item(item, None);
+        } else {
+            self.hold(item);
+            self.dismiss_to_idle(ctx);
         }
     }
 
@@ -1180,9 +1025,9 @@ impl super::ClipApp {
         };
         // The full routing identity, not just the origin: two tenants on
         // one gateway share it (`retry_origin_change`, which Retry uses).
-        let mut now_job = item.job.clone();
         let (retry_line, origin_change) = match self.retry_config(&item.job) {
             Ok(cfg) => {
+                let mut now_job = item.job.clone();
                 now_job.route_over(cfg);
                 let change =
                     super::prompt::retry_origin_change(&now_job, Some(item)).map(|(was, now)| {
@@ -1204,8 +1049,6 @@ impl super::ClipApp {
             can_retry: item.can_retry(),
             retry_line,
             origin_change,
-            kept_line: self.kept_line(item.id, &now_job),
-            stopped: *cause == ProblemCause::Stopped,
             status,
             item_id: item.id,
         }
@@ -1439,8 +1282,7 @@ mod tests {
             ProblemCause::KeyRejected,
             ProblemCause::NotFound,
             ProblemCause::RateLimited,
-            ProblemCause::ConnectionFailed,
-            ProblemCause::ServerError { status: 503 },
+            ProblemCause::Unreachable,
         ] {
             assert!(!cause.notification_category().is_empty());
         }
@@ -1470,60 +1312,16 @@ mod tests {
         );
         assert_eq!(
             ProblemCause::from_error(&provider(503)),
-            ProblemCause::ServerError { status: 503 }
+            ProblemCause::Unreachable
         );
         assert_eq!(
             ProblemCause::from_error(&TranslateError::Timeout),
-            ProblemCause::ConnectionFailed
+            ProblemCause::Unreachable
         );
         assert_eq!(
             ProblemCause::KeyRejected.primary(),
             ProblemPrimary::OpenSettings
         );
-        for cause in [
-            ProblemCause::ConnectionFailed,
-            ProblemCause::ServerError { status: 503 },
-        ] {
-            assert_eq!(cause.primary(), ProblemPrimary::Retry);
-        }
-    }
-
-    /// The connection may have broken off in the middle of a reply, and a
-    /// server with an error has answered: neither was out of reach.
-    #[test]
-    fn nobody_is_said_to_be_out_of_reach() {
-        for (cause, view, notification) in [
-            (
-                ProblemCause::ConnectionFailed,
-                "The connection to https://api.openai.com failed",
-                "the connection to the provider failed",
-            ),
-            (
-                ProblemCause::ServerError { status: 503 },
-                "https://api.openai.com had a server error (503)",
-                "the provider had a server error (503)",
-            ),
-        ] {
-            assert_eq!(cause.describe("https://api.openai.com"), view);
-            assert_eq!(cause.notification_category(), notification);
-        }
-    }
-
-    /// The provider can be reached, so "couldn't reach" would send the
-    /// user looking in the wrong place.
-    #[test]
-    fn silence_is_its_own_cause() {
-        let cause = ProblemCause::from_error(&TranslateError::NoReply { seconds: 30 });
-        assert_eq!(
-            cause.describe("https://api.openai.com"),
-            "api.openai.com sent nothing for 30 s. If this model needs longer, raise Timeout in Settings."
-        );
-        assert_eq!(
-            cause.notification_category(),
-            "the provider sent nothing for 30 s"
-        );
-        assert_eq!(cause.status(), "No reply");
-        assert_eq!(cause.primary(), ProblemPrimary::Retry);
-        assert!(!cause.needs_settings());
+        assert_eq!(ProblemCause::Unreachable.primary(), ProblemPrimary::Retry);
     }
 }

@@ -312,23 +312,6 @@ fn is_accesskit_focus(event: &egui::Event) -> bool {
     )
 }
 
-/// Shows the text field `id` for a secret. What is in it never reaches a
-/// clipboard, also not while it is shown as plain text: Copy and Cut do
-/// nothing, and selecting it doesn't offer it to other apps, as X11 and
-/// Wayland do with selected text.
-pub fn secret_field<R>(ui: &mut Ui, id: Id, add: impl FnOnce(&mut Ui) -> R) -> R {
-    if ui.memory(|m| m.has_focus(id)) {
-        ui.input_mut(|i| {
-            i.events
-                .retain(|event| !matches!(event, egui::Event::Copy | egui::Event::Cut));
-        });
-    }
-    let commands = ui.output(|o| o.commands.len());
-    let shown = add(ui);
-    ui.output_mut(|o| o.commands.truncate(commands));
-    shown
-}
-
 pub fn focus_ring(ui: &Ui, resp: &Response) {
     focus_ring_radius(ui, resp, RADIUS_CONTROL);
 }
@@ -363,10 +346,11 @@ pub enum Icon {
     Eye,
     EyeOff,
     Book,
+    Undo,
 }
 
 impl Icon {
-    pub const ALL: [Icon; 16] = [
+    pub const ALL: [Icon; 17] = [
         Icon::Check,
         Icon::X,
         Icon::ChevronRight,
@@ -383,6 +367,7 @@ impl Icon {
         Icon::Eye,
         Icon::EyeOff,
         Icon::Book,
+        Icon::Undo,
     ];
 }
 
@@ -541,6 +526,13 @@ pub fn paint_icon(painter: &Painter, icon: Icon, rect: Rect, color: Color32) {
             painter.add(Shape::line(left, stroke));
             painter.add(Shape::line(right, stroke));
             line(&[(0.50, 0.30), (0.50, 0.84)]);
+        }
+        Icon::Undo => {
+            line(&[(0.36, 0.20), (0.16, 0.38), (0.36, 0.56)]);
+            let mut back = vec![pt(0.16, 0.38), pt(0.60, 0.38)];
+            back.extend(arc(0.60, 0.60, 0.22, -0.25, 0.25));
+            back.push(pt(0.40, 0.82));
+            painter.add(Shape::line(back, stroke));
         }
     }
 }
@@ -719,12 +711,25 @@ pub fn button(ui: &mut Ui, kind: Kind, label: &str, icon: Option<Icon>) -> Respo
 pub fn icon_button(ui: &mut Ui, icon: Icon, a11y_label: &str) -> Response {
     let h = theme::control_height(ui.ctx());
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(h), Sense::click());
+    show_icon_button(ui, rect, &resp, icon, a11y_label);
+    resp.on_hover_text(a11y_label)
+}
+
+/// [`icon_button`] as the widget `id`, with a tooltip that says more.
+pub fn icon_tool_button(ui: &mut Ui, id: Id, icon: Icon, a11y_label: &str, tip: &str) -> Response {
+    let (_, rect) = ui.allocate_space(Vec2::splat(theme::control_height(ui.ctx())));
+    let resp = ui.interact(rect, id, Sense::click());
+    show_icon_button(ui, rect, &resp, icon, a11y_label);
+    resp.on_hover_text(tip)
+}
+
+fn show_icon_button(ui: &Ui, rect: Rect, resp: &Response, icon: Icon, a11y_label: &str) {
     let enabled = ui.is_enabled();
     let name = a11y_label.to_owned();
     resp.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, &name));
-    note_focus(ui, &resp, a11y_label);
+    note_focus(ui, resp, a11y_label);
     if ui.is_rect_visible(rect) {
-        let state = visual_state(ui, &resp);
+        let state = visual_state(ui, resp);
         let p = theme::palette(ui);
         let c = button_colors(p, Kind::Ghost, state);
         let painter = painter_for(ui, state);
@@ -735,9 +740,92 @@ pub fn icon_button(ui: &mut Ui, icon: Icon, a11y_label: &str) -> Response {
             Rect::from_center_size(rect.center(), Vec2::splat(ICON_SIZE)),
             c.ink,
         );
+        focus_ring(ui, resp);
+    }
+}
+
+/// A borderless toolbar button that a letter presses as well.
+#[derive(Clone, Copy, Debug)]
+pub struct Tool<'a> {
+    pub label: &'a str,
+    /// Shown behind the label, as plain text.
+    pub letter: Option<char>,
+    /// Whether the letter works now. While it types into a field instead,
+    /// it isn't shown; the button stays as wide as it is.
+    pub letter_works: bool,
+    /// For a toggle: whether it is on.
+    pub selected: Option<bool>,
+}
+
+const TOOL_PAD: f32 = 8.0;
+
+fn letter_width(ctx: &Context, letter: Option<char>) -> f32 {
+    letter.map_or(0.0, |letter| {
+        6.0 + ctx.fonts_mut(|f| f.glyph_width(&FontId::proportional(size::BODY), letter))
+    })
+}
+
+/// Width [`tool_button`] allocates.
+pub fn tool_button_width(ctx: &Context, tool: &Tool<'_>) -> f32 {
+    let font = theme::strong_font(ctx, size::BODY);
+    let text = ctx.fonts_mut(|f| {
+        f.layout_no_wrap(tool.label.to_owned(), font, Color32::PLACEHOLDER)
+            .size()
+            .x
+    });
+    (2.0 * TOOL_PAD + text + letter_width(ctx, tool.letter)).ceil()
+}
+
+/// Draw `tool` as the widget `id`. The accessible name is the label.
+pub fn tool_button(ui: &mut Ui, id: Id, tool: &Tool<'_>) -> Response {
+    let width = tool_button_width(ui.ctx(), tool);
+    let (_, rect) = ui.allocate_space(vec2(width, theme::control_height(ui.ctx())));
+    let resp = ui.interact(rect, id, Sense::click());
+    let enabled = ui.is_enabled();
+    resp.widget_info(|| match tool.selected {
+        Some(on) => WidgetInfo::selected(Role::Button, enabled, on, tool.label),
+        None => WidgetInfo::labeled(Role::Button, enabled, tool.label),
+    });
+    let letter = tool.letter.filter(|_| tool.letter_works);
+    if let Some(letter) = letter.filter(|_| enabled) {
+        ui.ctx().accesskit_node_builder(id, |node| {
+            node.set_keyboard_shortcut(letter.to_string());
+        });
+    }
+    note_focus(ui, &resp, tool.label);
+
+    if ui.is_rect_visible(rect) {
+        let state = visual_state(ui, &resp);
+        let p = theme::palette(ui);
+        let mut c = button_colors(p, Kind::Ghost, state);
+        if tool.selected == Some(true) && state != VisualState::Disabled {
+            c.fill = Palette::over(p.accent_soft, p.surface);
+            c.ink = p.ink;
+        }
+        let painter = painter_for(ui, state);
+        painter.rect_filled(rect, RADIUS_CONTROL, c.fill);
+        let font = theme::strong_font(ui.ctx(), size::BODY);
+        let label = layout(ui, tool.label, font, Color32::PLACEHOLDER);
+        // It doesn't move when the letter stops working.
+        let x = if tool.letter.is_some() {
+            rect.left() + TOOL_PAD
+        } else {
+            rect.center().x - label.size().x / 2.0
+        };
+        let y = rect.center().y - label.size().y / 2.0;
+        painter.galley(pos2(x, y).round(), label, c.ink);
+        if let Some(letter) = letter {
+            painter.text(
+                pos2(rect.right() - TOOL_PAD, rect.center().y).round(),
+                egui::Align2::RIGHT_CENTER,
+                letter,
+                FontId::proportional(size::BODY),
+                p.ink_3,
+            );
+        }
         focus_ring(ui, &resp);
     }
-    resp.on_hover_text(a11y_label)
+    resp
 }
 
 // ===================================================================
@@ -1162,11 +1250,6 @@ fn tone_colors(p: &Palette, tone: Tone) -> (Color32, Color32) {
     }
 }
 
-/// What a [`banner`] is painted on.
-pub fn banner_fill(ui: &Ui, tone: Tone) -> Color32 {
-    tone_colors(theme::palette(ui), tone).0
-}
-
 /// Small rounded status label.
 pub fn pill(ui: &mut Ui, tone: Tone, label: &str) -> Response {
     let p = theme::palette(ui);
@@ -1240,54 +1323,26 @@ pub fn pill_button(ui: &mut Ui, tone: Tone, label: &str) -> Response {
     resp
 }
 
-/// The height [`banner`] takes for `message` at `width` — for windows that
-/// size themselves to their content.
-pub fn banner_height(ctx: &Context, width: f32, message: &str) -> f32 {
-    let text = banner_text_height(ctx, width, message);
-    text.max(ICON_SIZE) + 2.0 * BANNER_PAD_Y
-}
-
-/// The height of `text` in a [`banner`] of `width`.
-pub fn banner_text_height(ctx: &Context, width: f32, text: &str) -> f32 {
-    let font = FontId::proportional(size::BODY);
-    let width = banner_text_width(width);
-    let galley = ctx.fonts_mut(|f| f.layout(text.to_owned(), font, Color32::PLACEHOLDER, width));
-    galley.size().y
-}
-
-/// Where the text of a [`banner`] begins.
-pub const BANNER_TEXT_X: f32 = space::M + ICON_SIZE + space::S;
-pub const BANNER_PAD_Y: f32 = 10.0;
-
-/// How much of the `width` of a [`banner`] its text has.
-pub fn banner_text_width(width: f32) -> f32 {
-    (width - BANNER_TEXT_X - space::M).max(40.0)
-}
-
 /// Full-width status/error message. AccessKit role `Status` (or `Alert`
 /// for [`Tone::Bad`]) with `live = polite`, so screen readers announce
 /// it when it appears or changes.
-pub fn banner(ui: &mut Ui, tone: Tone, message: &str) -> Response {
-    // Painted (not a child Label) so the banner is a single AccessKit
-    // node whose name is the message.
-    let ink = theme::palette(ui).ink;
-    let galley = ui.painter().layout(
-        message.to_owned(),
-        FontId::proportional(size::BODY),
-        ink,
-        banner_text_width(ui.available_width()),
-    );
-    let first_row_h = galley.rows.first().map_or(ICON_SIZE, |r| r.height());
-    let height = galley.size().y.max(ICON_SIZE) + 2.0 * BANNER_PAD_Y;
-    let resp = banner_card(ui, tone, height, BANNER_PAD_Y + first_row_h / 2.0, message);
-    let text = resp.rect.min + vec2(BANNER_TEXT_X, BANNER_PAD_Y);
-    ui.painter().galley(text.round(), galley, ink);
-    resp
+/// The height [`banner`] takes for `message` at `width` — for windows that
+/// size themselves to their content.
+pub fn banner_height(ctx: &Context, width: f32, message: &str) -> f32 {
+    let (pad_x, pad_y) = (space::M, 10.0);
+    let text_x = pad_x + ICON_SIZE + space::S;
+    let galley = ctx.fonts_mut(|f| {
+        f.layout(
+            message.to_owned(),
+            FontId::proportional(size::BODY),
+            Color32::PLACEHOLDER,
+            (width - text_x - pad_x).max(40.0),
+        )
+    });
+    galley.size().y.max(ICON_SIZE) + 2.0 * pad_y
 }
 
-/// A [`banner`] without its text, for one that holds more than that.
-/// `icon_y` is the middle of the icon; `name` is read out.
-pub fn banner_card(ui: &mut Ui, tone: Tone, height: f32, icon_y: f32, name: &str) -> Response {
+pub fn banner(ui: &mut Ui, tone: Tone, message: &str) -> Response {
     let p = theme::palette(ui);
     let (fill, fg) = tone_colors(p, tone);
     let glyph = match tone {
@@ -1295,15 +1350,38 @@ pub fn banner_card(ui: &mut Ui, tone: Tone, height: f32, icon_y: f32, name: &str
         Tone::Warn | Tone::Bad => Icon::Warning,
         Tone::Good => Icon::Check,
     };
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
+    // Painted (not a child Label) so the banner is a single AccessKit
+    // node whose name is the message.
+    let (pad_x, pad_y) = (space::M, 10.0);
+    let width = ui.available_width();
+    let text_x = pad_x + ICON_SIZE + space::S;
+    let galley = ui.painter().layout(
+        message.to_owned(),
+        FontId::proportional(size::BODY),
+        p.ink,
+        (width - text_x - pad_x).max(40.0),
+    );
+    let first_row_h = galley.rows.first().map_or(ICON_SIZE, |r| r.height());
+    let height = galley.size().y.max(ICON_SIZE) + 2.0 * pad_y;
+    let (rect, resp) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     if ui.is_rect_visible(rect) {
         let painter = ui.painter();
         painter.rect_filled(rect, RADIUS_CARD, fill);
-        let icon = rect.min + vec2(space::M + ICON_SIZE / 2.0, icon_y);
-        let icon = Rect::from_center_size(icon, Vec2::splat(ICON_SIZE));
-        paint_icon(painter, glyph, icon, fg);
+        let icon_rect = Rect::from_center_size(
+            pos2(
+                rect.left() + pad_x + ICON_SIZE / 2.0,
+                rect.top() + pad_y + first_row_h / 2.0,
+            ),
+            Vec2::splat(ICON_SIZE),
+        );
+        paint_icon(painter, glyph, icon_rect, fg);
+        painter.galley(
+            pos2(rect.left() + text_x, rect.top() + pad_y).round(),
+            galley,
+            p.ink,
+        );
     }
-    let name = name.to_owned();
+    let name = message.to_owned();
     let role = if tone == Tone::Bad {
         Role::Alert
     } else {
