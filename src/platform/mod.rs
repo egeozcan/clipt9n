@@ -4,6 +4,8 @@
 
 use crate::error::TranslateError;
 
+pub mod screen;
+
 /// Opaque identity for the exact desktop destination that currently owns
 /// keyboard focus. On macOS this retains the Accessibility focused-window and
 /// focused-UI-element identities. Platforms that cannot provide a reliable

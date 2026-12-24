@@ -13,6 +13,9 @@ mod history;
 mod keys;
 mod prompt;
 mod pure;
+mod screen;
+#[cfg(test)]
+mod screen_tests;
 mod settings;
 mod setup;
 mod templates;
@@ -117,6 +120,17 @@ enum AppState {
         /// Feedback line (e.g. "Original text copied.").
         status: Option<String>,
     },
+    /// The user drags over an area of the screen, or its text is being read
+    /// (`app/screen.rs`). `visible`: the progress window, once it takes long.
+    ReadingScreen {
+        gen: u64,
+        phase: screen::ReadPhase,
+        visible: bool,
+        /// The picker it was started from has a text to go back to.
+        back_to_picker: bool,
+        /// Our window had the focus, so it has to be given back.
+        had_focus: bool,
+    },
     /// Held work list. `from_picker`: Back returns to the picker session.
     ShowingHeld { expanded: bool, from_picker: bool },
     /// "Quit and discard …?" — asked once when held work exists.
@@ -197,6 +211,7 @@ impl AppState {
             AppState::ConfirmingTrayHide { .. } => "confirming_tray_hide",
             AppState::ShowingProblem { .. } => "showing_problem",
             AppState::ShowingHeld { .. } => "showing_held",
+            AppState::ReadingScreen { .. } => "reading_screen",
             AppState::ConfirmingQuit { .. } => "confirming_quit",
         }
     }
@@ -481,6 +496,8 @@ pub struct ClipApp {
     /// A History delete the store refused while the viewer was open, with
     /// the error: the viewer puts the row back and shows the reason.
     history_failed_delete: Option<(history::PendingDelete, String)>,
+    /// Reading text from the screen (`app/screen.rs`).
+    screen: screen::ScreenState,
     /// The hotkeys registered at startup — what is live until relaunch,
     /// whatever later Settings saves put in `cfg` (restart notices).
     startup_hotkeys: crate::config::HotkeyConfig,
@@ -598,6 +615,9 @@ impl ClipApp {
             applied_theme,
             history_pending_delete: None,
             history_failed_delete: None,
+            screen: screen::ScreenState::new(std::sync::Arc::new(
+                crate::screen_text::SystemScreenReader,
+            )),
             startup_hotkeys: cfg_hotkeys,
         }
     }
@@ -839,6 +859,7 @@ fn wants_window(state: &AppState) -> bool {
         AppState::Idle
             | AppState::TranslatingInline { visible: false, .. }
             | AppState::Translating { visible: false, .. }
+            | AppState::ReadingScreen { visible: false, .. }
     )
 }
 
@@ -857,8 +878,8 @@ impl eframe::App for ClipApp {
         // woken. Every channel drained below has a producer that calls
         // `request_repaint()` after sending (hotkeys via
         // `install_hotkey_handler`, tray menu via `tray.rs`, translation
-        // outcomes via `translation.rs`, setup checks and SIGHUP reloads
-        // via `repaint_ctx`). Add a wake alongside any new producer rather
+        // outcomes via `translation.rs`, screen texts via `screen.rs`, setup
+        // checks and SIGHUP reloads via `repaint_ctx`). Add a wake alongside any new producer rather
         // than reinstating a poll — see `repaint_ctx`.
         self.settle_history_delete(std::time::Instant::now());
         // Every native close is decided here first — this also runs while
@@ -1032,6 +1053,10 @@ impl ClipApp {
                 expanded,
                 from_picker,
             } => self.update_showing_held(ui, expanded, from_picker),
+            state @ AppState::ReadingScreen { .. } => {
+                self.app_state = state;
+                self.update_reading_screen(ui);
+            }
             AppState::ConfirmingQuit { model } => self.update_confirming_quit(ui, model),
             AppState::ConfirmingTrayHide { model } => {
                 self.update_confirming_tray_hide(ui, model);
@@ -1044,6 +1069,7 @@ impl ClipApp {
 mod focus_dismiss_tests {
     use super::held::{blur_action, BlurAction};
     use super::*;
+    use crate::ui::prompt::SourceKind;
 
     #[test]
     fn forms_survive_focus_changes_but_transient_prompts_dismiss() {
@@ -1063,15 +1089,22 @@ mod focus_dismiss_tests {
             model: crate::ui::history::HistoryModel::default(),
         };
         for state in [&setup, &settings, &glossary, &templates, &history] {
-            assert_eq!(blur_action(state), BlurAction::Stay, "{}", state.label());
+            let action = blur_action(state, SourceKind::Clipboard);
+            assert_eq!(action, BlurAction::Stay, "{}", state.label());
         }
         assert_eq!(
-            blur_action(&AppState::EnteringCustom {
-                model: crate::ui::custom_prompt::CustomPromptModel::default(),
-            }),
+            blur_action(
+                &AppState::EnteringCustom {
+                    model: crate::ui::custom_prompt::CustomPromptModel::default(),
+                },
+                SourceKind::Clipboard
+            ),
             BlurAction::Stay,
             "Custom is an editor: blur must not discard the draft"
         );
-        assert_eq!(blur_action(&AppState::Showing), BlurAction::Dismiss);
+        assert_eq!(
+            blur_action(&AppState::Showing, SourceKind::Clipboard),
+            BlurAction::Dismiss
+        );
     }
 }

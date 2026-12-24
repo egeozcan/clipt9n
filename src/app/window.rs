@@ -360,7 +360,8 @@ impl super::ClipApp {
         match &self.app_state {
             AppState::Idle
             | AppState::TranslatingInline { visible: false, .. }
-            | AppState::Translating { visible: false, .. } => Want::NoOpinion,
+            | AppState::Translating { visible: false, .. }
+            | AppState::ReadingScreen { visible: false, .. } => Want::NoOpinion,
             AppState::Showing => Want::Transient(crate::ui::prompt::picker_size(
                 ctx,
                 &self.cfg,
@@ -380,9 +381,8 @@ impl super::ClipApp {
                 ))
             }
             AppState::Translating { visible: true, .. }
-            | AppState::TranslatingInline { visible: true, .. } => {
-                Want::Transient(TRANSLATING_SIZE)
-            }
+            | AppState::TranslatingInline { visible: true, .. }
+            | AppState::ReadingScreen { visible: true, .. } => Want::Transient(TRANSLATING_SIZE),
             AppState::ShowingResult { .. } => Want::Transient(REVIEW_SIZE),
             AppState::ShowingProblem { .. } => Want::Transient(PROBLEM_SIZE),
             AppState::ShowingHeld { .. } => Want::Transient(HELD_SIZE),
@@ -508,13 +508,16 @@ impl super::ClipApp {
             self.native_close_pending = true;
             return;
         }
+        if self.close_screen_view(ctx) {
+            return;
+        }
         use super::held::{blur_action, BlurAction};
         match self.app_state {
             AppState::ConfirmingQuit { .. } | AppState::ConfirmingTrayHide { .. } => {
                 // Same as the modal's Cancel.
                 self.dismiss_modal_to_idle(ctx);
             }
-            _ => match blur_action(&self.app_state) {
+            _ => match blur_action(&self.app_state, self.prompt_model.blur_kind()) {
                 // Custom (and its size-confirm) keep the draft on screen.
                 BlurAction::Stay => {}
                 BlurAction::Dismiss => {
@@ -547,6 +550,7 @@ impl super::ClipApp {
         self.commit_history_delete();
         // A job still retrying must not send anything after Quit.
         self.abort_job();
+        self.screen.quit();
         self.quitting = true;
         ctx.send_viewport_cmd(ViewportCommand::Close);
     }

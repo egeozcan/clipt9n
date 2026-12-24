@@ -262,7 +262,7 @@ fn other_transient_views_never_overlap() {
             action_label: "Translate to English".into(),
             destination: "api.anthropic.com".into(),
             review: true,
-            selection: true,
+            source: ui::prompt::SourceKind::Selection,
             large: true,
             origin_change,
             confirm_id: 0,
@@ -295,6 +295,54 @@ fn other_transient_views_never_overlap() {
     };
     check_view("picker", 480.0, move |ui| {
         let _ = ui::prompt::draw_with_held(ui, &cfg, &model, Some("Held (2)"), None, &mut None);
+    });
+}
+
+#[test]
+fn screen_text_views_never_overlap() {
+    use clipt9n::screen_text::{Install, ScreenProblem, ScreenTextError, System};
+    let cfg = Config::default();
+    let text = "Der Aufzug ist heute außer Betrieb. Bitte die Treppe benutzen.\n".repeat(12);
+    let picker = ui::prompt::PromptModel {
+        clipboard_text: text,
+        source_kind: ui::prompt::SourceKind::Screen,
+        source_note: Some("Some words were hard to read. Check them before you send.".into()),
+        ..Default::default()
+    };
+    let empty = ui::prompt::PromptModel {
+        clipboard_offer: true,
+        notice: Some("No text selected".into()),
+        ..Default::default()
+    };
+    // The longest message, and the one with the most buttons.
+    let problems = [
+        (
+            ScreenTextError::NoCaptureTool(Install {
+                what: "grim and slurp".into(),
+                command: Some("sudo apt install grim slurp".into()),
+            }),
+            System::Linux,
+        ),
+        (ScreenTextError::NoAccess, System::MacOs),
+        (ScreenTextError::NoLanguages, System::Windows),
+    ];
+    let problems = problems.map(|(error, system)| ui::prompt::PromptModel {
+        screen_problem: ScreenProblem::new(&error, system, true),
+        notice: Some("Command copied.".into()),
+        ..Default::default()
+    });
+    for model in [picker, empty].into_iter().chain(problems) {
+        // Down to the smallest window the picker lays out.
+        for height in [560.0, 480.0, 300.0, 170.0] {
+            let (cfg, model) = (cfg.clone(), model.clone());
+            check_view("screen text", height, move |ui| {
+                let held = Some("Held (2)");
+                let _ = ui::prompt::draw_with_held(ui, &cfg, &model, held, None, &mut None);
+            });
+        }
+    }
+    check_view("reading", 176.0, move |ui| {
+        let _ = ui::screen_text::draw_reading(ui, Duration::from_secs(3), true);
     });
 }
 

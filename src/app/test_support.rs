@@ -10,6 +10,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 
 use super::AppState;
+use crate::screen_text::{ReadControl, ReadRequest, ScreenAccess, ScreenReader, ScreenText};
 
 struct NoopProvider;
 
@@ -307,6 +308,67 @@ impl crate::desktop_io::DesktopIo for FakeDesktopIo {
     }
 }
 
+/// What a [`FakeReader`] answers, and what it was asked.
+#[derive(Default)]
+pub(super) struct FakeScreen {
+    /// macOS without the permission.
+    pub(super) no_access: bool,
+    /// Outcomes of the next readings. Without one, the user is still choosing
+    /// the area until the reading is cancelled.
+    pub(super) results:
+        std::collections::VecDeque<Result<ScreenText, crate::screen_text::ScreenTextError>>,
+    pub(super) requests: Vec<ReadRequest>,
+    /// Readings that were cancelled while the user was choosing.
+    pub(super) stopped: usize,
+    pub(super) asked_for_access: usize,
+    pub(super) opened_languages: usize,
+}
+
+#[derive(Clone, Default)]
+pub(super) struct FakeReader(pub(super) Arc<Mutex<FakeScreen>>);
+
+impl ScreenReader for FakeReader {
+    fn access(&self) -> ScreenAccess {
+        if self.0.lock().unwrap().no_access {
+            ScreenAccess::Missing
+        } else {
+            ScreenAccess::Allowed
+        }
+    }
+
+    fn request_access(&self) {
+        self.0.lock().unwrap().asked_for_access += 1;
+    }
+
+    fn open_language_settings(&self) -> Result<(), crate::error::TranslateError> {
+        self.0.lock().unwrap().opened_languages += 1;
+        Ok(())
+    }
+
+    fn read(
+        &self,
+        request: &ReadRequest,
+        control: &ReadControl,
+    ) -> Result<ScreenText, crate::screen_text::ScreenTextError> {
+        let next = {
+            let mut fake = self.0.lock().unwrap();
+            fake.requests.push(request.clone());
+            fake.results.pop_front()
+        };
+        if let Some(result) = next {
+            if result != Err(crate::screen_text::ScreenTextError::Cancelled) {
+                control.captured();
+            }
+            return result;
+        }
+        while !control.is_cancelled() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        self.0.lock().unwrap().stopped += 1;
+        Err(crate::screen_text::ScreenTextError::Cancelled)
+    }
+}
+
 /// `test_app` with a [`FakeDesktop`] installed; returns the shared handle.
 pub(super) fn test_app_with_desktop(
     glossary_path: PathBuf,
@@ -352,6 +414,8 @@ pub(super) fn test_app(glossary_path: PathBuf) -> super::ClipApp {
         history: None,
         history_disabled: Arc::new(std::sync::atomic::AtomicBool::new(true)),
         startup_hotkeys: crate::config::HotkeyConfig::default(),
+        // Never the real screen in tests.
+        screen: super::screen::ScreenState::new(Arc::new(FakeReader::default())),
         history_warned: std::sync::atomic::AtomicBool::new(false),
         secrets: Box::new(crate::secrets::EnvSecrets::new("CLIPT9N_TEST_KEY")),
         tray: None,

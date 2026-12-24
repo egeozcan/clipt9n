@@ -339,8 +339,8 @@ gains `EditSource` and `Screen(ScreenAction)` with `ScreenAction { Start, AllowA
 ### 5.3 State machine
 
 ```rust
-AppState::ReadingScreen { gen: u64, phase: ReadPhase, visible: bool, back_to_picker: bool }
-enum ReadPhase { Selecting, Reading { since: Instant } }
+AppState::ReadingScreen { gen: u64, phase: ReadPhase, visible: bool, back_to_picker: bool, had_focus: bool }
+enum ReadPhase { Selecting, Reading { since: Instant, mark: ClipboardMark } }
 AppState::EditingSource { model: SourceEditModel }
 ```
 
@@ -350,10 +350,10 @@ AppState::EditingSource { model: SourceEditModel }
 | same | edited screen text, a job in flight, an editor, a result | as today: `summon` shows or focuses it |
 | Same shortcut again | `ReadingScreen` | ignored (X11 key repeat) |
 | Any other shortcut or tray action | `ReadingScreen` | cancel, then do it. The app can never be stuck in a capture |
-| Selection finished | `Selecting` | `Reading`; after 800 ms the progress window appears |
-| Text | `Reading` | mark the clipboard, fill `PromptModel`, open the picker |
+| Selection finished | `Selecting` | mark the clipboard, `Reading`; after 800 ms the progress window appears |
+| Text | `Reading` | fill `PromptModel`, open the picker |
 | Problem | either | open the picker with `screen_problem` |
-| Cancelled by the user | either | picker again if `back_to_picker`, else `Idle` **without** activating any app |
+| Cancelled by the user | either | picker again if `back_to_picker`, else `Idle` **without** activating any app. Only if our own window had the focus (the button of the empty picker), the previous app gets it back |
 | Esc, Cancel or window close | progress window | cancel; same as above, but the previous app gets focus back |
 
 - **Blur.** `blur_action` returns `Stay` instead of `Dismiss` for `Showing` and `ConfirmingSize` when the source is `Screen`,
@@ -379,7 +379,8 @@ AppState::EditingSource { model: SourceEditModel }
   so a held key can't disturb the capture tool. `settle` is 200 ms if our window was visible or the tray menu was used.
 - `SystemScreenReader` holds a `Mutex<()>` while a selection is on screen, so a cancelled tool is gone before the next one
   starts. It is not held during recognition: a stuck recogniser must not block the next attempt.
-- The clipboard mark is taken when the picker opens, as for selections, so a copy made later still wins.
+- The clipboard mark is taken when the selection is finished, not when the picker opens: what the user copies while the text
+  is being read, which can take seconds, is as new as what they copy later, and must not be overwritten by the result.
 
 ### 5.4 Which looks are taken (`read.rs`)
 

@@ -23,6 +23,7 @@ impl super::ClipApp {
     /// The clipboard's plain text becomes the picker's source, marked
     /// against the clipboard as it is now.
     fn load_clipboard_source(&mut self) {
+        self.prompt_model.forget_screen();
         self.prompt_model.notice = None;
         self.prompt_model.clipboard_offer = false;
         // Revision first, then text: a copy landing in between makes the
@@ -51,6 +52,7 @@ impl super::ClipApp {
 
     pub(super) fn show_window_from_selection(&mut self, ctx: &egui::Context) {
         let copy_delay = Duration::from_millis(self.cfg.hotkey.selection.copy_delay_ms);
+        self.prompt_model.forget_screen();
         self.prompt_model.notice = None;
         self.prompt_model.clipboard_offer = false;
         match self.desktop_io.capture_selection(copy_delay) {
@@ -215,7 +217,7 @@ impl super::ClipApp {
         }
     }
 
-    fn show_window_with_current_prompt_text(&mut self, ctx: &egui::Context) {
+    pub(super) fn show_window_with_current_prompt_text(&mut self, ctx: &egui::Context) {
         self.pending_preview = false;
         self.prompt_model.empty_hint = Some(self.empty_hint());
         self.prompt_model.last_slot = self.state.last_slot;
@@ -317,17 +319,25 @@ impl super::ClipApp {
                 self.app_state = AppState::Showing;
                 // Shift forces review for this pick; it never turns the
                 // session's "Review before copying" off.
-                self.pending_preview = (shift_held || self.prompt_model.review)
-                    && !self.prompt_model.clipboard_text.is_empty();
+                self.pending_preview =
+                    (shift_held || self.prompt_model.review) && self.prompt_model.is_armed();
                 self.dispatch(ctx, n);
             }
             Some(prompt::PromptOutcome::Cancel) => {
-                self.dismiss_to_idle(ctx);
+                if self.back_from_screen_problem() {
+                    self.app_state = AppState::Showing;
+                } else {
+                    self.dismiss_to_idle(ctx);
+                }
             }
             Some(prompt::PromptOutcome::OpenHeld) => self.open_held_list(true),
             Some(prompt::PromptOutcome::UseClipboard) => {
                 self.app_state = AppState::Showing;
                 self.use_clipboard_text(ctx);
+            }
+            Some(prompt::PromptOutcome::Screen(action)) => {
+                self.app_state = AppState::Showing;
+                self.on_screen_action(ctx, action);
             }
             Some(prompt::PromptOutcome::SetReview(on)) => {
                 self.prompt_model.review = on;
@@ -412,7 +422,7 @@ impl super::ClipApp {
             // Destination stated up front, for fresh sends and retries.
             destination: job.origin.clone(),
             review: job.review,
-            selection: self.prompt_model.source_kind == prompt::SourceKind::Selection,
+            source: self.prompt_model.source_kind,
             large: pure::requires_size_confirm(&job.source_text, &self.cfg),
             origin_change: retry_origin_change(&job, retry_of.as_deref()),
             confirm_id: self.size_confirm_seq,
@@ -674,7 +684,7 @@ impl super::ClipApp {
                 (Key::Num7, 7),
                 (Key::Num8, 8),
             ] {
-                if self.prompt_model.clipboard_text.is_empty() {
+                if !self.prompt_model.is_armed() {
                     break;
                 }
                 // The physical key when reported: Shift+1 arrives as

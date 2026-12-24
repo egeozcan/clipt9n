@@ -223,6 +223,29 @@ pub trait ScreenReader: Send + Sync {
     ) -> Result<ScreenText, ScreenTextError>;
 }
 
+/// The reader of this system.
+pub struct SystemScreenReader;
+
+impl ScreenReader for SystemScreenReader {
+    fn access(&self) -> ScreenAccess {
+        ScreenAccess::Allowed
+    }
+
+    fn request_access(&self) {}
+
+    fn open_language_settings(&self) -> Result<(), TranslateError> {
+        Ok(())
+    }
+
+    fn read(
+        &self,
+        _request: &ReadRequest,
+        _control: &ReadControl,
+    ) -> Result<ScreenText, ScreenTextError> {
+        Err(ScreenTextError::Failed(Stage::Capture))
+    }
+}
+
 // ---------------------------------------------------------------- messages
 
 /// The systems differ in what the user can do when something goes wrong.

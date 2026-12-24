@@ -11,7 +11,8 @@
 //!
 //! When the window is shorter than its natural height the view
 //! compresses in a fixed order ([`Compression`]): the glossary line
-//! folds into a `Glossary N` pill, the preview shrinks to one line, the
+//! folds into a `Glossary N` pill, the preview shrinks to one line (a
+//! screen text to three first), the
 //! group headers become 4px gaps, and only then does the slot list
 //! scroll. The destination row and the hints are never dropped. Below
 //! [`metrics::TINY_BELOW`] the [tiny layout](draw_tiny) keeps just the
@@ -24,6 +25,8 @@ use egui::{
 };
 
 use crate::config::Config;
+use crate::screen_text::{ScreenAction, ScreenProblem};
+use crate::ui::screen_text::{self, CardRows};
 use crate::ui::theme::{self, size, space, text, Palette, RADIUS_CARD, RADIUS_CONTROL};
 use crate::ui::widgets::{self, Icon, Kind, Tone};
 
@@ -35,6 +38,9 @@ pub enum SourceKind {
     #[default]
     Clipboard,
     Selection,
+    /// Read from a part of the screen. Nobody has seen this text yet, so it
+    /// is always shown.
+    Screen,
 }
 
 impl SourceKind {
@@ -42,6 +48,7 @@ impl SourceKind {
         match self {
             SourceKind::Clipboard => "Clipboard",
             SourceKind::Selection => "Selected text",
+            SourceKind::Screen => "Screen text",
         }
     }
 }
@@ -72,6 +79,20 @@ pub struct PromptModel {
     /// (registered shortcuts, a visible menu-bar icon). `None` → derived
     /// from the config.
     pub empty_hint: Option<String>,
+    /// Why no text could be read from the screen. Shown instead of the
+    /// actions, also when there is an older text to go back to.
+    pub screen_problem: Option<ScreenProblem>,
+    /// What to know about a screen text before sending it.
+    pub source_note: Option<String>,
+    /// The user has changed the screen text: from now on it is their work.
+    pub source_edited: bool,
+}
+
+impl PromptModel {
+    /// There is a text to send, and it is what the picker shows.
+    pub fn is_armed(&self) -> bool {
+        !self.clipboard_text.is_empty() && self.screen_problem.is_none()
+    }
 }
 
 /// What the user did in the picker this frame.
@@ -88,6 +109,8 @@ pub enum PromptOutcome {
     /// **Use clipboard text** on the empty fallback picker: load the
     /// clipboard's plain text as the source.
     UseClipboard,
+    /// A button about reading text from the screen.
+    Screen(ScreenAction),
 }
 
 /// Static slot definitions.
@@ -239,6 +262,8 @@ pub enum Compression {
     Full,
     /// Glossary line folded into a `Glossary N` pill in the source card.
     NoGlossaryLine,
+    /// A screen text shows three lines instead of six.
+    ShortPreview,
     /// Preview limited to one line.
     OnePreviewLine,
     /// Group headers replaced by a 4px gap; rows at the compact height.
@@ -250,9 +275,10 @@ pub enum Compression {
     Scroll,
 }
 
-const LEVELS: [Compression; 6] = [
+const LEVELS: [Compression; 7] = [
     Compression::Full,
     Compression::NoGlossaryLine,
+    Compression::ShortPreview,
     Compression::OnePreviewLine,
     Compression::FlatGroups,
     Compression::OneLineDestination,
@@ -264,6 +290,8 @@ const LEVELS: [Compression; 6] = [
 struct Plan {
     level: Compression,
     preview_lines: usize,
+    /// Lines of the source card for a screen text (then `preview_lines` is 0).
+    screen: Option<CardRows>,
     card: f32,
     glossary_line: bool,
     dest: f32,
@@ -414,7 +442,15 @@ fn plan(ctx: &egui::Context, cfg: &Config, model: &PromptModel, level: Compressi
     } else {
         2
     };
-    let preview_lines = if cfg.ui.show_preview {
+    let screen = (model.source_kind == SourceKind::Screen).then(|| {
+        let max = match level {
+            Compression::Full | Compression::NoGlossaryLine => 6,
+            Compression::ShortPreview => 3,
+            _ => 1,
+        };
+        screen_text::card_rows(ctx, model, inner_w - 2.0 * m::CARD_PAD, max)
+    });
+    let preview_lines = if cfg.ui.show_preview && screen.is_none() {
         wrapped_rows(
             ctx,
             &preview_flat(&model.clipboard_text),
@@ -427,7 +463,9 @@ fn plan(ctx: &egui::Context, cfg: &Config, model: &PromptModel, level: Compressi
     };
     let card = 2.0 * m::CARD_PAD
         + m::CARD_META
-        + if preview_lines > 0 {
+        + if let Some(rows) = &screen {
+            m::CARD_META_GAP + rows.height()
+        } else if preview_lines > 0 {
             m::CARD_META_GAP + preview_lines as f32 * m::PREVIEW_LINE
         } else {
             0.0
@@ -450,6 +488,7 @@ fn plan(ctx: &egui::Context, cfg: &Config, model: &PromptModel, level: Compressi
     Plan {
         level,
         preview_lines,
+        screen,
         card,
         glossary_line: level == Compression::Full && !model.glossary_hits.is_empty(),
         dest,
@@ -466,15 +505,22 @@ fn plan(ctx: &egui::Context, cfg: &Config, model: &PromptModel, level: Compressi
 /// the display's work area; anything shorter compresses.
 pub fn picker_size(ctx: &egui::Context, cfg: &Config, model: &PromptModel) -> egui::Vec2 {
     let w = picker_width(cfg);
-    if model.clipboard_text.is_empty() {
-        // The fallback banner and **Use clipboard text** come on top of
-        // the plain empty state.
-        let mut h = m::EMPTY_HEIGHT;
+    if !model.is_armed() {
+        // The fallback banner and the buttons come on top of the plain
+        // empty state.
+        let mut h = match &model.screen_problem {
+            Some(problem) => {
+                widgets::HEADER_HEIGHT
+                    + screen_text::problem_height(ctx, problem)
+                    + widgets::footer_height(ctx)
+            }
+            None => m::EMPTY_HEIGHT + theme::control_height(ctx) + space::S,
+        };
         if let Some(notice) = &model.notice {
             h += widgets::banner_height(ctx, w - 2.0 * m::PAD_X, notice) + 2.0 * space::S;
         }
         if model.clipboard_offer {
-            h += theme::control_height(ctx);
+            h += theme::control_height(ctx) + space::S;
         }
         return vec2(w, h.ceil());
     }
@@ -524,7 +570,7 @@ pub fn draw_with_held(
     let mut out = None;
     widgets::transient_window(ui, |ui| {
         let full = ui.max_rect();
-        if model.clipboard_text.is_empty() {
+        if !model.is_armed() {
             draw_empty(ui, cfg, model, held_label, focus_target, &mut out);
         } else if full.height() < m::TINY_BELOW {
             draw_tiny(
@@ -600,14 +646,25 @@ fn draw_empty(
         ),
         None => "Copy some text, then summon clipt9n again.".to_owned(),
     };
+    // Under a problem there may be an older text, which Esc brings back.
+    let esc = if model.clipboard_text.is_empty() {
+        "close"
+    } else {
+        "back"
+    };
     widgets::with_footer(
         ui,
-        &[("Esc", "close")],
+        &[("Esc", esc)],
         |ui| {
             if let Some(notice) = notice {
                 egui::Frame::new()
                     .inner_margin(egui::Margin::symmetric(m::PAD_X as i8, space::S as i8))
                     .show(ui, |ui| widgets::banner(ui, Tone::Accent, notice));
+            }
+            if let Some(problem) = &model.screen_problem {
+                let clicked = screen_text::draw_problem(ui, problem, focus_target.is_some());
+                *out = clicked.map(PromptOutcome::Screen).or(*out);
+                return;
             }
             ui.vertical_centered(|ui| {
                 ui.add_space(space::S);
@@ -622,6 +679,10 @@ fn draw_empty(
                     if use_clipboard.clicked() {
                         *out = Some(PromptOutcome::UseClipboard);
                     }
+                    ui.add_space(space::S);
+                }
+                if widgets::button(ui, Kind::Secondary, screen_text::START, None).clicked() {
+                    *out = Some(PromptOutcome::Screen(ScreenAction::Start));
                 }
             });
         },
@@ -753,9 +814,12 @@ fn source_card(ui: &mut Ui, cfg: &Config, model: &PromptModel, plan: &Plan) {
             .on_hover_text(glossary_summary(&model.glossary_hits));
         }
     });
+    let top = meta.bottom() + m::CARD_META_GAP;
+    let area = Rect::from_min_max(pos2(inner.left(), top), inner.max);
+    if let Some(rows) = &plan.screen {
+        screen_text::draw_rows(ui, area, model, rows);
+    }
     if plan.preview_lines > 0 {
-        let top = meta.bottom() + m::CARD_META_GAP;
-        let area = Rect::from_min_max(pos2(inner.left(), top), inner.max);
         let flat = preview_flat(&model.clipboard_text);
         let galley = elided(
             ui,
@@ -1277,8 +1341,17 @@ fn draw_tiny(
     let inner = full.shrink2(vec2(space::M, space::XS));
     let top = Rect::from_min_size(inner.min, vec2(inner.width(), m::TINY_LINE));
     let hint = Rect::from_min_max(pos2(inner.left(), inner.bottom() - m::TINY_LINE), inner.max);
+    let mut list_top = top.bottom();
+    if model.source_kind == SourceKind::Screen {
+        let area = Rect::from_min_size(
+            pos2(inner.left(), list_top),
+            vec2(inner.width(), m::PREVIEW_LINE),
+        );
+        screen_text::draw_rows(ui, area, model, &CardRows::ONE);
+        list_top = area.bottom();
+    }
     let list = Rect::from_min_max(
-        pos2(inner.left(), top.bottom()),
+        pos2(inner.left(), list_top),
         pos2(inner.right(), hint.top()),
     );
 
@@ -1531,6 +1604,7 @@ mod tests {
     fn source_kind_labels() {
         assert_eq!(SourceKind::Clipboard.label(), "Clipboard");
         assert_eq!(SourceKind::Selection.label(), "Selected text");
+        assert_eq!(SourceKind::Screen.label(), "Screen text");
     }
 }
 
