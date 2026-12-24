@@ -127,6 +127,21 @@ What the automated tests can't cover: real shortcuts, real keychains and screen 
 | Linux (Wayland) | Run `clipt9n --action <name>` from a shortcut of the desktop | The clipboard is replaced | [ ] |
 | Any | Use a 0.2.0 folder, change the list, start 0.2.0 again, then this version | 0.2.0 shows its eight actions; the list is back afterwards | [ ] |
 
+## Review matrix
+
+What the automated tests can't cover: input methods, screen readers and real keyboards.
+
+| OS | Check | Expected | Result |
+|----|-------|----------|--------|
+| macOS, Windows, Linux | Fix grammar with Review, press `E` and write a sentence with a Japanese or Chinese input method; accept one suggestion with Enter and cancel one with Esc | Both keys belong to the input method: nothing is copied and the editor stays open. With it closed, `Esc` closes the editor | [ ] |
+| macOS, Windows, Linux | With that input method still on, close the editor and press `C`, `S` and `B` | Each presses its button once, or does nothing if the input method takes the letter; never two requests | [ ] |
+| macOS (VoiceOver), Windows (NVDA) | Open a corrected text and read the marked changes | One text: the number of changes, then the sentence with "removed …" and "… replaced with …" | [ ] |
+| macOS (VoiceOver), Windows (NVDA) | Move to Shorter and More formal, also with a text that is too long | The address is read out, or why the button is off | [ ] |
+| macOS, Windows, Linux | Set the slowest key repeat of the system, hold `E` for three seconds, then hold `S` | The held `E` adds no letters to the text; the held `S` sends one request | [ ] |
+| macOS, Windows, Linux | Use a Dvorak or Turkish F layout, then a Russian or Greek one | The letters on the buttons work: by what the key writes, or where the Latin letter is | [ ] |
+| macOS, Windows, Linux | Open Review, disconnect the network and press `S` | The window grows for the notice, stays on the screen and doesn't jump; the text is unchanged | [ ] |
+| macOS | Edit a result, then press `Cmd+S`, `Cmd+E` and `Cmd+F` with the editor closed | Nothing happens | [ ] |
+
 ## Selected text matrix
 
 "Replace" is `Cmd+Option+U` (`Super+Alt+U` on Windows and Linux), "Translate" is `Cmd+Option+Y` (`Super+Alt+Y`).

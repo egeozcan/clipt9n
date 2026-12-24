@@ -114,7 +114,7 @@ Worst case: Source open, a memory line, and a check banner whose long German ter
 | same, 125 % text and 125 % system scaling | 440 | 52 | tools; Source at 40 | on | **off** |
 
 **The test:** for every height from 200 to 760 pt, widths 416 and 520, no banner / copy failed / check / both, Source open or
-closed, with and without memory line: *if Copy is on in today's layout, it is on in the new one*. As arithmetic it holds in
+closed, from Part B on also with a memory line: *if Copy is on in today's layout, it is on in the new one*. As arithmetic it holds in
 all 17,920 cases; A5 runs it on the real layout, for every eighth height.
 
 ## 3. Part B: what the user sees
@@ -531,7 +531,7 @@ Each step compiles, lints and passes on its own. *Checked* = types needed from c
 
 | | Step | Checked |
 |---|---|---|
-| A1 | `diff.rs` with corpora | **none** |
+| A1 | `diff.rs`, its test texts beside it; the corpora of 11 come with B1 | **none** |
 | A2 | `Draft` with versions, Edit, letters, arming, blur, History gets the copied text | **none** |
 | A3 | `Changes` | **none** |
 | A4 | Refinements as Custom jobs, `retry_of`, size question, glossary terms | **none** |

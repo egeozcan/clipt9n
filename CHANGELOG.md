@@ -14,6 +14,14 @@
   that file, so going back to it is safe.
 - New: `clipt9n --action <name>` runs one of your actions from the command
   line.
+- **More in Review.** The review window marks what Fix grammar and Rewrite
+  changed (`C`), lets you edit the result before you copy it (`E`), and can
+  make it shorter (`S`) or more formal (`F`). Every version stays within reach
+  (`B`) until you copy or discard the result. Shorter and More formal are
+  requests of their own: they send the text on screen, and the window says
+  where before you press them.
+- The review window is as high as its content needs, so a notice no longer
+  takes its room from the result.
 - Settings now keeps your `config.toml` as `config.toml.bak` before a save
   that would drop comments. Until now they were lost without a copy.
 - **Replace a selection on Windows and Linux.** The result now takes the place

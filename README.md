@@ -37,7 +37,16 @@ clipt9n comes with eight actions, and you can [change the list](#your-own-action
 
 Tick **Review before copying**, or hold `Shift` while you pick, to see the result before it reaches your clipboard. The review window offers **Copy**, **Later** and **Discard**.
 
-![clipt9n review window](docs/images/review.png)
+![clipt9n review window with marked corrections](docs/images/review.png)
+
+In the review window you can also:
+
+- See what was changed (`C`): after **Fix grammar** and **Rewrite**, removed words are struck through and new ones underlined. A custom result can be compared too if at least half of its words stayed. Copy always takes the result without the marks.
+- Edit the result (`E`). `Esc` closes the editor and keeps your edits, `Cmd+Enter` (`Ctrl+Enter` on Windows and Linux) copies from it. History stores the text you copied.
+- Make it **Shorter** (`S`) or **More formal** (`F`). This is another request: it sends the text you see, never the source, to the address shown beside the buttons. Long texts ask first; texts over about 6,000 characters (1,500 in Chinese, Japanese or Korean) can't be changed this way.
+- Go back (`B`). Every version stays until you copy or discard the result; `B` again returns to the one you left.
+
+`Enter` copies unless you are in the editor or on another button.
 
 Nothing you asked for is lost silently. If you switch apps while a translation runs, it keeps going in the background. If you copy something else in the meantime, if writing to the clipboard fails, or if a request fails (for example, a rejected API key or a network error), the result or the failed request is kept as **held work**. The picker then shows a `Held` button that lets you copy, retry, open Settings or discard each item. Held work lives in memory only and is gone when you quit; clipt9n asks before quitting while anything is held.
 
