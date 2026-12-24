@@ -38,8 +38,9 @@
   versions; the arrow button goes back to all others, until you copy or discard
   the result. Shorter and More formal are requests of their own: they send the
   text on screen, and the window shows where as long as you can press them.
-- A warning about a result leaves the review window when you have solved it in
-  the editor.
+- A warning about a missing number, link or glossary term leaves the review
+  window when you have put it back into its line. Warnings that clipt9n can't
+  check again stay until you copy or discard the result.
 - The text in the review window can be scrolled with the arrow keys, `Page Up`,
   `Page Down`, `Home` and `End`.
 - The review window is as high as its content needs, so a notice no longer

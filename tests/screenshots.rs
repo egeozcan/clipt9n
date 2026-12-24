@@ -558,7 +558,7 @@ fn render_transient_windows() {
         ),
     ] {
         let rm = ui::result::ResultModel {
-            check: ui::check::CheckView::new(&findings),
+            check: ui::check::CheckView::new(&findings, false),
             banner,
             ..rm.clone()
         };
@@ -1454,7 +1454,7 @@ fn render_review() {
             .into(),
         source_char_count: 88,
         action_label: "Translate to Deutsch".into(),
-        check: ui::check::CheckView::new(findings),
+        check: ui::check::CheckView::new(findings, false),
         ..with(tools)
     };
     let edited = Tools {

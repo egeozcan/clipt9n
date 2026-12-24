@@ -339,7 +339,7 @@ mod tests {
                     }
                     let before = std::cell::Cell::new(false);
                     let model = ResultModel {
-                        check: CheckView::new(&findings(found)),
+                        check: CheckView::new(&findings(found), false),
                         ..model(banner)
                     };
                     let mut now = Harness::builder()
@@ -401,7 +401,7 @@ mod tests {
             for source in [false, true] {
                 let model = ResultModel {
                     can_close_banner,
-                    check: CheckView::new(&findings(found)),
+                    check: CheckView::new(&findings(found), false),
                     ..model(banner)
                 };
                 let mut view = Harness::builder()

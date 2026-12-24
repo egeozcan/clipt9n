@@ -45,10 +45,8 @@ pub fn diff<'a>(old: &'a str, new: &'a str) -> Diff<'a> {
     let runs = unchanged(&a_ids, &b_ids, ids.get("\n").copied());
 
     let words = |text: &str, tokens: &[Range<usize>]| {
-        tokens
-            .iter()
-            .filter(|token| text[(*token).clone()].contains(char::is_alphanumeric))
-            .count()
+        let tokens = tokens.iter().map(|token| &text[token.clone()]);
+        tokens.filter(|token| is_a_word(token)).count()
     };
     let all: usize = words(old, &a) + words(new, &b);
     let kept: usize = runs
@@ -107,6 +105,17 @@ pub fn diff<'a>(old: &'a str, new: &'a str) -> Diff<'a> {
         },
         changes,
     }
+}
+
+fn is_a_word(token: &str) -> bool {
+    token.contains(char::is_alphanumeric)
+}
+
+/// The words of a text, and its single Chinese, Japanese and Korean
+/// characters.
+pub(crate) fn words(text: &str) -> impl Iterator<Item = &str> {
+    let tokens = tokens(text).into_iter().map(|token| &text[token]);
+    tokens.filter(|token| is_a_word(token))
 }
 
 /// A text without what the user can't see and a service never keeps: the

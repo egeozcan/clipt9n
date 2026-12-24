@@ -69,6 +69,10 @@ fn result_model(
         HeldKind::Result { draft, .. } => draft.failure.clone(),
         _ => None,
     };
+    let edited = match &item.kind {
+        HeldKind::Result { draft, .. } => draft.editing || draft.is_edit(draft.shown),
+        _ => false,
+    };
     let text = item.text()?;
     Some(ResultModel {
         original: tools.is_none(),
@@ -81,7 +85,7 @@ fn result_model(
         source_text: item.job.source_text.clone(),
         can_close_banner: failure.is_some(),
         banner: failure.or(banner),
-        check: CheckView::new(item.findings()),
+        check: CheckView::new(item.findings(), edited),
         item_id: item.id,
         tools,
     })

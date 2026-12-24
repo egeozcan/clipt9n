@@ -32,11 +32,15 @@ struct Line {
 
 impl CheckView {
     /// `None` without findings: nothing is said about a result that has
-    /// none, because a wrong word would stand under it too.
-    pub fn new(findings: &[Finding]) -> Option<Self> {
+    /// none, because a wrong word would stand under it too. `edited`: the
+    /// user has changed the text.
+    pub fn new(findings: &[Finding], edited: bool) -> Option<Self> {
         let mut findings: Vec<&Finding> = findings.iter().collect();
         findings.sort_by_key(|finding| order(&finding.issue));
-        let lines: Vec<Line> = findings.iter().map(|finding| line(finding)).collect();
+        let lines: Vec<Line> = findings
+            .iter()
+            .map(|finding| line(finding, edited))
+            .collect();
         (!lines.is_empty()).then_some(Self { lines })
     }
 
@@ -295,11 +299,16 @@ fn scrolled_by_keys(ctx: &Context, id: Id, height: f32) -> f32 {
     })
 }
 
-fn line(finding: &Finding) -> Line {
+fn line(finding: &Finding, edited: bool) -> Line {
     let near = finding.near.as_ref();
     let near = near.map_or(String::new(), |near| format!(", near “{near}”"));
+    // The user may have solved it, and only they can know.
+    let when = match edited && !finding.issue.is_seen_when_solved() {
+        true => "before your changes: ",
+        false => "",
+    };
     // The first word stays beside the dot.
-    let line = |text: String| format!("•\u{a0}{text}{near}");
+    let line = |text: String| format!("•\u{a0}{when}{text}{near}");
     Line {
         whole: line(finding.issue.line()),
         cut: line(finding.issue.cut_line()),
@@ -353,7 +362,7 @@ mod tests {
 
     #[test]
     fn a_result_without_findings_has_no_warning() {
-        assert_eq!(CheckView::new(&[]), None);
+        assert_eq!(CheckView::new(&[], false), None);
     }
 
     #[test]
@@ -363,7 +372,7 @@ mod tests {
             near: None,
         };
         let findings = [number("1"), number("2"), number("3"), number("4"), missing];
-        let view = CheckView::new(&findings).unwrap();
+        let view = CheckView::new(&findings, false).unwrap();
         assert_eq!(
             view.whole(SHOWN),
             "•\u{a0}a paragraph or line may be missing\n\
@@ -371,10 +380,26 @@ mod tests {
              •\u{a0}the number 2 is missing or changed, near “The laptop costs…”"
         );
         assert_eq!(view.open_label(&view.whole(SHOWN)), "Show all 5");
-        let many = CheckView::new(&vec![number("1"); 15]).unwrap();
+        let many = CheckView::new(&vec![number("1"); 15], false).unwrap();
         let spoken = many.spoken();
         assert!(spoken.starts_with("Check this before you use it:\n•\u{a0}the number 1 is"));
         assert!(spoken.ends_with("\nand 3 more"), "{spoken}");
+    }
+
+    /// What nobody but the user can see in an edited text is told as what it
+    /// was.
+    #[test]
+    fn an_edited_text_has_the_warnings_from_before() {
+        let missing = Finding {
+            issue: Issue::Missing,
+            near: None,
+        };
+        let view = CheckView::new(&[missing, number("1")], true).unwrap();
+        assert_eq!(
+            view.whole(SHOWN),
+            "•\u{a0}before your changes: a paragraph or line may be missing\n\
+             •\u{a0}the number 1 is missing or changed, near “The laptop costs…”"
+        );
     }
 
     /// Less room: shorter lines, then fewer. Each says what is wrong, also
@@ -388,8 +413,8 @@ mod tests {
             )),
             near: Some(near.into()),
         });
-        let view = CheckView::new(&findings).unwrap();
-        let three = CheckView::new(&findings[..3]).unwrap();
+        let view = CheckView::new(&findings, false).unwrap();
+        let three = CheckView::new(&findings[..3], false).unwrap();
         let ctx = Context::default();
         crate::ui::theme::install(&ctx);
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
@@ -452,7 +477,7 @@ mod tests {
                     issue: Issue::Number(number.into()),
                     near: Some(near.into()),
                 };
-                let line = fitted(ui.ctx(), &line(&finding), 330.0);
+                let line = fitted(ui.ctx(), &line(&finding, false), 330.0);
                 assert!(line.starts_with(begins), "{line}");
             }
         });
