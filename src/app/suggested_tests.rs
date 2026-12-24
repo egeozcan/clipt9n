@@ -261,7 +261,10 @@ fn a_dismissed_suggestion_is_gone_and_the_others_wait() {
     let ctx = review.ctx.clone();
     let again = ResultOutcome::DismissSuggestion;
     review.app.apply_result_outcome(&ctx, again);
-    review.press(Key::Enter, "");
+    // Remembered, the copy would speak against the other one.
+    review.click(TICK);
+    review.click("Copy");
+    assert_eq!(stored(&mut review.app).len(), 7);
 
     translating(&mut review.app, letter(), true);
     finish(&mut review.app, Ok(RESULT.into()));
