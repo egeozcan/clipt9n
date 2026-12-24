@@ -160,10 +160,10 @@ Some text can't be selected: in pictures, videos, dialogs and remote desktops, f
 
 **What it can't do**
 
-- It can miss text without saying so, for example highlighted words inside a paragraph, struck-through prices and very small speech bubbles.
+- It can miss text without saying so, for example highlighted words inside a paragraph, struck-through prices, very small speech bubbles and single digits in a table, above all the same digit in every row.
 - Boxes side by side are read row by row, so select one of them.
 - Numbers can be misread. On Windows and Linux clipt9n compares them with the picture and notices many mistakes, on macOS none.
-- On Windows there is no note about words that were hard to read, because Windows doesn't tell how sure it is.
+- On Windows it notices fewer misread words, because Windows doesn't tell how sure it is.
 - Japanese and Chinese are only read in lines from left to right.
 
 Compare before you send something important.
@@ -420,7 +420,8 @@ install, and no restart is needed afterwards.
 | Fedora | `tesseract` | `tesseract-langpack-deu` |
 | Arch | `tesseract` | `tesseract-data-deu` |
 
-On Wayland it has no shortcut and starts only from the tray icon.
+On Wayland it has no shortcut. Start it from the tray icon, or with the button
+in the picker when the clipboard is empty.
 
 On Wayland the shortcuts of your own actions don't work either. Add one in your
 desktop's keyboard settings that runs `clipt9n --action <name>`; it works on the
