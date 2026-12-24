@@ -376,7 +376,8 @@ are fewer than three.
 **Numbers** are compared by value, per unit when the counts match, otherwise per part. Source numbers are taken outside spans; in
 the result a number may stand anywhere. **One rule.** A source number above 12, or with decimals, that is not found in the result
 unit is a finding if
-- the unit also holds a new number above 12 that nothing in the source explains, **or**
+- the unit also holds a new number above 12, or with decimals (not `x.5`: "two and a half"), that nothing in the source explains,
+  **or**
 - it has at least four digits (zeros at the ends don't count) and is not a year 1900–2099.
 
 So "30 chairs" → "dreißig Stühle", "24 hours a day" → "rund um die Uhr" and "the 1980s" → "die Achtziger" pass. Where one number
@@ -391,10 +392,10 @@ often, and such a rule found no real error in 1,528 texts.
 | `1,234.56` `1.234,56` `1 234,56` `1'234.56` | 1234.56 |
 | `1,234` `1.234` | 1234 or 1.234 |
 | `1,234,567` `12,34,567` | 1234567 |
-| `51,17` `1,575.76` `24.12.2026` | also its parts, if they are separate numbers there, one after the other: `51:17`, `1,575ドル76セント`, `24 December 2026`; for `41.5` the 41 is enough (`41時間半`) |
+| `51,17` `1,575.76` `24.12.2026` | also its parts, if they are separate numbers there, one after the other: `51:17`, `1,575ドル76セント`, `24 December 2026`; for `41.5` the 41 is enough (`41時間半`), for `0.85` the 85 (cents) |
 | `24.12.` `20.30` `0430` | day and month, or hour and minute; months and hours up to 12 may be words, hours may differ by 12; `21.5.` is also `21.05` |
 | `1990` | also `90`, the century (`1900s` → `20. Jahrhundert`), and + 543 (Thai years) |
-| `5 pm` `5:30 p.m.` `下午5点` | also 17; an hour without either explains a new 17 (`at 5` → `um 17 Uhr`), `5 am` doesn't |
+| `5 pm` `5:30 p.m.` `下午5点` | also 17; an hour without either explains a new 17 (`at 5` → `um 17 Uhr`), `5 am` doesn't, nor does a 5 that is still there |
 | `75折` `7.5折` `8折` | also what is taken off: 25, 25, 20 |
 | `$2 ,600` `０．５` `1，686` `١٬٢٥٠٫٥` `५०` | normalised first: stray space, full-width and Arabic separators, digits of other scripts |
 
@@ -416,7 +417,7 @@ with the same digit. `4 bin 750` and `1万2345` do explain `4,750` and `12,345`,
 
 *Examples (all run).* `$16 billion` → `160亿美元` passes, → `16亿` is found. `130,000` → `13万`, `1.200.000` → `1.2 million`, `May 3,
 2026 to May 5, 2026` → `3. bis 5. Mai 2026`, `Tel. 030 / 12 34 56 78` → `030 12345678` pass. `48,211` → `48.121`, `3.5 billion` →
-`3,5 Millionen`, `1,234.56 €` → `1.243,56 €`, `500 €` → `5.000 €`, `4,750` → `4.570`, `1.250.000` → `1.520.000` are found.
+`3,5 Millionen`, `1,234.56 €` → `1.243,56 €`, `500 €` → `5.000 €`, `4,750` → `4.570`, `1.250.000` → `1.520.000`, `5,49` → `5.94` are found.
 `売上高は3千億円` → "300 billion yen" passes, → "3 billion yen" is found. `3 files` → `5 Dateien` is **not** found.
 
 **Not translated.** Source language known and ≠ target. A result unit counts when at least 60 % of its words lie in runs of six

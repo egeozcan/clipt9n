@@ -95,13 +95,20 @@ impl Number {
         let there = |part: &Value| other.values.contains(part);
         match self.components.as_slice() {
             [] => false,
-            [whole, _] if self.token.ends_with(".5") || self.token.ends_with(",5") => there(whole),
+            [whole, _] if self.has_half() => there(whole),
+            // `.35`, or 35 cents
+            [whole, fraction] if whole.as_small() == Some(0) => there(fraction),
             parts => {
                 let mut pairs = parts.windows(2);
                 pairs.all(|pair| other.pairs.contains(&[&pair[0], &pair[1]]))
                     || parts.iter().any(there) && moment_is_there(self, &other.values)
             }
         }
+    }
+
+    /// `41.5`, which can be "41 and a half".
+    fn has_half(&self) -> bool {
+        self.token.ends_with(".5") || self.token.ends_with(",5")
     }
 
     fn digits(&self) -> String {
@@ -670,7 +677,7 @@ fn numbers(text: &[char], covered: bool) -> Vec<Number> {
         values.extend(discount(text.get(place.end).copied(), size));
         values.extend(other_date(&token, text.get(place.end).copied()));
         let mut components = Vec::new();
-        if scale.is_none() {
+        if scale.is_none() || !clear {
             components.extend(parts.iter().map(|part| Value::new(part, 0)));
             if let Some(time) = military_time(&token) {
                 components = time.to_vec();
@@ -904,17 +911,23 @@ pub(crate) fn missing(
         size.fract() == 0.0 && size < 100.0 && words.contains(&(size as usize))
     };
 
-    // "at 4" → "um 16 Uhr", but not "at 4 am"
+    // "at 4" → "um 16 Uhr", but not "at 4 am", and not if the 4 is there.
     let is_evening = |n: &Number| {
         (13.0..24.0).contains(&n.size) && n.size.fract() == 0.0 && {
             let hour = Value::of(n.size as u32 - 12);
             let is_it = |n: &&Number| n.values.iter().chain(&n.components).any(|v| *v == hour);
-            let mut hours = wanted.iter().filter(is_it);
-            hours.any(|n| !is_hour_in(MORNING, &source, &n.place))
+            let hours = || wanted.iter().filter(is_it);
+            hours().count() > got.iter().filter(is_it).count()
+                && hours().any(|n| !is_hour_in(MORNING, &source, &n.place))
         }
     };
+    // Up to 12 only one with decimals counts, but not "11.7" for "11.7bn".
+    let is_unscaled = |n: &Number| {
+        let mut plain = wanted.iter().flat_map(|n| &n.plain);
+        n.size <= 12.0 && plain.any(|v| n.plain.contains(v))
+    };
     let new = got.iter().any(|n| {
-        n.size > 12.0
+        (n.size > 12.0 || n.size.fract() != 0.0 && !n.has_half())
             && !n
                 .values
                 .iter()
@@ -924,6 +937,7 @@ pub(crate) fn missing(
             && (shared_runs.is_empty() || !in_run(n, &output_runs))
             && !is_among(n.size, &source_words)
             && !is_evening(n)
+            && !is_unscaled(n)
     });
     let is_missing = |n: &&Number| {
         let small = n.size <= 12.0 && n.size.fract() == 0.0;
@@ -1017,6 +1031,15 @@ mod tests {
             ("uk", "cs", "25.04.?", "25.4?"),
             ("en", "ja", "$1,575.76", "1,575ドル76セント"),
             ("ja", "zh", "41時間半", "41.5小时"),
+            ("fr", "de", "1m85", "1,85m"),
+            ("en", "de", "85 cents", "0,85 $"),
+            ("en", "en", "a $3.6bn deal", "a deal of $3.6 bln"),
+            (
+                "en",
+                "de",
+                "20 people, two and a half hours",
+                "zwei Dutzend Leute, 2,5 Stunden",
+            ),
             ("en", "zh", "1,686 patients", "1，686名患者"),
             ("en", "zh", "$1,234.56", "1，234.56美元"),
             ("en", "zh", "100, 200 and 300 people", "100，200，300人"),
@@ -1224,6 +1247,18 @@ mod tests {
             ("en", "fr", "4,750 bricks", "4 570 briques"),
             ("en", "de", "35.7 % of them", "35,9 % davon"),
             ("en", "de", "41.7 % of them", "41,5 % davon"),
+            ("de", "en", "38,5 °C", "83.5 °C"),
+            ("de", "en", "5,49 €", "€5.94"),
+            ("en", "de", "2.35 m", "2,53 m"),
+            ("de", "en", "108,33 €", "€180.33"),
+            ("en", "de", "$1,200 for 2 months", "2.554 $ für zwei Monate"),
+            (
+                "en",
+                "de",
+                "We need 40 chairs and 5 tables.",
+                "Wir brauchen 17 Stühle und 5 Tische.",
+            ),
+            ("en", "de", "5 of 71 failed", "5 von 17 sind ausgefallen"),
             (
                 "en",
                 "de",
