@@ -15,6 +15,8 @@ use super::{
 
 /// Letters a text must have before its detected language is believed.
 const ENOUGH_LETTERS: usize = 40;
+/// The same for a language of the user that can't be read here.
+const FEW_LETTERS: usize = 10;
 /// Uncovered letters that are worth another look, and afterwards a note.
 const LEFT_OVER: usize = 4;
 /// From here on a language that is only likely is believed too, if the text has
@@ -226,22 +228,29 @@ impl Reading<'_> {
         // it is told the language first.
         let text = readable_text(&self.lines);
         let detected = detect(&text).filter(|found| found.letters >= ENOUGH_LETTERS);
-        if let Some(Detected { code, certain, .. }) = detected {
-            if !self.abilities.installed.iter().any(|c| c == code) {
-                self.not_installed = certain.then(|| code.to_string());
-            } else if self.abilities.at_once != usize::MAX
-                && code != "en"
-                && languages.first().is_none_or(|first| first != code)
-            {
-                let mut better = together_with(code, &languages, &text);
-                better.truncate(self.abilities.at_once);
-                let again = self.look(Look::Normal, &better)?;
-                // A little less is no loss: with the right language the engine
-                // no longer takes icons for letters of another one.
-                if 10 * Count::of(&again).readable >= 9 * Count::of(&self.lines).readable {
-                    self.lines = again;
-                    languages = better;
+        let installed = &self.abilities.installed;
+        match detected {
+            Some(Detected { code, .. }) if installed.iter().any(|c| c == code) => {
+                if self.abilities.at_once != usize::MAX
+                    && code != "en"
+                    && languages.first().is_none_or(|first| first != code)
+                {
+                    let mut better = together_with(code, &languages, &text);
+                    better.truncate(self.abilities.at_once);
+                    let again = self.look(Look::Normal, &better)?;
+                    // A little less is no loss: with the right language the
+                    // engine no longer takes icons for letters of another one.
+                    if 10 * Count::of(&again).readable >= 9 * Count::of(&self.lines).readable {
+                        self.lines = again;
+                        languages = better;
+                    }
                 }
+            }
+            detected => {
+                let certain = detected.filter(|found| found.certain);
+                self.not_installed = certain
+                    .map(|found| found.code.to_string())
+                    .or_else(|| unreadable_language_of_the_user(&text, preferred, installed));
             }
         }
 
@@ -471,14 +480,56 @@ struct Detected {
 fn detect(text: &str) -> Option<Detected> {
     let iso3 = crate::glossary::detect_source_lang(text)?;
     let letters = text.chars().filter(|c| c.is_alphabetic()).count();
-    // Garbled words look less certain, but no English table has these letters.
-    let has_accents = text.contains(|c: char| c.is_alphabetic() && !c.is_ascii());
     Some(Detected {
         code: languages::from_detected(&iso3)?,
         letters,
         certain: crate::glossary::source_lang_is_certain(text)
-            || letters >= MANY_LETTERS && has_accents,
+            // Garbled words look less certain, but no English table has these.
+            || letters >= MANY_LETTERS && has_accents(text),
     })
+}
+
+/// The language of the user that `text` is likely written in, if the engine
+/// can't read it. The detector is never certain of a short text with letters
+/// misread, but it can choose if there are only the languages that can be read
+/// here, the widespread ones and those of the user.
+///
+/// Of 20 short Turkish texts as Vision reads them, 14 are found, and of 670
+/// lines of English one is mistaken, a list of names. The detector takes some
+/// English for Danish, but hardly any text has none of these words.
+fn unreadable_language_of_the_user(
+    text: &str,
+    preferred: &[String],
+    installed: &[String],
+) -> Option<String> {
+    const WIDESPREAD: [&str; 6] = ["en", "de", "fr", "es", "it", "pt"];
+    const ENGLISH: [&str; 8] = ["the", "and", "you", "your", "with", "this", "that", "from"];
+    let unreadable = || preferred.iter().filter(|code| !installed.contains(code));
+    if text.chars().filter(|c| c.is_alphabetic()).count() < FEW_LETTERS
+        || text
+            .split(|c: char| !c.is_alphabetic())
+            .any(|word| ENGLISH.iter().any(|w| w.eq_ignore_ascii_case(word)))
+    {
+        return None;
+    }
+    let known: Vec<&str> = unreadable()
+        .chain(installed)
+        .map(String::as_str)
+        .chain(WIDESPREAD)
+        .filter_map(languages::detected_as)
+        .collect();
+    let (likeliest, confidence) = crate::glossary::likeliest_source_lang(text, &known)?;
+    let enough = if has_accents(text) { 0.2 } else { 0.5 };
+    let is_it = |code: &&String| languages::detected_as(code) == Some(likeliest);
+    unreadable()
+        .find(is_it)
+        .filter(|_| confidence >= enough)
+        .cloned()
+}
+
+/// Letters that English lacks.
+fn has_accents(text: &str) -> bool {
+    text.contains(|c: char| c.is_alphabetic() && !c.is_ascii())
 }
 
 /// Add the words of `new` that touch nothing already read. What the engine

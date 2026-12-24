@@ -167,6 +167,11 @@ pub fn from_tag(tag: &str) -> Option<&'static str> {
     find(code).map(|l| l.code)
 }
 
+/// The code the detector uses for a language, if it knows it.
+pub fn detected_as(code: &str) -> Option<&'static str> {
+    find(code).map(|l| l.detected).filter(|d| !d.is_empty())
+}
+
 /// Both ways to write Chinese are one language here. For an engine that reads
 /// only one of them at a time, that of the user comes first.
 pub fn put_users_chinese_first(tags: &mut [String], users: &[String]) {

@@ -225,7 +225,7 @@ One line in warning colour may appear under the preview:
 
 | When | Line |
 |---|---|
-| Linux, Windows: the text has 40 letters or more, its language was detected, and the list of installed languages was checked and lacks it | `German isn't installed for text recognition, so some letters may be wrong.` |
+| Linux, Windows: the text has 40 letters or more (10 for a language of the user), its language was detected, and the list of installed languages was checked and lacks it | `German isn't installed for text recognition, so some letters may be wrong.` |
 | macOS: the same, with the list Vision reports | `This macOS version can't read Turkish. Words may be wrong or missing.` Nothing is added to it. |
 | else: ≥ 10 % of the characters are doubtful, or one word in eight (at least two) has a capital inside or letters of two scripts, as when an engine doesn't know the script; on Windows without Chinese also: 20 or more Japanese characters with under a fifth hiragana, which is Korean or Chinese read as Japanese | `Some words were hard to read. Check them before you send.` |
 | after all looks, letters are still uncovered | `Some text may be missing.` (alone, or after one of the lines above) |
@@ -431,7 +431,11 @@ A *look* is one call of the engine. Most pictures need one, none can take more t
    others that use Latin letters or a script the text has words in (Tesseract takes arrows and ticks for く and を). The new
    reading is taken unless a tenth of the readable characters is gone. If the language is not installed: `not_installed`, but only
    if the detection is certain, or the text has 100 letters and some that English lacks. The single words of an English table
-   looked like French. This statement is made only here, after comparing with `installed()`.
+   looked like French. A language of the user that can't be read here (the system's languages and those of the actions) needs
+   no certainty, only 10 letters: it has to win against the installed and six widespread languages, by 0.2 if the text has
+   letters that English lacks, else by 0.5, and the text may have none of eight very common English words. Otherwise a short
+   Turkish text on a Mac came without a note: now 14 of 20 get one. This statement is made only here, after comparing with
+   `installed()`.
 4. **Only a frame seen?** If still fewer than half are readable, or nothing: a normal look at the inside of the outermost
    shape (§5.5). Taken if it reads more. This is the button case.
 5. **Letters left over?** If at least 4 uncovered letters stand in a row, one look with the local background. Its readable

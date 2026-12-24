@@ -257,6 +257,16 @@ pub fn source_lang_is_certain(text: &str) -> bool {
     whatlang::detect(text).is_some_and(|info| info.is_reliable())
 }
 
+/// The one of `codes` (ISO 639-3) that `text` is most likely written in, and
+/// how much more likely than the next one, from 0 to 1.
+pub fn likeliest_source_lang(text: &str, codes: &[&str]) -> Option<(&'static str, f64)> {
+    let among = codes
+        .iter()
+        .filter_map(|code| whatlang::Lang::from_code(*code));
+    let info = whatlang::Detector::with_allowlist(among.collect()).detect(text.trim())?;
+    Some((info.lang().code(), info.confidence()))
+}
+
 /// English name of a detected language ("German"), for the
 /// `{{ source_language }}` template variable.
 pub fn language_name(iso3: &str) -> Option<&'static str> {

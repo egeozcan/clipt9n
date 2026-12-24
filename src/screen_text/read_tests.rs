@@ -345,6 +345,115 @@ fn a_language_that_is_not_installed_is_named() {
     assert_eq!(outcome.text().not_installed.as_deref(), Some("tr"));
 }
 
+/// Short Turkish texts as Vision reads them, without ı, ş and ğ.
+const MISREAD_TURKISH: [&str; 20] = [
+    "Toplanti saat kaçta bashyor?",
+    "Yarin saat üçte bulusalim mi?",
+    "Baglanti kurulamadi. Lütfen tekrar deneyin.",
+    "Siparisiniz yola çikti.",
+    "Bu islemi geri alamazsiniz.",
+    "Yeni sürüm yüklenmeye hazir.",
+    "Teslimat yarin saat 14'e kadar yapilacaktir.",
+    "Ögrenci indirimi için kimliginizi gösterin.",
+    "Hava bugün çok soguk, kar yagabilir.",
+    "Ayarlar\nBildirimler\nGizlilik\nHesap",
+    "Açik belgelerinizi önce kaydedin.",
+    "Bilgisayar yeniden baslatilsin mi?",
+    "Sorulariniz için bize ulasabilirsiniz.",
+    "Lütfen kapiyi kapatin.",
+    // Nothing tells these from other languages.
+    "Dosyayi kaydetmek istiyor musunuz?",
+    "Sifrenizi mi unuttunuz?",
+    "Aksam yemegine geliyor musun?",
+    "Fatura ektedir. Iyi çalismalar.",
+    "Hesabiniz askiya alindi.",
+    "Otobüs on dakika gecikti, beni bekleme.",
+];
+
+const SHORT_ENGLISH: [&str; 20] = [
+    "What time does the meeting start?",
+    "Shall we meet at three tomorrow?",
+    "Could not connect. Please try again.",
+    "Your order has shipped.",
+    "You can't undo this.",
+    "A new version is ready to install.",
+    "Delivery is expected by 2 pm tomorrow.",
+    "Show your ID for the student discount.",
+    "It is very cold today, it may snow.",
+    "Settings\nNotifications\nPrivacy\nAccount",
+    "Save your open documents first.",
+    "Restart the computer?",
+    "Can I bring my bicycle?",
+    "Do you want to save the file?\nSave\nCancel",
+    "Forgot your password?",
+    "Are you coming to dinner tonight?",
+    "Invoice attached. Kind regards.",
+    "File Edit View Window Help",
+    "Sleep under open skies, ride at sunrise and learn to bake bread",
+    "Check your internet connection.",
+];
+
+#[test]
+fn a_language_of_the_user_needs_no_certainty() {
+    // Vision's languages that share an alphabet.
+    let vision = Case {
+        installed: "en de fr it es pt vi",
+        at_once: usize::MAX,
+        ..CASE
+    };
+    let named = |preferred, text| {
+        let case = Case {
+            preferred,
+            ..vision
+        };
+        let outcome = case.run(vec![good(text)], &[]);
+        outcome.text().not_installed.clone()
+    };
+    for (i, text) in MISREAD_TURKISH.into_iter().enumerate() {
+        let expected = (i < 14).then_some("tr");
+        assert_eq!(named("tr de", text).as_deref(), expected, "{text}");
+        assert_eq!(named("de", text), None, "{text}");
+    }
+    for own in [
+        "tr",
+        "da",
+        "nl",
+        "sv",
+        "no",
+        "pl",
+        "tr da nl sv no pl cs hu ro",
+    ] {
+        for text in SHORT_ENGLISH {
+            assert_eq!(named(own, text), None, "{own}: {text}");
+        }
+    }
+    for text in [
+        "Möchten Sie die Datei speichern?",
+        "Votre commande a été expédiée.",
+        "¿A qué hora empieza la reunión?",
+        "A che ora inizia la riunione?",
+        "Tamam",
+    ] {
+        assert_eq!(named("tr", text), None, "{text}");
+    }
+    let polish = "Twoje zamówienie zostalo wyslane.";
+    assert_eq!(named("tr pl", polish).as_deref(), Some("pl"));
+
+    // With English alone installed, another language isn't taken for the only
+    // one of the user.
+    let english = Case {
+        installed: "en",
+        preferred: "tr",
+        ..CASE
+    };
+    let named = |text| {
+        let outcome = english.run(vec![good(text)], &[]);
+        outcome.text().not_installed.clone()
+    };
+    assert_eq!(named("Fenster und Türen streichen"), None);
+    assert_eq!(named(MISREAD_TURKISH[0]).as_deref(), Some("tr"));
+}
+
 #[test]
 fn doubtful_words_say_nothing_about_the_language() {
     let case = Case {
