@@ -57,7 +57,13 @@ impl EditText {
         if len != expected_len {
             return None;
         }
-        let (start, end) = (place(selected.0)?, place(selected.1)?);
+        let end = match breaks {
+            // "All" of a RichEdit includes the end of its last paragraph,
+            // which isn't in the text.
+            LineBreaks::OneUnit if selected.1 == len + 1 && selected.0 <= len => len,
+            _ => selected.1,
+        };
+        let (start, end) = (place(selected.0)?, place(end)?);
         let selection = (start, end.checked_sub(start)?);
         Some(Self { units, selection })
     }
@@ -154,12 +160,30 @@ mod tests {
             "in a break"
         );
         assert_eq!(EditText::new(&text, (4, 7), 6, TwoUnits), None, "too far");
-        assert_eq!(EditText::new(&text, (5, 6), 5, OneUnit), None, "too far");
+        assert_eq!(EditText::new(&text, (5, 7), 5, OneUnit), None, "too far");
+        assert_eq!(EditText::new(&text, (6, 6), 5, OneUnit), None, "too far");
         assert_eq!(EditText::new(&text, (2, 1), 6, TwoUnits), None, "backwards");
 
         let earth = EditText::new(&units("🌍"), (0, 1), 2, TwoUnits).unwrap();
         assert_eq!(earth.selected(), None, "half a character");
         assert_eq!(earth.text_in(1, usize::MAX), None);
+    }
+
+    #[test]
+    fn all_of_a_rich_edit_ends_after_its_text() {
+        for (text, all) in [("ab\r\ncd", "ab\ncd"), ("ab", "ab"), ("", "")] {
+            let text = units(text);
+            let len = units(all).len();
+            let read = EditText::new(&text, (0, len + 1), len, LineBreaks::OneUnit).unwrap();
+            assert_eq!(read.selection(), (0, len));
+            assert_eq!(read.selected().as_deref(), Some(all));
+            // An `Edit` has nothing there.
+            let past = (0, text.len() + 1);
+            assert_eq!(
+                EditText::new(&text, past, text.len(), LineBreaks::TwoUnits),
+                None
+            );
+        }
     }
 
     #[test]

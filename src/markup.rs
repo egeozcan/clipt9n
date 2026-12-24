@@ -6,8 +6,19 @@
 /// `html` is what came with the copy, if anything did. Plain text alone
 /// shows only the placeholder that some apps put where an object stands.
 pub fn loses_content(text: &str, html: Option<&str>) -> bool {
-    const OBJECT_REPLACEMENT_CHARACTER: char = '\u{fffc}';
-    text.contains(OBJECT_REPLACEMENT_CHARACTER) || html.is_some_and(html_has_objects)
+    let is_placeholder = |c: char| {
+        matches!(
+            c,
+            // The end of a table cell in Word.
+            '\u{7}'
+            // Marks around notes; RichEdit has them around table rows.
+            | '\u{fff9}'
+                ..='\u{fffb}'
+            // An object.
+            | '\u{fffc}'
+        )
+    };
+    text.contains(is_placeholder) || html.is_some_and(html_has_objects)
 }
 
 const OBJECTS: &[&str] = &[
@@ -184,6 +195,11 @@ mod tests {
     #[test]
     fn an_object_placeholder_in_the_text_counts_without_html() {
         assert!(loses_content("a \u{fffc} b", None));
+        assert!(loses_content("\u{fff9}\ra\u{7}b\u{7}\u{fffb}\r", None));
+        for mark in ['\u{7}', '\u{fff9}', '\u{fffa}', '\u{fffb}'] {
+            assert!(loses_content(&format!("a{mark}b"), None), "{mark:?}");
+        }
+        assert!(!loses_content("a\tb\u{fffd}c\u{b}d", None));
         assert!(loses_content("\u{fffc}", Some("<b>x</b>")));
     }
 

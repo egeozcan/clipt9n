@@ -15,7 +15,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 use super::edit_text::{with_crlf, EditText, LineBreaks};
 use super::wide_null_terminated;
 use crate::platform::selection::{replace_verified, with_lf, Allowance, TextControl, WriteCall};
-use crate::platform::{NativeSelection, NativeWrite, SelectionRead};
+use crate::platform::{NativeSelection, NativeWrite, NoWrite, SelectionRead};
 
 const EM_GETSEL: u32 = 0x00b0;
 const EM_GETLINECOUNT: u32 = 0x00ba;
@@ -153,7 +153,7 @@ impl EditControl {
 
     /// Whether a picture or another object is selected. The text has at
     /// most a space in its place.
-    fn has_objects_selected(&self) -> bool {
+    pub(super) fn has_objects_selected(&self) -> bool {
         self.breaks == LineBreaks::OneUnit
             && self
                 .ask(EM_SELECTIONTYPE, 0)
@@ -200,6 +200,9 @@ impl EditControl {
 
     pub(super) fn replace(&self, expected: &str, replacement: &str) -> NativeWrite {
         let replacement = with_lf(replacement);
+        if replacement.contains('\n') && !self.has_style(ES_MULTILINE) {
+            return NativeWrite::Refused(NoWrite::OneLine);
+        }
         replace_verified(self, expected, &replacement, &mut std::thread::sleep)
     }
 }
@@ -221,13 +224,9 @@ impl TextControl for EditControl {
     }
 
     fn set_selected_text(&self, text: &str) -> WriteCall {
-        // The message would also change a read-only control, put a line
-        // break into a control that shows only one line, and stop at a
+        // The message would also change a read-only control, and stop at a
         // zero.
-        if self.has_style(ES_READONLY)
-            || (text.contains('\n') && !self.has_style(ES_MULTILINE))
-            || text.contains('\0')
-        {
+        if self.has_style(ES_READONLY) || text.contains('\0') {
             return WriteCall::Refused;
         }
         const CAN_BE_UNDONE: usize = 1;

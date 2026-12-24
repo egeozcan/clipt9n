@@ -24,7 +24,8 @@ use crate::desktop_io::{
 };
 use crate::platform::selection::{replace_verified, with_lf, TextControl, WriteCall};
 use crate::platform::{
-    CopiedHtml, Gestures, NativeSelection, NativeWrite, Platform, RichClipboard, SelectionRead,
+    CopiedHtml, Gestures, NativeSelection, NativeWrite, NoWrite, Platform, RichClipboard,
+    SelectionRead,
 };
 use crate::state::SelectionMode;
 
@@ -356,6 +357,26 @@ fn a_selection_in_another_process_is_read_replaced_and_undone() {
 }
 
 #[test]
+fn everything_is_selected_and_replaced() {
+    let host = Host::start();
+    for at in [EDIT, RICH_EDIT] {
+        host.fill(at, "[]Guten Morgen,\r\nEge");
+        // Like Ctrl+A. A RichEdit then also selects the end of the last
+        // paragraph.
+        host.send(host.controls[at], EM_SETSEL, 0, -1);
+        let all = "[Guten Morgen,\nEge]";
+        assert_eq!(host.control(at).read(), selected(all, true), "{at}");
+        assert_eq!(
+            host.control(at)
+                .replace("Guten Morgen,\nEge", "Good morning"),
+            NativeWrite::Replaced,
+            "{at}"
+        );
+        assert_eq!(host.text(at), "Good morning");
+    }
+}
+
+#[test]
 fn protected_and_read_only_controls_stay_as_they_are() {
     let host = Host::start();
     host.fill(PASSWORD, "[secret]");
@@ -375,8 +396,9 @@ fn protected_and_read_only_controls_stay_as_they_are() {
     assert_eq!(host.control(ONE_LINE).read(), selected(marked, true));
     assert_eq!(
         host.control(ONE_LINE).replace("line", "two\nlines"),
-        NativeWrite::NotWritten
+        NativeWrite::Refused(NoWrite::OneLine)
     );
+    assert_eq!(host.text(ONE_LINE), "one line only");
     assert_eq!(
         host.control(ONE_LINE).replace("line", "row"),
         NativeWrite::Replaced
@@ -400,14 +422,41 @@ fn a_picture_in_the_selection_is_noticed() {
     let rich_edit = host.controls[RICH_EDIT];
     assert!(restore(&rich(&[("Rich Text Format", RTF)])));
     host.send(rich_edit, WM_PASTE, 0, 0);
-    host.send(rich_edit, EM_SETSEL, 0, -1);
+    let control = || host.control(RICH_EDIT);
+    // "Guten ", the picture, " Morgen".
+    let all = 14;
+    host.send(rich_edit, EM_SETSEL, 0, all);
     let kinds = host.send(rich_edit, EM_SELECTIONTYPE, 0, 0) as usize;
     assert_ne!(kinds & SEL_OBJECT, 0, "the picture is there");
-    match host.control(RICH_EDIT).read() {
+    assert!(control().has_objects_selected());
+    let has_a_place = control().len() == Some(all as usize);
+    match control().read() {
         // The copy tells, as above.
-        SelectionRead::Text(read) => assert!(read.web && !read.writable, "{read:?}"),
+        SelectionRead::Text(read) if has_a_place => {
+            assert_eq!(read.range, Some((0, all as usize)));
+            assert!(read.web && !read.writable, "{read:?}");
+        }
         // Its text has less than its offsets say.
-        read => assert_eq!(read, SelectionRead::Unavailable),
+        read => assert!(
+            !has_a_place && read == SelectionRead::Unavailable,
+            "{read:?}"
+        ),
+    }
+
+    // Next to it.
+    host.send(rich_edit, EM_SETSEL, 0, 5);
+    assert!(!control().has_objects_selected());
+    if has_a_place {
+        assert_eq!(
+            control().read(),
+            SelectionRead::Text(NativeSelection {
+                text: "Guten".into(),
+                range: Some((0, 5)),
+                focused: true,
+                writable: true,
+                web: false,
+            })
+        );
     }
 }
 

@@ -107,6 +107,7 @@ impl Replacement {
             Self::NotHere(NoWrite::BuiltInTerminal) => "copied: app with a built-in terminal",
             Self::NotHere(NoWrite::Objects) => "copied: selection holds more than text",
             Self::NotHere(NoWrite::NoAnswer) => "copied: app didn't answer",
+            Self::NotHere(NoWrite::OneLine) => "copied: several lines, one-line field",
             Self::NotAccepted => "pasted, old text still selected",
             Self::NothingToChange { .. } => "result equals the source",
             Self::Held { .. } => "held",
@@ -147,6 +148,9 @@ impl Replacement {
             }
             Self::NotHere(NoWrite::NoAnswer) => {
                 copied("The app didn't answer, so nothing was replaced.")
+            }
+            Self::NotHere(NoWrite::OneLine) => {
+                copied("The result has several lines, but this field takes only one.")
             }
             Self::NotHere(NoWrite::Unsafe) => copied("clipt9n can't safely replace text here."),
             Self::NotAccepted => Some((
@@ -369,6 +373,13 @@ mod tests {
                 Some((
                     "Result copied",
                     "The app didn't answer, so nothing was replaced. Paste the result where you need it.",
+                )),
+            ),
+            (
+                Replacement::NotHere(NoWrite::OneLine),
+                Some((
+                    "Result copied",
+                    "The result has several lines, but this field takes only one. Paste the result where you need it.",
                 )),
             ),
             (

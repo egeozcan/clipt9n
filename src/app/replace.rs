@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use super::held::{HeldKind, Job};
 use crate::desktop_io::{
-    same_text, DesktopTarget, PasteDisposition, SelectionCheck, SelectionSnapshot,
+    same_text, Checked, DesktopTarget, PasteDisposition, SelectionCheck, SelectionSnapshot,
 };
 use crate::notify::Replacement;
 use crate::platform::{NativeWrite, NoWrite};
@@ -30,7 +30,7 @@ impl super::ClipApp {
                 action: job.action_label,
             };
         }
-        match self
+        let refused = match self
             .desktop_io
             .write_selection(target, &job.source_text, &in_place)
         {
@@ -41,17 +41,24 @@ impl super::ClipApp {
                 return Replacement::InPlace;
             }
             NativeWrite::Unconfirmed => return self.keep_original(job, text),
-            NativeWrite::NotWritten => {}
-        }
+            NativeWrite::Refused(why) => Some(why),
+            NativeWrite::NotWritten => None,
+        };
         // From here on the result goes through the clipboard: never over a
         // copy the user made while the request ran.
         if !self.clipboard_unchanged(&job.clipboard_mark) {
             return self.hold_replacement(job, text, CLIPBOARD_CHANGED);
         }
         let copy_delay = Duration::from_millis(self.cfg.hotkey.replace.copy_delay_ms);
-        let check = self
-            .desktop_io
-            .check_selection(target, &job.source_text, copy_delay);
+        let check = match refused {
+            Some(why) => Checked {
+                selection: SelectionCheck::No(why),
+                put_back_at: None,
+            },
+            None => self
+                .desktop_io
+                .check_selection(target, &job.source_text, copy_delay),
+        };
         if check.selection == SelectionCheck::ClipboardChanged {
             return self.hold_replacement(job, text, CLIPBOARD_CHANGED);
         }

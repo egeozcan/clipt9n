@@ -292,6 +292,20 @@ fn a_selection_that_may_not_be_replaced_gets_a_copied_result() {
 }
 
 #[test]
+fn what_the_field_would_cut_off_is_not_pasted() {
+    let mut f = fixture();
+    f.set(|d| {
+        d.native_write = NativeWrite::Refused(NoWrite::OneLine);
+        d.disposition = PasteDisposition::Confirmed;
+    });
+    assert_eq!(f.deliver(), Replacement::NotHere(NoWrite::OneLine));
+    assert_eq!(f.calls(), ["write"]);
+    assert_eq!(f.clipboard().as_deref(), Some("Hello"));
+    assert_eq!(f.recorded(), ["Hello"]);
+    assert!(!f.tray_offers_original());
+}
+
+#[test]
 fn a_paste_that_did_not_happen_is_no_replacement() {
     let rows = [
         (PasteDisposition::TargetChanged, Replacement::Changed),

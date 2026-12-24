@@ -55,6 +55,9 @@ pub enum NoWrite {
     Objects,
     /// The app was asked again what is selected, and stayed silent.
     NoAnswer,
+    /// The field takes one line. Of a text with several, a paste would put
+    /// in the first and drop the others without a word.
+    OneLine,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,6 +66,8 @@ pub enum NativeWrite {
     Replaced,
     /// Provably unchanged; a paste may follow.
     NotWritten,
+    /// Provably unchanged, and a paste would do harm.
+    Refused(NoWrite),
     /// Sent, outcome unknown; nothing more may be written.
     Unconfirmed,
 }

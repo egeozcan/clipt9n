@@ -129,21 +129,25 @@ pub(super) fn snapshot() -> Option<(RichClipboard, i64)> {
 }
 
 fn save_all(open: &Open) -> Option<RichClipboard> {
-    let mut saved = Vec::new();
-    let mut total = 0;
+    // The owner may have to make the data first, so none is asked for
+    // before it is known that all of it can be put back.
+    let mut kept = Vec::new();
     for format in open.formats()? {
         let name = name_of(format);
         match windows_format(format, name.as_deref()) {
             WindowsFormat::Refuse => return None,
             WindowsFormat::Skip => {}
-            WindowsFormat::Keep => {
-                // SAFETY: all formats that are kept are text, or the bytes
-                // of a browser, both in blocks of memory.
-                let bytes = unsafe { open.bytes(format, MAX_BYTES - total) }?;
-                total += bytes.len();
-                saved.push((name.unwrap_or(format!("{PREDEFINED}{format}")), bytes));
-            }
+            WindowsFormat::Keep => kept.push((format, name)),
         }
+    }
+    let mut saved = Vec::new();
+    let mut total = 0;
+    for (format, name) in kept {
+        // SAFETY: all formats that are kept are text, or the bytes of a
+        // browser, both in blocks of memory.
+        let bytes = unsafe { open.bytes(format, MAX_BYTES - total) }?;
+        total += bytes.len();
+        saved.push((name.unwrap_or(format!("{PREDEFINED}{format}")), bytes));
     }
     Some(RichClipboard(saved))
 }
