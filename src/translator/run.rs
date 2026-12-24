@@ -1,6 +1,8 @@
 //! Runs an action on a text of any length: cuts it, asks for each part,
-//! repairs and compares the replies, and asks once more where something is
-//! damaged.
+//! compares the replies, and asks once more where something is damaged.
+//!
+//! Only what isn't part of a result is cut from the ends of a reply. Inside
+//! nothing is changed, however clear a mistake looks.
 
 use std::cmp::Reverse;
 use std::collections::HashSet;
@@ -194,10 +196,7 @@ impl Translator<'_> {
         // Once and for the whole text: short parts are guessed wrong.
         let language = crate::glossary::detect_source_lang(text);
         let from = language.as_deref().and_then(crate::glossary::iso3_to_iso2);
-        let level = Scope::of(action, self.templates, from, Vec::new(), true).level;
-        // Of the whole text too: a long one can have a part that is one
-        // block.
-        let keep_blocks = !spans::is_only_blocks(text);
+        let level = Scope::of(action, self.templates, from, Vec::new()).level;
         let whole = matches!(level, Level::OwnTemplate | Level::Custom);
         let cut = if whole { None } else { Some(split(text)) };
         let cut = cut.map_or_else(
@@ -222,7 +221,7 @@ impl Translator<'_> {
                     source,
                     after,
                     system,
-                    scope: Scope::of(action, self.templates, from, terms, keep_blocks),
+                    scope: Scope::of(action, self.templates, from, terms),
                 })
             })
             .collect()
@@ -254,7 +253,7 @@ impl Translator<'_> {
             Err(error @ TranslateError::Declined) if several => {
                 return Ok(Outcome::Failed(error));
             }
-            // Nothing can be repaired here, but it may not happen again.
+            // It may not happen again.
             Err(error @ (TranslateError::EmptyReply | TranslateError::IncompleteReply))
                 if several =>
             {
@@ -407,9 +406,6 @@ impl Asker<'_> {
         if text.is_empty() {
             return Err(TranslateError::EmptyReply);
         }
-        if built_in {
-            text = spans::repair(source, &text, scope.keep_blocks);
-        }
         let mut checked = check(source, &text, scope);
         if !reply.sure {
             checked.findings.push(Finding {
@@ -445,7 +441,13 @@ impl Attempt {
     fn holds_as_much_as(&self, first: &Self, piece: &Piece<'_>) -> bool {
         let first = first.without_markers();
         let units = |text| checks::units_like(piece.source, text).len();
-        checks::size(&self.text) >= 0.9 * checks::size(first)
+        // A wrong name can be longer than the right one, and a missing one
+        // has its own finding, if any are compared.
+        let size = |text: &str| match piece.scope.level {
+            Level::Custom => checks::size(text),
+            _ => checks::size(&spans::without_names(text)),
+        };
+        size(&self.text) >= 0.9 * size(first)
             && units(&self.text) >= units(first)
             && sentences(&self.text) >= sentences(first)
     }
@@ -567,7 +569,7 @@ impl Memory {
             return self.lengths.1 as f32 / self.lengths.0 as f32;
         }
         let dense = |code: Option<&str>| matches!(code, Some("zh" | "ja" | "ko"));
-        match (dense(piece.scope.source), piece.scope.target) {
+        match (dense(piece.scope.source), piece.scope.target.as_deref()) {
             (true, Some(to)) if !dense(Some(to)) => 2.5,
             (false, Some(to)) if dense(Some(to)) => 0.4,
             _ => 1.0,

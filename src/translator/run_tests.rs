@@ -347,13 +347,22 @@ async fn thoughts_without_their_first_mark_are_dropped() {
     }
 }
 
+/// A changed name is asked for again and then reported, but never put back:
+/// nobody can be sure that it is damage.
 #[tokio::test]
-async fn damaged_pieces_are_put_back_before_anyone_asks_again() {
-    let provider = Scripted::new([Text("Hallo {{Vorname}}, bis bald.".into())]);
+async fn a_changed_placeholder_is_not_put_back() {
     let text = "Hello {{name}}, see you.";
+    let changed = "Hallo {{Vorname}}, bis bald.";
+    let right = "Hallo {{name}}, bis bald.";
+    let provider = Scripted::new([Text(changed.into()), Text(right.into())]);
     let result = Setup::default().run(&provider, text).await.unwrap();
-    assert_eq!(result, "Hallo {{name}}, bis bald.".into());
-    assert_eq!(provider.sent().len(), 1);
+    assert_eq!(result, right.into());
+
+    let provider = Scripted::new([Text(changed.into()), Text(changed.into())]);
+    let result = Setup::default().run(&provider, text).await.unwrap();
+    assert_eq!(result.text, changed);
+    assert_eq!(result.findings[0].issue, Issue::Span("{{name}}".into()));
+    assert_eq!(provider.sent().len(), 2);
 }
 
 /// An address can be an example that was rightly translated.
@@ -377,6 +386,86 @@ async fn a_changed_address_is_asked_for_again_and_then_reported() {
 }
 
 const LEASE: &str = "Please send me the documents for the new apartment before the end of the week, otherwise we can't sign the contract.";
+
+/// Whatever comes back, nothing inside it is changed. Random texts of pieces
+/// that must not change, each with a reply of other pieces or of nearly the
+/// same ones.
+#[tokio::test]
+async fn no_character_inside_a_reply_is_changed() {
+    const PIECES: [&str; 40] = [
+        "{{name}}",
+        "{{isim}}",
+        "{{ day }}",
+        "{{c1::dog}}",
+        "{{c1::Hund}}",
+        "${x}",
+        "${y}",
+        "%s",
+        "%1$s",
+        "%2$d",
+        "{name}",
+        "{isim}",
+        "{n, plural, one {day} other {# days}}",
+        "<b>",
+        "</b>",
+        "<strong>",
+        "</strong>",
+        "<a x=1>",
+        "</a>",
+        "<br>",
+        "<0>",
+        "</0>",
+        "<file>",
+        "https://a.example/x",
+        "HTTPS://A.example/y'e",
+        "name@a.example",
+        "isim@a.example",
+        "`x_y`",
+        "`done`",
+        "\n```sh\nls -a # all\ncd x\n```\n",
+        "\n```sh\nls -a # alles\ncd y\n```\n",
+        "\n  ```\n  a = 1\n  b = 2\n  ```\n",
+        "\n```\na = 1\nc = 2\n```\n",
+        "\n````js\nx('Hi')\n````\n",
+        "\n```\n",
+        "\n\n",
+        "  ",
+        "\t\u{a0}",
+        "ü日本",
+        "4,500 % \"it's\"",
+    ];
+    let mut seed = 7_u64;
+    let mut random = |below: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % below as u64) as usize
+    };
+    let actions = [translate(), Action::FixGrammar, Action::Rewrite];
+    let setup = Setup::default();
+    let mut found = 0;
+    for _ in 0..1_000 {
+        let source: Vec<usize> = (0..1 + random(7)).map(|_| random(PIECES.len())).collect();
+        let mut reply = source.clone();
+        for _ in 0..random(3) {
+            let place = random(reply.len());
+            reply[place] = random(PIECES.len());
+        }
+        let words = |pieces: &[usize], word: &str| -> String {
+            let pieces = pieces.iter().map(|i| format!("{word}{}", PIECES[*i]));
+            pieces.collect::<String>() + word.trim_end()
+        };
+        let (source, reply) = (words(&source, "and "), words(&reply, "und "));
+        let action = &actions[random(3)];
+        let provider = Scripted::new([Text(reply.clone()), Text(reply.clone())]);
+        let parts = JobParts::default();
+        let result = setup.run_with(&provider, action, &source, &parts);
+        let result = result.await.unwrap();
+        found += usize::from(!result.findings.is_empty());
+        assert_eq!(result.text, reply, "{action:?} {source:?}");
+    }
+    assert!(found > 300, "{found}");
+}
 
 /// Everything here has once been changed or got a wrong warning.
 #[tokio::test]
@@ -478,6 +567,79 @@ async fn a_right_reply_comes_out_as_it_came_in() {
             to("de"),
             "Open `Page 2` of the form.",
             "Öffne `Seite 2` des Formulars.",
+        ),
+        (
+            to("de"),
+            "Click `Yes/No`, then `+ Add item`, then move it to `done`.",
+            "Klick auf `Ja/Nein`, dann `+ Eintrag hinzufügen`, dann schieb es nach `erledigt`.",
+        ),
+        // Text on a flash card.
+        (
+            to("en"),
+            "Der {{c1::Hund}} schläft.",
+            "The {{c1::dog}} is sleeping.",
+        ),
+        (
+            to("es"),
+            "{{c1::Mitochondria::organelle}} make energy.",
+            "Las {{c1::mitocondrias::orgánulo}} producen energía.",
+        ),
+        (
+            Action::FixGrammar,
+            "My {{c1::huose}} is big.",
+            "My {{c1::house}} is big.",
+        ),
+        // The same address and the same hour.
+        (
+            to("de"),
+            "Go to HTTPS://Example.com/ at 5, 20 people will come.",
+            "Geh um 17 Uhr auf https://example.com, zwanzig Leute kommen.",
+        ),
+        (
+            to("en"),
+            "Auf der [www.example.de](https://www.example.de)-Seite steht mehr.",
+            "There is more on the [www.example.de](https://www.example.de) page.",
+        ),
+        // Text in a block.
+        (
+            Action::FixGrammar,
+            "Please fix this:\n```html\n<p>I don't no what to do</p>\n```",
+            "Please fix this:\n```html\n<p>I don't know what to do</p>\n```",
+        ),
+        (
+            Action::FixGrammar,
+            "My text:\n```latex\nIt's a pitty we can't meet, isn't it?\n```\nOk?",
+            "My text:\n```latex\nIt's a pity we can't meet, isn't it?\n```\nOk?",
+        ),
+        (
+            to("en"),
+            "Ev listesi:\n```yaml\n- Ali'nin evi\n- Ayşe'nin evi\n```\nTamam mı?",
+            "List of houses:\n```yaml\n- Ali's house\n- Ayşe's house\n```\nOkay?",
+        ),
+        (
+            to("de"),
+            "Our page:\n```mdx\n# Welcome to our school\n```\nOk?",
+            "Unsere Seite:\n```mdx\n# Willkommen in unserer Schule\n```\nOk?",
+        ),
+        (
+            to("de"),
+            "He wrote:\n```quote\n\"I came, I saw, I won.\"\n```\nOk?",
+            "Er schrieb:\n```quote\n\"Ich kam, ich sah, ich siegte.\"\n```\nOk?",
+        ),
+        (
+            to("de"),
+            "Run this:\n```bash\nrm x # delete it\necho Don't worry\n```\nOk?",
+            "Starte das:\n```bash\nrm x # löschen\necho Keine Sorge\n```\nOk?",
+        ),
+        (
+            Action::FixGrammar,
+            "Heres the code:\n```python\n# Retuns the sum of to numbers\ndef add(a, b):\n    return a + b\n```",
+            "Here's the code:\n```python\n# Returns the sum of two numbers\ndef add(a, b):\n    return a + b\n```",
+        ),
+        (
+            Action::FixGrammar,
+            "Corect this:\n```json\n{\"title\": \"Wellcome\", \"text\": \"Your pasword is wrong\"}\n```",
+            "Correct this:\n```json\n{\"title\": \"Welcome\", \"text\": \"Your password is wrong\"}\n```",
         ),
         // Nothing but a block.
         (
@@ -615,7 +777,7 @@ async fn a_result_can_be_compared_again_later() {
     let terms = setup
         .glossary
         .matching_entries(ORDER, Some("en"), Some("de"), config);
-    let scope = crate::checks::Scope::of(&action, &setup.templates, Some("en"), terms, true);
+    let scope = crate::checks::Scope::of(&action, &setup.templates, Some("en"), terms);
     let checked = crate::checks::check(ORDER, &result.text, &scope);
     assert_eq!(checked.findings, result.findings);
     let better = crate::checks::check(ORDER, ORDER_DE, &scope);

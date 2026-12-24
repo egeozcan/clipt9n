@@ -81,13 +81,11 @@ pub struct Scope<'a> {
     pub level: Level,
     /// Two-letter code of the source's language, if it was recognized.
     pub source: Option<&'a str>,
-    /// The language to translate into; nothing for the other actions.
-    pub target: Option<&'a str>,
+    /// The language to translate into, in lower case; nothing for the other
+    /// actions.
+    pub target: Option<String>,
     /// The glossary entries the model was told to use.
     pub terms: Vec<&'a GlossaryEntry>,
-    /// Code blocks have to come back unchanged. Not if there is nothing
-    /// else: then what is in them is to be worked on.
-    pub keep_blocks: bool,
 }
 
 impl<'a> Scope<'a> {
@@ -97,7 +95,6 @@ impl<'a> Scope<'a> {
         templates: &Templates,
         source: Option<&'a str>,
         terms: Vec<&'a GlossaryEntry>,
-        keep_blocks: bool,
     ) -> Self {
         let (kind, level, target) = match action {
             Action::Translate { code, .. } => (
@@ -114,9 +111,8 @@ impl<'a> Scope<'a> {
         Self {
             level: if own { Level::OwnTemplate } else { level },
             source,
-            target,
+            target: target.map(str::to_lowercase),
             terms,
-            keep_blocks,
         }
     }
 }
@@ -136,11 +132,8 @@ pub fn check(source: &str, output: &str, scope: &Scope<'_>) -> Checked {
     }
     let translate = scope.level == Level::Translate;
     // The language the reply should have.
-    let language = if translate {
-        scope.target
-    } else {
-        scope.source
-    };
+    let target = scope.target.as_deref();
+    let language = if translate { target } else { scope.source };
     let masked = spans::mask(source);
 
     let mut shifted = false;
@@ -150,7 +143,7 @@ pub fn check(source: &str, output: &str, scope: &Scope<'_>) -> Checked {
             checked.add(Issue::Long, None);
         }
     }
-    if let (true, Some(from), Some(to)) = (translate, scope.source, scope.target) {
+    if let (true, Some(from), Some(to)) = (translate, scope.source, target) {
         if from != to {
             checked.not_translated(&masked, &units, from);
         }
@@ -162,7 +155,7 @@ pub fn check(source: &str, output: &str, scope: &Scope<'_>) -> Checked {
     let languages = [scope.source, language];
     checked.numbers(&masked, output, &units, pairs, scope.level, languages);
     checked.spans(source, output, &units, scope);
-    if let (true, Some(to)) = (translate, scope.target) {
+    if let (true, Some(to)) = (translate, target) {
         checked.terms(&masked, output, &units, &scope.terms, to);
     }
     checked.markers(source, output);
@@ -272,9 +265,9 @@ impl Checked {
             let near = units.at(lost.at).map(first_words);
             self.add(Issue::Span(lost.text), near);
         }
-        if spans::lost_fence(source, output)
-            || scope.keep_blocks && spans::lost_code(source, output)
-        {
+        // Only a translation has no reason to change the code.
+        let changed = || scope.level == Level::Translate && spans::changed_code(source, output);
+        if spans::lost_fence(source, output) || changed() {
             self.add(Issue::CodeBlock, None);
         }
     }
@@ -1144,7 +1137,9 @@ impl Issue {
             Self::NotTranslated => "Translate every paragraph.".into(),
             Self::Number(number) => format!("Keep this number: {}", quoted(number)),
             Self::Span(text) => format!("Keep this exactly as it is: {}", quoted(text)),
-            Self::CodeBlock => "Keep every code block as it is, with its marks.".into(),
+            Self::CodeBlock => {
+                "Keep every code block with its marks, and don't translate the code in it.".into()
+            }
             Self::Term { source, target } => {
                 format!("Use \"{}\" for \"{}\".", quoted(target), quoted(source))
             }

@@ -16,23 +16,13 @@ fn scope(level: Level, from: &'static str, to: &'static str) -> Scope<'static> {
     Scope {
         level,
         source: code(from),
-        target: code(to),
+        target: code(to).map(str::to_string),
         terms: Vec::new(),
-        keep_blocks: true,
     }
 }
 
-/// Compare what is left after the repair, as for a real reply.
-fn repaired(source: &str, output: &str, scope: &Scope<'_>) -> Checked {
-    check(
-        source,
-        &spans::repair(source, output, scope.keep_blocks),
-        scope,
-    )
-}
-
 fn translated(from: &'static str, to: &'static str, source: &str, output: &str) -> Checked {
-    repaired(source, output, &scope(Level::Translate, from, to))
+    check(source, output, &scope(Level::Translate, from, to))
 }
 
 fn issues(checked: &Checked) -> Vec<Issue> {
@@ -66,7 +56,7 @@ fn check_pair((from, to, source, output, terms): &pairs::Pair) -> Checked {
         terms: entries.iter().collect(),
         ..scope(Level::Translate, from, to)
     };
-    repaired(source, output, &scope)
+    check(source, output, &scope)
 }
 
 #[test]
@@ -223,7 +213,7 @@ fn an_english_refusal_is_found_unless_it_can_be_the_text() {
     let german = "Alle Kindprozesse beenden.";
     let long_german = "Alle Kindprozesse beenden, bevor du neu startest. Die alten halten den Port offen, und der neue Server bricht dann ab.";
     let refused = |level, from, to, source: &str, output: &str| {
-        issues(&repaired(source, output, &scope(level, from, to))).contains(&Issue::Refusal)
+        issues(&check(source, output, &scope(level, from, to))).contains(&Issue::Refusal)
     };
     for output in ENGLISH_REFUSALS {
         assert!(
@@ -248,12 +238,8 @@ fn an_english_refusal_is_found_unless_it_can_be_the_text() {
             "{output}"
         );
         assert!(!refused(Level::Rewrite, "", "", short, output), "{output}");
-        assert_clean(repaired(
-            short,
-            output,
-            &scope(Level::OwnTemplate, "en", "de"),
-        ));
-        assert_clean(repaired(short, output, &scope(Level::Custom, "", "")));
+        assert_clean(check(short, output, &scope(Level::OwnTemplate, "en", "de")));
+        assert_clean(check(short, output, &scope(Level::Custom, "", "")));
         // It was in the source.
         assert!(
             !refused(Level::Translate, "en", "de", output, output),
@@ -374,6 +360,7 @@ fn a_lost_piece_that_must_not_change_is_found() {
             "anna@a.example",
         ),
         ("<b>Hi</b> there", "<b>Hallo", "</b>"),
+        ("Hello {{name}}", "Hallo {{isim}}", "{{name}}"),
         (
             "Run `npm-test` and `npm-start` first",
             "Zuerst testen und starten",
@@ -388,9 +375,9 @@ fn a_lost_piece_that_must_not_change_is_found() {
         );
         assert_eq!(checked.findings[0].near.as_deref(), Some(source));
         // An own template may do much, but these stay.
-        let own = repaired(source, output, &scope(Level::OwnTemplate, "en", "de"));
+        let own = check(source, output, &scope(Level::OwnTemplate, "en", "de"));
         assert_eq!(own.findings, checked.findings);
-        assert_clean(repaired(source, output, &scope(Level::Custom, "", "")));
+        assert_clean(check(source, output, &scope(Level::Custom, "", "")));
     }
     for (source, output) in [
         ("%s of %s", "%2$s … %1$s"),
@@ -399,7 +386,6 @@ fn a_lost_piece_that_must_not_change_is_found() {
             "<path> içindeki <file> açılamadı.",
         ),
         ("So <laugh/> I left", "Also <Lachen/> ging ich"),
-        ("Hello {{name}}", "Hallo {{isim}}"),
         ("50% der Nutzer", "50 % of users"),
         ("Visit www.shop today", "Besuche den Shop heute"),
     ] {
@@ -412,32 +398,39 @@ fn a_lost_piece_that_must_not_change_is_found() {
 #[test]
 fn a_corrected_word_in_marks_for_code_is_no_loss() {
     let find = |level, to, source: &str, output: &str| {
-        issues(&repaired(source, output, &scope(level, "en", to)))
+        issues(&check(source, output, &scope(level, "en", to)))
     };
     for level in [Level::Grammar, Level::Rewrite] {
         assert_eq!(find(level, "", "Rename `teh`", "Rename `the`"), []);
         let changed = find(level, "", "Run `teh_x`", "Run `the_x`");
         assert_eq!(changed, [Issue::Span("`teh_x`".into())]);
     }
-    let changed = find(Level::Translate, "de", "Run `cancel`", "Starte `abbrechen`");
-    assert_eq!(changed, [Issue::Span("`cancel`".into())]);
+    let changed = find(Level::Translate, "de", "Run `x_y`", "Starte `x_z`");
+    assert_eq!(changed, [Issue::Span("`x_y`".into())]);
 }
 
+/// The other actions may well be there to change the code.
 #[test]
-fn a_changed_code_block_is_found_if_it_has_a_label() {
-    let run = |level, keep_blocks, source: &str, output: &str| {
-        let scope = Scope {
-            keep_blocks,
-            ..scope(level, "en", "de")
+fn changed_code_is_found_in_a_translation() {
+    let source = "Run this:\n\n```sh\nnpm install # now\n```\n\nThen restart.";
+    let around = |block: &str| format!("Führe das aus:\n\n{block}\n\nDann neu starten.");
+    let right = around("```sh\nnpm install # jetzt\n```");
+    let changed = around("```sh\nnpm installieren # jetzt\n```");
+    let gone = around("npm install # jetzt");
+    for level in [
+        Level::Translate,
+        Level::OwnTemplate,
+        Level::Grammar,
+        Level::Rewrite,
+    ] {
+        let find = |output: &str| issues(&check(source, output, &scope(level, "", "")));
+        assert_eq!(find(&right), []);
+        assert_eq!(find(&gone), [Issue::CodeBlock]);
+        let expected: &[Issue] = match level {
+            Level::Translate => &[Issue::CodeBlock],
+            _ => &[],
         };
-        issues(&repaired(source, output, &scope))
-    };
-    let source = "Run this:\n```sh\nnpm install\n```";
-    let changed = "Starte das:\n```sh\nnpm installieren\n```";
-    for level in [Level::Translate, Level::OwnTemplate] {
-        assert_eq!(run(level, true, source, changed), [Issue::CodeBlock]);
-        // The text is nothing but this block.
-        assert_eq!(run(level, false, source, changed), []);
+        assert_eq!(find(&changed), expected);
     }
 }
 
@@ -457,7 +450,7 @@ fn an_unused_glossary_term_is_found() {
             terms: vec![&entry],
             ..scope(Level::Translate, "en", to)
         };
-        repaired(source, output, &scope)
+        check(source, output, &scope)
     };
     let case = ("case", "Vorgang");
     assert_clean(find(
@@ -750,17 +743,22 @@ fn the_scope_follows_the_action_and_its_template() {
     };
     let built_in = Templates::built_in();
     let level = |action: &Action, templates: &Templates| {
-        let scope = Scope::of(action, templates, Some("en"), Vec::new(), true);
-        (scope.level, scope.target.map(str::to_string))
+        let scope = Scope::of(action, templates, Some("en"), Vec::new());
+        (scope.level, scope.target)
     };
     // An own action may have no code, or a long one.
-    for (code, expected) in [("", None), ("en-GB", Some("en")), ("pt_BR", Some("pt"))] {
+    for (code, expected) in [
+        ("", None),
+        ("en-GB", Some("en")),
+        ("pt_BR", Some("pt")),
+        ("EN", Some("en")),
+    ] {
         let action = Action::Translate {
             code: code.into(),
             label: Some("x".into()),
         };
-        let scope = Scope::of(&action, &built_in, None, Vec::new(), true);
-        assert_eq!(scope.target, expected);
+        let scope = Scope::of(&action, &built_in, None, Vec::new());
+        assert_eq!(scope.target.as_deref(), expected);
     }
     let de = Some("de".to_string());
     assert_eq!(level(&translate, &built_in), (Level::Translate, de.clone()));

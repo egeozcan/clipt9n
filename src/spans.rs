@@ -1,9 +1,9 @@
 //! Parts of a text that must come back as they are: code, addresses,
 //! placeholders and tags.
 //!
-//! Nothing is masked before a request. The reply is compared with the
-//! source, and [`crate::checks`] reports what is missing. [`repair`] puts
-//! back only what can't be a translation.
+//! Nothing is masked before a request, and nothing in a reply is changed.
+//! The reply is compared with the source, and [`crate::checks`] reports what
+//! is missing.
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -43,9 +43,31 @@ pub fn mask(text: &str) -> String {
     out
 }
 
+/// The text without its placeholders and tags.
+pub(crate) fn without_names(text: &str) -> String {
+    let is_name = |span: &Span| matches!(span.kind, SpanKind::Placeholder | SpanKind::Tag);
+    let mut out = String::new();
+    let mut from = 0;
+    for span in spans(text).into_iter().filter(is_name) {
+        out.push_str(&text[from..span.range.start]);
+        from = span.range.end;
+    }
+    out + &text[from..]
+}
+
 fn blank(text: &mut String, range: Range<usize>) {
     let spaces = " ".repeat(range.len());
     text.replace_range(range, &spaces);
+}
+
+/// Whether there is nothing but code blocks.
+fn is_only_blocks(text: &str) -> bool {
+    let fences = fences(text);
+    let mut around = text.to_string();
+    for fence in &fences {
+        blank(&mut around, fence.range.clone());
+    }
+    !fences.is_empty() && !around.contains(char::is_alphanumeric)
 }
 
 /// A reply without the fence around all of it, if the source has none.
@@ -136,6 +158,48 @@ struct Fence<'a> {
     marks: [Range<usize>; 2],
 }
 
+/// How a programming language writes what may be translated in it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct Writing {
+    /// Begins a comment.
+    comment: &'static str,
+    /// Stand around a text.
+    quotes: &'static str,
+}
+
+const fn writing(comment: &'static str, quotes: &'static str) -> Writing {
+    Writing { comment, quotes }
+}
+
+/// The programming languages in which a changed word is damage.
+///
+/// Others are compared by nothing but the number of their blocks. In YAML,
+/// HTML, a table, a diagram, a log or whatever else a label names, words can
+/// be text that nothing marks.
+const LANGUAGES: [(Writing, &str); 8] = [
+    (
+        writing("//", "\"'"),
+        "c h cpp c++ cc hpp cs csharp c# css scss less dart go golang gradle groovy java \
+         javascript js json json5 jsonc kotlin kt objc objective-c php proto protobuf solidity \
+         swift ts typescript zig",
+    ),
+    (writing("//", "\""), "rs rust scala"),
+    (
+        writing("#", "\"'"),
+        "awk bash cmake docker dockerfile elixir ex fish gdscript graphql hcl jl julia make \
+         makefile nginx nix perl pl po powershell ps1 py python python3 r rb ruby sh shell \
+         terraform tf zsh",
+    ),
+    (
+        writing("--", "\"'"),
+        "ada elm haskell hs lua mysql pgsql plsql postgresql sql sqlite vhdl",
+    ),
+    (writing("%", "\"'"), "erl erlang matlab octave prolog"),
+    (writing(";", "\"'"), "asm nasm"),
+    (writing(";", "\""), "clj clojure elisp lisp scheme"),
+    (writing("'", "\""), "vb vba vbnet vbs"),
+];
+
 /// The opening or closing marks of a fence and what follows them.
 fn fence_marks(line: &str) -> Option<(u8, usize, &str)> {
     let mark = *line.as_bytes().first()?;
@@ -213,23 +277,28 @@ const PROSE: [&str; 8] = [
 ];
 
 impl Fence<'_> {
-    /// The white space before it.
-    fn indent<'a>(&self, text: &'a str) -> &'a str {
-        let line = text[..self.range.start].rfind(['\r', '\n']);
-        &text[line.map_or(0, |at| at + 1)..self.range.start]
+    /// `rust` in `rust,ignore`
+    fn label(&self) -> String {
+        let end = |c: char| c.is_whitespace() || ",:{".contains(c);
+        let label = self.info.split(end).next().unwrap_or_default();
+        label.to_lowercase()
     }
 
-    /// `rust`, `sh`
-    fn is_labelled_code(&self) -> bool {
-        let label = self.info.split_whitespace().next();
-        label.is_some_and(|word| !PROSE.contains(&word.to_lowercase().as_str()))
+    /// `None` if it isn't known to be a programming language, or if tags are
+    /// mixed in, which can have text between them.
+    fn writing(&self) -> Option<Writing> {
+        let label = self.label();
+        let known = |names: &str| names.split(' ').any(|name| name == label);
+        let mut languages = LANGUAGES.iter().filter(|(_, names)| known(names));
+        let (writing, _) = languages.next().filter(|_| !self.body.contains("</"))?;
+        Some(*writing)
     }
 
-    /// Whether the content has to come back unchanged. Any other fence is
-    /// prose in a box, which is translated and checked like ordinary text.
+    /// Whether it is left out where words and numbers are compared. Any
+    /// other fence is prose in a box, which is checked like ordinary text.
     fn holds_code(&self) -> bool {
-        if self.is_labelled_code() {
-            return true;
+        if !self.info.is_empty() {
+            return !PROSE.contains(&self.label().as_str());
         }
         let lines = line_ranges(self.body);
         let lines = lines
@@ -380,10 +449,11 @@ fn url_length(text: &str) -> usize {
     };
     let end = text.find(stop).unwrap_or(text.len());
     // A bracket that wasn't opened in the address is not part of it.
-    let mut open = 0;
+    let (mut round, mut square) = (0, 0);
     let closed = text[..end].bytes().position(|b| {
-        open += i32::from(b == b'(') - i32::from(b == b')');
-        open < 0
+        round += i32::from(b == b'(') - i32::from(b == b')');
+        square += i32::from(b == b'[') - i32::from(b == b']');
+        round < 0 || square < 0
     });
     let mut url = text[..closed.unwrap_or(end)].trim_end_matches(AFTER);
     // "https://a.example/x'e", "https://a.example's"
@@ -473,6 +543,10 @@ fn placeholders(text: &str, found: &mut Found) {
             at = sign + 1;
             continue;
         }
+        if let Some(length) = gap(rest) {
+            at = sign + length;
+            continue;
+        }
         let length = if rest.starts_with('%') {
             if before.is_some_and(|c| digit(c).is_some()) {
                 None
@@ -496,6 +570,13 @@ fn placeholders(text: &str, found: &mut Found) {
             None => at = sign + 1,
         }
     }
+}
+
+/// `{{c1::house}}` on a flash card: a gap, and the text that is in it.
+fn gap(rest: &str) -> Option<usize> {
+    let inner = rest.strip_prefix("{{")?;
+    let end = on_this_line(inner, "}}")?;
+    inner[..end].contains("::").then_some(2 + end + 2)
 }
 
 /// The opening braces of what a plural form or a choice says: in
@@ -552,9 +633,10 @@ fn form(rest: &str) -> Option<usize> {
 }
 
 fn braces(rest: &str, before: Option<char>) -> Option<usize> {
-    let double = rest.strip_prefix("{{");
-    if let Some(end) = double.and_then(|rest| on_this_line(rest, "}}")) {
-        return Some(2 + end + 2);
+    if let Some(double) = rest.strip_prefix("{{") {
+        if let Some(end) = on_this_line(double, "}}") {
+            return Some(2 + end + 2);
+        }
     }
     if before == Some('$') {
         return on_this_line(rest, "}").map(|end| end + 1);
@@ -783,29 +865,54 @@ fn of_kind<'a>(kind: SpanKind, side: Side<'a>) -> impl Iterator<Item = (&'a Span
 
 /// One span for each address or piece of code that isn't in the output.
 fn missing_mentions<'a>(kind: SpanKind, source: Side<'a>, output: Side<'_>) -> Vec<&'a Span> {
-    let there: HashSet<&str> = of_kind(kind, output)
-        .map(|(_, text)| core(kind, text))
-        .collect();
+    let keys = |side| -> HashSet<String> {
+        let texts = of_kind(kind, side).map(|(_, text)| key(kind, text));
+        texts.collect()
+    };
+    let (wanted, there) = (keys(source), keys(output));
+    // Words in marks for code that can be translations of some.
+    let mut new = there.difference(&wanted).count();
     let mut seen = HashSet::new();
     let mut missing = Vec::new();
     // Most often they come in the same order.
     let mut last = 0;
     for (span, text) in of_kind(kind, source) {
-        let core = core(kind, text);
-        if missing.len() == MAX_LOST
-            || !seen.insert(core)
-            || there.contains(core)
-            || (kind == SpanKind::InlineCode && !looks_like_code(text))
-        {
+        let key = key(kind, text);
+        if missing.len() == MAX_LOST || there.contains(&key) || !seen.insert(key) {
             continue;
+        }
+        let is_word = kind == SpanKind::InlineCode && !is_surely_code(core(kind, text));
+        if is_word && !is_lowercase_word(core(kind, text)) {
+            continue;
+        }
+        let mut core = core(kind, text);
+        if kind == SpanKind::Url {
+            core = core.trim_end_matches('/');
         }
         let after = output.0[last..].find(core).map(|at| last + at);
         match after.or_else(|| output.0.find(core)) {
             Some(at) => last = at,
+            None if is_word && new > 0 => new -= 1,
             None => missing.push(span),
         }
     }
     missing
+}
+
+/// Equal for two that mean the same: `HTTPS://A.example/` and
+/// `https://a.example`.
+fn key(kind: SpanKind, text: &str) -> String {
+    let core = core(kind, text);
+    match kind {
+        SpanKind::Url => {
+            let host = core.find("://").map_or(0, |at| at + 3);
+            let path = core[host..].find(['/', '?', '#']);
+            let (host, path) = core.split_at(path.map_or(core.len(), |at| host + at));
+            host.to_lowercase() + path.strip_suffix('/').unwrap_or(path)
+        }
+        SpanKind::Email => core.to_lowercase(),
+        _ => core.to_string(),
+    }
 }
 
 /// One span for each placeholder or tag that the output has less often.
@@ -854,35 +961,47 @@ fn core(kind: SpanKind, text: &str) -> &str {
     }
 }
 
-/// Quoted prose may be translated: `` `Save as` ``. Code has a symbol, a
-/// digit, camelCase or is a single lowercase word.
-fn looks_like_code(text: &str) -> bool {
-    let code = core(SpanKind::InlineCode, text);
+/// Whether it has a character that only code has: `a.b`, `x_y`, `--all`,
+/// `getName`, `f()`. Everything else can be a label or a message that is
+/// rightly translated: `` `File > Save as` ``, `` `Yes/No` ``, `` `2 weeks` ``.
+fn is_surely_code(code: &str) -> bool {
     if code.contains("://") {
         return true;
     }
     if code.chars().any(|c| !c.is_ascii() && c.is_alphabetic()) {
         return false;
     }
-    let chars: Vec<char> = code.chars().collect();
-    // `File > Save as`, `Page 2`, `Error: file not found`, `Settings…`
-    let phrase =
-        code.starts_with(char::is_uppercase) && (code.contains(' ') || code.ends_with('…'));
-    let in_prose = |c: char| {
-        is_word(c) && c != '_' && (phrase || digit(c).is_none())
-            || c.is_whitespace()
-            || "-,.!?'’&".contains(c)
-            || phrase && ">:()/…→%\"“”„+".contains(c)
+    let one_word = !code.contains(char::is_whitespace);
+    let sign = |before: char, c: char, after: char| {
+        let number = |c: char| digit(c).is_some();
+        let inside = is_word(before) && is_word(after) && !(number(before) && number(after));
+        match c {
+            '_' | '=' | '{' | '}' | ';' | '\\' | '^' | '@' | '`' => true,
+            '&' | '|' => after == c,
+            '<' => after.is_alphabetic() || after == '/',
+            '>' => before == '-',
+            '*' => after == '.' || after == '/',
+            // Not "file(s)".
+            '(' | '[' => is_word(before) && !after.is_alphabetic(),
+            // "#3", "~5 min", "-5 °C", "$5"
+            '#' | '$' | '%' => after.is_alphabetic(),
+            '~' => after == '/',
+            '.' => inside || before == ' ' && after.is_alphabetic(),
+            ':' => inside || after == ':',
+            '-' => before == ' ' && after != ' ' && !number(after),
+            '/' => (before == ' ') != (after == ' '),
+            _ => one_word && before.is_ascii_lowercase() && c.is_ascii_uppercase(),
+        }
     };
-    chars.iter().any(|c| !in_prose(*c))
-        || code.starts_with(['.', '-'])
-        || chars
-            .windows(2)
-            .any(|w| w[0].is_ascii_lowercase() && w[1].is_ascii_uppercase())
-        || chars
-            .windows(3)
-            .any(|w| is_word(w[0]) && w[1] == '.' && is_word(w[2]))
-        || is_lowercase_word(code)
+    // "9 a.m."
+    let is_short = |word: &&str| word.ends_with('.') && word.split('.').all(|part| part.len() < 2);
+    let words = code.split_whitespace().filter(|word| !is_short(word));
+    let around = [vec![""], words.collect(), vec![""]].concat().join(" ");
+    let around: Vec<char> = around.chars().collect();
+    around.windows(3).any(|w| sign(w[0], w[1], w[2]))
+        // `src/app/main`, but not `Yes/No/Maybe`
+        || one_word && code.matches('/').count() > 1 && !code.starts_with(char::is_uppercase)
+        || !code.is_empty() && code.bytes().all(|b| b.is_ascii_digit())
 }
 
 /// `cancel`, `npm-test`
@@ -986,203 +1105,132 @@ fn conversion_type(text: &str) -> Option<char> {
 // Code blocks
 // ===================================================================
 
-/// Whether there is nothing but code blocks. Then what is in them is to be
-/// worked on.
-pub fn is_only_blocks(text: &str) -> bool {
-    let fences = fences(text);
-    let mut around = text.to_string();
-    for fence in &fences {
-        blank(&mut around, fence.range.clone());
-    }
-    !fences.is_empty() && !around.contains(char::is_alphanumeric)
-}
-
 /// Whether the source has more fenced blocks than the output.
 pub fn lost_fence(source: &str, output: &str) -> bool {
     fences(source).len() > fences(output).len()
 }
 
-/// Whether a labelled block of code is gone or no longer the same. What is
-/// in a block without a label can be a table or a letter.
-pub fn lost_code(source: &str, output: &str) -> bool {
+/// Whether the code in a labelled block is gone or changed. Comments and
+/// what is in quotes may be translated.
+pub fn changed_code(source: &str, output: &str) -> bool {
     let got = fences(output);
-    let wanted = fences(source);
-    // Most often they come in the same order.
-    let mut next = 0;
-    wanted.iter().any(|block| {
-        let mut places = (next..got.len()).chain(0..next);
-        let place = places.find(|i| same_block(block, &got[*i]));
-        next = place.map_or(next, |i| i + 1);
-        place.is_none() && block.is_labelled_code()
+    // Its blocks, read like the source's: the label can have changed.
+    let mut there: HashMap<Writing, HashSet<String>> = HashMap::new();
+    fences(source).iter().any(|block| {
+        let Some(writing) = block.writing() else {
+            return false;
+        };
+        let code = code_of(block.body, writing);
+        let read = || got.iter().map(|block| code_of(block.body, writing));
+        let there = there.entry(writing).or_insert_with(|| read().collect());
+        !code.is_empty() && !there.contains(&code)
     })
 }
 
-/// Whether the reply's block is the source's: the same label, as many
-/// lines, and all of them equal but for comments and what is in quotes. In
-/// a changed line the words may be there to be read, as in a diagram.
-fn same_block(from: &Fence<'_>, to: &Fence<'_>) -> bool {
-    let lines = |body: &str| -> Vec<String> {
-        let lines = line_ranges(body).into_iter().map(|line| &body[line]);
-        let lines = lines.filter(|line| !line.trim().is_empty());
-        lines.map(code_of).collect()
-    };
-    from.info == to.info && lines(from.body) == lines(to.body)
-}
+/// Comments and texts that go over several lines.
+const OVER_LINES: [(&str, &str); 7] = [
+    ("/*", "*/"),
+    ("\"\"\"", "\"\"\""),
+    ("'''", "'''"),
+    ("--[[", "]]"),
+    ("{-", "-}"),
+    ("<#", "#>"),
+    ("`", "`"),
+];
 
-/// A line without its comment and without what is in quotes.
-fn code_of(line: &str) -> String {
-    const COMMENTS: [&str; 5] = ["#", "//", "/*", "<!--", "-- "];
-    let mut out = String::new();
-    let mut quote = None;
-    for (at, c) in line.char_indices() {
-        match quote {
-            Some(mark) if c == mark => quote = None,
-            Some(_) => {}
-            None if COMMENTS.iter().any(|sign| line[at..].starts_with(sign)) => break,
-            None if c == '"' || c == '\'' => quote = Some(c),
-            None => out.push(c),
+/// The words of the code in a block, line by line, without comments and
+/// without what is in quotes.
+fn code_of(block: &str, writing: Writing) -> String {
+    let Writing { comment, quotes } = writing;
+    // Elsewhere `<<` moves bits.
+    let document = if comment == "//" { "<<<" } else { "<<" };
+    let mut code = String::new();
+    // A mark without its partner in the rest has none further on.
+    let mut open = OVER_LINES.to_vec();
+    let mut line_end = None;
+    let mut at = 0;
+    while let Some(c) = block[at..].chars().next() {
+        let rest = &block[at..];
+        if line_end.is_none_or(|end| end < at) {
+            line_end = Some(at + rest.find(['\r', '\n']).unwrap_or(rest.len()));
         }
-    }
-    out.trim().to_string()
-}
-
-// ===================================================================
-// Putting back
-// ===================================================================
-
-/// Put back what can't have been translated and where the right place is
-/// certain: the content of labelled code blocks, and the one name that
-/// changed among the placeholders or the tags. `keep_blocks`: false if the
-/// text is nothing but blocks ([`is_only_blocks`]).
-///
-/// Addresses and inline code are never touched. A model translates example
-/// addresses and quoted words, and may be right; [`lost`] names them.
-pub fn repair(source: &str, output: &str, keep_blocks: bool) -> String {
-    let mut output = if keep_blocks {
-        restore_code_blocks(source, output)
-    } else {
-        output.to_string()
-    };
-    for kind in [SpanKind::Placeholder, SpanKind::Tag] {
-        if let Some(repaired) = rename(kind, source, &output) {
-            output = repaired;
-        }
-    }
-    output
-}
-
-fn restore_code_blocks(source: &str, output: &str) -> String {
-    let (wanted, got) = (fences(source), fences(output));
-    let mut out = output.to_string();
-    if wanted.len() == got.len() {
-        for (from, to) in wanted.iter().zip(&got).rev() {
-            let block = &source[from.range.clone()];
-            // The white space before the first one can be gone, and then the
-            // indentation says nothing.
-            let changed = block != &output[to.range.clone()];
-            if changed && from.is_labelled_code() && same_block(from, to) {
-                let block = reindent(block, from.indent(source), to.indent(output));
-                out.replace_range(to.range.clone(), &block);
+        let line = &rest[..line_end.map_or(0, |end| end - at)];
+        let mut long = None;
+        if let Some(i) = open.iter().position(|(mark, _)| rest.starts_with(mark)) {
+            let (mark, close) = open[i];
+            long = rest[mark.len()..].find(close);
+            long = long.map(|end| mark.len() + end + close.len());
+            if long.is_none() {
+                open.swap_remove(i);
             }
         }
-    }
-    out
-}
-
-/// A block of a list as it is there, further in or out.
-fn reindent(block: &str, from: &str, to: &str) -> String {
-    let mut out = String::with_capacity(block.len());
-    let mut end = 0;
-    for (i, range) in line_ranges(block).into_iter().enumerate() {
-        out.push_str(&block[end..range.start]);
-        end = range.end;
-        let line = &block[range];
-        match line.strip_prefix(from) {
-            Some(rest) if i > 0 && !line.trim().is_empty() => {
-                out.push_str(to);
-                out.push_str(rest);
-            }
-            _ => out.push_str(line),
+        let skipped = long
+            .or_else(|| rest.starts_with(comment).then_some(line.len()))
+            .or_else(|| quoted(line, quotes, &code))
+            .or_else(|| here_document(rest, document))
+            .or_else(|| echoed(line, &code));
+        if skipped.is_none() {
+            code.push(c);
         }
+        at += skipped.unwrap_or(c.len_utf8());
     }
-    out
+    let lines = code.split(['\r', '\n']);
+    let lines = lines.map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "));
+    let lines: Vec<String> = lines.filter(|line| !line.is_empty()).collect();
+    lines.join("\n")
 }
 
-/// `output` with its one changed name replaced by the source's, or `None`
-/// if there is none. Everything else must be the same and in the same
-/// order.
-fn rename(kind: SpanKind, source: &str, output: &str) -> Option<String> {
-    let (source, visible) = (unboxed(source), unboxed(output));
-    let (wanted, got) = (spans(&source), spans(&visible));
-    let source = (&*source, &*wanted);
-    let wanted = syntax(kind, source, None);
-    let got = syntax(kind, (&visible, &got), Some(source));
-    if wanted.len() != got.len() {
+/// The length of the text in quotes at the start of `line`. `before`: the
+/// code in front of it. The mark in "don't" is an apostrophe, but the one in
+/// `f'{name}'` isn't.
+fn quoted(line: &str, quotes: &str, before: &str) -> Option<usize> {
+    let mark = line.chars().next().filter(|c| quotes.contains(*c))?;
+    let mut word = before.chars().rev().take_while(|c| is_word(*c));
+    let is_prefix = word.by_ref().take(2).all(|c| "rbfuRBFU".contains(c));
+    if mark == '\'' && !(is_prefix && word.next().is_none()) {
         return None;
     }
-    // Which is changed, and what every one of them must become.
-    let mut change: Option<(&Syntax<'_>, &Syntax<'_>)> = None;
-    let same = |a: &Syntax<'_>, b: &Syntax<'_>| match kind {
-        SpanKind::Tag => a.name().eq_ignore_ascii_case(b.name()),
-        _ => a.text == b.text,
-    };
-    for (from, to) in wanted.iter().zip(&got) {
-        if from.closes() != to.closes() {
-            return None;
-        }
-        if from.key() == to.key() {
-            continue;
-        }
-        match change {
-            Some((a, b)) if same(a, from) && same(b, to) => {}
-            Some(_) => return None,
-            None => change = Some((from, to)),
-        }
-    }
-    let (from, to) = change?;
-    let clear = if kind == SpanKind::Tag {
-        // `<0>` has no attributes.
-        !(from.has_number()
-            && got
-                .iter()
-                .any(|tag| same(tag, to) && tag.text.contains('=')))
-    } else {
-        syntax_of(from.text).is_some_and(|syntax| to.text.starts_with(syntax))
-    };
-    // Where one of the two is also in its right place, nobody can say what
-    // the others were.
-    if !clear || wanted.iter().any(|s| same(s, to)) || got.iter().any(|s| same(s, from)) {
-        return None;
-    }
-    let mut out = output.to_string();
-    for place in got.iter().rev().filter(|place| same(place, to)) {
-        let start = place.span.range.start;
-        out.replace_range(
-            start + place.name.start..start + place.name.end,
-            from.name(),
-        );
-    }
-    Some(out)
+    let mut escaped = false;
+    let inside = line[1..].find(|c| {
+        let ends = c == mark && !escaped;
+        escaped = c == '\\' && !escaped;
+        ends
+    });
+    // A path can end with a backslash.
+    let end = inside.or_else(|| line[1..].find(mark))?;
+    Some(1 + end + 1)
 }
 
-/// How a placeholder begins that no one takes for words of the text:
-/// `{{name}}`, `${name}`, `%s`. In `{name}` the reader may have to fill in
-/// a name.
-fn syntax_of(placeholder: &str) -> Option<&'static str> {
-    let inner = match placeholder {
-        text if text.starts_with('%') => return Some("%"),
-        text if text.starts_with("{{") => text.strip_prefix("{{")?.strip_suffix("}}")?.trim(),
-        text => text.strip_prefix("${")?.strip_suffix('}')?.trim(),
-    };
-    let is_name = !inner.is_empty()
-        && inner
-            .bytes()
-            .all(|b| b.is_ascii_graphic() && !b"{}|".contains(&b));
-    is_name.then_some(if placeholder.starts_with('$') {
-        "${"
-    } else {
-        "{{"
-    })
+/// `echo` and the text after it that needs no quotes in a shell.
+fn echoed(line: &str, before: &str) -> Option<usize> {
+    let text = line.strip_prefix("echo ")?;
+    if before.ends_with(is_word) {
+        return None;
+    }
+    let mut last = ' ';
+    let end = text.find(|c| {
+        let ends = "\";|>&".contains(c) || c == '\'' && !is_word(last);
+        last = c;
+        ends
+    });
+    Some(line.len() - text.len() + end.unwrap_or(text.len()))
+}
+
+/// `<<EOF` and everything up to the line `EOF`.
+fn here_document(rest: &str, mark: &str) -> Option<usize> {
+    let word = rest.strip_prefix(mark)?;
+    let word = word.trim_start_matches(['<', '-', '~', ' ', '"', '\'']);
+    let word = &word[..word.find(|c| !is_word(c)).unwrap_or(word.len())];
+    if !word.starts_with(char::is_uppercase) {
+        return None;
+    }
+    let ends_line = |text: &str| text.is_empty() || text.starts_with(['\r', '\n', ';']);
+    let mut places = rest.match_indices(word);
+    let (end, _) = places.find(|(at, _)| {
+        let before = rest[..*at].trim_end_matches([' ', '\t']);
+        before.ends_with(['\r', '\n']) && ends_line(&rest[at + word.len()..])
+    })?;
+    Some(end + word.len())
 }
 
 #[cfg(test)]
@@ -1200,8 +1248,7 @@ mod tests {
     }
 
     fn lost_texts(source: &str, output: &str) -> Vec<String> {
-        let output = repair(source, output, true);
-        let lost = lost(source, &output, Often::AsBefore);
+        let lost = lost(source, output, Often::AsBefore);
         lost.into_iter().map(|l| l.text).collect()
     }
 
@@ -1305,27 +1352,79 @@ mod tests {
             assert_eq!(found(text), [], "{text:?}");
         }
         for (code, text) in [
-            (true, "`user_name`"),
-            (true, "`--dry-run`"),
-            (true, "`a.b`"),
-            (true, "`parseInt`"),
-            (true, "`v2`"),
-            (true, "`cancel`"),
-            (true, "`x = 1`"),
-            (true, "`https://a.example`"),
-            (true, "`Error_1 x`"),
-            (true, "`Get()`"),
-            (false, "`File > Save as`"),
-            (false, "`Error: file not found`"),
-            (false, "`Page 2`"),
-            (false, "`Settings…`"),
-            (false, "`Sign in (free)`"),
-            (false, "`Save as`"),
-            (false, "`save as`"),
-            (false, "`Cancel`"),
-            (false, "`größe`"),
+            (true, "user_name"),
+            (true, "--dry-run"),
+            (true, "ls -la"),
+            (true, "a.b"),
+            (true, ".env"),
+            (true, "parseInt"),
+            (true, "x = 1"),
+            (true, "https://a.example"),
+            (true, "Error_1 x"),
+            (true, "Get()"),
+            (true, "a[0]"),
+            (true, "$HOME"),
+            (true, "#include"),
+            (true, "std::fs"),
+            (true, "key:value"),
+            (true, "/etc"),
+            (true, "~/x"),
+            (true, "src/app/main"),
+            (true, "*.txt"),
+            (true, "a && b"),
+            (true, "<div>"),
+            (true, "f(1)"),
+            (true, "x->y"),
+            (true, "404"),
+            (false, "v2"),
+            (false, "cancel"),
+            (false, "File > Save as"),
+            (false, "Error: file not found"),
+            (false, "error 404: not found"),
+            (false, "Page 2"),
+            (false, "Settings…"),
+            (false, "Sign in (free)"),
+            (false, "Save as"),
+            (false, "save as"),
+            (false, "Yes/No/Maybe"),
+            (false, "Yes | No"),
+            (false, "file(s) selected"),
+            (false, "9 a.m."),
+            (false, ">> Next"),
+            (false, "*required"),
+            (false, "Save & close"),
+            (false, "+ Add item"),
+            (false, "- Remove"),
+            (false, "* required"),
+            (false, "Name *"),
+            (false, "# Title"),
+            (false, "12:30"),
+            (false, "$5/month"),
+            (false, "-5 °C"),
+            (false, "größe_x"),
         ] {
-            assert_eq!(looks_like_code(text), code, "{text}");
+            assert_eq!(is_surely_code(text), code, "{text}");
+        }
+    }
+
+    /// `` `done` `` can be a state that people read or a value.
+    #[test]
+    fn words_in_marks_for_code_may_be_translated() {
+        for (source, output, expected) in [
+            ("Move it to `done`", "Schieb es nach `erledigt`", vec![]),
+            ("Move it to `done`", "Schieb es ans Ende", vec!["`done`"]),
+            (
+                "Write `yes` or `no`",
+                "Schreib `ja` oder nein",
+                vec!["`no`"],
+            ),
+            // The new one is what became of the other.
+            ("Set `x_y` to `done`", "Setz `x_y` auf `fertig`", vec![]),
+            ("Set `x_y`", "Setz `x_z`", vec!["`x_y`"]),
+            ("Click `Yes/No`", "Klick auf `Ja/Nein`", vec![]),
+            ("Click `Save as`", "Klick auf den Knopf", vec![]),
+        ] {
+            assert_eq!(lost_texts(source, output), expected, "{source} | {output}");
         }
     }
 
@@ -1390,6 +1489,9 @@ mod tests {
             "%sample",
             "{{ open",
             "100 % sure",
+            // Text on a flash card.
+            "The {{c1::dog}} sleeps",
+            "{{c1::dog::animal}} and {{c2::cat}}",
         ] {
             assert_eq!(found(text), [], "{text}");
         }
@@ -1537,6 +1639,23 @@ mod tests {
                 "Öffne es.",
                 vec!["`https://a.example`"],
             ),
+            // The same address, written in another way.
+            (
+                "HTTPS://A.example/ and Anna@A.example",
+                "https://a.example und anna@a.example",
+                vec![],
+            ),
+            ("See http://a.example.", "Siehe http://a.example/", vec![]),
+            (
+                "See http://a.example/X",
+                "Siehe http://a.example/x",
+                vec!["http://a.example/X"],
+            ),
+            (
+                "Die [www.a.example](https://www.a.example)-Seite",
+                "The [www.a.example](https://www.a.example) page",
+                vec![],
+            ),
             // Words in angle brackets.
             ("Open <file> in <path>.", "<Datei> öffnen", vec![]),
             ("So <laugh/> I left", "Also <Lachen/> ging ich", vec![]),
@@ -1563,250 +1682,136 @@ mod tests {
     }
 
     #[test]
-    fn a_name_that_is_no_word_of_the_text_is_put_back() {
+    fn a_changed_name_is_missed() {
         for (source, output, expected) in [
-            ("Hello {{name}}", "Hallo {{isim}}", "Hallo {{name}}"),
-            ("Hello {{name}}", "Hallo {{ Name }}", "Hallo {{name}}"),
+            ("Hello {{name}}", "Hallo {{isim}}", vec!["{{name}}"]),
+            ("Hello {{name}}", "Hallo {{ Name }}", vec!["{{name}}"]),
             (
                 "${user}, ${day}: ${user}",
                 "${Benutzer}, ${day}: ${Benutzer}",
-                "${user}, ${day}: ${user}",
+                vec!["${user}"],
             ),
-            ("%1$s of %2$s", "%1$s von %2$d", "%1$s von %2$s"),
-            ("%(day)s: %s", "%(Tag)s: %s", "%(day)s: %s"),
+            ("%1$s of %2$s", "%1$s von %2$d", vec!["%1$s"]),
+            ("%(day)s: %s", "%(Tag)s: %s", vec!["%(day)s"]),
             (
                 "<b class=\"x\">Hi</b> <i>you</i>",
                 "<strong class=\"y\">Hallo</strong> <i>du</i>",
-                "<b class=\"y\">Hallo</b> <i>du</i>",
+                vec!["<b class=\"x\">", "</b>"],
             ),
             (
                 "Read <0>this</0>.",
                 "Lies <link>das</link>.",
-                "Lies <0>das</0>.",
+                vec!["<0>", "</0>"],
             ),
-            (
-                "Run:\n```bash\nrm x # delete\n```\nDone.",
-                "Starte:\n```bash\nrm x # löschen\n```\nFertig.",
-                "Starte:\n```bash\nrm x # delete\n```\nFertig.",
-            ),
-            (
-                "1. Run\n   ```py\n   if x: # so\n\n     y()\n   ```",
-                "1. Lauf\n ```py\n if x: # also\n\n y()\n ```",
-                "1. Lauf\n ```py\n if x: # so\n\n   y()\n ```",
-            ),
-            (
-                "Run\r\n```py\r\nx # so\r\n```",
-                "Lauf\r\n\t```py\r\n\tx # also\r\n\t```",
-                "Lauf\r\n\t```py\r\n\tx # so\r\n\t```",
-            ),
+            ("Set `user_name`.", "Setze `x_name`.", vec!["`user_name`"]),
         ] {
-            assert_eq!(repair(source, output, true), expected);
-            assert_eq!(repair(source, expected, true), expected);
+            assert_eq!(lost_texts(source, output), expected, "{output}");
         }
-    }
-
-    #[test]
-    fn what_can_be_a_translation_is_left_alone() {
-        for (source, output) in [
-            // A form to fill in.
-            ("Dear {name}", "Hallo {Name}"),
-            ("Dear {{first name}}", "Hallo {{Vorname}}"),
-            // Example addresses, and words in quotation marks for code.
-            ("Mail name@a.example", "Mail an ismi@a.example"),
-            ("See https://a.example/en", "Siehe https://a.example/de"),
-            ("Set `user_name`.", "Setze `benutzer_name`."),
-            ("Fix `teh` word", "Fix `the` word"),
-            // Two are missing.
-            ("Hello {{name}}, {{day}}", "Hallo {{isim}}, {{gün}}"),
-            ("Hello {{name}}, {{day}}", "Hallo {{isim}}"),
-            ("%1$s, %2$s", "%2$d, %1$d"),
-            // One is missing and two are new.
-            ("Hello {{name}}", "Hallo {{isim}} {{ad}}"),
-            // The order has changed as well.
-            ("{{day}}: {{name}}", "{{isim}}: {{day}}"),
-            // Another way to write it.
-            ("Hello {{name}}", "Hallo {isim}"),
-            ("Hello %s", "Hallo ${s}"),
-            // One of two mentions is right.
-            ("{{a}} {{a}}", "{{a}} {{b}}"),
-            ("{{a}} {{b}}", "{{b}} {{b}}"),
-            // A letter in a box, and a table.
-            (
-                "```\nDear customer,\nyour order has shipped.\n```",
-                "```\nSehr geehrter Kunde,\nIhre Bestellung ist unterwegs.\n```",
-            ),
-            (
-                "Prices:\n```\nItem | 2024 | 2025\n1 | 2 | 3\n4 | 5 | 6\n```",
-                "Preise:\n```\nPosten | 2024 | 2025\n1 | 2 | 3\n4 | 5 | 6\n```",
-            ),
-            // A label for people, and words in a diagram.
-            (
-                "See:\n```email\nDear Mr Miller,\nI has a letter.\n```",
-                "See:\n```email\nDear Mr Miller,\nI have a letter.\n```",
-            ),
-            (
-                "See:\n```mermaid\ngraph TD\nA[Order]\n```",
-                "Siehe:\n```mermaid\ngraph TD\nA[Bestellung]\n```",
-            ),
-            // Blocks can't be told apart when one is gone.
-            ("a\n```sh\na\n```\n```sh\nb\n```", "a\n```sh\nc\n```"),
-            // They changed places.
-            (
-                "a\n```sh\nls\n```\n```js\nx()\n```",
-                "a\n```js\nx()\n```\n```sh\nls\n```",
-            ),
-            // The box is around everything.
-            (
-                "Run:\n```sh\nls\n```",
-                "````\nStarte:\n```sh\nls\n```\n````",
-            ),
-            // Renaming the new tag would not bring the closing one back.
-            ("<b>Hi</b>", "<b>Hallo<strong x=1>"),
-            ("<a x=1>Hi</a>", "<i x=1>Hallo<i x=1>"),
-            // An unchanged block, only without what was before it.
-            (
-                "  ```sh\n  ls\n  ```\nRun it.",
-                "```sh\n  ls\n  ```\nStarte es.",
-            ),
-            // Two paragraphs are no line break.
-            ("One<br>two", "<p>Eins</p><p>zwei</p>"),
-            // The author's mistake is corrected.
-            ("<b>x</i>", "<b>x</b>"),
-        ] {
-            assert_eq!(repair(source, output, true), output, "{source}");
-        }
-        // There is nothing but the block, so it is what has to be changed.
-        let source = "```json\n{\"title\": \"Welcome\"}\n```";
-        let output = "```json\n{\"title\": \"Willkommen\"}\n```";
-        assert!(is_only_blocks(source) && !is_only_blocks("a\n```\nb\n```"));
-        assert_eq!(repair(source, output, false), output);
     }
 
     #[test]
     fn a_changed_code_block_is_found() {
         let block = |label: &str, body: &str| format!("Hi\n```{label}\n{body}\n```\n");
         let (one, two) = (block("sh", "ls -la\ncd x"), block("js", "x()"));
-        for (found, output) in [
+        for (changed, output) in [
             (false, format!("{one}{two}")),
             (false, format!("{two}{one}")),
             (true, format!("{one}{}", block("js", "y()"))),
-            (true, format!("{one}{}", block("", "x()"))),
             (true, format!("{one}{}", block("js", "x()\ny()"))),
+            // The label can be written in many ways.
+            (false, format!("{one}{}", block("javascript", "x()"))),
+            (false, format!("{}{two}", block("bash", "ls -la\n\n  cd x"))),
         ] {
-            assert_eq!(
-                lost_code(&format!("{one}{two}"), &output),
-                found,
-                "{output}"
-            );
+            let source = format!("{one}{two}");
+            assert_eq!(changed_code(&source, &output), changed, "{output}");
         }
-        for label in ["", "text", "Markdown", "email"] {
-            assert!(!lost_code(&block(label, "a = 1"), &block(label, "b = 2")));
+        // Not known to be code, or text between tags.
+        for label in ["", "text", "Markdown", "email", "yaml", "mermaid", "csv"] {
+            let (one, other) = (block(label, "a = 1"), block(label, "b = 2"));
+            assert!(!changed_code(&one, &other), "{label}");
+        }
+        let markup = |text: &str| block("jsx", &format!("<p>{text}</p>"));
+        assert!(!changed_code(&markup("Hi"), &markup("Hallo")));
+        let markup = |text: &str| block("js", &format!("return <p>{text}</p>"));
+        assert!(!changed_code(&markup("Hi"), &markup("Hallo")));
+    }
+
+    #[test]
+    fn comments_and_texts_in_code_may_be_translated() {
+        for (label, source, output) in [
+            ("py", "x = 1 # so", "x = 1 # also"),
+            (
+                "python",
+                "def f():\n    \"\"\"Add\n    two\"\"\"\n    say(f'Don\\'t {x}')",
+                "def f():\n    \"\"\"Zwei\n    addieren\"\"\"\n    say(f'Nicht {x}')",
+            ),
+            (
+                "ts",
+                "/* Say\n * hi */\nsay(`Hi\n${name}`) // don't",
+                "/* Grüß\n * mal */\nsay(`Hallo\n${name}`) // nicht",
+            ),
+            (
+                "rust",
+                "fn f<'a>(x: &'a str) {} // don't do this",
+                "fn f<'a>(x: &'a str) {} // tu das nicht",
+            ),
+            (
+                "json",
+                "{\"title\": \"Say \\\"hi\\\"\"}",
+                "{\"title\": \"Sag \\\"hallo\\\"\"}",
+            ),
+            (
+                "sql",
+                "SELECT 'It''s' AS a -- it's so",
+                "SELECT 'Es ist' AS a -- so ist es",
+            ),
+            (
+                "lua",
+                "--[[ two\nlines ]]\nx()",
+                "--[[ zwei\nZeilen ]]\nx()",
+            ),
+            ("lisp", "'(a b) ; it's so", "'(a b) ; so ist es"),
+            ("vb", "x = \"Hi\" ' it's so", "x = \"Hallo\" ' so ist es"),
+            ("erlang", "f() -> 1. % it's so", "f() -> 1. % so ist es"),
+            (
+                "sh",
+                "echo Hi, don't stop; cat <<EOF\nIt's \"me\nEOF\ncd \"C:\\x\\\" # so",
+                "echo Hallo, weiter; cat <<EOF\nIch \"bin's\nEOF\ncd \"D:\\x\\\" # also",
+            ),
+        ] {
+            let block = |code: &str| format!("```{label}\n{code}\n```");
+            let changed = changed_code(&block(source), &block(output));
+            assert!(!changed, "{source}");
+            // Nothing else may change.
+            let more = format!("{output}\nx.y(2)");
+            assert!(changed_code(&block(source), &block(&more)), "{source}");
+        }
+        // A mark that is never closed opens nothing.
+        for (source, output) in [
+            ("f(x) /* so\ny()", "f(x) /* so\nz()"),
+            ("say(\"hi)\ny()", "say(\"hi)\nz()"),
+            ("a <<EOF\ny()", "a <<EOF\nz()"),
+            ("don't()", "don't2()"),
+        ] {
+            let block = |code: &str| format!("```sh\n{code}\n```");
+            assert!(changed_code(&block(source), &block(output)), "{source}");
         }
     }
 
-    /// A repair must not reach further than the span it is for. Random
-    /// texts of pieces that are easily confused, each against one made of
-    /// other pieces or of nearly the same ones.
+    /// Comparing each block with every other one, or searching for the end
+    /// of every mark, would take minutes here.
     #[test]
-    fn a_repair_changes_nothing_around_it() {
-        const PIECES: [&str; 40] = [
-            "{{name}}",
-            "{{isim}}",
-            "{{ day }}",
-            "${x}",
-            "${y}",
-            "%s",
-            "%d",
-            "%1$s",
-            "%2$d",
-            "{name}",
-            "{isim}",
-            "{n, plural, one {day} other {# days}}",
-            "<b>",
-            "</b>",
-            "<i>",
-            "</i>",
-            "<a x=1>",
-            "</a>",
-            "<br>",
-            "<p>",
-            "<0>",
-            "</0>",
-            "<1/>",
-            "<file>",
-            "https://a.example/x",
-            "https://a.example/y'e",
-            "name@a.example",
-            "isim@a.example",
-            "`x_y`",
-            "`x_z`",
-            "\n```sh\nls -a # all\ncd x\n```\n",
-            "\n```sh\nls -a # alles\ncd y\n```\n",
-            "\n```\na = 1\nb = 2\n```\n",
-            "\n```\na = 1\nc = 2\n```\n",
-            "\n````js\nx()\n````\n",
-            "\n```\n",
-            "ü",
-            "日本",
-            "\r\n",
-            "%",
-        ];
-        let mut seed = 7_u64;
-        let mut random = |below: usize| {
-            seed ^= seed << 13;
-            seed ^= seed >> 7;
-            seed ^= seed << 17;
-            (seed % below as u64) as usize
+    fn many_blocks_and_long_lines_are_compared_at_once() {
+        let blocks = |word: &str| -> String {
+            let blocks = (0..5_000).map(|i| format!("```sh\n{word}_{i}\n```\n"));
+            blocks.collect()
         };
-        let mut repaired = 0;
-        for _ in 0..20_000 {
-            let source: Vec<usize> = (0..1 + random(7)).map(|_| random(PIECES.len())).collect();
-            let mut output = source.clone();
-            for _ in 0..random(3) {
-                let place = random(output.len());
-                output[place] = random(PIECES.len());
-            }
-            let words = |pieces: &[usize], word: &str| -> String {
-                let pieces = pieces.iter().map(|i| format!("{word}{}", PIECES[*i]));
-                pieces.collect()
-            };
-            let (source, output) = (words(&source, " a "), words(&output, " b "));
-            assert_eq!(repair(&source, &source, true), source);
-            let result = repair(&source, &output, true);
-            repaired += usize::from(result != output);
-            assert_eq!(repair(&source, &result, true), result, "{source}\n{output}");
-            // The spans that may change, and the text around them.
-            let split = |text: &str| -> (Vec<String>, Vec<String>) {
-                let (mut around, mut inside, mut from) = (String::new(), Vec::new(), 0);
-                let mut parts = Vec::new();
-                for span in spans(text) {
-                    let written = &text[span.range.clone()];
-                    let may_change = match span.kind {
-                        SpanKind::Fence => written.starts_with("```sh"),
-                        SpanKind::Placeholder => syntax_of(written).is_some(),
-                        SpanKind::Tag => true,
-                        _ => false,
-                    };
-                    if may_change {
-                        around.push_str(&text[from..span.range.start]);
-                        parts.push(std::mem::take(&mut around));
-                        inside.push(written.to_string());
-                        from = span.range.end;
-                    }
-                }
-                parts.push(text[from..].to_string());
-                (parts, inside)
-            };
-            let ((before, was), (after, is)) = (split(&output), split(&result));
-            assert_eq!(before, after, "{source}\n{output}");
-            for (was, is) in was.iter().zip(&is).filter(|(was, is)| was != is) {
-                let name = |tag: &str| tag.trim_start_matches(['<', '/']).to_string();
-                let tag = is.starts_with('<') && was.starts_with('<');
-                assert!(source.contains(is.as_str()) || tag, "{source}\n{was} {is}");
-                assert!(!tag || name(was) != name(is), "{was} {is}");
-            }
+        assert!(changed_code(&blocks("a"), &blocks("b")));
+        assert!(!changed_code(&blocks("a"), &blocks("a")));
+        for piece in ["a(b); ", "' ", "\" x", "/* ", "` ", "<<EOF ", "echo x;"] {
+            let block = format!("```js\n{}\n```", piece.repeat(20_000));
+            assert!(!changed_code(&block, &block), "{piece}");
         }
-        assert!(repaired > 200, "{repaired}");
     }
 
     /// Following every unclosed mark to the end of the text would take
@@ -1843,7 +1848,6 @@ mod tests {
             .replace("%a_", "{a")
             .replace('%', "}");
         assert_eq!(lost(&names, &other, Often::AsBefore).len(), MAX_LOST);
-        assert_eq!(repair(&names, &other, true), other);
     }
 
     #[test]
@@ -1872,16 +1876,13 @@ mod tests {
         assert_eq!(without_fence(block, "Run:\n```sh\nls\n```"), block);
     }
 
-    /// Text from a web page has no-break or ideographic spaces there. The
-    /// blocks must pair up the same way in both texts.
+    /// Text from a web page has no-break or ideographic spaces there.
     #[test]
     fn any_white_space_may_stand_before_a_fence() {
         let code = "```sh\ncargo run --release\n```";
         for space in ["", "  ", "\t", "\u{a0}", "\u{3000}", "\u{2003}\u{202f}"] {
             let source = format!("{space}{code}\n\nRun this first.\n\n{code}");
             assert_eq!(fences(&source).len(), 2, "{space:?}");
-            let output = format!("{code}\n\nFühre das zuerst aus.\n\n{code}");
-            assert_eq!(repair(&source, &output, true), output, "{space:?}");
         }
     }
 }

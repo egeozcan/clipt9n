@@ -1,7 +1,7 @@
 //! Translator orchestration.
 //!
 //! Cuts a long text → renders a prompt for each part → calls the provider
-//! → post-processes, repairs and checks the reply.
+//! → post-processes and checks the reply.
 //!
 //! M1 callers wire one of:
 //!   - `Action::Translate { code: "de" }`
