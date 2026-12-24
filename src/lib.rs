@@ -16,6 +16,7 @@ pub mod platform;
 mod scan;
 pub mod secrets;
 pub mod spans;
+pub mod split;
 pub mod state;
 pub mod translator;
 pub mod tray;

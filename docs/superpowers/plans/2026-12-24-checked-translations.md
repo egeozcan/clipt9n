@@ -185,8 +185,9 @@ tokens); `instruction_tokens` calls it from now on. There is no second one.
 4. Never cut inside a protected span (3.3), a fenced code block or a `\r\n`.
 5. The whitespace at a cut is `after`. `parts.map(|p| p.text + p.after).concat() == text` always.
 
-Sentence end: `. ! ? …` plus closing quotes, followed by whitespace and not a lowercase letter or digit, and not after a single
-letter or digit ("z. B.", "24. Dezember"); or `。！？` anywhere.
+Sentence end: `. ! ? …` plus closing quotes, followed by whitespace and not a lowercase letter or digit, and a `.` not after a
+single letter or a number ("z. B.", "24. Dezember"); or `。！？` anywhere. Never before a combining mark or a joiner. A gap made of
+no-break spaces only counts as "any character boundary".
 
 *Measured* on 9,000 random texts (5,001–60,000 characters): no part over 5,000, 0.03 % with one under 1,500, average 3,210.
 *Examples.* 40,000 Latin characters: 12 parts. Thirteen paragraphs of 3,100: 13 parts. 3,000 Chinese characters: weight 12,000,
@@ -226,6 +227,16 @@ syntax, so the number matters. A lone self-closing tag with an unknown name is *
 `<laugh/>` is a word, and 100 of the 214 tuning texts that hold such a tag came back with it changed. A lost `<Trans/>` goes
 unnoticed.
 
+**Limits and details.**
+- *Fences* follow CommonMark: any line end, may be indented, the closing one has at least as many marks, and a line of backticks
+  with another backtick behind them opens none.
+- *Tags:* which names have a partner is read from the source for both sides, so `<b>Hi</b>` → `<b>Hallo` reports only `</b>`.
+- *URLs* followed directly by letters of a script without spaces (`https://a.example/xを開く`): only the part before them has to come
+  back, and such a URL is not repaired.
+- A placeholder has at most 400 bytes and a tag at most 40 attributes, so that text full of unclosed marks is scanned in linear
+  time.
+- Characters, digits and line ends as all these modules see them are in `scan.rs`.
+
 Nothing is masked before sending. Sentinel tokens cost tokens, take grammar cues away ("{count} files") and small models mangle
 them more often than the originals. Instead: verify, then repair locally. `repair` (built-in templates only, never Custom):
 - same number of fences → each one **that holds code** is restored from the source. It holds code if its info string is a word
@@ -234,7 +245,9 @@ them more often than the originals. Instead: verify, then repair locally. `repai
   translation stays and is checked like ordinary text.
 - exactly one distinct span missing and exactly one new one of the same kind → replaced in place (`{isim}` → `{name}`, `\_` in a
   URL → `_`). An opening and closing tag of one name count as one.
-- anything else is a finding; no repair guesses a position.
+- anything else is a finding; no repair guesses a position. Inline code is only replaced by a one-line candidate with at most two
+  words more; a result span that contains a span of the source is not "new"; a repair of a tag changes its name only; one that does
+  not leave its kind complete is dropped.
 
 **Bug in 0.2.0, fixed in step 1:** `post_process` strips quotes around the whole reply unless the source starts with the *same*
 character. A source that starts with `“` or `„` loses real quotes whenever the model writes `"`, and a text that merely begins
