@@ -281,6 +281,7 @@ src/screen_text/languages.rs   codes, names, ranking, install commands (pure)
 src/platform/screen/mod.rs     the only cfg switch
 src/platform/screen/tool.rs    run_tool(), ScratchPicture (Linux and macOS)
 src/platform/screen/apart.rs   run_apart(): a call that can't be interrupted, on a thread that can be left behind
+src/platform/screen/dragging.rs  what dragging over the overlay means, pixel formats (pure, tested on every system)
 src/platform/screen/vision.rs  what screencapture and Vision answer (pure, tested on every system)
 src/platform/screen/live.rs    tests only: the pictures of the pages for the recogniser of the system
 src/platform/screen/{macos,windows,linux}.rs    capture and one Engine each
@@ -494,13 +495,15 @@ function with the cases of §2.4 as its tests.
 
 **Windows**
 
-- **`unsafe` is limited to two functions:** `copy_screen() -> Rgb` (`BitBlt` of the virtual screen into memory) and
-  `select_area(&Rgb) -> Option<Rect>` (the overlay). Everything after that is §5.5.
+- **`unsafe` is limited to two functions:** `copy_screen() -> Option<Rgb>` (`BitBlt` of the virtual screen into memory) and
+  `select_area(&Rgb, cancelled, deadline) -> Result<(Area, scale), _>` (the overlay with its window procedure inside; the
+  scale is that of the monitor under the middle of the area). Everything after that is §5.5.
 - The overlay is a topmost tool window showing the copy, dimmed, with the chosen area bright and a cross cursor. Double
   buffered; coordinates are physical pixels (winit makes the process per-monitor DPI aware). Esc or right click cancels; a
   50 ms timer also checks Esc with `GetAsyncKeyState` in case the window did not get focus, and closes it after 2 min.
   Areas under 8×8 px count as a click: the overlay stays. All handles are owned by RAII types and gone before recognition.
-- `Windows.Media.Ocr`, blocking on the worker in a multithreaded apartment. `installed()` is
+- `Windows.Media.Ocr`, on a thread of `run_apart`, so that Cancel and the time limit work there too. The `windows` crate
+  enters the multithreaded apartment by itself. `installed()` is
   `AvailableRecognizerLanguages`; the limit for §5.5 is `MaxImageDimension()`. Windows reports no confidence →
   `Quality::Unknown`, which counts as readable. So on Windows there is no `Some words were hard to read`, and step 6 of §5.4 can't
   recognise a script that isn't installed. The other two lines of §3.2 work there.
@@ -682,15 +685,16 @@ There is no language setting, threshold, tool path or engine option: each would 
 
 ### 9.2 Against the real thing
 
-`test-windows` belongs to native-selection; this plan adds steps to it. The Linux tests have a job of their own, so that they
-don't depend on that change. **When both are on `main`**, `test-linux` runs every test with `CLIPT9N_DESKTOP_TESTS=1` and
-needs the packages of `screen-text-linux`, or leaves out `--test screen_text_x11`.
+The Linux and the Windows tests have jobs of their own (`screen-text-linux`, `screen-text-windows`), so that they don't
+depend on native-selection, which adds `test-linux` and `test-windows`. **When both are on `main`**, `test-linux` runs every test with `CLIPT9N_DESKTOP_TESTS=1` and
+needs the packages of `screen-text-linux`, or leaves out `--test screen_text_x11`; `test-windows` runs the overlay tests too,
+because of its filter `platform::`.
 
 | Where | What |
 |---|---|
 | `screen-text-linux` (Xvfb, `CLIPT9N_DESKTOP_TESTS=1`, `maim`, `tesseract` with eng, deu, tur, jpn; `tests/screen_text_x11.rs` draws the windows and moves the pointer through `x11rb`, a dev-dependency) | `ScratchPicture`: modes, `take`, drop on panic, sweep ignores foreign folders and symlinks. `run_tool`: cancel, timeout, pipe held open by a grandchild, output limit. End to end: window with known text → drag → expected text; Esc; no text; shortcut held for 2 s; missing tools via an empty `PATH`. **Under load:** with two busy threads per core, three pictures of the fixtures are read within a generous limit (with four threads of Tesseract they don't finish in a minute). Every test says `X11: RAN` or `X11: SKIPPED`; the job fails if one was skipped |
 | `test-macos`, separate step `--ignored vision_` | prints macOS version and `supportedRecognitionLanguages`. Reads five PNG fixtures (15–25 KB each): English prose in two columns, a German letter, Turkish, Japanese, a dark chat (no page is German in two columns). Turkish: exact text if listed, else `not_installed`. Prints box height / font size and how far boxes reach below the line, for §5.8, into the job summary. First `continue-on-error`; made blocking after it has passed on `main` |
-| `test-windows` (`platform::` is already in its filter) | overlay opens on a real desktop, takes posted mouse messages, returns the area, Esc cancels, no handles leak over 50 runs. A step before it tries `Add-WindowsCapability -Online -Name Language.OCR~~~en-US~0.0.1.0` (may fail). The test then prints `Windows OCR: read the fixture` or `Windows OCR: NOT RUN, no language installed` and the step writes that line into the job summary |
+| `screen-text-windows` | overlay opens on a real desktop, takes posted mouse messages, returns the area; a click doesn't end it; Esc, right click, cancel and the time limit do; a copy of the screen shows the area bright and the rest dimmed; no handles leak over 50 runs. A step before it tries `Add-WindowsCapability -Online -Name Language.OCR~~~en-US~0.0.1.0` (may fail). The test then reads the pictures it has a language for and prints `Windows OCR: read the fixture` or `Windows OCR: NOT RUN, no language installed` and the step writes that line into the job summary |
 
 ### 9.3 Existing tests
 

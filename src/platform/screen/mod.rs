@@ -15,9 +15,9 @@ mod macos;
 use macos as system;
 
 #[cfg(windows)]
-mod unavailable;
+mod windows;
 #[cfg(windows)]
-use unavailable as system;
+use self::windows as system;
 
 #[cfg(unix)]
 mod tool;
@@ -25,8 +25,10 @@ mod tool;
 mod tool_tests;
 
 // Tested on every system.
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", windows, test))]
 mod apart;
+#[cfg(any(windows, test))]
+mod dragging;
 #[cfg(test)]
 mod live;
 #[cfg(any(target_os = "macos", test))]

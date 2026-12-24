@@ -34,12 +34,11 @@ pub(super) fn expected(page: &str) -> String {
     text.split_once('\n').unwrap().1.to_string()
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 mod asking {
     use super::fixtures;
-    use crate::screen_text::page_tests::word_from;
     use crate::screen_text::read::{read, Watch};
-    use crate::screen_text::{Engine, Grey, OcrWord, ScreenText, ScreenTextError};
+    use crate::screen_text::{Engine, Grey, ScreenText, ScreenTextError};
 
     fn picture(page: &str) -> Grey {
         let file = fixtures().join(format!("pictures/{page}.png"));
@@ -68,10 +67,12 @@ mod asking {
     /// How boxes around whole lines relate to the size of the font: their
     /// height, and how far they reach below the line the letters stand on.
     /// The middle values of the page, for the constants in `layout.rs`.
+    #[cfg(target_os = "macos")]
     pub fn line_boxes(page: &str, font_size: f32, engine: &mut dyn Engine) -> Option<(f32, f32)> {
+        use crate::screen_text::page_tests::word_from;
         let record = fixtures().join(format!("words/{page}@1.txt"));
         let record = std::fs::read_to_string(record).unwrap();
-        let words: Vec<OcrWord> = record
+        let words: Vec<crate::screen_text::OcrWord> = record
             .lines()
             .filter(|row| row.starts_with(['G', 'D', 'B']))
             .map(word_from)
@@ -104,7 +105,7 @@ mod asking {
         Some((median(heights)?, median(below)?))
     }
 }
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 pub(super) use asking::*;
 
 #[test]
