@@ -1,0 +1,41 @@
+look Normal en de tr ja
+line
+G 9 8.5 15 20 $
+G 25 10.5 47 21 npm
+G 57 10.5 77.5 18.5 run
+G 87 8 124.5 18.5 build
+line
+G 8 27 68 40 warning:
+G 79 27 85.5 37.5 3
+G 95 27 156 40 packages
+G 165 29.5 187.5 37.5 are
+G 196 28 218 37.5 out
+G 228 27 242 37.5 of
+G 251 27 281 37.5 date
+line
+G 9 49 52 56 error:
+G 64 47 108.5 56 cannot
+G 119.5 46 147.5 56 find
+G 157.5 46 203 56 module
+G 215 46 333.5 59 './config/local'
+line
+G 26 65 85 78 required
+G 95 65 109 78 by
+G 119 65 271 78 src/server/start.js,
+G 283 65 312.5 75 line
+G 322.5 65 336 75 18
+line
+G 9 84 46 94.5 Build
+G 56 84 109 97 stopped
+G 118 84 156.5 94.5 after
+G 165 84 187 94 4.2
+G 197 84 256 94.5 seconds.
+line
+G 8.5 103 44 113 Hint:
+G 56 105.5 86 116 copy
+G 95 103 226 116 config/example.js
+G 236 103 257.5 113.5 and
+G 267 103 312 116 adjust
+G 322 103 344 113.5 the
+G 353 103 396.5 116 paths.
+unread 0

@@ -1,0 +1,5 @@
+[]
+Leave without saving?
+You changed two fields. They go back to the old values if you leave now.
+
+Stay	Leave	Save and leave

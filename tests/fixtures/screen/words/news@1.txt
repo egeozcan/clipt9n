@@ -1,0 +1,61 @@
+look Normal en de tr ja
+line
+G 8 77 52 88.5 Trains
+G 57 77 90.5 88.5 back
+G 95 80 112 88.5 on
+G 118 77 182 88.5 schedule
+line
+G 8 98 33 107 After
+G 37 99 55 107 two
+G 59 98 84 110 days
+G 87.5 98 97 107 of
+G 101 98 138 110 delays,
+G 142.5 98 186 107 services
+G 190 100 206 107.5 are
+line
+G 8.5 115 47 127 running
+G 52 115 96.5 127 normally
+G 100.5 115 132 126.5 again,
+G 136.5 115 152 124 the
+G 156 116 200.5 126.5 operator
+line
+G 8.5 132 32.5 141.5 said.
+line
+G 232.5 77 275 88.5 Storm
+G 279 77 336 91.5 warning
+G 342 77 376 88.5 lifted
+line
+G 232 98 252 107 The
+G 256 99.5 284.5 107.5 coast
+G 288 98 318 110 guard
+G 322.5 98 341 107.5 has
+G 345 98 395 109.5 reopened
+G 399 98 415 107 the
+line
+G 232.5 115 275 124.5 harbour.
+G 280 115 316.5 124 Ferries
+G 320.5 115 348 124.5 leave
+G 352.5 117 381 127 every
+G 385 115 408.5 124 hour
+line
+G 232.5 132 255.5 141 from
+G 260 134 288.5 141 noon.
+line
+G 457 77.5 516 88.5 Museum
+G 521.5 80 565 91 opens
+G 570 77 595 88.5 late
+line
+G 456 98 495 107 Visitors
+G 499 100 517.5 107.5 can
+G 522 100 540 107 see
+G 544 98 560 107 the
+G 564 100 586 107 new
+G 589.5 98 639.5 107 exhibition
+line
+G 456.5 115 477 124 until
+G 481.5 116.5 497.5 124 ten
+G 501.5 116 511 124.5 at
+G 515 115 541 127 night
+G 544 117 557 124 on
+G 561.5 115 602.5 127 Fridays.
+unread 0

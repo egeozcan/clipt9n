@@ -212,7 +212,7 @@ reachable, and nothing is armed. The first button has focus. **Try again** start
 | Case | Title | Text | Buttons |
 |---|---|---|---|
 | Nothing found | `No text found` | `Drag closely around the words. If they are small, zoom in first.` On Linux and Windows also: `clipt9n looked for English and German.` | Try again |
-| Unreadable (fewer than half of the characters readable after the last look) | `The text couldn't be read` | `It may be too small or blurred, or in a language that isn't installed for text recognition (installed: English, German).` macOS: only `It may be too small or blurred. Zoom in and try again.` | Try again |
+| Unreadable (fewer than half of the characters readable after the last look) | `The text couldn't be read` | `It may be too small or blurred, or in a language that isn't installed for text recognition (installed: English and German).` macOS: only `It may be too small or blurred. Zoom in and try again.` | Try again |
 | macOS, no permission | `Allow clipt9n to read the screen` | `macOS calls this Screen Recording. clipt9n takes one picture of the area you drag over, reads the text on this Mac and deletes the picture. It is never sent or saved.` | Allow screen access… |
 | macOS, still none after asking | `Screen access is still off` | `Turn on clipt9n in System Settings, Privacy & Security, Screen Recording. If it is already on, remove it with − and add it again. Then quit clipt9n and open it again.` | Open System Settings, Try again |
 | Linux, no capture tool | `A screenshot tool is missing` | `Install maim, then try again: sudo apt install maim` (tool by session, command by distribution) | Copy command, Try again |
@@ -290,11 +290,13 @@ platform files only take a picture and ask one engine once. `Platform` does not 
 pub struct Grey { pub w: usize, pub h: usize, pub px: Vec<u8> }
 pub enum Quality { Good, Doubtful, Bad, Unknown }      // set by each engine
 pub struct OcrWord { pub text: String, pub rect: Rect /* px, origin top left */, pub quality: Quality }
-pub struct OcrLine { pub words: Vec<OcrWord> }         // Vision: one entry holding the whole line
+pub struct OcrLine { pub words: Vec<OcrWord>, pub whole: bool } // Vision: one entry holding the whole line, `whole`
 
 pub trait Engine {
     fn installed(&self) -> Result<Vec<String>, ScreenTextError>;      // ISO 639-1
-    fn at_once(&self) -> usize;                        // languages per call: Tesseract 4, Windows 1, Vision all
+    fn at_once(&self) -> usize;                        // languages per call: Tesseract 4, Windows 1, Vision usize::MAX
+    fn max_side(&self) -> usize;                       // longest side of a picture; default: no limit
+    fn tells_quality(&self) -> bool;                   // default true; Windows false (step 2 of §5.4)
     fn recognise(&mut self, picture: &Grey, languages: &[String]) -> Result<Vec<OcrLine>, ScreenTextError>;
 }
 pub struct ReadRequest {
@@ -407,13 +409,17 @@ On macOS steps 2 and 3 only lead to the note: Vision gets every language at once
 
 ### 5.5 Pictures (`picture.rs`)
 
-- `prepare(rgb, area, scale) -> Grey`, **the only place that crops, pads and scales, on all systems**: crop; grey; invert if
-  the most common colour of the edge is dark; 12 px border in that colour; 2x (Catmull-Rom) if `scale < 1.5` and the result
-  stays under 12 megapixels and the engine's own limit.
-- `inside(rgb) -> Option<Rect>`: bounding box of everything that differs from the most common edge colour by more than 12,
+- `crop(rgb, area) -> Grey` is the first thing that touches a picture; the coloured one is freed before recognition.
+- `prepare(grey, area, scale, limit)`, **the only place that pads and scales, on all systems**: invert if the most common
+  colour of the edge is dark; 12 px border in that colour; 2x (Catmull-Rom) if `scale < 1.5` and the result stays under 12
+  megapixels and the engine's own limit. A picture above that limit is halved until it fits: an engine may take less than
+  a large screen. The result knows the way back from its pixels to those of the area, so everything after a look counts
+  in pixels of the area.
+- `inside(grey) -> Option<Area>`: bounding box of everything that differs from the most common edge colour by more than 12,
   less 3 points on each side.
-- `local_background(rgb) -> Grey`: tiles of 8 points; the background of a tile is the most common grey (16 classes) of the
-  3×3 tiles around it; the result is the distance to it, dark on white, stretched to the 99.5th percentile.
+- `Contrast::new(grey)`, measured once per picture, with `picture()` for the local look and `unread()`: tiles of 8 points;
+  the background of a tile is the most common grey (16 classes) of the 3×3 tiles around it; the result is the distance to
+  it, dark on white, stretched to the 99.5th percentile.
 - **A solid shape is its own background**, in both functions around this line.
   - *Find it by its colour:* a connected area (4 neighbours) in which every pixel is within 6 grey levels of one grey, 10–44
     points high, at least 1.2 times as wide as high, filling half of its box, and three quarters with its holes closed.
@@ -428,7 +434,7 @@ On macOS steps 2 and 3 only lead to the note: Vision gets every language at once
   - *The rim and 2 points around it* become 0, or the blended edge stays as a frame and the word isn't read.
   - Without this rule, white words on a small coloured label belong to the background, because the label is a minority in its
     neighbourhood: they are neither read nor missed.
-- `unread(rgb, words) -> usize`: connected shapes that differ from their local background by more than 50 of 255 grey
+- `unread(words) -> usize`: connected shapes that differ from their local background by more than 50 of 255 grey
   levels, with a height of 0.35–1.3 and a width of 0.08–1.6 of the font size (13 points if nothing was read); minus those
   that a word's box covers; counted only in rows of 4 or more (gaps under 0.6 font sizes, overlapping heights).
 
@@ -496,7 +502,7 @@ A recursive cut instead of the first draft's block rules. On the same words it r
 with vertical overlap) gave 90.0 and 81.6 %: it fixes chats, not tables with wrapped cells, lists or sidebars.
 
 *em* is the font size. It comes from a word's box **and its letters** (`x` 0.53 em, `d` or a capital 0.72, `t` 0.66, `Ä` 0.92,
-descender +0.21, comma +0.13, CJK 0.92), so "news" and "Üdy" give the same size and baseline. Boxes that hold a whole line
+descender +0.21, comma +0.13, CJK, Hangul and Thai 0.92), so "news" and "Üdy" give the same size and baseline. Boxes that hold a whole line
 (Vision) use one factor, taken from the CI fixtures. The page's *em* is the median.
 
 1. **Clean:** drop `Bad` words without a letter or digit. This removes icons read as symbols. At the very start and end of the text
@@ -519,12 +525,13 @@ descender +0.21, comma +0.13, CJK 0.92), so "news" and "Üdy" give the same size
    round bullets), if the longest line has under 25 characters, if three or more lines all start with a capital, and if the
    first word of the next line would have fitted on the line above (short line, then longer text: greeting,
    signature). Otherwise the lines are one sentence and are joined.
-7. **Joining:** a space; nothing between CJK or Thai characters; `Über-` + `setzung` → `Übersetzung`; hyphen kept
+7. **Joining:** a space; nothing between CJK or Thai characters (Thai words in one line get a space where there is a gap); `Über-` + `setzung` → `Übersetzung`; hyphen kept
    before a capital or digit; `Vor- und` keeps hyphen and space (und, oder, and, or, ve, veya, y, et, ou). A sentence that
    runs from one column to the next is joined too.
 8. **Between paragraphs:** an empty line, or a single break if they are close or both are single lines.
 
-If most letters are right-to-left, columns and cells go from right to left. That, Thai and Korean were not run on real
+If most letters are right-to-left, columns and cells go from right to left, and inside a piece the words keep the order of the
+engine, which knows where a name or a number runs the other way. That, Thai and Korean were not run on real
 output; they need the tests of §9.1 most.
 
 This is what makes the result good to translate: a sentence broken over five screen lines arrives as one sentence, and a
@@ -612,14 +619,18 @@ There is no language setting, threshold, tool path or engine option: each would 
   - `small.html`: the licence phrase in the first sentence → `This program is tested every evening on five old computers.`
   - `nav`, `table`, `table2`: `Northwind` is a known sample company → `Tarnholt`.
   - `de.html`: `030 1234567` → `030 23125 617`, from the Berlin range the Bundesnetzagentur keeps for films and books.
-  - Neutral file names: `wa`, `wadark`, `imsg`, `tgreply`, `signalde` and the author's `slack` → `chat_2` to `chat_7`.
+  - `table`, `table2`: the booking reference `NW-2212` of the same company → `TH-2212`.
+  - Neutral file names: `wa`, `wadark`, `imsg`, `tgreply`, `signalde` and the author's `slack` → `chat_2` to `chat_7`; the
+    second Korean page → `ko_mail`.
 
-  In the repo: the HTML, Tesseract's word boxes at 1x and 2x (one line per word, about 150 KB in all) and the expected text,
-  checked by eye. Known mistakes stay in the expected files, so a change is seen. No page from the web, no picture made by
-  others, no font file: the pages name free fonts (Liberation, Noto CJK, DejaVu, Inter, Carlito …) that the recording computer has.
+  In the repo: the HTML, Tesseract's word boxes for every look at 1x and 2x (one line per word, about 220 KB in all) and the
+  expected text, checked by eye. The replay fails if another look is asked for than the recorded one. Known mistakes stay
+  in the expected files, so a change is seen. No page from the web, no picture made by others, no font file: the pages name
+  free fonts (Liberation, Noto CJK, DejaVu, Inter, Carlito …) that the recording computer has.
   `scripts/record-screen-fixtures.sh` renders and records them again; it is a development tool, CI only uses the recorded boxes.
 - `layout` in addition: German and Turkish hyphenation; Thai, Korean; Arabic columns and table; one word; no lines; 5,000 lines
-  in under 100 ms; seeded random boxes never panic and never lose a word; a high `|` at both ends goes, `| told you` stays.
+  in about 100 ms (release build; the test allows a slow debug build 20 s, quadratic steps would need minutes); seeded random
+  boxes never panic and never lose a word; a high `|` at both ends goes, `| told you` stays.
 - `picture`: border, invert, scale and its limits; `inside` with a square, a pill, no frame, a frame at the edge;
   `local_background` and `unread` on small drawn pictures: light bubble on dark, faint grey on dark, white on a small label, a label
   that is too flat, too narrow or hollow, table lines, a gradient, noise. Five grey PNGs of the pages above (6–22 KB each: chat,

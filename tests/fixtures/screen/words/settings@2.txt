@@ -1,0 +1,69 @@
+look Normal en de tr ja
+line
+G 18 26 35 45 &
+G 45 26 128 44 General
+line
+B 20 80 42 100 _)
+G 54 78 183 96 Notifications
+line
+D 23 129 39 153 (
+G 54 130 131 153 Privacy
+line
+G 22 183 36 200 B
+G 49 182 125 205 Display
+line
+G 17 234 25 252 i
+G 31 234 93 252 About
+line
+G 377 16 500 41 General
+line
+G 377 84 427 101 Start
+G 433 83 489 101 when
+G 491 79 500 110 |
+G 512 83 541 106 log
+G 551 83 567 101 in
+line
+G 377 116 413 132 The
+G 421 120 456 136 app
+G 464 120 522 136 opens
+G 531 116 593 132 hidden
+G 603 120 617 132 in
+G 625 116 654 132 the
+G 663 120 714 132 menu
+G 724 116 757 132 bar.
+line
+G 378 180 482 202 Language
+line
+G 377 212 463 232 Changes
+G 471 212 522 232 apply
+G 530 212 572 228 after
+G 580 216 591 228 a
+G 599 214 664 228 restart.
+line
+G 377 275 444 293 Check
+G 451 276 478 293 for
+G 487 275 570 298 updates
+G 578 275 717 298 automatically
+line
+G 377 309 427 324 Once
+G 429 304 441 332 a
+G 454 308 491 328 day,
+G 500 308 534 324 and
+G 543 308 582 328 only
+G 590 312 611 324 on
+G 621 308 723 324 unmetered
+G 731 308 852 324 connections.
+line
+G 377 372 459 394 Storage
+G 468 371 517 389 used
+line
+G 1084 195 1160 218 English
+G 1169 195 1216 218 (UK)
+G 1224 201 1236 212 v
+line
+G 1075 372 1106 389 1.4
+G 1114 372 1147 389 GB
+D 1156 372 1175 389 of
+G 1189 372 1194 389 5
+G 1202 372 1235 389 GB
+unread 0

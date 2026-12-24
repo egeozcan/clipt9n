@@ -55,6 +55,7 @@ notify-rust = "4.19"
 crossbeam-channel = "0.5"
 anyhow = "1"
 libc = "0.2"
+image = { version = "0.25", default-features = false, features = ["png"] }
 
 [target.'cfg(any(target_os = "linux", target_os = "dragonfly", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))'.dependencies]
 # tray-icon 0.28 needs an explicit Linux/BSD tray backend once default

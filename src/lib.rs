@@ -12,6 +12,7 @@ pub mod hotkeys;
 pub mod llm;
 pub mod notify;
 pub mod platform;
+pub mod screen_text;
 pub mod secrets;
 pub mod state;
 pub mod translator;

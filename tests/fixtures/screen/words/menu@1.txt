@@ -1,0 +1,29 @@
+look Normal en de tr ja
+line
+G 50 21 75 30.5 New
+G 79 20 136 30.5 document
+line
+G 50 44 80.5 56 Open
+G 85.5 45 121 53.5 recent
+line
+D 24 64.5 38 79 円
+G 50 67 78.5 76.5 Save
+G 83 69 90 76 a
+G 93.5 69 132 79 copy...
+line
+G 25 104 34 114 &
+G 47 103 72.5 113 Print
+line
+G 33.5 126.5 66 136.5 Close
+G 70 126.5 113 136.5 window
+line
+G 229 21 264 30 Ctrl+N
+line
+D 259 47 264 52 »
+line
+G 196 67 264 76 Ctr+Shift+S
+line
+G 229.5 104 264 113 Ctrl+P
+line
+G 227.5 127 264 136 Alt+F4
+unread 0

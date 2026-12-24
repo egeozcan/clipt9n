@@ -1,0 +1,45 @@
+look Normal en de tr ja
+line
+G 26.5 29 85 43 Bilgisayar
+G 89 29 138 42.5 yeniden
+G 142.5 29 204 43 baslatilsin
+G 208.5 29.5 230 40 mi?
+line
+G 26 55 105 64 Güncellemenin
+G 109 55 186 64 tamamlanması
+G 190.5 55 207.5 66.5 icin
+G 211 55 252.5 66 yeniden
+G 256.5 55 304 66.5 baslatma
+G 307.5 55 358 66.5 gerekiyor.
+line
+G 26 73 47.5 84.5 Açık
+G 51.5 73 114 84.5 belgelerinizi
+G 118 73.5 143 82 önce
+G 146.5 73 196 84 kaydedin.
+line
+G 231.5 110 263 125.5 Sonra
+G 302 112 330 123 Şimdi
+G 334 112 364.5 123 başlat
+look Normal tr en de ja
+line
+G 26.5 29 85 43 Bilgisayar
+G 89 29 138 42.5 yeniden
+G 142.5 29 204 43 başlatılsın
+G 208.5 29.5 230 40 mı?
+line
+G 26 55 105 64 Güncellemenin
+G 109 55 186 64 tamamlanması
+G 190.5 55 207.5 66.5 için
+G 211 55 252.5 66 yeniden
+G 256.5 55 304 66.5 başlatma
+G 307.5 55 358 66.5 gerekiyor.
+line
+G 26 73 47.5 84.5 Açık
+G 51.5 73 114 84.5 belgelerinizi
+G 118 73.5 143 82 önce
+G 146.5 73 196 84 kaydedin.
+line
+G 231.5 110 263 125.5 Sonra
+G 302 112 330 123 Şimdi
+G 334 112 364.5 123 başlat
+unread 0

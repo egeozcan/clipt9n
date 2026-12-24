@@ -1,0 +1,59 @@
+look Normal en de tr ja
+line
+G 28 49 101 68 Travel
+G 112 49 169 68 desk
+line
+G 29 84 80 102 Your
+G 90 84 177 107 booking
+G 188 88 203 102 is
+G 214 84 324 102 confirmed
+line
+G 30 148 79 166 Ines
+G 89 148 169 166 Duarte
+line
+G 31 182 95 200 Notes
+G 104 182 153 200 from
+G 163 182 197 200 the
+G 206 182 315 205 workshop
+line
+G 29 246 117 269 Garage
+G 127 245 188 264 Holm
+line
+G 29 280 80 298 Your
+G 89 284 123 298 car
+G 133 284 149 298 is
+G 159 280 221 303 ready
+line
+G 463 44 536 67 Your
+G 549 42 676 74 booking
+G 690 42 715 67 is
+G 727 42 888 67 confirmed
+line
+G 463 102 507 121 The
+G 516 102 567 121 train
+G 576 104 597 121 to
+G 608 102 684 121 Lisbon
+G 695 101 770 121 leaves
+G 780 104 801 121 at
+G 810 107 879 121 seven
+G 890 102 907 121 in
+G 917 102 953 121 the
+G 963 102 1054 126 evening
+G 1064 102 1116 121 from
+G 1127 101 1221 126 platform
+line
+G 464 142 518 161 nine.
+G 530 141 609 161 Please
+G 620 142 647 161 be
+G 656 142 716 161 there
+G 725 144 802 166 twenty
+G 812 142 904 161 minutes
+G 913 141 987 161 earlier
+G 995 142 1041 161 with
+G 1051 147 1065 161 a
+G 1073 141 1126 161 valid
+G 1138 144 1245 166 passport.
+line
+G 491 221 558 242 Show
+G 565 221 628 242 ticket
+unread 0

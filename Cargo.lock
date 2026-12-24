@@ -905,6 +905,7 @@ dependencies = [
  "egui",
  "egui_kittest",
  "global-hotkey",
+ "image",
  "keyring",
  "libc",
  "minijinja",

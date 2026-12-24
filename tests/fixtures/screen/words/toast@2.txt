@@ -1,0 +1,11 @@
+look Normal en de tr ja
+line
+G 436 262 546 287 Message
+G 557 261 645 281 deleted
+unread 4
+look Local en de tr ja
+line
+G 436 262 546 287 Message
+G 557 261 646 281 deleted
+G 701 261 765 281 Undo
+unread 0
