@@ -320,7 +320,14 @@ fn an_actions_own_connection_and_model_are_kept_for_every_part() {
         Good,
         Fails(400),
     ]);
-    t.send(1, &chapters(&FIVE));
+    t.f.desktop.lock().unwrap().external_copy(&chapters(&FIVE));
+    t.f.pick(1);
+    let AppState::ConfirmingSize { job, parts, .. } = &t.f.app.app_state else {
+        panic!("{}", t.label());
+    };
+    assert_eq!(*parts, Some((5, 5)));
+    assert_eq!(job.origin, "https://api.openai.com");
+    t.confirm();
     t.settle();
     let sent = t.sent();
     assert_eq!(sent.len(), 5, "four parts and one second attempt");
