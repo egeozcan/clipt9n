@@ -6,6 +6,9 @@
 
 use std::ops::Range;
 
+use unicode_segmentation::UnicodeSegmentation;
+
+use crate::checks::is_hard_wrapped;
 use crate::scan::{digit, line_end};
 use crate::spans::spans;
 
@@ -38,9 +41,9 @@ fn char_weight(c: char) -> usize {
 
 /// The text in order. One part, untouched, if it weighs no more than
 /// [`MAX_PART`]; otherwise only a part that is one long protected span
-/// weighs more.
+/// weighs more. White space in front of the text doesn't count.
 pub fn split(text: &str) -> Vec<Part<'_>> {
-    let mut left = weight(text);
+    let mut left = weight(text.trim_start());
     let mut parts = Vec::new();
     let mut start = 0;
     if left > MAX_PART {
@@ -79,6 +82,9 @@ enum Kind {
     BlankLine,
     Line,
     Sentence,
+    /// The end of a line inside a sentence, in a text that was broken into
+    /// short lines.
+    BrokenLine,
     Space,
     Any,
 }
@@ -120,13 +126,18 @@ fn choose(places: &[Place], begin: usize, target: usize) -> Option<usize> {
 /// The start of the text and every place where it can be cut.
 fn places(text: &str) -> Vec<Place> {
     let mut spans = spans(text).into_iter().map(|span| span.range).peekable();
+    // Where one visible character ends and the next one begins.
+    let characters: Vec<usize> = text.grapheme_indices(true).map(|(at, _)| at).collect();
+    let between = |at: usize| at == text.len() || characters.binary_search(&at).is_ok();
+    let wrapped = is_hard_wrapped(text);
+    let mut at = text.len() - text.trim_start().len();
+    let mut sum = weight(&text[..at]);
     let mut places = vec![Place {
         kind: Kind::Any,
-        gap: 0..0,
+        gap: 0..at,
         weight: 0,
-        weight_after: 0,
+        weight_after: sum,
     }];
-    let (mut at, mut sum) = (0, 0);
     while let Some(c) = text[at..].chars().next() {
         while spans.peek().is_some_and(|span| span.end <= at) {
             spans.next();
@@ -137,9 +148,9 @@ fn places(text: &str) -> Vec<Place> {
             let gap = at..at + space;
             let weight = sum;
             sum += self::weight(&text[gap.clone()]);
-            if at > 0 {
+            if between(gap.start) && between(gap.end) {
                 places.push(Place {
-                    kind: kind_of_gap(text, &gap),
+                    kind: kind_of_gap(text, &gap, wrapped),
                     gap,
                     weight,
                     weight_after: sum,
@@ -149,7 +160,7 @@ fn places(text: &str) -> Vec<Place> {
             continue;
         }
         let word = text[..at].chars().next_back();
-        if !protected && word.is_some_and(|before| !before.is_whitespace() && !joined(before, c)) {
+        if !protected && word.is_some_and(|before| !before.is_whitespace()) && between(at) {
             // The closing mark belongs to the sentence.
             let ended = text[..at].ends_with(FULL_STOPS) && !CLOSING.contains(c);
             places.push(Place {
@@ -179,13 +190,7 @@ const FULL_STOPS: [char; 3] = ['。', '！', '？'];
 /// Marks that may follow the end of a sentence.
 const CLOSING: &str = "\"'”’“‘»«›‹)]」』》】）*_";
 
-/// Whether the two make up one visible character: accents, emoji.
-fn joined(before: char, c: char) -> bool {
-    before == '\u{200d}'
-        || matches!(c, '\u{300}'..='\u{36f}' | '\u{200d}' | '\u{fe00}'..='\u{fe0f}' | '\u{1f3fb}'..='\u{1f3ff}')
-}
-
-fn kind_of_gap(text: &str, gap: &Range<usize>) -> Kind {
+fn kind_of_gap(text: &str, gap: &Range<usize>, wrapped: bool) -> Kind {
     let bytes = text[gap.clone()].as_bytes();
     let (mut at, mut lines) = (0, 0);
     while at < bytes.len() {
@@ -193,8 +198,9 @@ fn kind_of_gap(text: &str, gap: &Range<usize>) -> Kind {
         lines += usize::from(end > 0);
         at += end.max(1);
     }
+    let ended = || ends_sentence(&text[..gap.start], &text[gap.end..]);
     match lines {
-        0 if ends_sentence(&text[..gap.start], &text[gap.end..]) => Kind::Sentence,
+        0 if ended() => Kind::Sentence,
         // "10 000" with a space that keeps it together.
         0 if text[gap.clone()]
             .chars()
@@ -203,7 +209,8 @@ fn kind_of_gap(text: &str, gap: &Range<usize>) -> Kind {
             Kind::Any
         }
         0 => Kind::Space,
-        1 => Kind::Line,
+        1 if !wrapped || ended() => Kind::Line,
+        1 => Kind::BrokenLine,
         _ => Kind::BlankLine,
     }
 }
@@ -257,7 +264,7 @@ mod tests {
                 own.start <= s.range.start && text[own.clone()].trim() == &text[s.range.clone()]
             };
             assert!(
-                weight(part.text) <= MAX_PART || spans.iter().any(one_span),
+                weight(part.text.trim_start()) <= MAX_PART || spans.iter().any(one_span),
                 "a part of {}",
                 weight(part.text)
             );
@@ -462,5 +469,107 @@ mod tests {
         ] {
             assert_eq!(last_sentence(text), last);
         }
+    }
+
+    /// `words` in lines of at most `columns` letters.
+    fn wrapped(text: &str, columns: usize) -> String {
+        let mut lines = vec![String::new()];
+        for word in text.split(' ') {
+            let line = lines.last().unwrap();
+            if !line.is_empty() && line.len() + 1 + word.len() > columns {
+                lines.push(String::new());
+            }
+            let line = lines.last_mut().unwrap();
+            if !line.is_empty() {
+                line.push(' ');
+            }
+            line.push_str(word);
+        }
+        lines.join("\n")
+    }
+
+    /// Sentences of many lengths, so that few end with a line.
+    fn prose(length: usize) -> String {
+        let words = "the two of them walked along the river and talked about the weather until \
+                     it was dark and nobody was left on the road to the village";
+        let words: Vec<&str> = words.split(' ').collect();
+        let mut dice = Dice(7);
+        let mut text = String::new();
+        while text.len() < length {
+            let count = 6 + dice.roll(20);
+            let from = dice.roll(words.len());
+            let sentence: Vec<&str> = words
+                .iter()
+                .cycle()
+                .skip(from)
+                .take(count)
+                .copied()
+                .collect();
+            text.push_str(&format!("They said that {}. ", sentence.join(" ")));
+        }
+        text.trim_end().to_string()
+    }
+
+    /// Text from an email or a PDF. A line end says nothing there.
+    #[test]
+    fn a_text_broken_into_short_lines_is_cut_between_sentences() {
+        for columns in [60, 78, 100] {
+            let text = wrapped(&prose(47_000), columns);
+            let parts = checked(&text);
+            assert!(parts.len() > 12);
+            for part in &parts {
+                assert!(
+                    part.text.ends_with('.'),
+                    "{columns}: …{}",
+                    &part.text[part.text.len() - 30..]
+                );
+            }
+        }
+        // Without sentences a line end is still better than a space.
+        let list = wrapped(&"bricks and bags of cement ".repeat(400), 78);
+        let parts = checked(&list);
+        assert!(parts.len() > 1);
+        assert!(parts[..parts.len() - 1]
+            .iter()
+            .all(|part| part.after == "\n"));
+    }
+
+    #[test]
+    fn a_visible_character_is_never_cut() {
+        for character in [
+            "ก็่",  // Thai with marks
+            "नि", // Devanagari with a vowel sign
+            "בָּ",  // Hebrew with points
+            "بَّ",  // Arabic with vowel signs
+            "🇩🇪", // a flag of two letters
+            "👩‍👩‍👧", // a family of three
+            "e\u{301}",
+        ] {
+            let text = character.repeat(MAX_PART);
+            let parts = checked(&text);
+            assert!(parts.len() > 1);
+            for part in parts {
+                assert_eq!(part.text.replace(character, ""), "", "{character}");
+            }
+        }
+    }
+
+    #[test]
+    fn white_space_in_front_of_a_text_does_not_count() {
+        let blank = " ".repeat(6_000);
+        let short = format!("{blank}Hello.");
+        assert_eq!(
+            split(&short),
+            [Part {
+                text: &short,
+                after: ""
+            }]
+        );
+        let sentences = "A sentence of thirty letters. ".repeat(400);
+        let text = format!("{blank}{sentences}");
+        let (with, without) = (checked(&text), checked(&sentences));
+        assert_eq!(with.len(), without.len());
+        assert_eq!(with[0].text.trim_start(), without[0].text);
+        assert_eq!(with[1..], without[1..]);
     }
 }

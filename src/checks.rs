@@ -394,7 +394,7 @@ fn ends_with(text: &str, marks: &str, closing: &str) -> bool {
 
 /// Line ends that only keep the lines short, as in email and PDF: lines of
 /// similar width, broken where the next word had no room.
-fn is_hard_wrapped(text: &str) -> bool {
+pub(crate) fn is_hard_wrapped(text: &str) -> bool {
     let widest = lines(text).into_iter().map(width).max().unwrap_or(0);
     if !(30..=120).contains(&widest) {
         return false;
