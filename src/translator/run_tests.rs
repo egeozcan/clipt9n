@@ -347,6 +347,30 @@ async fn thoughts_without_their_first_mark_are_dropped() {
     }
 }
 
+/// With an own instruction nothing reports missing names.
+#[tokio::test]
+async fn names_count_where_nothing_else_reports_them() {
+    let action = Action::Custom {
+        instruction: "Use the informal form".into(),
+    };
+    let names =
+        "Hello {{first_name}} {{last_name}}, the code for the door of your house is {{code}}.";
+    let first = format!("{names}<|im_end|>");
+    let provider = Scripted::new([
+        Text(first.clone()),
+        Text("Hello, the code for the door of your house is.".into()),
+        Text(first.clone()),
+        Text(names.into()),
+    ]);
+    let setup = Setup::default();
+    for expected in [&first, names] {
+        let parts = JobParts::default();
+        let result = setup.run_with(&provider, &action, names, &parts);
+        assert_eq!(result.await.unwrap().text, expected);
+        assert_eq!(provider.sent().len(), 2);
+    }
+}
+
 /// A changed name is asked for again and then reported, but never put back:
 /// nobody can be sure that it is damage.
 #[tokio::test]

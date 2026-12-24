@@ -885,10 +885,7 @@ fn missing_mentions<'a>(kind: SpanKind, source: Side<'a>, output: Side<'_>) -> V
         if is_word && !is_lowercase_word(core(kind, text)) {
             continue;
         }
-        let mut core = core(kind, text);
-        if kind == SpanKind::Url {
-            core = core.trim_end_matches('/');
-        }
+        let core = core(kind, text);
         let after = output.0[last..].find(core).map(|at| last + at);
         match after.or_else(|| output.0.find(core)) {
             Some(at) => last = at,
@@ -1123,7 +1120,7 @@ pub fn changed_code(source: &str, output: &str) -> bool {
         let code = code_of(block.body, writing);
         let read = || got.iter().map(|block| code_of(block.body, writing));
         let there = there.entry(writing).or_insert_with(|| read().collect());
-        !code.is_empty() && !there.contains(&code)
+        !there.contains(&code)
     })
 }
 
@@ -1221,7 +1218,7 @@ fn here_document(rest: &str, mark: &str) -> Option<usize> {
     let word = rest.strip_prefix(mark)?;
     let word = word.trim_start_matches(['<', '-', '~', ' ', '"', '\'']);
     let word = &word[..word.find(|c| !is_word(c)).unwrap_or(word.len())];
-    if !word.starts_with(char::is_uppercase) {
+    if !word.starts_with(char::is_alphabetic) {
         return None;
     }
     let ends_line = |text: &str| text.is_empty() || text.starts_with(['\r', '\n', ';']);
@@ -1725,6 +1722,9 @@ mod tests {
             let source = format!("{one}{two}");
             assert_eq!(changed_code(&source, &output), changed, "{output}");
         }
+        // No here-document.
+        let shift = |call: &str| block("cpp", &format!("x = a << B;\n{call}\nB;"));
+        assert!(changed_code(&shift("y()"), &shift("z()")));
         // Not known to be code, or text between tags.
         for label in ["", "text", "Markdown", "email", "yaml", "mermaid", "csv"] {
             let (one, other) = (block(label, "a = 1"), block(label, "b = 2"));
@@ -1778,6 +1778,11 @@ mod tests {
                 "echo Hi, don't stop; cat <<EOF\nIt's \"me\nEOF\ncd \"C:\\x\\\" # so",
                 "echo Hallo, weiter; cat <<EOF\nIch \"bin's\nEOF\ncd \"D:\\x\\\" # also",
             ),
+            (
+                "php",
+                "$x = <<<'eot'\n  It's\n  eot;\ny($x)",
+                "$x = <<<'eot'\n  Es ist\n  eot;\ny($x)",
+            ),
         ] {
             let block = |code: &str| format!("```{label}\n{code}\n```");
             let changed = changed_code(&block(source), &block(output));
@@ -1792,6 +1797,7 @@ mod tests {
             ("say(\"hi)\ny()", "say(\"hi)\nz()"),
             ("a <<EOF\ny()", "a <<EOF\nz()"),
             ("don't()", "don't2()"),
+            ("a's c b's", "a's d b's"),
         ] {
             let block = |code: &str| format!("```sh\n{code}\n```");
             assert!(changed_code(&block(source), &block(output)), "{source}");
