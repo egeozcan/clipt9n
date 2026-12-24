@@ -239,6 +239,7 @@ fn other_transient_views_never_overlap() {
         source_text: "Guten Morgen. Bitte sende mir die Rechnung.".into(),
         banner: Some(ui::result::COPY_FAILED.into()),
         item_id: 1,
+        original: false,
     };
     check_view("review", 380.0, move |ui| {
         let _ = ui::result::draw(ui, &rm);
@@ -255,7 +256,14 @@ fn other_transient_views_never_overlap() {
     });
 
     let long = "Lorem ipsum dolor sit amet, consectetur adipiscing elit. ".repeat(80);
-    for origin_change in [None, Some(("a.example.com".into(), "b.example.com".into()))] {
+    for (origin_change, replace) in [
+        (None, false),
+        (None, true),
+        (
+            Some(("a.example.com".into(), "b.example.com".into())),
+            false,
+        ),
+    ] {
         let sm = ui::size_confirm::SizeConfirmModel {
             char_count: long.chars().count(),
             preview: ui::size_confirm::format_preview(&long),
@@ -263,6 +271,7 @@ fn other_transient_views_never_overlap() {
             destination: "api.anthropic.com".into(),
             review: true,
             selection: true,
+            replace,
             large: true,
             origin_change,
             confirm_id: 0,
@@ -391,43 +400,6 @@ fn editor_windows_controls_never_overlap() {
         };
         check_editor(
             &format!("settings {tab:?}"),
-            ui::settings::SETTINGS_INNER_SIZE,
-            &move |ui| {
-                let mut m = m.clone();
-                let _ = ui::settings::draw(ui, &mut m);
-            },
-        );
-    }
-    // The Actions page with each kind of row open.
-    let toml = "[[action]]\nid = \"slot_3\"\n\
-                [[action]]\nid = \"custom\"\n\
-                [[action]]\nid = \"a\"\nname = \"Kundenmail\"\ndoes = \"translate\"\n\
-                language = \"German\"\nprovider = \"openai\"\n\
-                [[action]]\nid = \"b\"\nname = \"Bullet points\"\ndoes = \"instruction\"\n\
-                instruction = \"Summarize the text.\"\noutput = \"review\"\n\
-                [[action]]\nid = \"c\"\ndoes = \"sing\"\n\
-                [[connection]]\ntype = \"openai\"\n";
-    let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join(clipt9n::actions::FILE), toml).unwrap();
-    let main = ui::settings::SettingsModel::default().cfg;
-    let list = clipt9n::actions::Actions::load(dir.path(), &main).actions;
-    let openai = list.connection("openai").unwrap();
-    let failed = clipt9n::config::ConnectionId::new(openai, &openai.api_key.source);
-    // The last round is the connection, with what is said about its key.
-    for row in 0..6 {
-        let mut m = ui::settings::SettingsModel {
-            tab: SettingsTab::Actions,
-            ..Default::default()
-        };
-        let loaded = clipt9n::actions::Actions::load(dir.path(), &m.cfg);
-        m.actions = ui::settings::ActionsForm::new(loaded);
-        m.actions.open_row(row);
-        if row == 5 {
-            let banner = "There is no API key for api.openai.com yet.".to_string();
-            assert!(m.actions.repair(&failed, banner, true));
-        }
-        check_editor(
-            &format!("settings Actions, row {row}"),
             ui::settings::SETTINGS_INNER_SIZE,
             &move |ui| {
                 let mut m = m.clone();

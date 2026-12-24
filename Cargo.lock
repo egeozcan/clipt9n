@@ -874,10 +874,11 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "tray-icon",
- "unicode-segmentation",
  "whatlang",
+ "windows",
  "windows-sys 0.101.0",
  "wiremock",
+ "x11rb",
  "zeroize",
 ]
 

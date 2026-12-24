@@ -4,9 +4,8 @@
 //! [`PromptOutcome`] for the app to apply.
 //!
 //! Layout, top to bottom: header (brand, `Held (N)` control) · source
-//! card · glossary line · destination / review row · with more than nine
-//! actions the search field and a line about it · the actions, grouped by
-//! kind · footer hints. All section heights come from [`metrics`],
+//! card · glossary line · destination / review row · the eight actions in
+//! two groups · footer hints. All section heights come from [`metrics`],
 //! so [`picker_size`] (the window size the app asks for) is computed
 //! from the same numbers the view lays out with.
 //!
@@ -18,16 +17,12 @@
 //! [`metrics::TINY_BELOW`] the [tiny layout](draw_tiny) keeps just the
 //! destination line, the slot list and one hint line.
 
-use std::borrow::Cow;
-use std::ops::Range;
-
 use egui::text::{LayoutJob, TextWrapping};
 use egui::{
     pos2, vec2, Align, Align2, Color32, FontId, Id, Layout, Rect, Response, Sense, Stroke,
     StrokeKind, TextFormat, Ui, UiBuilder, WidgetInfo,
 };
 
-use crate::actions::PickerRow;
 use crate::config::Config;
 use crate::ui::theme::{self, size, space, text, Palette, RADIUS_CARD, RADIUS_CONTROL};
 use crate::ui::widgets::{self, Icon, Kind, Tone};
@@ -40,6 +35,9 @@ pub enum SourceKind {
     #[default]
     Clipboard,
     Selection,
+    /// The last text highlighted with the mouse (X11's `PRIMARY`), which
+    /// need not be selected any more.
+    LastHighlighted,
 }
 
 impl SourceKind {
@@ -47,6 +45,7 @@ impl SourceKind {
         match self {
             SourceKind::Clipboard => "Clipboard",
             SourceKind::Selection => "Selected text",
+            SourceKind::LastHighlighted => "Last highlighted text",
         }
     }
 }
@@ -58,10 +57,7 @@ pub struct PromptModel {
     pub clipboard_text: String,
     /// Auto-detected language code of the source, if confident.
     pub detected_lang: Option<String>,
-    /// The user's actions in their order; rows are numbered from 1.
-    /// Empty stands for the eight standard ones.
-    pub actions: Vec<PickerRow>,
-    /// Number of the row whose action was *sent* last (`Last used`).
+    /// 1-based slot of the most recently *sent* action (`Last used`).
     pub last_slot: Option<u8>,
     /// Glossary entries whose source term occurs in the text
     /// (pair-agnostic preview; the translator applies pair scoping).
@@ -73,9 +69,6 @@ pub struct PromptModel {
     /// Info banner above the picker (e.g. why selection capture was
     /// skipped). `None` on a normal summon.
     pub notice: Option<String>,
-    /// What is wrong with the file of actions; shown while there is no
-    /// `notice`.
-    pub list_notice: Option<String>,
     /// The empty picker offers **Use clipboard text**: selection capture
     /// fell back to an empty picker while the clipboard holds plain text.
     pub clipboard_offer: bool,
@@ -88,7 +81,7 @@ pub struct PromptModel {
 /// What the user did in the picker this frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PromptOutcome {
-    /// Row clicked / activated, by its number in the list.
+    /// Slot row clicked / activated (1–8).
     Pick(u8),
     /// Esc.
     Cancel,
@@ -99,33 +92,6 @@ pub enum PromptOutcome {
     /// **Use clipboard text** on the empty fallback picker: load the
     /// clipboard's plain text as the source.
     UseClipboard,
-    /// Esc with something in the search field: back to the whole list.
-    ClearSearch,
-}
-
-/// The picker's search field, for lists with more actions than digits
-/// ([`searchable`]). Kept by the app while the picker is open.
-#[derive(Debug, Clone, Default)]
-pub struct Search {
-    pub query: String,
-    /// The rows on screen in order, as indices into the list: the first
-    /// nine have the digits. Set by every draw.
-    pub shown: Vec<usize>,
-    /// The field has the keyboard. Set by every draw.
-    pub field_focused: bool,
-    /// One-shot: focus the first row.
-    pub into_list: bool,
-}
-
-impl Search {
-    pub fn is_active(&self) -> bool {
-        !self.query.trim().is_empty()
-    }
-}
-
-/// Whether the picker has the search field.
-pub fn searchable(model: &PromptModel) -> bool {
-    model.actions.len() > m::DIGITS
 }
 
 /// Static slot definitions.
@@ -205,87 +171,6 @@ pub fn slot_strings(slot: SlotDef, cfg: &Config) -> (&str, &str) {
     }
 }
 
-/// The standard actions as rows.
-fn standard_rows(cfg: &Config) -> Vec<PickerRow> {
-    SLOTS
-        .into_iter()
-        .zip(crate::actions::STANDARD_IDS)
-        .map(|(slot, id)| {
-            let (name, tag) = slot_strings(slot, cfg);
-            PickerRow {
-                id: id.to_owned(),
-                name: name.to_owned(),
-                tag: tag.to_owned(),
-                translate: slot.kind == SlotKind::Lang,
-                asks: slot.kind == SlotKind::Custom,
-                ..PickerRow::default()
-            }
-        })
-        .collect()
-}
-
-/// The rows of one frame, and how they are grouped.
-struct List<'a> {
-    rows: Cow<'a, [PickerRow]>,
-    /// Neighbours of one kind: translations, or anything else.
-    runs: Vec<(bool, Range<usize>)>,
-    /// The search field and the line below it.
-    searchable: bool,
-}
-
-impl<'a> List<'a> {
-    fn new(cfg: &Config, model: &'a PromptModel) -> Self {
-        let rows = if model.actions.is_empty() {
-            Cow::Owned(standard_rows(cfg))
-        } else {
-            Cow::Borrowed(model.actions.as_slice())
-        };
-        let mut runs: Vec<(bool, Range<usize>)> = Vec::new();
-        for (i, row) in rows.iter().enumerate() {
-            match runs.last_mut() {
-                Some((translate, run)) if *translate == row.translate => run.end = i + 1,
-                _ => runs.push((row.translate, i..i + 1)),
-            }
-        }
-        Self {
-            rows,
-            runs,
-            searchable: searchable(model),
-        }
-    }
-
-    /// More headers than this say nothing about the order any more.
-    fn grouped(&self) -> bool {
-        self.runs.len() <= 3
-    }
-
-    /// A row sends somewhere else than the destination row says.
-    fn marked(&self) -> bool {
-        self.rows.iter().any(|row| row.destination.is_some())
-    }
-
-    /// Height of the list; more than [`metrics::MAX_ROWS`] rows scroll.
-    fn height(&self, row: f32, headers: bool) -> f32 {
-        let rows = self.rows.len().min(m::MAX_ROWS);
-        let runs = self.runs.iter().filter(|(_, r)| r.start < rows).count();
-        rows as f32 * row
-            + if headers {
-                runs as f32 * m::GROUP_HEADER
-            } else {
-                runs.saturating_sub(1) as f32 * self.gap()
-            }
-    }
-
-    /// Space between two groups without headers.
-    fn gap(&self) -> f32 {
-        if self.grouped() {
-            m::GROUP_GAP
-        } else {
-            0.0
-        }
-    }
-}
-
 /// Where requests go, for display.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Destination {
@@ -326,12 +211,6 @@ pub mod metrics {
     pub const ROW_COMPACT: f32 = 30.0;
     /// Inline `Details` button slot when a custom destination is one line.
     pub const DETAILS_W: f32 = 84.0;
-    /// Rows that one digit runs.
-    pub const DIGITS: usize = 9;
-    /// Gap below the search field, and below the line under it.
-    pub const FIND_GAP: f32 = 4.0;
-    /// Most rows shown at once; a longer list scrolls.
-    pub const MAX_ROWS: usize = 12;
     /// Group header ("Translate to") and its compressed replacement.
     pub const GROUP_HEADER: f32 = 24.0;
     pub const GROUP_GAP: f32 = 4.0;
@@ -396,8 +275,6 @@ struct Plan {
     dest_one_line: bool,
     groups: bool,
     row: f32,
-    /// Search field and the line below it; 0 without them.
-    find: f32,
     list: f32,
 }
 
@@ -412,7 +289,6 @@ impl Plan {
             }
             + self.dest
             + m::GAP
-            + self.find
             + self.list
     }
 }
@@ -489,38 +365,10 @@ fn dest_text(dest: &Destination) -> String {
     format!("Sends to {}", dest.origin)
 }
 
-/// What follows the destination when rows name another one.
-fn dest_suffix(marked: bool) -> &'static str {
-    if marked {
-        ", or where marked →"
-    } else {
-        ""
-    }
-}
-
-/// Text lines a custom destination may take.
-fn dest_rows(marked: bool, one_line: bool) -> usize {
-    if one_line && !marked {
-        1
-    } else {
-        2
-    }
-}
-
-/// Height of a default destination of `rows` lines.
-fn plain_dest_height(rows: usize) -> f32 {
-    if rows > 1 {
-        2.0 * m::DEST_LINE + 4.0
-    } else {
-        m::DEST_ROW
-    }
-}
-
 /// Height of the destination row at `inner_w`, and whether it stacks.
 fn dest_height(
     ctx: &egui::Context,
     dest: &Destination,
-    marked: bool,
     inner_w: f32,
     one_line: bool,
 ) -> (f32, bool) {
@@ -538,20 +386,12 @@ fn dest_height(
     let mut h = if dest.custom {
         let rows = wrapped_rows(
             ctx,
-            &format!("{}{}", dest_text(dest), dest_suffix(marked)),
+            &dest_text(dest),
             FontId::proportional(size::BODY),
             text_w,
-            dest_rows(marked, one_line),
+            if one_line { 1 } else { 2 },
         );
         (rows as f32 * m::DEST_LINE + 10.0).max(m::DEST_ROW)
-    } else if marked {
-        plain_dest_height(wrapped_rows(
-            ctx,
-            &format!("{}{}", dest_text(dest), dest_suffix(true)),
-            FontId::proportional(size::SMALL),
-            text_w,
-            2,
-        ))
     } else {
         m::DEST_ROW
     };
@@ -571,13 +411,7 @@ fn dest_height(
     (h, stacked)
 }
 
-fn plan(
-    ctx: &egui::Context,
-    cfg: &Config,
-    model: &PromptModel,
-    list: &List<'_>,
-    level: Compression,
-) -> Plan {
+fn plan(ctx: &egui::Context, cfg: &Config, model: &PromptModel, level: Compression) -> Plan {
     let inner_w = picker_width(cfg) - 2.0 * m::PAD_X;
     let max_preview = if level >= Compression::OnePreviewLine {
         1
@@ -603,21 +437,20 @@ fn plan(
             0.0
         };
     let dest_one_line = level >= Compression::OneLineDestination;
-    let (dest, stacked_dest) = dest_height(
-        ctx,
-        &destination(cfg),
-        list.marked(),
-        inner_w,
-        dest_one_line,
-    );
-    let flat = level >= Compression::FlatGroups;
-    let groups = !flat && list.grouped();
+    let (dest, stacked_dest) = dest_height(ctx, &destination(cfg), inner_w, dest_one_line);
+    let groups = level < Compression::FlatGroups;
     // Flat groups also tighten rows to the compact height.
-    let row = if flat {
-        m::ROW_COMPACT
-    } else {
+    let row = if groups {
         row_height(cfg)
+    } else {
+        m::ROW_COMPACT
     };
+    let list = 8.0 * row
+        + if groups {
+            2.0 * m::GROUP_HEADER
+        } else {
+            m::GROUP_GAP
+        };
     Plan {
         level,
         preview_lines,
@@ -628,12 +461,7 @@ fn plan(
         dest_one_line,
         groups,
         row,
-        find: if list.searchable {
-            theme::control_height(ctx) + row + 2.0 * m::FIND_GAP
-        } else {
-            0.0
-        },
-        list: list.height(row, groups),
+        list,
     }
 }
 
@@ -654,24 +482,16 @@ pub fn picker_size(ctx: &egui::Context, cfg: &Config, model: &PromptModel) -> eg
         }
         return vec2(w, h.ceil());
     }
-    let list = List::new(cfg, model);
-    let body = plan(ctx, cfg, model, &list, Compression::Full).content();
+    let body = plan(ctx, cfg, model, Compression::Full).content();
     let h =
         widgets::HEADER_HEIGHT + m::PAD_TOP + body + m::PAD_BOTTOM + widgets::footer_height(ctx);
-    // A list of one or two actions still gets the whole layout.
-    vec2(w, h.ceil().max(m::TINY_BELOW))
+    vec2(w, h.ceil())
 }
 
 /// Pick the least compression that fits `avail` body height.
-fn choose(
-    ctx: &egui::Context,
-    cfg: &Config,
-    model: &PromptModel,
-    list: &List<'_>,
-    avail: f32,
-) -> Plan {
+fn choose(ctx: &egui::Context, cfg: &Config, model: &PromptModel, avail: f32) -> Plan {
     for level in LEVELS {
-        let p = plan(ctx, cfg, model, list, level);
+        let p = plan(ctx, cfg, model, level);
         if level == Compression::Scroll || p.content() <= avail + 0.5 {
             return p;
         }
@@ -681,9 +501,9 @@ fn choose(
 
 /// Draw the picker. Returns what the user did this frame, if anything.
 ///
-/// `focus_target` requests focus on that row this frame (the app passes
-/// the last-used one on the first frame after summon). `focused_slot`
-/// receives the number of the row that holds keyboard focus.
+/// `focus_target` requests focus on that slot this frame (the app passes
+/// the last-used slot on the first frame after summon). `focused_slot`
+/// receives the slot row that holds keyboard focus.
 pub fn draw(
     ui: &mut Ui,
     cfg: &Config,
@@ -705,32 +525,9 @@ pub fn draw_with_held(
     focus_target: Option<u8>,
     focused_slot: &mut Option<u8>,
 ) -> Option<PromptOutcome> {
-    draw_searching(
-        ui,
-        cfg,
-        model,
-        held_label,
-        &mut Search::default(),
-        focus_target,
-        focused_slot,
-    )
-}
-
-/// [`draw_with_held`] with the state of the search field.
-pub fn draw_searching(
-    ui: &mut Ui,
-    cfg: &Config,
-    model: &PromptModel,
-    held_label: Option<&str>,
-    search: &mut Search,
-    focus_target: Option<u8>,
-    focused_slot: &mut Option<u8>,
-) -> Option<PromptOutcome> {
     let mut out = None;
     widgets::transient_window(ui, |ui| {
         let full = ui.max_rect();
-        search.field_focused = false;
-        search.shown.clear();
         if model.clipboard_text.is_empty() {
             draw_empty(ui, cfg, model, held_label, focus_target, &mut out);
         } else if full.height() < m::TINY_BELOW {
@@ -739,7 +536,6 @@ pub fn draw_searching(
                 cfg,
                 model,
                 held_label,
-                search,
                 focus_target,
                 focused_slot,
                 &mut out,
@@ -750,14 +546,11 @@ pub fn draw_searching(
                 cfg,
                 model,
                 held_label,
-                search,
                 focus_target,
                 focused_slot,
                 &mut out,
             );
         }
-        // Read again: a row may have taken the focus in this pass.
-        search.field_focused = ui.memory(|mem| mem.has_focus(find_id()));
     });
     out
 }
@@ -775,41 +568,18 @@ fn held_control(ui: &mut Ui, held_label: Option<&str>, out: &mut Option<PromptOu
 
 fn header(
     ui: &mut Ui,
-    notice: Option<&str>,
+    subtitle: Option<&str>,
     held_label: Option<&str>,
     out: &mut Option<PromptOutcome>,
 ) {
-    let subtitle = notice.is_none().then_some("Choose an action");
-    widgets::header(ui, "clipt9n", subtitle, |ui| {
-        held_control(ui, held_label, out);
-        if let Some(notice) = notice {
-            header_notice(ui, notice);
-        }
-    });
-}
-
-/// A sentence in place of the header's subtitle, in up to two lines.
-/// Screen readers announce it when it appears or changes.
-fn header_notice(ui: &mut Ui, notice: &str) {
-    let p = theme::palette(ui);
-    let area = ui.available_rect_before_wrap();
-    let galley = elided(
+    widgets::header(
         ui,
-        notice,
-        FontId::proportional(size::SMALL),
-        p.ink_2,
-        area.width(),
-        2,
+        "clipt9n",
+        Some(subtitle.unwrap_or("Choose an action")),
+        |ui| {
+            held_control(ui, held_label, out);
+        },
     );
-    let pos = pos2(area.left(), area.center().y - galley.size().y / 2.0);
-    ui.painter().galley(pos.round(), galley, p.ink_2);
-    // Pointer presses go through to the header, which moves the window.
-    let resp = ui.interact(area, ui.scope_id().with("notice"), Sense::hover());
-    resp.widget_info(|| WidgetInfo::labeled(egui::Role::Status, true, notice));
-    ui.ctx().accesskit_node_builder(resp.id, |node| {
-        node.set_live(egui::accesskit::Live::Polite);
-    });
-    resp.on_hover_text(notice);
 }
 
 /// The empty fallback picker's action that loads the clipboard.
@@ -863,86 +633,36 @@ fn draw_empty(
     );
 }
 
-/// The footer's hints in priority order (it drops from the end when
-/// narrow): the chevron on a row that asks already says it opens an editor.
-fn hints(
-    cfg: &Config,
-    model: &PromptModel,
-    list: &List<'_>,
-    search: &Search,
-) -> Vec<(String, &'static str)> {
-    let send = if should_warn_large_paste(&model.clipboard_text, cfg) {
-        "send (you'll confirm first)"
+fn hints(cfg: &Config, model: &PromptModel) -> [(&'static str, &'static str); 5] {
+    let first = if should_warn_large_paste(&model.clipboard_text, cfg) {
+        ("1–7", "send (you'll confirm first)")
     } else {
-        "send now"
+        ("1–7", "send now")
     };
-    let hint = |keys: &str, label: &'static str| (keys.to_owned(), label);
-    let searching = list.searchable && search.is_active();
-    let shown = if searching {
-        crate::actions::find(&list.rows, &search.query)
-    } else {
-        (0..list.rows.len()).collect()
-    };
-    let digits = shown.len().min(m::DIGITS);
-    if digits == 0 {
-        return vec![hint("Esc", "clears the search")];
-    }
-    let asks: Vec<usize> = (1..=digits)
-        .filter(|n| list.rows[shown[n - 1]].asks)
-        .collect();
-    let up_to = |n: usize| match n {
-        1 => "1".to_owned(),
-        n => format!("1–{n}"),
-    };
-    let opens_editor = "opens editor";
-    // Digits that send come first; a mix of both kinds has no short name.
-    let (first, editor) = match asks.as_slice() {
-        [] => ((up_to(digits), send), None),
-        [n] if *n == digits && digits > 1 => (
-            (up_to(digits - 1), send),
-            Some((digits.to_string(), opens_editor)),
-        ),
-        asks if asks.len() == digits => ((up_to(digits), opens_editor), None),
-        _ => ((up_to(digits), "run now"), None),
-    };
-    let mut hints = vec![first];
-    if searching {
-        hints.push(hint("Enter", "runs the first"));
-        hints.push(hint("Esc", "clears the search"));
-        hints.push(hint("Shift", "hold to review"));
-    } else {
-        if list.searchable {
-            hints.push(hint("Type", "to find"));
-        }
-        hints.push(hint("Enter", "sends focused"));
-        hints.push(hint("Shift", "hold to review"));
-        hints.push(hint("Esc", "close"));
-    }
-    hints.extend(editor);
-    hints
+    // Priority order (the footer drops from the end when narrow): the
+    // chevron on row 8 already says it opens an editor.
+    [
+        first,
+        ("Enter", "sends focused"),
+        ("Shift", "hold to review"),
+        ("Esc", "close"),
+        ("8", "opens editor"),
+    ]
 }
 
-#[allow(clippy::too_many_arguments)]
 fn draw_full(
     ui: &mut Ui,
     cfg: &Config,
     model: &PromptModel,
     held_label: Option<&str>,
-    search: &mut Search,
     focus_target: Option<u8>,
     focused_slot: &mut Option<u8>,
     out: &mut Option<PromptOutcome>,
 ) {
-    // A status (e.g. a rate-limited pick) replaces the subtitle; the
-    // notice banner is the empty state's.
-    let notice = model.notice.as_deref().or(model.list_notice.as_deref());
-    header(ui, notice, held_label, out);
-    let list = List::new(cfg, model);
-    let hint_list = hints(cfg, model, &list, search);
-    let hint_list: Vec<widgets::Hint<'_>> = hint_list
-        .iter()
-        .map(|(keys, label)| (keys.as_str(), *label))
-        .collect();
+    // A short status (e.g. a rate-limited pick) replaces the subtitle;
+    // the notice banner is the empty state's.
+    header(ui, model.notice.as_deref(), held_label, out);
+    let hint_list = hints(cfg, model);
     widgets::with_footer_emphasized(
         ui,
         &hint_list,
@@ -952,7 +672,7 @@ fn draw_full(
                 pos2(body.left() + m::PAD_X, body.top() + m::PAD_TOP),
                 pos2(body.right() - m::PAD_X, body.bottom() - m::PAD_BOTTOM),
             );
-            let plan = choose(ui.ctx(), cfg, model, &list, inner.height());
+            let plan = choose(ui.ctx(), cfg, model, inner.height());
             ui.ctx()
                 .data_mut(|d| d.insert_temp(compression_id(), plan.level));
             let mut ui = ui.new_child(
@@ -967,44 +687,16 @@ fn draw_full(
                 glossary_line(&mut ui, &model.glossary_hits);
                 ui.add_space(m::GAP);
             }
-            destination_row(&mut ui, cfg, model, &list, &plan, out);
+            destination_row(&mut ui, cfg, model, &plan, out);
             ui.add_space(m::GAP);
-            let before = search.query.clone();
-            if list.searchable {
-                find_field(&mut ui, &list, search, focus_target);
-                ui.add_space(m::FIND_GAP);
-            }
-            let rows = Shown::new(&list, search, search.query != before);
-            if list.searchable {
-                line_below(
-                    &mut ui,
-                    model,
-                    &list,
-                    &rows,
-                    &plan,
-                    focus_target,
-                    focused_slot,
-                    out,
-                );
-                ui.add_space(m::FIND_GAP);
-            }
-            slot_list(
-                &mut ui,
-                model,
-                &list,
-                &rows,
-                &plan,
-                focus_target,
-                focused_slot,
-                out,
-            );
+            slot_list(&mut ui, cfg, model, &plan, focus_target, focused_slot, out);
         },
         |_| {},
     );
 }
 
 /// Elided single-paragraph galley.
-pub(crate) fn elided(
+fn elided(
     ui: &Ui,
     text: &str,
     font: FontId,
@@ -1158,14 +850,11 @@ fn destination_row(
     ui: &mut Ui,
     cfg: &Config,
     model: &PromptModel,
-    list: &List<'_>,
     plan: &Plan,
     out: &mut Option<PromptOutcome>,
 ) {
     let p = theme::palette(ui);
     let dest = destination(cfg);
-    let marked = list.marked();
-    let suffix = dest_suffix(marked);
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), plan.dest), Sense::hover());
     let review_h = m::DEST_ROW;
     let (text_rect, review_rect) = if plan.stacked_dest {
@@ -1185,12 +874,12 @@ fn destination_row(
             ),
         )
     };
-    let full = format!("{}{suffix}", dest_text(&dest));
+    let full = dest_text(&dest);
     if dest.custom {
         // Emphasized: warning glyph, ink text, up to two lines, then a
         // middle ellipsis; full value in tooltip, a11y name and Details.
         let one_line = plan.dest_one_line;
-        let max_rows = dest_rows(marked, one_line);
+        let max_rows = if one_line { 1 } else { 2 };
         let details_w = if one_line { m::DETAILS_W } else { 0.0 };
         let text_w = text_rect.width() - 22.0 - details_w;
         let mut shown = full.clone();
@@ -1208,14 +897,10 @@ fn destination_row(
                 break;
             }
             max = max * 9 / 10;
-            let origin_max = max.saturating_sub(9 + suffix.chars().count());
             shown = format!(
-                "Sends to {}{suffix}",
-                middle_ellipsis(&dest.origin, origin_max)
+                "Sends to {}",
+                middle_ellipsis(&dest.origin, max.saturating_sub(9))
             );
-            if origin_max < 12 {
-                break;
-            }
         }
         let galley = elided(
             ui,
@@ -1300,15 +985,14 @@ fn destination_row(
             FontId::proportional(size::SMALL),
             p.ink_3,
             text_rect.width(),
-            if marked { 2 } else { 1 },
+            1,
         );
-        let height = plain_dest_height(galley.rows.len());
-        let y = text_rect.top() + (height - galley.size().y) / 2.0;
+        let y = text_rect.top() + (m::DEST_ROW - galley.size().y) / 2.0;
         ui.painter()
             .galley(pos2(text_rect.left(), y), galley, p.ink_3);
         let resp = ui
             .interact(
-                Rect::from_min_size(text_rect.min, vec2(text_rect.width(), height)),
+                Rect::from_min_size(text_rect.min, vec2(text_rect.width(), m::DEST_ROW)),
                 ui.scope_id().with("destination"),
                 Sense::hover(),
             )
@@ -1341,369 +1025,77 @@ fn group_header(ui: &mut Ui, title: &str) {
     resp.widget_info(|| WidgetInfo::labeled(egui::Role::Label, true, &name));
 }
 
-/// The rows on screen this frame.
-struct Shown {
-    /// Indices into the list, in the order shown.
-    rows: Vec<usize>,
-    /// What was searched for, to say that nothing was found.
-    query: String,
-    searching: bool,
-    /// The field has the keyboard, so Enter runs the first match.
-    enter_runs_first: bool,
-    /// The query changed: back to the top.
-    to_top: bool,
-    /// Focus the first row.
-    into_list: bool,
-}
-
-impl Shown {
-    fn new(list: &List<'_>, search: &mut Search, changed: bool) -> Self {
-        let searching = list.searchable && search.is_active();
-        let rows = if searching {
-            crate::actions::find(&list.rows, &search.query)
-        } else {
-            (0..list.rows.len()).collect()
-        };
-        search.shown.clone_from(&rows);
-        Self {
-            rows,
-            query: search.query.trim().to_owned(),
-            searching,
-            enter_runs_first: searching && search.field_focused,
-            to_top: changed,
-            into_list: std::mem::take(&mut search.into_list),
-        }
-    }
-}
-
-fn find_id() -> Id {
-    Id::unique("clipt9n.picker.find")
-}
-
-/// The search field's label and placeholder.
-pub const FIND_ACTION: &str = "Find an action";
-
-/// The search field. Text typed while something else has the keyboard
-/// belongs to it too: it takes the focus before it reads the input.
-fn find_field(ui: &mut Ui, list: &List<'_>, search: &mut Search, focus_target: Option<u8>) {
-    let id = find_id();
-    let has_focus = ui.memory(|mem| mem.has_focus(id));
-    let types = ui.input(|i| {
-        i.events.iter().any(|e| match e {
-            egui::Event::Text(_) => true,
-            egui::Event::Key {
-                key: egui::Key::Backspace,
-                pressed: true,
-                ..
-            } => !search.query.is_empty(),
-            _ => false,
-        })
-    });
-    // Back from another window to a row the search doesn't show.
-    let target_hidden = search.is_active()
-        && focus_target.is_some_and(|n| {
-            let shown = crate::actions::find(&list.rows, &search.query);
-            !shown.contains(&(usize::from(n) - 1))
-        });
-    if !has_focus && (types || target_hidden) {
-        ui.memory_mut(|mem| mem.request_focus(id));
-        let end = egui::text::CCursor::new(search.query.chars().count());
-        let mut state = egui::text_edit::TextEditState::load(ui.ctx(), id).unwrap_or_default();
-        state
-            .cursor
-            .set_char_range(Some(egui::text::CCursorRange::one(end)));
-        state.store(ui.ctx(), id);
-    }
-    // A child: the clear button coming and going must not move the rows.
-    let size = vec2(ui.available_width(), theme::control_height(ui.ctx()));
-    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-    let mut ui = ui.new_child(UiBuilder::new().max_rect(rect));
-    let resp = widgets::search_field_with_hint(&mut ui, &mut search.query, id, FIND_ACTION);
-    resp.widget_info(|| WidgetInfo::labeled(egui::Role::TextInput, true, FIND_ACTION));
-    if resp.changed() {
-        // The hints were laid out for the old query.
-        ui.ctx().request_repaint();
-    }
-    search.field_focused = resp.has_focus();
-}
-
-/// "2 matches" as shown, and what a screen reader says to it.
-fn match_line(list: &List<'_>, rows: &Shown) -> (String, String) {
-    let count = |n: usize, one: &str, many: &str| match n {
-        1 => format!("1 {one}"),
-        n => format!("{n} {many}"),
-    };
-    if !rows.searching {
-        let text = count(list.rows.len(), "action", "actions");
-        return (text.clone(), text);
-    }
-    let n = rows.rows.len();
-    let spoken = match rows.rows.first().map(|i| list.rows[*i].name.as_str()) {
-        None => format!("No action matches \"{}\"", rows.query),
-        Some(first) if n == 1 => format!("1 action: {first}"),
-        Some(first) => format!("{n} actions. First: {first}"),
-    };
-    (count(n, "match", "matches"), spoken)
-}
-
-/// One line of fixed height below the field: how many actions there are, or
-/// match, or once more the action used last if it has no digit. The rows
-/// below never move.
-#[allow(clippy::too_many_arguments)]
-fn line_below(
-    ui: &mut Ui,
-    model: &PromptModel,
-    list: &List<'_>,
-    rows: &Shown,
-    plan: &Plan,
-    focus_target: Option<u8>,
-    focused_slot: &mut Option<u8>,
-    out: &mut Option<PromptOutcome>,
-) {
-    let last = far_last_used(model, list).filter(|_| !rows.searching);
-    if let Some(n) = last {
-        let row = SlotRow {
-            n,
-            place: Place::Repeated,
-            cap: Cap::None,
-            action: &list.rows[usize::from(n) - 1],
-            is_last: true,
-            height: plan.row,
-        };
-        if slot_row(ui, row, focus_target == Some(n), focused_slot) {
-            *out = Some(PromptOutcome::Pick(n));
-        }
-        return;
-    }
-    let p = theme::palette(ui);
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), plan.row), Sense::hover());
-    let (text, spoken) = match_line(list, rows);
-    ui.painter().text(
-        pos2(rect.left() + 8.0, rect.center().y),
-        Align2::LEFT_CENTER,
-        text,
-        FontId::proportional(size::SMALL),
-        p.ink_3,
-    );
-    resp.widget_info(|| WidgetInfo::labeled(egui::Role::Status, true, &spoken));
-    if rows.searching {
-        ui.ctx().accesskit_node_builder(resp.id, |node| {
-            node.set_live(egui::accesskit::Live::Polite);
-        });
-    }
-}
-
-/// The action used last, if it is a row that no digit runs.
-fn far_last_used(model: &PromptModel, list: &List<'_>) -> Option<u8> {
-    model
-        .last_slot
-        .filter(|n| (m::DIGITS + 1..=list.rows.len()).contains(&usize::from(*n)))
-}
-
 #[allow(clippy::too_many_arguments)]
 fn slot_list(
     ui: &mut Ui,
+    cfg: &Config,
     model: &PromptModel,
-    list: &List<'_>,
-    rows: &Shown,
     plan: &Plan,
     focus_target: Option<u8>,
     focused_slot: &mut Option<u8>,
     out: &mut Option<PromptOutcome>,
 ) {
-    // The line above the list repeats this one and takes its focus.
-    let repeated = far_last_used(model, list).filter(|_| list.searchable && !rows.searching);
-    let focus_target = focus_target.filter(|n| Some(*n) != repeated);
     if focus_target.is_some() {
         // Fresh summon: scroll the target into view even if it's the
         // slot we last scrolled to.
         ui.ctx().data_mut(|d| d.remove::<u8>(scrolled_to_id()));
     }
-    let max_h = ui.available_height().min(plan.list);
-    let mut area = egui::ScrollArea::vertical()
+    let max_h = ui.available_height();
+    egui::ScrollArea::vertical()
         .id_salt("clipt9n.picker.slots")
         .max_height(max_h)
         .auto_shrink([false, true])
-        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded);
-    if rows.to_top {
-        area = area.vertical_scroll_offset(0.0);
-    }
-    area.show(ui, |ui| {
-        ui.spacing_mut().item_spacing.y = 0.0;
-        let mut row = |ui: &mut Ui, at: usize, i: usize| {
-            let n = i as u8 + 1;
-            let row = SlotRow {
-                n,
-                place: Place::List,
-                cap: match at {
-                    0 if rows.enter_runs_first => Cap::FirstMatch,
-                    at if at < m::DIGITS => Cap::Digit(at as u8 + 1),
-                    _ => Cap::None,
-                },
-                action: &list.rows[i],
-                is_last: model.last_slot == Some(n),
-                height: plan.row,
-            };
-            let focus = focus_target == Some(n) || (at == 0 && rows.into_list);
-            if slot_row(ui, row, focus, focused_slot) {
-                *out = Some(PromptOutcome::Pick(n));
+        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            for (gi, (title, range)) in [("Translate to", 1u8..=5), ("Transform", 6..=8)]
+                .into_iter()
+                .enumerate()
+            {
+                if plan.groups {
+                    group_header(ui, title);
+                } else if gi > 0 {
+                    ui.add_space(m::GROUP_GAP);
+                }
+                for n in range {
+                    let slot = SLOTS[(n - 1) as usize];
+                    let (label, trailing) = slot_strings(slot, cfg);
+                    let code = (slot.kind == SlotKind::Lang).then_some(trailing);
+                    if slot_row(
+                        ui,
+                        SlotRow {
+                            n,
+                            label,
+                            code,
+                            chevron: slot.kind == SlotKind::Custom,
+                            is_last: model.last_slot == Some(n),
+                            height: plan.row,
+                        },
+                        focus_target == Some(n),
+                        focused_slot,
+                    ) {
+                        *out = Some(PromptOutcome::Pick(n));
+                    }
+                }
             }
-        };
-        if rows.searching {
-            // Best match first, whatever kind it is.
-            for (at, i) in rows.rows.iter().enumerate() {
-                row(ui, at, *i);
-            }
-            if rows.rows.is_empty() {
-                no_match(ui, &rows.query, plan.row);
-            }
-            return;
-        }
-        for (ri, (translate, run)) in list.runs.iter().enumerate() {
-            if plan.groups {
-                group_header(
-                    ui,
-                    if *translate {
-                        "Translate to"
-                    } else {
-                        "Transform"
-                    },
-                );
-            } else if ri > 0 {
-                ui.add_space(list.gap());
-            }
-            for i in run.clone() {
-                row(ui, i, i);
-            }
-        }
-    });
+        });
     if focused_slot.is_none() {
         ui.ctx().data_mut(|d| d.remove::<u8>(scrolled_to_id()));
     }
 }
 
-/// Shown only: the line below the field says it to a screen reader.
-fn no_match(ui: &mut Ui, query: &str, height: f32) {
-    let p = theme::palette(ui);
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
-    let galley = elided(
-        ui,
-        &format!("No action matches \"{query}\""),
-        FontId::proportional(size::BODY),
-        p.ink_2,
-        rect.width() - 16.0,
-        1,
-    );
-    let pos = pos2(rect.left() + 8.0, rect.center().y - galley.size().y / 2.0);
-    ui.painter().galley(pos, galley, p.ink_2);
-}
-
-/// Where a row is drawn.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Place {
-    List,
-    /// Once more in the line below the search field.
-    Repeated,
-}
-
-/// The key that runs a row.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Cap {
-    Digit(u8),
-    /// The digit 1, and Enter from the search field.
-    FirstMatch,
-    None,
-}
-
 struct SlotRow<'a> {
-    /// Its number in the list.
     n: u8,
-    place: Place,
-    cap: Cap,
-    action: &'a PickerRow,
+    label: &'a str,
+    code: Option<&'a str>,
+    chevron: bool,
     is_last: bool,
     height: f32,
 }
 
-/// What a screen reader calls a row. A standard one is just its name.
-fn row_name(row: &PickerRow) -> String {
-    if row.blocked.is_some() {
-        return format!("{}, not available", row.name);
-    }
-    let mut name = row.name.clone();
-    if let Some(destination) = &row.destination {
-        name.push_str(&format!(", sends to {}", destination.label));
-    }
-    if row.review {
-        name.push_str(", opens Review");
-    }
-    name
-}
-
-/// Which of a row's marks fit beside its name in `avail`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Marks {
-    code: bool,
-    review: bool,
-    last: bool,
-}
-
-/// Leave out the code, then `Review`, then `Last used`, until the marks
-/// fit beside the name; after that the name is cut. Widths include the gap;
-/// a mark the row doesn't have is `None`.
-fn fit_marks(
-    avail: f32,
-    name: f32,
-    code: Option<f32>,
-    review: Option<f32>,
-    last: Option<f32>,
-) -> Marks {
-    let mut marks = Marks {
-        code: code.is_some(),
-        review: review.is_some(),
-        last: last.is_some(),
-    };
-    let fits = |marks: Marks| {
-        let used = |shown: bool, w: Option<f32>| if shown { w.unwrap_or(0.0) } else { 0.0 };
-        name + used(marks.code, code) + used(marks.review, review) + used(marks.last, last) <= avail
-    };
-    if !fits(marks) {
-        marks.code = false;
-    }
-    if !fits(marks) {
-        marks.review = false;
-    }
-    if !fits(marks) {
-        marks.last = false;
-    }
-    marks
-}
-
-/// `→ label`, shortened in the middle until it is at most `width` wide.
-pub(crate) fn destination_galley(
-    ui: &Ui,
-    label: &str,
-    color: Color32,
-    width: f32,
-) -> std::sync::Arc<egui::Galley> {
-    let mut max = label.chars().count();
-    loop {
-        let galley = ui.painter().layout_no_wrap(
-            format!("→ {}", middle_ellipsis(label, max)),
-            FontId::proportional(size::SMALL),
-            color,
-        );
-        if galley.size().x <= width || max <= 8 {
-            return galley;
-        }
-        max -= 1;
-    }
-}
-
-/// One action row: number cap, name, then the marks — `Last used`,
-/// `Review`, where it sends if that is somewhere else, and the muted
-/// language code ([`fit_marks`] says what goes when it gets narrow). The
-/// row is a single focusable button.
+/// One action row: number cap, label, `Last used` pill, muted language
+/// code (dropped first when narrow, then the pill; the label truncates
+/// last). The row is a single focusable button named by its label.
 fn slot_row(
     ui: &mut Ui,
     row: SlotRow<'_>,
@@ -1711,18 +1103,14 @@ fn slot_row(
     focused_slot: &mut Option<u8>,
 ) -> bool {
     let p = theme::palette(ui);
-    let action = row.action;
-    let blocked = action.blocked.as_deref();
     // A fixed id per slot: focus survives compression changes (group
     // headers appearing or not) and scrolling.
     let (_, rect) = ui.allocate_space(vec2(ui.available_width(), row.height));
-    let repeated = row.place == Place::Repeated;
-    let id = if repeated {
-        Id::unique("clipt9n.picker.last_used")
-    } else {
-        Id::unique("clipt9n.picker.slot").with(row.n)
-    };
-    let resp = ui.interact(rect, id, Sense::click());
+    let resp = ui.interact(
+        rect,
+        Id::unique("clipt9n.picker.slot").with(row.n),
+        Sense::click(),
+    );
     if should_focus {
         resp.request_focus();
     }
@@ -1734,7 +1122,7 @@ fn slot_row(
     // settles at fractional zoom (sub-pixel deltas keep the scroll
     // animation alive). `gained_focus` misses arrow-key moves, which
     // land between frames, so the last scrolled-to slot is remembered.
-    if focused && !repeated {
+    if focused {
         let key = scrolled_to_id();
         let prev = ui.ctx().data(|d| d.get_temp::<u8>(key));
         if prev != Some(row.n) {
@@ -1772,127 +1160,83 @@ fn slot_row(
         pos2(rect.left() + 8.0 + 10.0, rect.center().y),
         vec2(20.0, 20.0),
     );
-    let digit = match row.cap {
-        Cap::Digit(digit) => Some(digit),
-        Cap::FirstMatch => Some(1),
-        Cap::None => None,
-    };
-    let key_cap = |cap: Rect, key: &str| {
-        ui.painter().rect(
-            cap,
-            4,
-            if focused { p.surface } else { p.surface_3 },
-            Stroke::new(1.0, p.border_soft),
-            StrokeKind::Inside,
-        );
-        ui.painter().text(
-            cap.center(),
-            Align2::CENTER_CENTER,
-            key,
-            FontId::monospace(size::SMALL),
-            p.ink_2,
-        );
-    };
-    if let Some(digit) = digit {
-        key_cap(cap, &digit.to_string());
-    } else if repeated {
-        key_cap(cap, "↵");
-    }
+    ui.painter().rect(
+        cap,
+        4,
+        if focused { p.surface } else { p.surface_3 },
+        Stroke::new(1.0, p.border_soft),
+        StrokeKind::Inside,
+    );
+    ui.painter().text(
+        cap.center(),
+        Align2::CENTER_CENTER,
+        row.n.to_string(),
+        FontId::monospace(size::SMALL),
+        p.ink_2,
+    );
 
-    // Right side, measured before anything is placed.
-    let ink = if blocked.is_some() { p.ink_3 } else { p.ink };
+    // Right side, measured so the drop order is code → pill → truncate.
     let label_left = cap.right() + 10.0;
     let mut right = rect.right() - 10.0;
-    let gap = space::S;
     let label_w = ui
         .painter()
-        .layout_no_wrap(action.name.clone(), FontId::proportional(size::BODY), ink)
+        .layout_no_wrap(
+            row.label.to_owned(),
+            FontId::proportional(size::BODY),
+            p.ink,
+        )
         .size()
         .x;
-    if row.cap == Cap::FirstMatch {
-        let r = Rect::from_center_size(pos2(right - 10.0, rect.center().y), vec2(20.0, 20.0));
-        key_cap(r, "↵");
-        right -= 20.0 + space::S;
-    }
-    if action.asks && blocked.is_none() {
+    let pill_font = theme::strong_font(ui.ctx(), size::CAPTION);
+    let pill_g = ui
+        .painter()
+        .layout_no_wrap("Last used".into(), pill_font, p.accent_text);
+    let pill_w = pill_g.size().x + 2.0 * space::S;
+    let code_g = row.code.map(|c| {
+        ui.painter()
+            .layout_no_wrap(c.to_owned(), FontId::monospace(size::SMALL), p.ink_3)
+    });
+    let code_w = code_g.as_ref().map_or(0.0, |g| g.size().x);
+    if row.chevron {
         let r = Rect::from_center_size(pos2(right - 7.0, rect.center().y), vec2(14.0, 14.0));
         widgets::paint_icon(ui.painter(), Icon::ChevronRight, r, p.ink_3);
         right -= 14.0 + space::S;
     }
-    // Never left out: where it sends if that is somewhere else, and that it
-    // can't run. The name gives way, down to half of the row.
-    let pinned = match (blocked, &action.destination) {
-        (Some(_), _) => Some(ui.painter().layout_no_wrap(
-            "Not available".to_owned(),
-            FontId::proportional(size::SMALL),
-            p.ink_3,
-        )),
-        (None, Some(destination)) => {
-            let avail = right - label_left - gap;
-            let width = (avail - label_w).max(avail / 2.0);
-            Some(destination_galley(ui, &destination.label, p.ink_2, width))
-        }
-        (None, None) => None,
+    let gap = space::S;
+    let avail = right - label_left;
+    let need = |code: bool, pill: bool| {
+        label_w + if pill { gap + pill_w } else { 0.0 } + if code { gap + code_w } else { 0.0 }
     };
-    let pinned_w = pinned.as_ref().map_or(0.0, |g| g.size().x + gap);
-
-    let pill_font = theme::strong_font(ui.ctx(), size::CAPTION);
-    let pill = |shown: bool, label: &str, color: Color32| {
-        shown.then(|| {
-            ui.painter()
-                .layout_no_wrap(label.to_owned(), pill_font.clone(), color)
-        })
-    };
-    let last_g = pill(row.is_last, "Last used", p.accent_text);
-    let review_g = pill(action.review && blocked.is_none(), "Review", p.ink_2);
-    let code_g = (action.translate && !action.tag.is_empty() && blocked.is_none()).then(|| {
-        ui.painter()
-            .layout_no_wrap(action.tag.clone(), FontId::monospace(size::SMALL), p.ink_3)
-    });
-    let pill_w = |g: &std::sync::Arc<egui::Galley>| g.size().x + 2.0 * space::S;
-    let marks = fit_marks(
-        right - label_left - pinned_w,
-        label_w,
-        code_g.as_ref().map(|g| g.size().x + gap),
-        review_g.as_ref().map(|g| pill_w(g) + gap),
-        last_g.as_ref().map(|g| pill_w(g) + gap),
-    );
-    let place = |ui: &Ui, right: f32, galley: std::sync::Arc<egui::Galley>, color: Color32| {
-        let pos = pos2(
-            right - galley.size().x,
-            rect.center().y - galley.size().y / 2.0,
+    let mut show_code = code_g.is_some();
+    let mut show_pill = row.is_last;
+    if need(show_code, show_pill) > avail {
+        show_code = false;
+    }
+    if need(show_code, show_pill) > avail {
+        show_pill = false;
+    }
+    if let (true, Some(g)) = (show_code, code_g) {
+        let pos = pos2(right - g.size().x, rect.center().y - g.size().y / 2.0);
+        ui.painter().galley(pos, g, p.ink_3);
+        right -= code_w + gap;
+    }
+    if show_pill {
+        // On the focused row (already accent_soft) the pill doubles the
+        // tint so it still reads as a pill.
+        let base = if focused {
+            Palette::over(p.accent_soft, p.surface)
+        } else {
+            p.surface
+        };
+        let (bg, fg) = (Palette::over(p.accent_soft, base), p.accent_text);
+        let pr = Rect::from_min_size(
+            pos2(right - pill_w, rect.center().y - 10.0),
+            vec2(pill_w, 20.0),
         );
-        let left = pos.x;
-        ui.painter().galley(pos, galley, color);
-        left - gap
-    };
-    if let Some(g) = code_g.filter(|_| marks.code) {
-        right = place(ui, right, g, p.ink_3);
-    }
-    if let Some(g) = pinned {
-        right = place(ui, right, g, p.ink_2);
-    }
-    // On the focused row (already accent_soft) the pill doubles the tint so
-    // it still reads as a pill.
-    let base = if focused {
-        Palette::over(p.accent_soft, p.surface)
-    } else {
-        p.surface
-    };
-    let place_pill = |ui: &Ui, right: f32, galley: std::sync::Arc<egui::Galley>, bg, fg| {
-        let w = pill_w(&galley);
-        let pr = Rect::from_min_size(pos2(right - w, rect.center().y - 10.0), vec2(w, 20.0));
         ui.painter().rect_filled(pr, 10, bg);
-        let pos = pr.center() - galley.size() / 2.0;
-        ui.painter().galley(pos.round(), galley, fg);
-        right - w - gap
-    };
-    if let Some(g) = review_g.filter(|_| marks.review) {
-        right = place_pill(ui, right, g, p.surface_3, p.ink_2);
-    }
-    if let Some(g) = last_g.filter(|_| marks.last) {
-        let bg = Palette::over(p.accent_soft, base);
-        right = place_pill(ui, right, g, bg, p.accent_text);
+        let pos = pr.center() - pill_g.size() / 2.0;
+        ui.painter().galley(pos.round(), pill_g, fg);
+        right -= pill_w + gap;
     }
 
     // Label as a non-selectable child Label: a selectable label's own
@@ -1907,50 +1251,27 @@ fn slot_row(
             .layout(Layout::left_to_right(Align::Center)),
     );
     child.add(
-        egui::Label::new(text::body(&action.name).color(ink))
+        egui::Label::new(text::body(row.label).color(p.ink))
             .selectable(false)
             .truncate(),
     );
 
-    let mut name = row_name(action);
-    if repeated {
-        name.push_str(", last used");
-    }
-    resp.widget_info(|| WidgetInfo::labeled(egui::Role::Button, blocked.is_none(), &name));
-    ui.ctx().accesskit_node_builder(resp.id, |node| {
-        if let Some(digit) = digit {
-            node.set_keyboard_shortcut(digit.to_string());
-        }
-        if let Some(why) = blocked {
-            node.set_description(why);
-        }
-    });
-    if hovered && blocked.is_none() {
+    let name = row.label.to_owned();
+    resp.widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, &name));
+    if hovered {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    let clicked = resp.clicked();
-    match (blocked, &action.destination) {
-        (Some(why), _) => {
-            resp.on_hover_text(why);
-        }
-        (None, Some(destination)) => {
-            resp.on_hover_text(format!("{}\nSends to {}", action.name, destination.address));
-        }
-        (None, None) => {}
-    }
-    clicked
+    resp.clicked()
 }
 
 /// Layout for frames under [`metrics::TINY_BELOW`] (in practice a stale
 /// frame during an async resize): one destination line with the review
 /// checkbox (and a compact held control), the slot list, one hint line.
-#[allow(clippy::too_many_arguments)]
 fn draw_tiny(
     ui: &mut Ui,
     cfg: &Config,
     model: &PromptModel,
     held_label: Option<&str>,
-    search: &mut Search,
     focus_target: Option<u8>,
     focused_slot: &mut Option<u8>,
     out: &mut Option<PromptOutcome>,
@@ -1981,13 +1302,7 @@ fn draw_tiny(
         )
         .inner;
     let dest = destination(cfg);
-    let actions = List {
-        // No room for the field.
-        searchable: false,
-        ..List::new(cfg, model)
-    };
-    let rows = Shown::new(&actions, search, false);
-    let full_text = format!("{}{}", dest_text(&dest), dest_suffix(actions.marked()));
+    let full_text = dest_text(&dest);
     let g = elided(
         ui,
         &full_text,
@@ -2008,7 +1323,7 @@ fn draw_tiny(
 
     let plan = Plan {
         groups: false,
-        ..plan(ui.ctx(), cfg, model, &actions, Compression::Scroll)
+        ..plan(ui.ctx(), cfg, model, Compression::Scroll)
     };
     let mut list_ui = ui.new_child(
         UiBuilder::new()
@@ -2018,9 +1333,8 @@ fn draw_tiny(
     list_ui.shrink_clip_rect(list);
     slot_list(
         &mut list_ui,
+        cfg,
         model,
-        &actions,
-        &rows,
         &plan,
         focus_target,
         focused_slot,
@@ -2190,78 +1504,6 @@ mod tests {
     }
 
     #[test]
-    fn marks_leave_in_a_fixed_order() {
-        let marks = |avail| {
-            let m = fit_marks(avail, 100.0, Some(20.0), Some(50.0), Some(60.0));
-            (m.code, m.review, m.last)
-        };
-        assert_eq!(marks(230.0), (true, true, true));
-        assert_eq!(marks(229.0), (false, true, true));
-        assert_eq!(marks(209.0), (false, false, true));
-        assert_eq!(marks(159.0), (false, false, false));
-        // Not there in the first place.
-        let m = fit_marks(1000.0, 100.0, None, None, Some(60.0));
-        assert_eq!((m.code, m.review, m.last), (false, false, true));
-    }
-
-    /// However narrow the row: it says that the text goes somewhere else,
-    /// and both ends of the address stay readable.
-    #[test]
-    fn a_long_destination_is_shortened_in_the_middle() {
-        let shown = std::sync::Mutex::new((String::new(), 0.0));
-        egui::__run_test_ui(|ui| {
-            let g = destination_galley(ui, "https://llm.corp.example:8443", Color32::WHITE, 120.0);
-            *shown.lock().unwrap() = (g.text().to_owned(), g.size().x);
-        });
-        let (text, width) = shown.into_inner().unwrap();
-        assert!(
-            text.starts_with("→ https") && text.ends_with(":8443"),
-            "{text}"
-        );
-        assert!(text.contains('…') && width <= 120.0, "{text}: {width}");
-    }
-
-    #[test]
-    fn hints_follow_the_list() {
-        let cfg = Config::default();
-        let hints_for = |asks: &[bool]| -> Vec<(String, &'static str)> {
-            let model = PromptModel {
-                actions: asks
-                    .iter()
-                    .map(|&asks| PickerRow {
-                        asks,
-                        ..PickerRow::default()
-                    })
-                    .collect(),
-                ..PromptModel::default()
-            };
-            hints(&cfg, &model, &List::new(&cfg, &model), &Search::default())
-        };
-        let short = |asks: &[bool]| {
-            let hints = hints_for(asks);
-            let last = hints.last().unwrap().clone();
-            (hints[0].clone(), last)
-        };
-        let today = short(&[]);
-        assert_eq!(today.0, ("1–7".into(), "send now"));
-        assert_eq!(today.1, ("8".into(), "opens editor"));
-        let close = ("Esc".to_owned(), "close");
-        assert_eq!(
-            short(&[false; 9]),
-            (("1–9".into(), "send now"), close.clone())
-        );
-        assert_eq!(short(&[false]), (("1".into(), "send now"), close.clone()));
-        assert_eq!(
-            short(&[true]),
-            (("1".into(), "opens editor"), close.clone())
-        );
-        assert_eq!(
-            short(&[true, false, false]),
-            (("1–3".into(), "run now"), close)
-        );
-    }
-
-    #[test]
     fn middle_ellipsis_keeps_both_ends() {
         assert_eq!(middle_ellipsis("abcdefghij", 20), "abcdefghij");
         let s = middle_ellipsis("translate.internal.example.com:8443", 15);
@@ -2293,6 +1535,7 @@ mod tests {
     fn source_kind_labels() {
         assert_eq!(SourceKind::Clipboard.label(), "Clipboard");
         assert_eq!(SourceKind::Selection.label(), "Selected text");
+        assert_eq!(SourceKind::LastHighlighted.label(), "Last highlighted text");
     }
 }
 

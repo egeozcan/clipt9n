@@ -54,11 +54,6 @@ fn harness_for(model: SettingsModel) -> Rig {
     (harness, model, outcome)
 }
 
-/// Accessible name of a row on the Actions page.
-fn row(name: &str, position: usize, of: usize) -> String {
-    format!("{name}, position {position} of {of}")
-}
-
 fn label_exists(harness: &Harness<'static>, label: &str) -> bool {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| harness.get_by_label(label))).is_ok()
 }
@@ -119,18 +114,16 @@ fn open_config_button_dispatches_open_config_outcome() {
 fn clicking_a_tab_switches_the_visible_body() {
     let (mut harness, model, _outcome) = harness_for(model_on(SettingsTab::Provider));
     harness.run();
-    // The Provider tab owns the base-URL row; Actions owns the languages.
+    // The Provider tab owns the base-URL row; Languages owns the slot rows.
     assert!(label_exists(&harness, "Base URL"));
-    assert!(!label_exists(&harness, "Language"));
+    assert!(!label_exists(&harness, "Slot 1 label"));
 
-    harness.get_by_label("Actions").click();
-    harness.run();
-    assert_eq!(model.lock().unwrap().tab, SettingsTab::Actions);
-    harness.get_by_label(&row("English", 1, 8)).click();
+    harness.get_by_label("Languages").click();
     harness.run();
 
-    assert!(label_exists(&harness, "Language"));
-    assert!(label_exists(&harness, "Code"));
+    assert_eq!(model.lock().unwrap().tab, SettingsTab::Languages);
+    assert!(label_exists(&harness, "Slot 1 label"));
+    assert!(label_exists(&harness, "Slot 1 code"));
     assert!(!label_exists(&harness, "Base URL"));
 }
 
@@ -266,9 +259,7 @@ fn the_replace_card_states_where_the_selection_goes() {
     harness.run();
     assert!(label_exists(
         &harness,
-        "Sends the selected text to api.anthropic.com and puts the result in its place. Runs the \
-         standard action you last used in the picker, or the one below if there is none, always \
-         with the main provider and model. Your own actions replace with their own shortcuts."
+        "Sends the selected text to api.anthropic.com and puts the result in its place."
     ));
 }
 
@@ -389,14 +380,10 @@ fn repair_focus_scrolls_the_new_key_field_into_view() {
 /// Fields are keyed by session and field now.
 #[test]
 fn undo_never_recalls_a_discarded_sessions_text() {
-    let (mut harness, model, _) = harness_for(model_on(SettingsTab::Actions));
-    harness.run();
-    harness.get_by_label(&row("English", 1, 8)).click();
+    let (mut harness, model, _) = harness_for(model_on(SettingsTab::Languages));
     harness.run();
     let original = model.lock().unwrap().cfg.languages.slot_1.label.clone();
-    harness
-        .get_by_role_and_label(egui::accesskit::Role::TextInput, "Language")
-        .click();
+    harness.get_by_label("Slot 1 label").click();
     harness.run();
     harness.key_press(egui::Key::End);
     for word in [" discarded", " draft"] {
@@ -409,13 +396,9 @@ fn undo_never_recalls_a_discarded_sessions_text() {
     );
 
     // Discard; open the form again.
-    *model.lock().unwrap() = model_on(SettingsTab::Actions);
+    *model.lock().unwrap() = model_on(SettingsTab::Languages);
     harness.run();
-    harness.get_by_label(&row("English", 1, 8)).click();
-    harness.run();
-    harness
-        .get_by_role_and_label(egui::accesskit::Role::TextInput, "Language")
-        .click();
+    harness.get_by_label("Slot 1 label").click();
     harness.run();
     harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
     harness.run();
@@ -442,19 +425,4 @@ fn switching_key_storage_re_masks_the_key_field() {
     let m = model.lock().unwrap();
     assert_eq!(m.key_storage, KeyStorage::Env, "fixture: storage switched");
     assert!(!m.show_key, "re-masked");
-}
-
-/// A save rewrites config.toml without its comments: said next to Save,
-/// once there is something to save.
-#[test]
-fn a_dirty_form_says_that_comments_go_to_a_copy() {
-    let note = "config.toml has comments. Saving keeps a copy as config.toml.bak.";
-    let mut m = model_on(SettingsTab::Appearance);
-    m.backup_note = Some(note.into());
-    let (mut harness, model, _) = harness_for(m);
-    harness.run();
-    assert!(!label_exists(&harness, note));
-    model.lock().unwrap().cfg.ui.theme = "light".into();
-    harness.run();
-    assert!(label_exists(&harness, note));
 }

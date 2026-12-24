@@ -1,8 +1,6 @@
 //! Public library surface.
 
-pub mod actions;
 pub mod app;
-pub mod checks;
 pub mod clipboard;
 pub mod config;
 pub mod config_commit;
@@ -12,13 +10,10 @@ pub mod glossary;
 pub mod history;
 pub mod hotkeys;
 pub mod llm;
+pub mod markup;
 pub mod notify;
-mod numbers;
 pub mod platform;
-mod scan;
 pub mod secrets;
-pub mod spans;
-pub mod split;
 pub mod state;
 pub mod translator;
 pub mod tray;
@@ -66,6 +61,12 @@ pub struct Cli {
     /// the hide-icon confirm modal.
     #[arg(long = "show-tray")]
     pub show_tray: bool,
+
+    /// How to read and replace selected text in other apps, now and at
+    /// later starts. `copy` always copies and pastes; use it if an app
+    /// misbehaves with `auto`, which asks the system first.
+    #[arg(long = "selection", value_name = "MODE")]
+    pub selection: Option<crate::state::SelectionMode>,
 
     /// Optional path to config.toml. Defaults to platform config dir.
     #[arg(long = "config", value_name = "PATH")]

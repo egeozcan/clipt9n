@@ -1014,13 +1014,6 @@ fn kbd_font() -> FontId {
     FontId::monospace(size::CAPTION)
 }
 
-/// Text of a shortcut spec as [`kbd`] shows it, without the cap.
-pub fn key_text(ui: &Ui, spec: &str) -> String {
-    let font = kbd_font();
-    ui.ctx()
-        .fonts_mut(|f| key_label(spec, cfg!(target_os = "macos"), |c| f.has_glyph(&font, c)))
-}
-
 /// Platform-aware key cap (`⌘↵` on macOS, `Ctrl+Enter` elsewhere).
 /// Non-focusable; exposes the spoken form as its accessible name.
 pub fn kbd(ui: &mut Ui, spec: &str) -> Response {

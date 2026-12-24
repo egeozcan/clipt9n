@@ -44,9 +44,6 @@ pub struct CustomPromptModel {
     pub destination: String,
     /// Short status in the header (e.g. a rate-limited Send).
     pub notice: Option<String>,
-    /// The action that asked: what Send runs, and over which connection.
-    /// `None` is the standard one over the main connection.
-    pub run: Option<Box<crate::actions::Prepared>>,
 }
 
 impl CustomPromptModel {
