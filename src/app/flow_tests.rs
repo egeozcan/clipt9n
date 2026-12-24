@@ -43,6 +43,7 @@ pub(super) fn job(source: &str, review: bool) -> Job {
         action_id: "slot_1".into(),
         cfg: Arc::default(),
         remember: true,
+        replaces: false,
     }
 }
 
@@ -1753,7 +1754,7 @@ fn enter(pressed: bool) -> egui::Event {
 
 /// A last request that stays inside the cooldown however long the frames
 /// of the test take: a time ahead of now has zero elapsed.
-fn just_now() -> std::time::Instant {
+pub(super) fn just_now() -> std::time::Instant {
     std::time::Instant::now() + std::time::Duration::from_secs(600)
 }
 
@@ -1912,7 +1913,8 @@ fn the_hide_dialog_names_the_registered_shortcut() {
     let AppState::ConfirmingTrayHide { model } = &app.app_state else {
         panic!("{}", app.app_state.label());
     };
-    assert_eq!(model.hotkey_display.as_deref(), Some("Cmd+Option+K"));
+    let registered = crate::config::hotkey_combo_display("cmd", true, false, "K");
+    assert_eq!(model.hotkey_display, Some(registered));
 
     app.prompt_hotkey_id = None;
     app.selection_hotkey_id = Some(2);

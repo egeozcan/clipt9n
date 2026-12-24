@@ -6,6 +6,7 @@
 //! hidden one (blurred away) is copied automatically when that is safe or
 //! held — with one notification — when it isn't.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -42,16 +43,16 @@ enum JobProvider {
     Main(Arc<dyn LlmProvider>),
     /// An action's own: built in the worker, because reading its key can
     /// block.
-    Own(Arc<ProviderCache>),
+    Own(Arc<ProviderCache>, PathBuf),
 }
 
 impl JobProvider {
     async fn resolve(self, cfg: &Arc<Config>) -> Result<Arc<dyn LlmProvider>, TranslateError> {
         match self {
             Self::Main(provider) => Ok(provider),
-            Self::Own(cache) => {
+            Self::Own(cache, cfg_path) => {
                 let cfg = Arc::clone(cfg);
-                tokio::task::spawn_blocking(move || cache.get(&cfg))
+                tokio::task::spawn_blocking(move || cache.get(&cfg, &cfg_path))
                     .await
                     .map_err(|e| TranslateError::Internal(format!("reading the key failed: {e}")))?
             }
@@ -88,31 +89,29 @@ impl super::ClipApp {
         custom_draft: Option<crate::ui::custom_prompt::CustomPromptModel>,
         retry_of: Option<Box<HeldWork>>,
     ) {
-        if let Some(last) = self.last_translation_at {
-            if last.elapsed() < MIN_TRANSLATION_INTERVAL {
-                // Rate-limited: give back whatever the caller handed over
-                // rather than losing a draft or a held Problem, and say
-                // why nothing was sent. The activation was already
-                // consumed (`ClipApp::execute`): a held key can't send
-                // on a repeat once the cooldown has passed.
-                tracing::info!("dispatch rate-limited");
-                let notice = Some(TOO_FAST.to_string());
-                if let Some(mut model) = custom_draft {
-                    model.notice = notice;
-                    self.app_state = super::AppState::EnteringCustom { model };
-                } else if let Some(item) = retry_of {
-                    self.app_state = super::AppState::ShowingProblem {
-                        item: *item,
-                        status: notice,
-                    };
-                } else {
-                    self.prompt_model.notice = notice;
-                    if matches!(self.app_state, super::AppState::Idle) {
-                        self.app_state = super::AppState::Showing;
-                    }
+        if self.sent_just_now() {
+            // Rate-limited: give back whatever the caller handed over
+            // rather than losing a draft or a held Problem, and say
+            // why nothing was sent. The activation was already
+            // consumed (`ClipApp::execute`): a held key can't send
+            // on a repeat once the cooldown has passed.
+            tracing::info!("dispatch rate-limited");
+            let notice = Some(TOO_FAST.to_string());
+            if let Some(mut model) = custom_draft {
+                model.notice = notice;
+                self.app_state = super::AppState::EnteringCustom { model };
+            } else if let Some(item) = retry_of {
+                self.app_state = super::AppState::ShowingProblem {
+                    item: *item,
+                    status: notice,
+                };
+            } else {
+                self.prompt_model.notice = notice;
+                if matches!(self.app_state, super::AppState::Idle) {
+                    self.app_state = super::AppState::Showing;
                 }
-                return;
             }
+            return;
         }
         self.last_translation_at = Some(std::time::Instant::now());
 
@@ -122,20 +121,36 @@ impl super::ClipApp {
         let origin_changed =
             super::prompt::retry_origin_change(&job, retry_of.as_deref()).is_some();
         if pure::requires_size_confirm(&job.source_text, &self.cfg) || origin_changed {
-            let preview = crate::ui::size_confirm::format_preview(&job.source_text);
-            let char_count = job.source_text.chars().count();
-            // A new confirmation: its preview starts scrolled to the top.
-            self.size_confirm_seq = self.size_confirm_seq.wrapping_add(1);
-            self.app_state = super::AppState::ConfirmingSize {
-                job,
-                char_count,
-                preview,
-                custom_draft,
-                retry_of,
-            };
+            self.confirm_size(job, custom_draft, retry_of);
             return;
         }
         self.start_translation(ctx, job, retry_of);
+    }
+
+    /// Whether a request started less than [`MIN_TRANSLATION_INTERVAL`] ago.
+    pub(super) fn sent_just_now(&self) -> bool {
+        self.last_translation_at
+            .is_some_and(|last| last.elapsed() < MIN_TRANSLATION_INTERVAL)
+    }
+
+    /// Ask before `job` is sent.
+    pub(super) fn confirm_size(
+        &mut self,
+        job: Job,
+        custom_draft: Option<crate::ui::custom_prompt::CustomPromptModel>,
+        retry_of: Option<Box<HeldWork>>,
+    ) {
+        let preview = crate::ui::size_confirm::format_preview(&job.source_text);
+        let char_count = job.source_text.chars().count();
+        // A new confirmation: its preview starts scrolled to the top.
+        self.size_confirm_seq = self.size_confirm_seq.wrapping_add(1);
+        self.app_state = super::AppState::ConfirmingSize {
+            job,
+            char_count,
+            preview,
+            custom_draft,
+            retry_of,
+        };
     }
 
     pub(super) fn start_translation(
@@ -143,6 +158,18 @@ impl super::ClipApp {
         ctx: &egui::Context,
         job: Job,
         retry_of: Option<Box<HeldWork>>,
+    ) {
+        self.start_job(ctx, job, retry_of, true);
+    }
+
+    /// Send `job`. Without `visible` it runs in the background, as if its
+    /// progress window had been left.
+    pub(super) fn start_job(
+        &mut self,
+        ctx: &egui::Context,
+        job: Job,
+        retry_of: Option<Box<HeldWork>>,
+        visible: bool,
     ) {
         // B19: what was used last is recorded only here, when a send is
         // actually dispatched — never on pick, never for a cancelled
@@ -160,7 +187,7 @@ impl super::ClipApp {
             gen,
             job: job.clone(),
             started_at: std::time::Instant::now(),
-            visible: true,
+            visible,
             retry_of,
         };
         ctx.request_repaint();
@@ -170,7 +197,7 @@ impl super::ClipApp {
     /// Where the worker gets the provider for `cfg` from.
     fn provider_for(&self, cfg: &Config) -> JobProvider {
         if cfg.provider != self.cfg.provider {
-            return JobProvider::Own(Arc::clone(&self.providers));
+            return JobProvider::Own(Arc::clone(&self.providers), self.cfg_path.clone());
         }
         JobProvider::Main(
             self.provider
@@ -319,7 +346,7 @@ impl super::ClipApp {
     /// changed clipboard, or a failed copy) or copy-and-hide. Hidden:
     /// copy + notify when safe, otherwise hold + notify.
     fn deliver_result(&mut self, ctx: &egui::Context, job: Job, text: String, visible: bool) {
-        tracing::info!(slot = job.slot, action = %job.action_label, "translation complete");
+        tracing::info!(slot = job.slot, "translation complete");
         let review = job.review;
         if review {
             let item = self.held_item(job, HeldKind::Result { text, reason: None });
@@ -329,7 +356,8 @@ impl super::ClipApp {
         match self.write_result_if_unchanged(&job.clipboard_mark, &text) {
             Ok(()) => {
                 self.schedule_history_insert(&job, &text);
-                if let Err(e) = crate::notify::translation_copied(&job.action_label, &text) {
+                let label = &job.action_label;
+                if let Err(e) = crate::notify::result_copied(&job.action, label, &text) {
                     tracing::warn!(error = %e, "notification failed");
                 }
                 self.dismiss_to_idle(ctx);
@@ -477,7 +505,7 @@ impl super::ClipApp {
                         tracing::warn!(error = %e, "notification failed");
                     }
                 } else if let Err(notify_err) =
-                    crate::notify::translation_failed(&job.action_label, &e)
+                    crate::notify::request_failed(&job.action, &job.action_label, &e)
                 {
                     tracing::warn!(error = %notify_err, "notification failed");
                 }

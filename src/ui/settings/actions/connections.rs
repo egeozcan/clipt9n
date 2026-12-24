@@ -204,7 +204,8 @@ impl ActionsForm {
     /// config as Save would write it.
     fn fault(&self, connection: &ProviderConfig, cfg: &Config) -> Option<(Field, String)> {
         if !self.is_edited(connection) {
-            return None;
+            // Overwriting another version of the file can take its key.
+            return self.missing_key(connection);
         }
         if let Err(why) = endpoint(connection) {
             return Some((Field::Address, why));
@@ -234,10 +235,7 @@ impl ActionsForm {
                 "Key files aren't available on this system. Choose another store.".into(),
             ));
         }
-        if needs_no_key(connection) {
-            return None;
-        }
-        if storage == KeyStorage::Env {
+        if storage == KeyStorage::Env && !needs_no_key(connection) {
             let var = connection.api_key.env_var.trim();
             return (!env_var_is_set(var)).then(|| {
                 (
@@ -249,11 +247,20 @@ impl ActionsForm {
                 )
             });
         }
+        self.missing_key(connection)
+    }
+
+    /// Save deletes the stored key this connection would need.
+    fn missing_key(&self, connection: &ProviderConfig) -> Option<(Field, String)> {
+        let stored = KeyStorage::from_source(&connection.api_key.source) != KeyStorage::Env;
+        let draft = self.draft(&connection.kind);
         let typed = draft.is_some_and(|d| !d.key.is_empty());
-        if typed || !self.stale_keys().contains(&connection.kind) {
-            return None;
-        }
-        Some((Field::Key, format!("Enter the key for {origin}.")))
+        let missing = stored
+            && !typed
+            && !needs_no_key(connection)
+            && self.stale_keys().contains(&connection.kind);
+        let origin = actions::origin_label(connection);
+        missing.then(|| (Field::Key, format!("Enter the key for {origin}.")))
     }
 
     /// The first connection that can't be saved: its key as a row, and
@@ -462,24 +469,23 @@ pub(super) fn draw_send_to(
         None => same.clone(),
         Some(kind) => provider_label(kind),
     };
-    f.row(ui, "Send to", None, |ui| {
-        egui::ComboBox::from_id_salt(("action_provider", action_key))
+    f.row_plain(ui, "Send to", None, |ui| {
+        let combo = egui::ComboBox::from_id_salt(("action_provider", action_key))
             .selected_text(shown)
             .width(field_width(ui, FIELD_MAX))
-            .truncate()
-            .show_ui(ui, |ui| {
-                let mut item = |ui: &mut egui::Ui, label: &str, kind: Option<&'static str>| {
-                    let current = chosen.as_deref() == kind;
-                    if ui.selectable_label(current, label).clicked() && !current {
-                        *change = Some(Change::SendTo { row, kind });
-                    }
-                };
-                item(ui, &same, None);
-                for (id, label, _) in crate::ui::setup::providers() {
-                    item(ui, label, Some(id));
+            .truncate();
+        widgets::combo_box(ui, combo, |ui| {
+            let mut item = |ui: &mut egui::Ui, label: &str, kind: Option<&'static str>| {
+                let current = chosen.as_deref() == kind;
+                if widgets::menu_item(ui, current, label) && !current {
+                    *change = Some(Change::SendTo { row, kind });
                 }
-            })
-            .response
+            };
+            item(ui, &same, None);
+            for (id, label, _) in crate::ui::setup::providers() {
+                item(ui, label, Some(id));
+            }
+        })
     });
 
     if chosen.is_some() || entry.model.is_some() {
@@ -713,11 +719,18 @@ fn draw_buttons(
     if !broken {
         match users.as_slice() {
             [] => {}
-            [name] => note(ui, Tone::Neutral, &format!("Used by {name}.")),
+            [name] => note(
+                ui,
+                Tone::Neutral,
+                &format!("Used by {name}, so it can't be removed."),
+            ),
             [name, rest @ ..] => note(
                 ui,
                 Tone::Neutral,
-                &format!("Used by {name} and {} more.", rest.len()),
+                &format!(
+                    "Used by {name} and {} more, so it can't be removed.",
+                    rest.len()
+                ),
             ),
         }
     }
@@ -773,7 +786,7 @@ fn draw_fields(
         .find(|d| d.kind == kind)
         .expect("added above");
 
-    f.row(ui, "Address", None, |ui| {
+    f.row(ui, "Base URL", None, |ui| {
         let resp = ui.add(
             TextEdit::singleline(&mut connection.base_url)
                 .id(id("address"))
@@ -839,25 +852,24 @@ fn draw_fields(
 
     let mut storage = KeyStorage::from_source(&connection.api_key.source);
     let before = storage;
-    f.row(ui, "Key stored in", None, |ui| {
-        let resp = egui::ComboBox::from_id_salt(("connection_storage", row))
+    f.row_plain(ui, "Stored in", None, |ui| {
+        let combo = egui::ComboBox::from_id_salt(("connection_storage", row))
             .selected_text(storage.label())
-            .width(field_width(ui, FIELD_MAX))
-            .show_ui(ui, |ui| {
-                for (choice, enabled) in [
-                    (KeyStorage::Keychain, keychain_available),
-                    (KeyStorage::Env, true),
-                    (
-                        KeyStorage::File,
-                        crate::platform::secure_file_storage_supported(),
-                    ),
-                ] {
-                    ui.add_enabled_ui(enabled, |ui| {
-                        ui.selectable_value(&mut storage, choice, choice.label());
-                    });
-                }
-            })
-            .response;
+            .width(field_width(ui, FIELD_MAX));
+        let resp = widgets::combo_box(ui, combo, |ui| {
+            for (choice, enabled) in [
+                (KeyStorage::Keychain, keychain_available),
+                (KeyStorage::Env, true),
+                (
+                    KeyStorage::File,
+                    crate::platform::secure_file_storage_supported(),
+                ),
+            ] {
+                ui.add_enabled_ui(enabled, |ui| {
+                    widgets::menu_value(ui, &mut storage, choice, choice.label());
+                });
+            }
+        });
         let said = says(ui, Field::Storage);
         if !said && storage == KeyStorage::Keychain && !keychain_available {
             note(

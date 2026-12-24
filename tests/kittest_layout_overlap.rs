@@ -270,8 +270,8 @@ fn other_transient_views_never_overlap() {
             action_label: "Translate to English".into(),
             destination: "api.anthropic.com".into(),
             review: true,
+            replaces: replace,
             selection: true,
-            replace,
             large: true,
             origin_change,
             confirm_id: 0,
@@ -412,6 +412,7 @@ fn editor_windows_controls_never_overlap() {
                 [[action]]\nid = \"custom\"\n\
                 [[action]]\nid = \"a\"\nname = \"Kundenmail\"\ndoes = \"translate\"\n\
                 language = \"German\"\nprovider = \"openai\"\n\
+                hotkey = { modifier = \"cmd\", option = true, shift = true, key = \"K\" }\n\
                 [[action]]\nid = \"b\"\nname = \"Bullet points\"\ndoes = \"instruction\"\n\
                 instruction = \"Summarize the text.\"\noutput = \"review\"\n\
                 [[action]]\nid = \"c\"\ndoes = \"sing\"\n\
@@ -431,6 +432,8 @@ fn editor_windows_controls_never_overlap() {
         let loaded = clipt9n::actions::Actions::load(dir.path(), &m.cfg);
         m.actions = ui::settings::ActionsForm::new(loaded);
         m.actions.open_row(row);
+        let mail = m.actions.list().entry("a").unwrap().usable_hotkey();
+        m.actions.refused = vec![mail.unwrap().native().unwrap()];
         if row == 5 {
             let banner = "There is no API key for api.openai.com yet.".to_string();
             assert!(m.actions.repair(&failed, banner, true));
@@ -514,6 +517,44 @@ fn editor_windows_controls_never_overlap() {
         let mut m = setup.clone();
         let _ = ui::setup::draw(ui, &mut m);
     });
+}
+
+/// Which of several actions asks is said in the title, whatever its length
+/// and next to a notice.
+#[test]
+fn the_window_that_asks_has_the_name_of_its_action() {
+    let long = "Reply to the customer in a friendly tone and say when the order will arrive";
+    for name in ["Ask me", long] {
+        let toml = format!("[[action]]\nid = \"mine\"\nname = \"{name}\"\ndoes = \"ask\"\n");
+        let cfg = Config::default();
+        let list = clipt9n::actions::Actions::parse(&toml, std::path::Path::new("/c"), &cfg);
+        let run = list.unwrap().prepare("mine", &cfg).unwrap();
+        let cp = ui::custom_prompt::CustomPromptModel {
+            clipboard_text: "Guten Morgen.".into(),
+            destination: "api.anthropic.com".into(),
+            notice: Some("Your instruction was kept".into()),
+            run: Some(Box::new(run)),
+            ..Default::default()
+        };
+        check_view("custom of an action", ui::custom_prompt::SIZE.y, {
+            let cp = cp.clone();
+            move |ui| {
+                let _ = ui::custom_prompt::draw(ui, &mut cp.clone());
+            }
+        });
+        let mut harness = Harness::builder()
+            .with_context_setup(ui::theme::install)
+            .with_size(ui::custom_prompt::SIZE)
+            .allow_missing_glyphs()
+            .build_ui(move |ui| {
+                let _ = ui::custom_prompt::draw(ui, &mut cp.clone());
+            });
+        harness.run_steps(3);
+        let title = harness.get_by_label(name).rect();
+        let notice = harness.get_by_label("Your instruction was kept").rect();
+        assert!(title.right() <= notice.left(), "{title:?} {notice:?}");
+        assert!(notice.width() > 100.0, "{notice:?}");
+    }
 }
 
 /// Round-9 finding: after a preset pill click, typing goes straight into

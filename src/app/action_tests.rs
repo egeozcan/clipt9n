@@ -5,6 +5,8 @@
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
+use crossbeam_channel::Sender;
+use global_hotkey::{GlobalHotKeyEvent, HotKeyState};
 
 use super::channels::HotkeyAction;
 use super::flow_tests::{frame, frame_focus, key_event};
@@ -15,6 +17,7 @@ use super::test_support::{test_app_with_desktop, FakeDesktop};
 use super::{AppState, ClipApp};
 use crate::actions::Actions;
 use crate::error::TranslateError;
+use crate::hotkeys::HotkeyEvent;
 use crate::ui::held::ProblemOutcome;
 
 pub(super) const TEXT: &str = "Hallo Welt";
@@ -26,8 +29,8 @@ pub(super) struct Sent {
     pub(super) to: String,
     pub(super) model: String,
     pub(super) key: String,
-    system: String,
-    text: String,
+    pub(super) system: String,
+    pub(super) text: String,
 }
 
 type Log = Arc<Mutex<Vec<Sent>>>;
@@ -131,8 +134,15 @@ impl Fixture {
         std::fs::write(self.dir.path().join("actions.toml"), actions).unwrap();
     }
 
+    /// The system reports the shortcut 7, at the time of the last frame.
+    fn reports(&mut self, system: &Sender<HotkeyEvent>, state: HotKeyState) {
+        let event = GlobalHotKeyEvent { id: 7, state };
+        let at = self.app.key_arming.now();
+        system.send(HotkeyEvent { event, at }).unwrap();
+    }
+
     /// Press and release `key` in the window.
-    fn press(&mut self, ctx: &egui::Context, key: egui::Key) {
+    pub(super) fn press(&mut self, ctx: &egui::Context, key: egui::Key) {
         for pressed in [true, false] {
             let event = key_event(key, pressed, egui::Modifiers::NONE);
             frame(&mut self.app, ctx, vec![event]);
@@ -659,6 +669,43 @@ fn esc_clears_the_search_then_closes() {
     assert!(matches!(f.app.app_state, AppState::Idle));
 }
 
+/// The footer says so: Enter sends the focused row.
+#[test]
+fn enter_runs_the_opening_row_after_the_search_was_erased() {
+    let mut f = app_on_file(&long_list());
+    let ctx = ctx();
+    let backspace = |pressed| key_event(egui::Key::Backspace, pressed, egui::Modifiers::NONE);
+    f.open_picker(&ctx);
+    let opened_on = frame_focus(&mut f.app, &ctx, vec![]);
+    frame(&mut f.app, &ctx, types(egui::Key::K, "k"));
+    frame(&mut f.app, &ctx, vec![backspace(true), backspace(false)]);
+    assert_eq!(f.app.picker_search.query, "");
+    assert_eq!(frame_focus(&mut f.app, &ctx, vec![]), opened_on);
+    // Typing starts another search from there.
+    frame(&mut f.app, &ctx, types(egui::Key::K, "k"));
+    assert_eq!(f.app.picker_search.query, "k");
+    frame(&mut f.app, &ctx, vec![backspace(true), backspace(false)]);
+    frame(&mut f.app, &ctx, vec![]);
+    f.press(&ctx, egui::Key::Enter);
+    settle(&mut f.app);
+    assert_eq!(f.last_done(), "Do 1.");
+
+    // All of it in one pass, on a slow computer; the picker opens on the
+    // action used last.
+    f.app.state.last_action = Some("own-3".into());
+    f.open_picker(&ctx);
+    frame(&mut f.app, &ctx, types(egui::Key::K, "k"));
+    let enter = key_event(egui::Key::Enter, true, egui::Modifiers::NONE);
+    frame(
+        &mut f.app,
+        &ctx,
+        vec![backspace(true), backspace(false), enter],
+    );
+    settle(&mut f.app);
+    assert_eq!(f.last_done(), "Do 3.");
+    assert_eq!(f.sent().len(), 2);
+}
+
 #[test]
 fn the_arrows_move_from_the_field_into_the_list() {
     let mut f = app_on_file(&long_list());
@@ -691,6 +738,146 @@ fn the_shortcuts_letter_starts_no_search() {
     frame(&mut f.app, &ctx, vec![t(false)]);
     frame(&mut f.app, &ctx, types(egui::Key::T, "t"));
     assert_eq!(f.app.picker_search.query, "t");
+}
+
+/// The picker's shortcut pressed and let go, as the system reports it, and
+/// typed on right away: what was typed is what is looked for.
+#[test]
+fn a_letter_typed_after_the_shortcut_was_let_go_is_kept() {
+    let translate = own(14).replace("\"Own 13\"", "\"Translate slang\"");
+    let list = translate.replace("\"Own 14\"", "\"Rewrite\"");
+    // Frames of 16 ms: 0.15 s and 0.45 s.
+    for (frames, reported) in [(9, true), (28, true), (9, false)] {
+        let mut f = app_on_file(&list);
+        let (system, events) = crossbeam_channel::unbounded();
+        f.app.hotkey_rx = events;
+        f.app.prompt_hotkey_id = Some(7);
+        let ctx = ctx();
+        f.reports(&system, HotKeyState::Pressed);
+        f.app.drain_channels(&ctx);
+        assert!(matches!(f.app.app_state, AppState::Showing));
+        for i in 0..frames {
+            if i == 3 && reported {
+                f.reports(&system, HotKeyState::Released);
+            }
+            // The window is given the focus late.
+            let focus = (i == 6).then_some(egui::Event::WindowFocused(true));
+            frame(&mut f.app, &ctx, Vec::from_iter(focus));
+        }
+        frame(&mut f.app, &ctx, types(egui::Key::T, "t"));
+        frame(&mut f.app, &ctx, types(egui::Key::R, "r"));
+        if !reported {
+            // Without a report the letter may still be the shortcut's.
+            assert_eq!(f.app.picker_search.query, "r");
+            continue;
+        }
+        assert_eq!(f.app.picker_search.query, "tr", "after {frames} frames");
+        f.press(&ctx, egui::Key::Enter);
+        settle(&mut f.app);
+        assert_eq!(f.last_done(), "Do 13.");
+    }
+}
+
+/// The first letter was typed before the window had the keyboard, and the
+/// second one finds another action first: its name is seen before anything
+/// is sent.
+#[test]
+fn enter_only_selects_when_letters_can_be_missing() {
+    // "Rewrite" was meant.
+    let list = own(14).replace("\"Own 13\"", "\"Rewrite\"");
+    let list = list.replace("\"Own 9\"", "\"English\"");
+    // Frames of 16 ms: from the release to the focus, and from there to the
+    // first letter that arrives.
+    for (to_focus, to_letter, doubtful) in [
+        (13, 1, true),
+        (17, 8, true),
+        (13, 20, false),
+        (3, 1, false),
+        (5, 6, false),
+    ] {
+        let mut f = app_on_file(&list);
+        let (system, events) = crossbeam_channel::unbounded();
+        f.app.hotkey_rx = events;
+        f.app.prompt_hotkey_id = Some(7);
+        let ctx = ctx();
+        f.reports(&system, HotKeyState::Pressed);
+        f.app.drain_channels(&ctx);
+        f.reports(&system, HotKeyState::Released);
+        for i in 0..to_focus + to_letter {
+            let focus = (i == to_focus).then_some(egui::Event::WindowFocused(true));
+            frame(&mut f.app, &ctx, Vec::from_iter(focus));
+        }
+        frame(&mut f.app, &ctx, types(egui::Key::E, "e"));
+        f.press(&ctx, egui::Key::Enter);
+        let case = format!("focus after {to_focus} frames, letter after {to_letter}");
+        if doubtful {
+            assert!(matches!(f.app.app_state, AppState::Showing), "{case}");
+            // Enter held down isn't a second one.
+            let enter = |pressed| key_event(egui::Key::Enter, pressed, egui::Modifiers::NONE);
+            assert_eq!(f.sent().len(), 0, "{case}");
+            assert_eq!(f.app.picker_focus, Some(9), "{case}");
+            frame(&mut f.app, &ctx, vec![enter(true)]);
+            frame(&mut f.app, &ctx, vec![enter(false)]);
+        }
+        settle(&mut f.app);
+        assert_eq!(f.last_done(), "Do 9.", "{case}");
+    }
+}
+
+/// Whoever goes on typing after that has seen the list.
+#[test]
+fn enter_selects_only_once_and_not_while_held() {
+    let mut f = app_on_file(&own(14));
+    let ctx = ctx();
+    f.open_picker(&ctx);
+    let late = |f: &mut Fixture| {
+        let now = f.app.key_arming.now();
+        let late_focus = &mut f.app.key_arming.late_focus;
+        late_focus.shortcut_pressed(now - std::time::Duration::from_millis(300));
+        late_focus.window_focused(true, now);
+    };
+    let enter = |pressed| key_event(egui::Key::Enter, pressed, egui::Modifiers::NONE);
+    late(&mut f);
+    frame(&mut f.app, &ctx, types(egui::Key::W, "w"));
+    // One long press, with its repeats.
+    for _ in 0..40 {
+        frame(&mut f.app, &ctx, vec![enter(true)]);
+    }
+    frame(&mut f.app, &ctx, vec![enter(false)]);
+    assert!(matches!(f.app.app_state, AppState::Showing));
+    assert_eq!(f.sent().len(), 0);
+    // Back in the field, one Enter is enough.
+    frame(&mut f.app, &ctx, types(egui::Key::N, "n"));
+    assert_eq!(f.app.picker_search.query, "wn");
+    f.press(&ctx, egui::Key::Enter);
+    settle(&mut f.app);
+    assert_eq!(f.last_done(), "Do 1.");
+
+    // Erased and typed again: nothing is missing.
+    f.open_picker(&ctx);
+    late(&mut f);
+    frame(&mut f.app, &ctx, types(egui::Key::W, "w"));
+    f.press(&ctx, egui::Key::Escape);
+    frame(&mut f.app, &ctx, types(egui::Key::W, "w"));
+    f.press(&ctx, egui::Key::Enter);
+    settle(&mut f.app);
+    assert_eq!(f.sent().len(), 2);
+}
+
+/// The release and the letter reach the app in the same frame.
+#[test]
+fn a_letter_in_the_frame_of_the_release_is_kept() {
+    let mut f = app_on_file(&long_list());
+    let (system, events) = crossbeam_channel::unbounded();
+    f.app.hotkey_rx = events;
+    f.app.prompt_hotkey_id = Some(7);
+    let ctx = ctx();
+    f.open_picker(&ctx);
+    f.reports(&system, HotKeyState::Released);
+    let mut both = types(egui::Key::T, "t");
+    both.extend(types(egui::Key::W, "w"));
+    frame(&mut f.app, &ctx, both);
+    assert_eq!(f.app.picker_search.query, "tw");
 }
 
 /// Up to nine actions nothing listens to letters.

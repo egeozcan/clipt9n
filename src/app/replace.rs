@@ -4,11 +4,8 @@
 
 use std::time::Duration;
 
-use super::held::{HeldKind, Job, Request};
-use crate::actions::Prepared;
-use crate::desktop_io::{
-    same_text, Checked, DesktopTarget, PasteDisposition, SelectionCheck, SelectionSnapshot,
-};
+use super::held::{HeldKind, Job};
+use crate::desktop_io::{same_text, Checked, DesktopTarget, PasteDisposition, SelectionCheck};
 use crate::notify::Replacement;
 use crate::platform::selection::with_lf;
 use crate::platform::{NativeWrite, NoWrite};
@@ -167,25 +164,6 @@ impl super::ClipApp {
             if let Err(e) = crate::notify::original_not_copied() {
                 tracing::warn!(error = %e, "notification failed");
             }
-        }
-    }
-
-    /// A selection over the size threshold is never sent without asking.
-    /// The question takes the focus away from the selection, so its result
-    /// can only be copied: from here on it is an ordinary picker job.
-    pub(super) fn confirm_large_replacement(
-        &mut self,
-        ctx: &egui::Context,
-        snapshot: SelectionSnapshot,
-        run: &Prepared,
-        request: Request,
-    ) {
-        self.open_picker_with(ctx, snapshot);
-        let review = self.prompt_model.review;
-        let job = self.job_for_current_source(run, request, review);
-        self.submit_job(ctx, job, None, None);
-        if matches!(self.app_state, super::AppState::ConfirmingSize { .. }) {
-            self.replace_confirm = Some(self.size_confirm_seq);
         }
     }
 }

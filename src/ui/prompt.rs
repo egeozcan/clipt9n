@@ -119,6 +119,8 @@ pub struct Search {
     pub field_focused: bool,
     /// One-shot: focus the first row.
     pub into_list: bool,
+    /// Enter in the field focuses the first match instead of running it.
+    pub enter_selects: bool,
 }
 
 impl Search {
@@ -731,6 +733,7 @@ pub fn draw_searching(
     focused_slot: &mut Option<u8>,
 ) -> Option<PromptOutcome> {
     let mut out = None;
+    let had_focus = ui.memory(|mem| mem.has_focus(find_id()));
     widgets::transient_window(ui, |ui| {
         let full = ui.max_rect();
         search.field_focused = false;
@@ -762,6 +765,10 @@ pub fn draw_searching(
         }
         // Read again: a row may have taken the focus in this pass.
         search.field_focused = ui.memory(|mem| mem.has_focus(find_id()));
+        if search.field_focused != had_focus {
+            // The footer was laid out for the other one.
+            ui.ctx().request_repaint();
+        }
     });
     out
 }
@@ -874,6 +881,7 @@ fn hints(
     model: &PromptModel,
     list: &List<'_>,
     search: &Search,
+    in_field: bool,
 ) -> Vec<(String, &'static str)> {
     let send = if should_warn_large_paste(&model.clipboard_text, cfg) {
         "send (you'll confirm first)"
@@ -891,6 +899,12 @@ fn hints(
     if digits == 0 {
         return vec![hint("Esc", "clears the search")];
     }
+    let blocked = |at: usize| list.rows[shown[at]].blocked.is_some();
+    let send = if digits == 1 && blocked(0) {
+        "shows why not"
+    } else {
+        send
+    };
     let asks: Vec<usize> = (1..=digits)
         .filter(|n| list.rows[shown[n - 1]].asks)
         .collect();
@@ -910,18 +924,33 @@ fn hints(
         _ => ((up_to(digits), "run now"), None),
     };
     let mut hints = vec![first];
-    if searching {
-        hints.push(hint("Enter", "runs the first"));
-        hints.push(hint("Esc", "clears the search"));
-        hints.push(hint("Shift", "hold to review"));
-    } else {
-        if list.searchable {
-            hints.push(hint("Type", "to find"));
-        }
-        hints.push(hint("Enter", "sends focused"));
-        hints.push(hint("Shift", "hold to review"));
-        hints.push(hint("Esc", "close"));
+    if list.searchable && !searching {
+        hints.push(hint("Type", "to find"));
     }
+    match (in_field, searching) {
+        (true, true) if search.enter_selects => hints.push(hint("Enter", "selects the first")),
+        (true, true) if blocked(0) => hints.push(hint("Enter", "shows why not")),
+        (true, true) => hints.push(hint("Enter", "runs the first")),
+        // There is nothing to run for an empty field.
+        (true, false) => {}
+        (false, _) => hints.push(hint("Enter", "sends focused")),
+    }
+    let review = hint("Shift", "hold to review");
+    let esc = hint(
+        "Esc",
+        if searching {
+            "clears the search"
+        } else {
+            "close"
+        },
+    );
+    // Not all of them fit with the search field; the checkbox for a review
+    // is in sight.
+    hints.extend(if list.searchable {
+        [esc, review]
+    } else {
+        [review, esc]
+    });
     hints.extend(editor);
     hints
 }
@@ -942,7 +971,8 @@ fn draw_full(
     let notice = model.notice.as_deref().or(model.list_notice.as_deref());
     header(ui, notice, held_label, out);
     let list = List::new(cfg, model);
-    let hint_list = hints(cfg, model, &list, search);
+    let in_field = ui.memory(|mem| mem.has_focus(find_id()));
+    let hint_list = hints(cfg, model, &list, search, in_field);
     let hint_list: Vec<widgets::Hint<'_>> = hint_list
         .iter()
         .map(|(keys, label)| (keys.as_str(), *label))
@@ -2239,7 +2269,13 @@ mod tests {
                     .collect(),
                 ..PromptModel::default()
             };
-            hints(&cfg, &model, &List::new(&cfg, &model), &Search::default())
+            hints(
+                &cfg,
+                &model,
+                &List::new(&cfg, &model),
+                &Search::default(),
+                false,
+            )
         };
         let short = |asks: &[bool]| {
             let hints = hints_for(asks);

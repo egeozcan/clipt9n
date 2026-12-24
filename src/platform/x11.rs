@@ -106,6 +106,32 @@ pub(super) fn focused() -> Option<Focus> {
     focus(&conn).ok()?
 }
 
+/// What the window manager's panels leave free of the root window, as
+/// `[left, top, right, bottom]`.
+pub(super) fn work_area() -> Option<[i32; 4]> {
+    let (conn, screen) = connect().ok()?;
+    let root = conn.setup().roots.get(screen)?.root;
+    let numbers = |name: &[u8]| -> Option<Vec<u32>> {
+        let atom = conn.intern_atom(true, name).ok()?.reply().ok()?.atom;
+        let property = conn.get_property(false, root, atom, AtomEnum::CARDINAL, 0, 1024);
+        let property = property.ok()?.reply().ok()?;
+        let numbers = property.value32()?.collect();
+        Some(numbers)
+    };
+    let desktop = numbers(b"_NET_CURRENT_DESKTOP").and_then(|d| d.first().copied());
+    area_of(&numbers(b"_NET_WORKAREA")?, desktop.unwrap_or(0))
+}
+
+/// `areas` holds x, y, width and height for each desktop, or only once.
+fn area_of(areas: &[u32], desktop: u32) -> Option<[i32; 4]> {
+    let mut each = areas.chunks_exact(4);
+    let first = each.clone().next();
+    let area = each.nth(usize::try_from(desktop).ok()?).or(first)?;
+    let end = |start: u32, length: u32| i32::try_from(start.checked_add(length)?).ok();
+    let (left, top) = (i32::try_from(area[0]).ok()?, i32::try_from(area[1]).ok()?);
+    Some([left, top, end(area[0], area[2])?, end(area[1], area[3])?])
+}
+
 // --------------------------------------------------------------------
 // Keys
 // --------------------------------------------------------------------
@@ -649,6 +675,17 @@ mod tests {
     fn gestures_of(names: &[&str]) -> Gestures {
         let names: Vec<String> = names.iter().map(|name| name.to_string()).collect();
         gestures_for(&names)
+    }
+
+    #[test]
+    fn the_work_area_is_that_of_the_current_desktop() {
+        let two = [0, 0, 1366, 728, 40, 30, 1326, 738];
+        assert_eq!(area_of(&two, 0), Some([0, 0, 1366, 728]));
+        assert_eq!(area_of(&two, 1), Some([40, 30, 1366, 768]));
+        assert_eq!(area_of(&two[..4], 3), Some([0, 0, 1366, 728]));
+        assert_eq!(area_of(&two[..3], 0), None);
+        assert_eq!(area_of(&[0, 0, u32::MAX, 1], 0), None);
+        assert_eq!(area_of(&[9, 0, u32::MAX, 1], 0), None);
     }
 
     #[test]

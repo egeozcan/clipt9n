@@ -22,7 +22,7 @@ use egui::{
 };
 use zeroize::Zeroizing;
 
-use crate::config::{hotkey_combo_display, Config};
+use crate::config::{conflicting_pairs, hotkey_combo_display, Config, Modifier, HOTKEY_NAMES};
 use crate::ui::theme::{self, space, text, Palette, RADIUS_CARD, RADIUS_CONTROL};
 use crate::ui::widgets::{self, ConfirmOutcome, Icon, Kind, Tone};
 
@@ -564,13 +564,19 @@ fn save_enabled_with_file_storage(
         && (!provider_origin_changed(model) || model.provider_origin_change_confirmed)
 }
 
+/// Whether the list has to be in order before Save: it is written, or the
+/// shortcuts it shares the keyboard with are.
+fn actions_checked(model: &SettingsModel) -> bool {
+    model.actions.dirty() || model.cfg.hotkey != model.original.hotkey
+}
+
 /// Whether Save should be clickable. Blocked only by things the editor
 /// can detect locally; provider/key errors surface after the attempt.
 pub fn save_enabled(model: &SettingsModel) -> bool {
     // A part that isn't written can't block the other one.
     let config_ok = !config_dirty(model)
         || save_enabled_with_file_storage(model, crate::platform::secure_file_storage_supported());
-    let actions_ok = !model.actions.dirty()
+    let actions_ok = !actions_checked(model)
         || model
             .actions
             .first_problem(&model.config_as_saved())
@@ -606,7 +612,7 @@ pub fn draw(ui: &mut egui::Ui, model: &mut SettingsModel) -> Option<SettingsOutc
     let save_combo = widgets::command_key_pressed(ctx, egui::Key::S);
     // Precedence: an open dropdown swallows its own Esc (dismissing a
     // combo box must not close the form); an open modal owns Esc next.
-    let popup_open = ctx.any_popup_open();
+    let popup_open = egui::Popup::is_any_open(ctx);
     let modal_open = model.has_modal();
     if esc && !popup_open && !modal_open {
         outcome = request_close(model);
@@ -698,8 +704,13 @@ pub fn draw(ui: &mut egui::Ui, model: &mut SettingsModel) -> Option<SettingsOutc
 fn page_subtitle(tab: SettingsTab) -> &'static str {
     match tab {
         SettingsTab::Provider => "Where your text is sent, and where the API key is kept.",
+        SettingsTab::Actions if cfg!(target_os = "macos") => {
+            "The picker shows these in this order. The first nine run with one digit. \
+             Option+↑ and Option+↓ move an action."
+        }
         SettingsTab::Actions => {
-            "The picker shows these in this order. The first nine run with one digit."
+            "The picker shows these in this order. The first nine run with one digit. \
+             Alt+↑ and Alt+↓ move an action."
         }
         SettingsTab::Hotkeys => "Global shortcuts. Changes apply after a relaunch.",
         SettingsTab::Behavior => "Size checks, glossary matching and history.",
@@ -815,13 +826,11 @@ fn draw_content(
     .flatten()
     .collect();
     // Why Save is off, unless the row that says so is open on this page.
-    let incomplete = model
-        .actions
-        .dirty()
+    let incomplete = actions_checked(model)
         .then(|| model.config_as_saved())
         .and_then(|cfg| match model.tab {
             SettingsTab::Actions => model.actions.problem_out_of_sight(&cfg),
-            _ => model.actions.first_problem(&cfg),
+            tab => (model.actions).problem_elsewhere(&cfg, tab == SettingsTab::Hotkeys),
         });
     let has_messages = !model.err_msg.is_empty()
         || !restart.is_empty()
@@ -941,17 +950,15 @@ fn draw_header_band(
             ui.horizontal(|ui| {
                 ui.set_min_height(theme::control_height(ui.ctx()));
                 if narrow {
-                    let resp = egui::ComboBox::from_id_salt("settings_page")
+                    let combo = egui::ComboBox::from_id_salt("settings_page")
                         .selected_text(text::body_strong(model.tab.label()).color(p.ink))
-                        .width(180.0)
-                        .show_ui(ui, |ui| {
-                            for tab in SettingsTab::all() {
-                                ui.selectable_value(&mut model.tab, tab, tab.label());
-                            }
-                        })
-                        .response
-                        .accessible_name("Settings page");
-                    widgets::focus_ring(ui, &resp);
+                        .width(180.0);
+                    widgets::combo_box(ui, combo, |ui| {
+                        for tab in SettingsTab::all() {
+                            widgets::menu_value(ui, &mut model.tab, tab, tab.label());
+                        }
+                    })
+                    .accessible_name("Settings page");
                 } else {
                     ui.add(
                         egui::Label::new(text::title(model.tab.label()).color(p.ink))
@@ -1260,27 +1267,22 @@ fn draw_provider_tab(
         .find(|(id, _, _)| *id == model.cfg.provider.kind)
         .map(|(_, label, _)| *label)
         .unwrap_or("(custom)");
-    f.row(ui, "Provider", None, |ui| {
-        egui::ComboBox::from_id_salt("provider_kind")
+    f.row_plain(ui, "Provider", None, |ui| {
+        let combo = egui::ComboBox::from_id_salt("provider_kind")
             .selected_text(current_label)
-            .width(field_width(ui, FIELD_MAX))
-            .show_ui(ui, |ui| {
-                for (id, label, _env_var) in &providers {
-                    let mut selected = model.cfg.provider.kind.clone();
-                    if ui
-                        .selectable_value(&mut selected, (*id).to_string(), *label)
-                        .clicked()
-                        && selected != model.cfg.provider.kind
-                    {
-                        // Switching provider carries its defaults with
-                        // it — same courtesy the setup wizard extends,
-                        // and it keeps `Config::normalize` from having
-                        // to guess on the next load.
-                        switch_provider(model, &selected);
-                    }
+            .width(field_width(ui, FIELD_MAX));
+        widgets::combo_box(ui, combo, |ui| {
+            for (id, label, _env_var) in &providers {
+                let current = model.cfg.provider.kind == *id;
+                if widgets::menu_item(ui, current, *label) && !current {
+                    // Switching provider carries its defaults with
+                    // it — same courtesy the setup wizard extends,
+                    // and it keeps `Config::normalize` from having
+                    // to guess on the next load.
+                    switch_provider(model, id);
                 }
-            })
-            .response
+            }
+        })
     });
 
     for (_, message) in model
@@ -1331,32 +1333,24 @@ fn draw_provider_tab(
     );
 
     let storage_before = model.key_storage;
-    f.row(ui, "Stored in", None, |ui| {
-        egui::ComboBox::from_id_salt("key_storage")
+    f.row_plain(ui, "Stored in", None, |ui| {
+        let combo = egui::ComboBox::from_id_salt("key_storage")
             .selected_text(model.key_storage.label())
-            .width(field_width(ui, FIELD_MAX))
-            .show_ui(ui, |ui| {
-                ui.add_enabled_ui(model.keychain_available, |ui| {
-                    ui.selectable_value(
-                        &mut model.key_storage,
-                        KeyStorage::Keychain,
-                        KeyStorage::Keychain.label(),
-                    );
+            .width(field_width(ui, FIELD_MAX));
+        widgets::combo_box(ui, combo, |ui| {
+            for (choice, enabled) in [
+                (KeyStorage::Keychain, model.keychain_available),
+                (KeyStorage::Env, true),
+                (
+                    KeyStorage::File,
+                    crate::platform::secure_file_storage_supported(),
+                ),
+            ] {
+                ui.add_enabled_ui(enabled, |ui| {
+                    widgets::menu_value(ui, &mut model.key_storage, choice, choice.label());
                 });
-                ui.selectable_value(
-                    &mut model.key_storage,
-                    KeyStorage::Env,
-                    KeyStorage::Env.label(),
-                );
-                ui.add_enabled_ui(crate::platform::secure_file_storage_supported(), |ui| {
-                    ui.selectable_value(
-                        &mut model.key_storage,
-                        KeyStorage::File,
-                        KeyStorage::File.label(),
-                    );
-                });
-            })
-            .response
+            }
+        })
     });
     // Storage first, then key (B11): environment storage is read-only,
     // so switching to it drops a typed key instead of letting Save refuse.
@@ -1560,9 +1554,6 @@ pub fn env_var_is_set(var: &str) -> bool {
     !var.is_empty() && std::env::var(var).is_ok_and(|v| !v.trim().is_empty())
 }
 
-/// The four hotkey cards in display order.
-const HOTKEY_NAMES: [&str; 4] = ["Prompt", "History", "Selection", "Replace"];
-
 /// Conflict and unsupported-key messages, attributed to one card each:
 /// a conflict shows on the *second* hotkey of the pair (the one that
 /// collides with an earlier card), an unsupported key on its own card.
@@ -1570,17 +1561,12 @@ fn card_problems(cfg: &Config) -> [Vec<String>; 4] {
     let mut out: [Vec<String>; 4] = Default::default();
     let index = |name: &str| HOTKEY_NAMES.iter().position(|n| *n == name);
     for problem in unsupported_hotkey_keys(cfg) {
-        if let Some(i) = problem.split(' ').next().and_then(index) {
+        if let Some(i) = HOTKEY_NAMES.iter().position(|n| problem.starts_with(n)) {
             out[i].push(problem);
         }
     }
-    for conflict in hotkey_conflicts(cfg) {
-        let second = conflict
-            .split(" and ")
-            .nth(1)
-            .and_then(|rest| rest.split(" both use").next())
-            .and_then(index);
-        if let Some(i) = second {
+    for conflict in conflicting_pairs(&cfg.hotkey.bindings()) {
+        if let Some(i) = index(&conflict.second.name) {
             out[i].push(format!("Conflict: {conflict}"));
         }
     }
@@ -1608,7 +1594,7 @@ fn draw_hotkeys_tab(ui: &mut egui::Ui, f: Form, model: &mut SettingsModel) {
 
     hotkey_card(
         ui,
-        "Prompt window",
+        HOTKEY_NAMES[0],
         "Opens the action picker for the current clipboard.",
         HotkeyFields {
             enabled: &mut h.enabled,
@@ -1688,21 +1674,20 @@ fn draw_hotkeys_tab(ui: &mut egui::Ui, f: Form, model: &mut SettingsModel) {
                         .suffix(" ms"),
                 )
             });
-            f.row(ui, "Otherwise run", None, |ui| {
+            f.row_plain(ui, "Otherwise run", None, |ui| {
                 let shown = usize::from(hr.default_slot)
                     .checked_sub(1)
                     .and_then(|i| slot_names.get(i).cloned())
                     .unwrap_or_else(|| slot_label(&Config::default(), hr.default_slot));
-                egui::ComboBox::from_id_salt("replace_target_slot")
+                let combo = egui::ComboBox::from_id_salt("replace_target_slot")
                     .selected_text(shown)
-                    .width(field_width(ui, 240.0))
-                    .show_ui(ui, |ui| {
-                        for (i, name) in slot_names.iter().enumerate() {
-                            let n = i as u8 + 1;
-                            ui.selectable_value(&mut hr.default_slot, n, name);
-                        }
-                    })
-                    .response
+                    .width(field_width(ui, 240.0));
+                widgets::combo_box(ui, combo, |ui| {
+                    for (i, name) in slot_names.iter().enumerate() {
+                        let n = i as u8 + 1;
+                        widgets::menu_value(ui, &mut hr.default_slot, n, name);
+                    }
+                })
             });
         },
     );
@@ -1771,18 +1756,19 @@ fn hotkey_card(
                 widgets::checkbox(ui, hk.enabled, "Enabled");
                 ui.add_enabled_ui(*hk.enabled, |ui| {
                     ui.spacing_mut().item_spacing.x = space::M;
-                    let resp = egui::ComboBox::from_id_salt(format!("{title}_modifier"))
+                    let combo = egui::ComboBox::from_id_salt(format!("{title}_modifier"))
                         .selected_text(modifier_label(hk.modifier))
-                        .width(84.0)
-                        .show_ui(ui, |ui| {
-                            for m in ["cmd", "ctrl", "alt", "super"] {
-                                ui.selectable_value(hk.modifier, m.to_string(), modifier_label(m));
+                        .width(84.0);
+                    widgets::combo_box(ui, combo, |ui| {
+                        for m in Modifier::choices() {
+                            let selected = modifier_label(hk.modifier) == modifier_label(m);
+                            if widgets::menu_item(ui, selected, modifier_label(m)) && !selected {
+                                *hk.modifier = (*m).into();
                             }
-                        })
-                        .response
-                        .accessible_name(format!("{title} modifier key"));
-                    widgets::focus_ring(ui, &resp);
-                    widgets::checkbox(ui, hk.option, "Option");
+                        }
+                    })
+                    .accessible_name(format!("{title} modifier key"));
+                    option_checkbox(ui, hk.modifier, hk.option);
                     widgets::checkbox(ui, hk.shift, "Shift");
                     let key = ui
                         .add(
@@ -1806,13 +1792,16 @@ fn hotkey_card(
 }
 
 /// Display form of a `[hotkey] modifier` value.
-fn modifier_label(m: &str) -> String {
-    match m {
-        "cmd" => "Cmd".into(),
-        "ctrl" => "Ctrl".into(),
-        "alt" => "Alt".into(),
-        "super" => "Super".into(),
-        other => other.to_owned(),
+fn modifier_label(m: &str) -> &str {
+    Modifier::parse(m).map_or(m, |key| key.display())
+}
+
+/// The Option (Alt) checkbox of a shortcut, unless that key is its modifier
+/// already.
+fn option_checkbox(ui: &mut egui::Ui, modifier: &str, option: &mut bool) {
+    let name = crate::config::option_key_name();
+    if modifier_label(modifier) != name {
+        widgets::checkbox(ui, option, name);
     }
 }
 
@@ -2054,7 +2043,7 @@ mod tests {
         cfg.hotkey.history.key = cfg.hotkey.key.clone();
         let conflicts = hotkey_conflicts(&cfg);
         assert_eq!(conflicts.len(), 1, "conflicts: {conflicts:?}");
-        assert!(conflicts[0].contains("Prompt and History"));
+        assert!(conflicts[0].contains("Prompt window and History"));
     }
 
     /// Round-9 finding: labels that differ but register as the same native
@@ -2088,7 +2077,10 @@ mod tests {
         let cmd_super = pair("cmd", "super");
         let found = hotkey_conflicts_with(&cmd_super, mac);
         assert_eq!(found.len(), 1, "{found:?}");
-        assert!(found[0].starts_with("Prompt and History both use Cmd+Option+T"));
+        assert!(found[0].starts_with(&format!(
+            "Prompt window and History both use {}",
+            hotkey_combo_display("cmd", true, false, "T")
+        )));
         assert!(hotkey_conflicts_with(&cmd_super, other).is_empty());
 
         let cmd_ctrl = pair("cmd", "ctrl");
@@ -2184,7 +2176,7 @@ mod tests {
         model.cfg.hotkey.history.key = "Space".into();
         let problems = unsupported_hotkey_keys(&model.cfg);
         assert_eq!(problems.len(), 2, "problems: {problems:?}");
-        assert!(problems[0].contains("Prompt key \"F5\""));
+        assert!(problems[0].contains("Prompt window key \"F5\""));
         assert!(problems[1].contains("History key \"Space\""));
         assert!(!save_enabled(&model));
     }

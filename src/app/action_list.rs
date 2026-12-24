@@ -18,9 +18,34 @@ pub(super) fn with_undo(
 ) -> TranslateError {
     match undone {
         Ok(()) => error,
-        Err(undo) => TranslateError::Config(format!(
-            "{error}; putting back what was already saved failed too ({undo})"
-        )),
+        Err(undo) => {
+            // "nothing was saved: …" isn't true any more.
+            let error = error
+                .to_string()
+                .replace("nothing was saved", "saving failed");
+            TranslateError::Config(format!(
+                "{error}; putting back what was already saved failed too ({undo})"
+            ))
+        }
+    }
+}
+
+/// What the part of a save that is about actions changed.
+pub(super) struct SavedActions {
+    deleted: ActionKeys,
+    files: Vec<actions::SavedOver>,
+    stored: ActionKeys,
+}
+
+impl SavedActions {
+    /// Take everything back, the last change first. It stops at the first
+    /// step that fails: a key only goes back to the address it was for.
+    pub(super) fn undo(self) -> Result<(), TranslateError> {
+        self.stored.undo()?;
+        for file in self.files.into_iter().rev() {
+            file.undo()?;
+        }
+        self.deleted.undo()
     }
 }
 
@@ -33,8 +58,30 @@ impl super::ClipApp {
             .unwrap_or_default()
     }
 
-    /// Notice a hand edit. Called while no window is open, so rows never
-    /// change under an open picker.
+    /// Another program gave the connection of `run` another address while
+    /// the picker was open, and maybe another key. Shows the list as it is
+    /// now and says so. Any other edit waits for the next picker: digits
+    /// keep their meaning while one is open.
+    pub(super) fn moved_under_picker(&mut self, run: &actions::Prepared) -> bool {
+        if actions::stamp(&self.actions_dir()) == self.actions_stamp
+            || super::providers::still_set_up(&run.cfg, &self.cfg_path).is_ok()
+        {
+            return false;
+        }
+        tracing::info!("a connection was changed while the picker was open");
+        self.reload_actions();
+        self.pending_preview = false;
+        self.picker_search = Default::default();
+        self.picker_focus = None;
+        self.initial_focus_pending = true;
+        self.fill_picker_rows();
+        self.prompt_model.notice =
+            Some("The connection of this action was just changed. Choose again.".into());
+        true
+    }
+
+    /// Notice a hand edit. Not called while the picker is open, so its rows
+    /// don't change.
     pub(super) fn refresh_actions(&mut self) {
         if actions::stamp(&self.actions_dir()) != self.actions_stamp {
             self.reload_actions();
@@ -49,6 +96,7 @@ impl super::ClipApp {
         tracing::info!(rows = loaded.actions.rows.len(), "actions loaded");
         self.actions = loaded.actions;
         self.actions_problem = loaded.problem;
+        self.sync_action_hotkeys();
     }
 
     /// The main connection changed: which keys an action may use depends
@@ -68,18 +116,28 @@ impl super::ClipApp {
     /// the config the same form shows.
     pub(super) fn actions_form(&self, cfg: &crate::config::Config) -> ActionsForm {
         let dir = self.actions_dir();
-        let mut form = ActionsForm::new(Actions::load(&dir, cfg));
-        if form.problem == Some(Problem::Gone) {
-            if let Some(list) = Actions::last_good(&dir, cfg) {
-                form.keys_of = list;
-            }
-        }
+        let loaded = Actions::load(&dir, cfg);
+        let keys_of = self.list_with_keys(&loaded, cfg);
+        let mut form = ActionsForm::new(loaded);
+        form.keys_of = keys_of;
+        form.refused = self.action_hotkeys.refused_combos();
+        form.no_shortcuts = self.action_hotkeys.unsupported();
         form.backup_note = std::fs::read(self.actions_path())
             .ok()
             .and_then(|bytes| atomic::planned_backup(&self.actions_path(), &bytes))
             .and_then(|copy| copy.file_name().map(|n| n.to_string_lossy().into_owned()))
             .map(|copy| crate::ui::settings::backup_note(actions::FILE, &copy));
         form
+    }
+
+    /// The list the stored keys were saved with: a file that is gone or
+    /// can't be read doesn't say it any more.
+    fn list_with_keys(&self, loaded: &actions::Loaded, cfg: &crate::config::Config) -> Actions {
+        let gone = loaded.problem == Some(Problem::Gone);
+        let last_good = gone.then(|| Actions::last_good(&self.actions_dir(), cfg));
+        last_good
+            .flatten()
+            .unwrap_or_else(|| loaded.actions.clone())
     }
 
     /// The list as Settings would write it, if nothing speaks against it.
@@ -115,31 +173,59 @@ impl super::ClipApp {
         Ok(model.actions.candidate(&model.cfg))
     }
 
-    /// Delete the stored keys whose address is no longer in `list`, then
-    /// store the typed ones. All or nothing; the caller takes them back if
-    /// a file can't be written.
-    pub(super) fn store_action_keys(
+    /// Delete the stored keys whose address is no longer in `list`, write
+    /// the file, then store the typed keys. All or nothing; the caller
+    /// takes it back if config.toml can't be written.
+    ///
+    /// In this order, whenever the app is killed: an address on disk may
+    /// be without its key, but never has the key of another one.
+    pub(super) fn save_actions(
         &self,
         model: &mut SettingsModel,
         list: &mut Actions,
-    ) -> Result<ActionKeys, TranslateError> {
-        let mut keys = ActionKeys::new(self.config_dir()?);
+    ) -> Result<SavedActions, TranslateError> {
+        let dir = self.config_dir()?;
         let service = model.cfg.provider.api_key.service.clone();
-        let changed = (|| {
+        let mut saved = SavedActions {
+            deleted: ActionKeys::new(dir.clone()),
+            files: Vec::new(),
+            stored: ActionKeys::new(dir.clone()),
+        };
+        let done = (|| {
             for kind in model.actions.stale_keys() {
-                keys.forget(&service, &kind)?;
+                saved.deleted.forget(&service, &kind)?;
             }
+            let mut baseline = model.actions.baseline;
+            let mut write = |list: &Actions| {
+                let (now, over) = list.save(&dir, &baseline)?;
+                baseline = now;
+                saved.files.push(over);
+                Ok::<_, TranslateError>(())
+            };
+            if model.actions.list_changed() {
+                write(list)?;
+            }
+            let written = list.clone();
             for (kind, key) in model.actions.typed_keys() {
                 let mut connections = list.connections.iter_mut().filter_map(Item::ok_mut);
                 if let Some(connection) = connections.find(|c| c.kind == kind) {
-                    keys.store(connection, key)?;
+                    saved.stored.store(connection, key).map_err(|e| {
+                        TranslateError::Config(format!(
+                            "nothing was saved: storing the key for {} failed ({e})",
+                            actions::provider_name(&kind)
+                        ))
+                    })?;
                 }
+            }
+            // The keychain didn't keep the key, so it is in a file.
+            if *list != written {
+                write(list)?;
             }
             Ok(())
         })();
-        match changed {
-            Ok(()) => Ok(keys),
-            Err(e) => Err(with_undo(e, keys.undo())),
+        match done {
+            Ok(()) => Ok(saved),
+            Err(e) => Err(with_undo(e, saved.undo())),
         }
     }
 
@@ -169,7 +255,9 @@ impl super::ClipApp {
             ConflictAction::Reload => model = self.reloaded_settings_model(&mut model),
             ConflictAction::Overwrite => {
                 if let Some(disk) = model.actions.conflict.as_ref().map(|c| c.disk) {
-                    model.actions.confirm_overwrite(disk);
+                    let now = Actions::load(&self.actions_dir(), &self.cfg);
+                    let replaced = self.list_with_keys(&now, &self.cfg);
+                    model.actions.confirm_overwrite(disk, replaced);
                 }
                 return self.save_settings(ctx, model, None);
             }
@@ -239,24 +327,44 @@ impl super::ClipApp {
         self.prompt_model.last_slot = self.last_row();
     }
 
+    /// Number of the picker's row for action `id`.
+    pub(super) fn row_of(&self, id: &str) -> Option<u8> {
+        let mut rows = self.prompt_model.actions.iter();
+        let at = rows.position(|row| row.id == id)?;
+        u8::try_from(at + 1).ok()
+    }
+
     /// Number of the row that was used last. `last_action` is missing after
     /// an older version ran, and may name an action that was deleted.
     fn last_row(&self) -> Option<u8> {
-        let row_of = |id: &str| {
-            self.prompt_model
-                .actions
-                .iter()
-                .position(|row| row.id == id)
-                .and_then(|i| u8::try_from(i + 1).ok())
-        };
         let last_slot = || {
             let i = usize::from(self.state.last_slot?).checked_sub(1)?;
-            row_of(actions::STANDARD_IDS.get(i)?)
+            self.row_of(actions::STANDARD_IDS.get(i)?)
         };
         self.state
             .last_action
             .as_deref()
-            .and_then(row_of)
+            .and_then(|id| self.row_of(id))
             .or_else(last_slot)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_save_taken_back_only_in_part_does_not_say_that_nothing_was_saved() {
+        let error = || TranslateError::Config("nothing was saved: the key (locked)".into());
+        let undo = || Err(TranslateError::Config("read-only".into()));
+        assert!(with_undo(error(), Ok(()))
+            .to_string()
+            .contains("nothing was saved: the key (locked)"));
+        for error in [error(), TranslateError::FileConflict("actions.toml".into())] {
+            let both = with_undo(error, undo()).to_string();
+            assert!(!both.contains("nothing was saved"), "{both}");
+            assert!(both.contains("saving failed"), "{both}");
+            assert!(both.contains("read-only"), "{both}");
+        }
     }
 }

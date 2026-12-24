@@ -72,6 +72,9 @@ pub(super) struct Job {
     pub(super) cfg: Arc<Config>,
     /// Whether sending makes this the last used action.
     pub(super) remember: bool,
+    /// It was to replace the selection: said when it is asked about, since
+    /// the result is copied then.
+    pub(super) replaces: bool,
 }
 
 /// What a job sends, and what the windows call it.
@@ -116,6 +119,7 @@ impl Job {
             cfg: Arc::clone(&run.cfg),
             // An action that asks is never a repeatable default.
             remember: !matches!(run.intent, Intent::EnterCustom),
+            replaces: false,
         }
     }
 
@@ -939,12 +943,13 @@ impl super::ClipApp {
         };
         match self.desktop_io.write_clipboard(text) {
             Ok(()) => {
+                let job = &item.job;
                 let notified = if matches!(item.kind, HeldKind::Original) {
-                    crate::notify::original_copied(&item.job.action_label)
+                    crate::notify::original_copied(&job.action_label)
                 } else {
                     // History only after a successful copy.
-                    self.schedule_history_insert(&item.job, text);
-                    crate::notify::translation_copied(&item.job.action_label, text)
+                    self.schedule_history_insert(job, text);
+                    crate::notify::result_copied(&job.action, &job.action_label, text)
                 };
                 if let Err(e) = notified {
                     tracing::warn!(error = %e, "notification failed");
@@ -1033,7 +1038,7 @@ impl super::ClipApp {
                 self.later(ctx);
             }
             ProblemOutcome::Discard => {
-                tracing::info!(action = %item.job.action_label, "problem discarded");
+                tracing::info!("problem discarded");
                 self.dismiss_to_idle(ctx);
             }
             ProblemOutcome::Retry if item.can_retry() => self.retry(ctx, item),
@@ -1080,6 +1085,8 @@ impl super::ClipApp {
         }
         let mut job = item.job.clone();
         job.held_id = Some(item.id);
+        // Another copy of the app may have saved another address.
+        self.refresh_actions();
         match self.retry_config(&item.job) {
             Ok(cfg) => job.route_over(cfg),
             Err(why) => {

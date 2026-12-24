@@ -4,7 +4,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use clipt9n::actions::{Actions, Output, FILE, LAST_GOOD_FILE, PRESETS};
-use clipt9n::config::Config;
+use clipt9n::config::{hotkey_combo_display, option_key_name, Config, Modifier};
 use clipt9n::ui::settings::{
     draw, settings_dirty, ActionsForm, KeyStorage, SettingsModel, SettingsOutcome, SettingsTab,
 };
@@ -12,6 +12,9 @@ use egui::accesskit::Role;
 use egui::{Key, Modifiers};
 use egui_kittest::kittest::{By, NodeT, Queryable};
 use egui_kittest::Harness;
+
+#[path = "common/menus.rs"]
+mod menus;
 
 struct Rig {
     harness: Harness<'static>,
@@ -186,7 +189,7 @@ fn an_incomplete_action_blocks_save_and_says_what_is_missing() {
     assert!(!page.enabled("Save"));
 
     page.click("Hotkeys");
-    assert!(page.has("Translate: It has no language."));
+    assert!(page.has("Translate: It has no language. Fix it on the Actions page."));
     assert!(!page.enabled("Save"));
 
     page.click("Actions");
@@ -204,6 +207,38 @@ fn an_incomplete_action_blocks_save_and_says_what_is_missing() {
     page.click("Your own instruction");
     assert_eq!(page.focused(), "Name");
     assert!(page.has("It has no instruction."));
+    // It has no name yet, not the one it is stored under.
+    page.row("New action", 10);
+    page.click("Provider");
+    assert!(page.has("New action: It has no instruction. Fix it on the Actions page."));
+}
+
+/// A standard action brought back twice would be there twice, with one id:
+/// the second can't run.
+#[test]
+fn undo_after_restore_leaves_one_of_each() {
+    let mut page = page(&[]);
+    page.row("English", 1);
+    page.click("Delete");
+    page.click("Restore standard actions");
+    assert_eq!(page.names()[7], "English");
+    page.click("Undo");
+    assert_eq!(page.names(), STANDARD);
+    assert!(!page.dirty());
+    assert_eq!(page.focused(), "English, position 1 of 8");
+
+    // Changed since: neither of the two is lost.
+    page.row("Rewrite", 7);
+    page.click("Delete");
+    page.click("Restore standard actions");
+    page.row("Rewrite", 8);
+    page.click("Open in Review");
+    page.click("Undo");
+    assert_eq!(page.names()[6..], ["Rewrite copy", "Custom…", "Rewrite"]);
+    assert!(page.enabled("Save"));
+    let list = page.list();
+    assert_eq!(list.rows[6].ok().unwrap().id, "rewrite-copy");
+    assert_eq!(list.rows[8].ok().unwrap().output, Output::Review);
 }
 
 #[test]
@@ -318,7 +353,7 @@ fn a_broken_entry_says_why_and_keeps_its_place() {
                 [[action]]\nid = \"x\"\nname = \"Typo\"\ndoes = \"transalte\"\n\
                 [[action]]\nid = \"slot_2\"\ncolour = \"red\"\n";
     let mut page = page(&[(FILE, toml)]);
-    assert!(page.has("\"transalte\" isn't known as \"does\"."));
+    assert!(page.has("\"does\" can't be \"transalte\" in this version."));
     assert!(page.has("Not known to this version: colour."));
     page.click("Typo, not available, position 2 of 3");
     assert!(!page.has("Duplicate"));
@@ -360,6 +395,26 @@ fn replacing_the_selection_needs_a_shortcut() {
     assert!(page.has(
         "Replaces the selection when you use the shortcut. From the picker, the result is copied."
     ));
+}
+
+/// The window that asks for the instruction has the focus by then.
+#[test]
+fn an_action_that_asks_never_offers_to_replace() {
+    const NOTE: &str = "Its result is copied. Only an action with a saved instruction can \
+                        replace the selection.";
+    let toml = "[[action]]\nid = \"custom\"\noutput = \"replace\"\n\
+                hotkey = { modifier = \"cmd\", shift = true, key = \"K\" }\n";
+    let mut page = page(&[(FILE, toml)]);
+    assert!(page.has(NOTE), "also on the closed row");
+    page.model.lock().unwrap().actions.open_row(0);
+    page.harness.run();
+    assert!(page.has("Needs a saved instruction"));
+    assert!(page.has("Copies the result to the clipboard."));
+    page.click("Replace the selection");
+    assert!(!page.dirty());
+    page.click("Copy");
+    assert!(!page.has(NOTE));
+    assert_eq!(page.list().rows[0].ok().unwrap().output, Output::Copy);
 }
 
 /// The language of a standard action is config.toml's, not the list's.
@@ -458,6 +513,49 @@ fn the_page_works_by_keyboard() {
     assert_eq!(page.names()[8], "Shorten");
     page.press(Modifiers::COMMAND, Key::S);
     assert_eq!(*page.outcome.lock().unwrap(), Some(SettingsOutcome::Save));
+}
+
+/// Every menu of the page closes when an item is chosen with Enter or
+/// Space.
+#[test]
+fn choosing_by_keyboard_closes_the_menu() {
+    let toml = "[[action]]\nid = \"mail\"\nname = \"Mail\"\ndoes = \"rewrite\"\n\
+                provider = \"openai\"\n[[connection]]\ntype = \"openai\"\n\
+                [connection.api_key]\nsource = \"keychain\"\n";
+    for (button, item) in [
+        ("Send to", "DeepSeek"),
+        ("Shortcut", "Super"),
+        ("Stored in", "Environment variable"),
+    ] {
+        let mut page = page(&[(FILE, toml)]);
+        page.click(match button {
+            "Stored in" => {
+                "OpenAI connection, sends to https://api.openai.com/v1, used by 1 action"
+            }
+            _ => "Mail, sends to https://api.openai.com/v1, position 1 of 1",
+        });
+        menus::choose(&mut page.harness, Role::ComboBox, button, item);
+        if button != "Shortcut" {
+            // That one goes on to the letter when it is new.
+            assert_eq!(page.focused(), button);
+        }
+        let list = page.list();
+        let mail = list.entry("mail").unwrap();
+        let chosen = match button {
+            "Send to" => mail.provider.as_deref() == Some("deepseek"),
+            "Shortcut" => mail.hotkey.as_ref().unwrap().modifier == "super",
+            _ => list.connection("openai").unwrap().api_key.source == "env",
+        };
+        assert!(chosen, "{button}");
+    }
+    let mut page = page(&[]);
+    menus::choose(
+        &mut page.harness,
+        Role::Button,
+        "Add action",
+        "Your own instruction",
+    );
+    assert_eq!(page.names().len(), 10, "once with each key");
 }
 
 /// The list is limited to what the picker shows.
@@ -561,7 +659,7 @@ fn choosing_a_new_provider_asks_for_its_own_key_in_place() {
     assert!(page.has("Enter the key for api.openai.com."));
     assert!(!page.enabled("Save"));
     page.click("Hotkeys");
-    assert!(page.has("OpenAI: Enter the key for api.openai.com."));
+    assert!(page.has("OpenAI: Enter the key for api.openai.com. Fix it on the Actions page."));
     page.click("Actions");
 
     page.fill("Key", "sk-own");
@@ -596,7 +694,7 @@ fn another_address_needs_consent_and_drops_what_was_typed_for_the_old_one() {
     page.row("Fix grammar", 6);
     page.choose("Send to", "OpenAI");
     page.fill("Key", "sk-own");
-    page.fill("Address", "https://llm.example.com/openai");
+    page.fill("Base URL", "https://llm.example.com/openai");
     assert!(page.typed_keys().is_empty(), "typed for another address");
     assert!(page.has("Texts and the key will go to https://llm.example.com."));
     page.fill("Key", "sk-gateway");
@@ -604,10 +702,10 @@ fn another_address_needs_consent_and_drops_what_was_typed_for_the_old_one() {
     page.click(CONSENT);
     assert!(page.enabled("Save"));
     // Another tenant behind the same host is another address.
-    page.fill("Address", "https://llm.example.com/other");
+    page.fill("Base URL", "https://llm.example.com/other");
     page.fill("Key", "sk-other");
     assert!(!page.enabled("Save"), "agreed to for the first one only");
-    page.fill("Address", "http://llm.example.com/");
+    page.fill("Base URL", "http://llm.example.com/");
     assert!(page.has("The address must use HTTPS for remote hosts."));
     assert!(!page.enabled("Save"));
 }
@@ -628,8 +726,8 @@ fn a_connection_is_edited_at_the_end_of_the_page() {
     page.fill("Model", "gpt-big");
     assert!(page.enabled("Save"), "the stored key stays");
     assert!(!page.enabled("Remove"));
-    assert!(page.has("Used by Fix grammar."));
-    page.fill("Address", "https://eu.api.openai.com/v1");
+    assert!(page.has("Used by Fix grammar, so it can't be removed."));
+    page.fill("Base URL", "https://eu.api.openai.com/v1");
     assert!(page.has("Texts and the key will go to https://eu.api.openai.com."));
     page.click("I confirm sending API credentials and text to this new provider origin");
     assert!(page.has("Enter the key for https://eu.api.openai.com."));
@@ -677,7 +775,7 @@ fn a_variable_shared_with_the_main_connection_is_refused() {
     page.click("Rewrite, position 1 of 1");
     assert!(page.has("Uses the connection and the key of the Provider page."));
     page.click("Use another address or key");
-    assert_eq!(page.focused(), "Address", "its fields are right below");
+    assert_eq!(page.focused(), "Base URL", "its fields are right below");
     page.fill("Variable", "CLIPT9N_KITTEST_KEY");
     assert!(page.has(
         "CLIPT9N_KITTEST_KEY is also used for https://llm.example.com. Name another variable."
@@ -753,4 +851,246 @@ fn base_prompts_open_after_unsaved_changes_were_asked_about() {
     page.click("Edit base prompts…");
     page.click("Discard");
     assert_eq!(*page.outcome.lock().unwrap(), open);
+}
+
+// --- shortcuts ---
+
+/// The user's own action with `hotkey`, and Rewrite.
+fn with_shortcut(hotkey: &str) -> String {
+    format!(
+        "[[action]]\nid = \"mail-de\"\nname = \"Kundenmail DE\"\ndoes = \"translate\"\n\
+         language = \"German\"\nhotkey = {hotkey}\n[[action]]\nid = \"rewrite\"\n"
+    )
+}
+
+/// How this system writes that shortcut with `key`.
+fn combo(key: &str) -> String {
+    hotkey_combo_display("cmd", true, true, key)
+}
+
+const CMD_K: &str = "{ modifier = \"cmd\", option = true, shift = true, key = \"K\" }";
+
+#[test]
+fn a_shortcut_starts_with_the_usual_keys_and_asks_for_a_letter() {
+    let mut page = page(&[]);
+    page.row("Rewrite", 7);
+    assert!(page.has("Runs this action on the selected text, without the picker."));
+    assert!(page.has("Needs a shortcut"));
+    page.choose("Shortcut", Modifier::Cmd.display());
+    assert_eq!(page.focused(), "Shortcut letter");
+    assert!(page.has("The shortcut needs a letter, A–Z."));
+    assert!(page.has("Needs a shortcut"), "there is none yet");
+    assert!(!page.enabled("Save"));
+
+    page.type_text("k");
+    let shortcut = page.list().entry("rewrite").unwrap().hotkey.clone();
+    assert_eq!(shortcut.unwrap().display(), combo("K"));
+    assert!(page.enabled("Save"));
+    assert!(page.has("Sends the selected text to api.anthropic.com right away."));
+    let spoken = if cfg!(target_os = "macos") {
+        "Command+Option+Shift+K"
+    } else {
+        "Control+Alt+Shift+K"
+    };
+    assert!(page.has(&format!("Rewrite, shortcut {spoken}, position 7 of 8")));
+    // Another letter takes its place.
+    page.type_text("j");
+    let shortcut = page.list().entry("rewrite").unwrap().hotkey.clone();
+    assert_eq!(shortcut.unwrap().key, "J");
+
+    // One more key than a letter and a modifier.
+    page.click(option_key_name());
+    assert!(page.enabled("Save"));
+    page.click("Shift");
+    let why = format!("The shortcut needs {} or Shift as well.", option_key_name());
+    assert!(page.has(&why));
+    assert!(!page.enabled("Save"));
+    page.click("Hotkeys");
+    assert!(page.has(&format!("Rewrite: {why} Fix it on the Actions page.")));
+}
+
+/// Without a shortcut nothing could be replaced.
+#[test]
+fn removing_the_shortcut_sets_the_result_back_to_copy() {
+    let toml = with_shortcut(CMD_K).replace("[[action]]\nid = \"rewrite\"", "output = \"replace\"");
+    let mut page = page(&[(FILE, &toml)]);
+    let row = page.harness.get_by_label_contains("Kundenmail DE, ");
+    row.click();
+    page.harness.run();
+    assert!(!page.has("Needs a shortcut"));
+    page.choose("Shortcut", "None");
+    let entry = page.list().entry("mail-de").unwrap().clone();
+    assert_eq!((entry.output, entry.hotkey), (Output::Copy, None));
+    assert!(page.says("Result is now Copy"));
+    assert!(page.has("Needs a shortcut"));
+}
+
+#[test]
+fn a_shortcut_that_is_taken_names_both_and_blocks_save() {
+    let mut page = page(&[(FILE, &with_shortcut(CMD_K))]);
+    page.click("Rewrite, position 2 of 2");
+    page.choose("Shortcut", Modifier::Cmd.display());
+    page.type_text("K");
+    let taken = format!("Rewrite and Kundenmail DE both use {}.", combo("K"));
+    assert!(page.has(&taken));
+    assert!(!page.enabled("Save"));
+    page.type_text("Y");
+    assert!(page.enabled("Save"));
+
+    // Taken by one of the four, on the other page.
+    page.click("Hotkeys");
+    page.model.lock().unwrap().cfg.hotkey.history = {
+        let mut history = Config::default().hotkey.history;
+        history.enabled = true;
+        history.modifier = "cmd".into();
+        (history.option, history.shift) = (true, true);
+        history.key = "Y".into();
+        history
+    };
+    page.harness.run();
+    let clash = format!("Rewrite and History both use {}.", combo("Y"));
+    assert!(page.has(&clash), "it can be fixed right here");
+    assert!(!page.enabled("Save"));
+    page.click("Behavior");
+    assert!(page.has(&format!("{clash} Fix it on the Actions page.")));
+}
+
+/// A clash that is in the files already stops only what has to do with it.
+#[test]
+fn a_clash_in_the_files_blocks_no_other_setting() {
+    let mut page = page(&[(FILE, &with_shortcut(CMD_K))]);
+    {
+        let mut model = page.model.lock().unwrap();
+        model.cfg.hotkey.history.enabled = true;
+        model.cfg.hotkey.history.modifier = "cmd".into();
+        model.cfg.hotkey.history.option = true;
+        model.cfg.hotkey.history.shift = true;
+        model.cfg.hotkey.history.key = "K".into();
+        model.original = model.cfg.clone();
+    }
+    page.harness.run();
+    let clash = format!("Kundenmail DE and History both use {}.", combo("K"));
+    assert!(page.has(&clash));
+    page.model.lock().unwrap().cfg.ui.theme = "dark".into();
+    page.harness.run();
+    assert!(page.enabled("Save"));
+    page.model.lock().unwrap().cfg.hotkey.history.option = false;
+    page.harness.run();
+    assert!(page.enabled("Save"));
+    assert!(
+        page.has(&format!(
+            "{} is free after a restart. Until then this action works in the picker only.",
+            combo("K")
+        )),
+        "still registered"
+    );
+}
+
+#[test]
+fn a_shortcut_refused_by_the_system_is_said_where_it_can_be_changed() {
+    let mut page = page(&[(FILE, &with_shortcut(CMD_K))]);
+    let why = &format!(
+        "{} is used by another app. This action works in the picker only.",
+        combo("K")
+    );
+    {
+        let mut model = page.model.lock().unwrap();
+        let entry = model.actions.list().entry("mail-de").unwrap().clone();
+        model.actions.refused = vec![entry.usable_hotkey().unwrap().native().unwrap()];
+    }
+    page.harness.run();
+    assert!(page.has(why), "in the closed row");
+
+    page.model.lock().unwrap().actions.open_refused("mail-de");
+    page.harness.run();
+    assert_eq!(page.focused(), "Shortcut");
+    assert!(page.has(&format!("Saved. {why}")));
+    page.click("Shortcut letter");
+    page.type_text("J");
+    assert!(!page.has(why) && !page.has(&format!("Saved. {why}")));
+    page.type_text("K");
+    assert!(page.has(&format!("Saved. {why}")), "as it is in the file");
+    page.fill("Name", "Mail");
+    assert!(page.has(why), "not saved any more");
+}
+
+/// The reason Settings is still open has to be on the screen.
+#[test]
+fn a_refused_shortcut_is_scrolled_into_view_with_its_message() {
+    let mut page = page(&[(FILE, &with_shortcut(CMD_K))]);
+    {
+        let mut model = page.model.lock().unwrap();
+        let entry = model.actions.list().entry("mail-de").unwrap().clone();
+        model.actions.refused = vec![entry.usable_hotkey().unwrap().native().unwrap()];
+        model.actions.open_refused("mail-de");
+    }
+    page.harness.set_size(egui::vec2(480.0, 420.0));
+    page.harness.run();
+    let below = page.harness.get_by_label("Save").rect().top();
+    let note = page.harness.get_by_label_contains("Saved. ").rect();
+    let field = page
+        .harness
+        .get_by_role_and_label(Role::ComboBox, "Shortcut")
+        .rect();
+    assert!(field.top() > 72.0, "below the page's title: {field}");
+    assert!(note.bottom() < below, "above the footer: {note}");
+}
+
+#[test]
+fn a_shortcut_that_is_invalid_in_the_file_is_kept_and_named() {
+    let f5 = CMD_K.replace("\"K\"", "\"F5\"");
+    let mut page = page(&[(FILE, &with_shortcut(&f5))]);
+    assert!(page.has("The shortcut key \"F5\" is not a single letter A–Z."));
+    page.click("Rewrite, position 2 of 2");
+    page.fill("Name", "Clearer");
+    assert!(page.enabled("Save"));
+
+    let unread = page_with_unread_shortcut();
+    let mut page = unread;
+    page.click("Kundenmail DE, position 1 of 2");
+    page.choose("Shortcut", "Ctrl");
+    page.type_text("K");
+    assert!(page.enabled("Save"));
+    let text = page.list().to_toml().unwrap();
+    assert_eq!(text.matches("hotkey").count(), 1, "{text}");
+}
+
+fn page_with_unread_shortcut() -> Rig {
+    page(&[(FILE, &with_shortcut("\"cmd+k\""))])
+}
+
+/// There the desktop's own settings run it.
+#[test]
+fn a_wayland_session_gets_the_command_instead() {
+    let mut page = page(&[]);
+    page.model.lock().unwrap().actions.no_shortcuts = true;
+    page.click("Add action");
+    page.click("Shorten");
+    assert!(page.has(
+        "Shortcuts don't work in Wayland sessions. Add one in your desktop's keyboard settings \
+         instead. It uses the text you copied, not the selection. Command: \
+         clipt9n --action shorten"
+    ));
+}
+
+/// A variable that isn't set is no key that could be kept.
+#[test]
+fn another_place_for_the_key_asks_for_it() {
+    let toml = format!(
+        "{OPENAI}[connection.api_key]\nsource = \"env\"\nenv_var = \"CLIPT9N_NOT_SET_ANYWHERE\"\n"
+    );
+    let mut page = page(&[(FILE, &toml)]);
+    page.click("OpenAI connection, sends to https://api.openai.com/v1, used by 1 action");
+    page.choose("Stored in", KeyStorage::Keychain.label());
+    assert!(page.has("Enter the key for api.openai.com."));
+    let hint = page
+        .input("Key")
+        .accesskit_node()
+        .data()
+        .placeholder()
+        .map(str::to_owned);
+    assert_eq!(hint.as_deref(), Some("sk-…"), "nothing to leave as it is");
+    assert!(!page.enabled("Save"));
+    page.fill("Key", "sk-new");
+    assert!(page.enabled("Save"));
 }

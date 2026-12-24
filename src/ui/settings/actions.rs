@@ -10,18 +10,17 @@ use egui::{
 };
 
 use super::{field_width, note, request_leave, Form, SettingsModel, SettingsOutcome, FIELD_MAX};
-use crate::actions::{self, Actions, Does, Entry, Item, Loaded, Output, Problem};
+use crate::actions::{self, Actions, Does, Entry, Item, Loaded, Output, Problem, PROVISIONAL};
 use crate::app::atomic::FileBaseline;
-use crate::config::{Config, ConnectionId};
+use crate::config::{Config, ConnectionId, NativeCombo};
+use crate::hotkeys::Taken;
 use crate::llm::templates::TemplateKind;
 use crate::ui::conflict::FileConflict;
 use crate::ui::theme::{self, size, space, text, RADIUS_CARD, RADIUS_CONTROL};
 use crate::ui::widgets::{self, Icon, Kind, Tone};
 
 mod connections;
-
-/// First character of a provisional id.
-const PROVISIONAL: char = '+';
+mod shortcut;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Focus {
@@ -30,6 +29,9 @@ enum Focus {
     /// The address and the key field of a connection.
     Address(u64),
     Key(u64),
+    /// The shortcut of an action, and the letter in it.
+    Shortcut(u64),
+    Letter(u64),
     /// The first field to fill in the open row.
     Fields,
     Undo,
@@ -61,6 +63,12 @@ pub struct ActionsForm {
     /// The list whose connections the stored keys belong to: the last good
     /// one if the file is gone.
     pub keys_of: Actions,
+    /// Shortcuts the system refused: another app has them.
+    pub refused: Vec<NativeCombo>,
+    /// This desktop session has no shortcuts for apps.
+    pub no_shortcuts: bool,
+    /// The form stayed open after a Save because of a refused shortcut.
+    just_saved: bool,
     /// Identity of each row while the form is open: focus, the open row
     /// and the undo history of its fields follow it when it moves.
     keys: Vec<u64>,
@@ -106,6 +114,9 @@ impl ActionsForm {
             problem: loaded.problem,
             conflict,
             backup_note: None,
+            refused: Vec::new(),
+            no_shortcuts: false,
+            just_saved: false,
             keys: (0..rows).collect(),
             connection_keys: (rows..all).collect(),
             next_key: all,
@@ -146,9 +157,12 @@ impl ActionsForm {
     }
 
     /// The user chose to replace `disk`, whatever is in it: from now on
-    /// Save writes the list over that version.
-    pub fn confirm_overwrite(&mut self, disk: FileBaseline) {
+    /// Save writes the list over that version. The stored keys belong to
+    /// `replaced`, the list in it, and no longer to the one this form was
+    /// loaded with: another copy of the app may have saved both.
+    pub fn confirm_overwrite(&mut self, disk: FileBaseline, replaced: Actions) {
         self.baseline = disk;
+        self.keys_of = replaced;
         self.overwrite = true;
         self.problem = None;
         self.conflict = None;
@@ -190,14 +204,33 @@ impl ActionsForm {
             .map(|(_, why)| why)
     }
 
+    /// The same for another page, with where to go. Two shortcuts with the
+    /// same keys can be told apart `on_hotkeys` as well.
+    pub(super) fn problem_elsewhere(&self, cfg: &Config, on_hotkeys: bool) -> Option<String> {
+        let why = self.first_problem(cfg)?;
+        let here = on_hotkeys && self.incomplete(cfg).is_none();
+        Some(if here {
+            why
+        } else {
+            format!("{why} Fix it on the Actions page.")
+        })
+    }
+
     fn problem_at(&self, cfg: &Config) -> Option<(u64, String)> {
+        self.incomplete(cfg).or_else(|| self.shortcut_conflict(cfg))
+    }
+
+    /// The first field that has to be filled in.
+    fn incomplete(&self, cfg: &Config) -> Option<(u64, String)> {
         let mut rows = self.list.rows.iter().zip(&self.keys);
         let incomplete = rows.find_map(|(row, key)| {
             let entry = row.ok()?;
             let why = entry.problem()?;
             Some((*key, format!("{}: {why}", entry.display_name(cfg))))
         });
-        incomplete.or_else(|| self.connection_problem(cfg))
+        incomplete
+            .or_else(|| self.connection_problem(cfg))
+            .or_else(|| self.invalid_shortcut(cfg))
     }
 
     /// Open `row` and put the keyboard on it.
@@ -290,16 +323,34 @@ impl ActionsForm {
         self.focus = Some(Focus::Undo);
     }
 
-    fn undo(&mut self) {
+    fn undo(&mut self, cfg: &Config) {
         let Some(deleted) = self.deleted.pop() else {
             return;
         };
-        let at = deleted.at.min(self.list.rows.len());
-        self.list.rows.insert(at, deleted.item);
+        let mut at = deleted.at.min(self.list.rows.len());
+        let mut item = deleted.item;
+        // A standard action may be back already, with "Restore standard
+        // actions": two with one id can't both run.
+        let id = item.ok().map(|entry| entry.id.clone());
+        let mut rows = self.list.rows.iter();
+        let twin = id.and_then(|id| rows.position(|row| row.ok().is_some_and(|e| e.id == id)));
+        if let Some(twin) = twin {
+            let untouched = |entry: &Entry| *entry == Entry::standard(&entry.id);
+            if self.list.rows[twin].ok().is_some_and(untouched) {
+                self.list.rows.remove(twin);
+                self.keys.remove(twin);
+                at -= usize::from(twin < at);
+            } else if let Some(entry) = item.ok_mut() {
+                // It was changed since: keep both.
+                *entry = entry.copy(cfg);
+                entry.id = format!("{PROVISIONAL}{}", deleted.key);
+            }
+        }
+        self.list.rows.insert(at, item);
         self.keys.insert(at, deleted.key);
         self.announcement = format!(
             "{}, position {} of {}",
-            deleted.name,
+            self.name(at, cfg),
             at + 1,
             self.keys.len()
         );
@@ -353,6 +404,14 @@ enum Change {
     RemoveConnection(usize),
 }
 
+/// What the rows are drawn from, besides the form.
+struct Page<'a> {
+    /// The main config as Save would write it.
+    cfg: &'a Config,
+    /// Per row, why its shortcut does nothing.
+    shortcuts: Vec<Option<String>>,
+}
+
 pub(super) fn draw(
     ui: &mut egui::Ui,
     f: Form,
@@ -361,6 +420,18 @@ pub(super) fn draw(
 ) {
     let mut change = None;
     let cfg = &model.config_as_saved();
+    let live = match &model.running {
+        Some(running) => &running.hotkeys,
+        None => &model.original.hotkey,
+    };
+    let taken = Taken {
+        live: live.bindings(),
+        saved: cfg.hotkey.bindings(),
+    };
+    let page = Page {
+        cfg,
+        shortcuts: model.actions.shortcut_notes(cfg, &taken),
+    };
     draw_problem(ui, model, outcome);
     connections::draw_missing(ui, &model.actions, cfg, &mut change);
     ui.scope(|ui| {
@@ -376,7 +447,7 @@ pub(super) fn draw(
             // The controls of a row keep their ids, and with them the focus,
             // when it moves.
             ui.scope_builder(UiBuilder::new().scope_id(id), |ui| {
-                draw_row(ui, f, model, cfg, row, &mut change, outcome);
+                draw_row(ui, f, model, &page, row, &mut change, outcome);
             });
         }
         if undo_at.is_some_and(|at| at >= model.actions.keys.len()) {
@@ -399,7 +470,7 @@ pub(super) fn draw(
         Some(Change::Shift { row, down }) => form.shift(row, down, cfg),
         Some(Change::Duplicate(row)) => form.duplicate(row, cfg),
         Some(Change::Delete(row)) => form.delete(row, cfg),
-        Some(Change::Undo) => form.undo(),
+        Some(Change::Undo) => form.undo(cfg),
         Some(Change::Add(entry)) => form.add(*entry),
         Some(Change::RestoreStandard) => form.restore_standard(),
         Some(Change::SendTo { row, kind }) => form.send_to(row, kind, &dir, cfg),
@@ -653,12 +724,10 @@ fn draw_list_buttons(
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(space::S, space::S);
         let add = row_button(ui, !full, Kind::Secondary, "Add action", Some(Icon::Plus));
-        egui::Popup::menu(&add).show(|ui| {
+        widgets::button_menu(ui, &add, |ui| {
             ui.set_min_width(200.0);
             let mut item = |ui: &mut egui::Ui, label: &str, entry: Entry| {
-                let resp = ui.selectable_label(false, label);
-                widgets::focus_ring(ui, &resp);
-                if resp.clicked() {
+                if widgets::menu_item(ui, false, label) {
                     *change = Some(Change::Add(Box::new(entry)));
                 }
             };
@@ -754,7 +823,7 @@ fn draw_row(
     ui: &mut egui::Ui,
     f: Form,
     model: &mut SettingsModel,
-    cfg: &Config,
+    page: &Page<'_>,
     row: usize,
     change: &mut Option<Change>,
     outcome: &mut Option<SettingsOutcome>,
@@ -762,8 +831,8 @@ fn draw_row(
     let open = model.actions.is_open(row);
     let reveal = open && std::mem::take(&mut model.actions.reveal);
     card(ui, open, reveal, |ui| {
-        draw_row_head(ui, model, cfg, row, open, change);
-        draw_row_notes(ui, &model.actions, cfg, row, open);
+        draw_row_head(ui, model, page.cfg, row, open, change);
+        draw_row_notes(ui, &model.actions, page, row, open);
         if open {
             egui::Frame::new()
                 .inner_margin(Margin {
@@ -778,7 +847,7 @@ fn draw_row(
                         model.actions.list.rows[row].clone(),
                         model.cfg.languages.clone(),
                     );
-                    draw_fields(ui, f, model, cfg, row, change, outcome);
+                    draw_fields(ui, f, model, page, row, change, outcome);
                     if before.0 != model.actions.list.rows[row] || before.1 != model.cfg.languages {
                         // The head above shows it from the next pass on.
                         ui.ctx().request_repaint();
@@ -818,7 +887,7 @@ fn draw_row_head(
         .unwrap_or_default()
         .to_string();
     let hotkey = entry
-        .and_then(|e| e.hotkey.as_ref())
+        .and_then(|e| e.usable_hotkey())
         .map(|h| h.display())
         .unwrap_or_default();
     let hotkey_shown = widgets::key_text(ui, &hotkey);
@@ -868,18 +937,24 @@ fn draw_row_head(
 }
 
 /// Why the action can't run or be saved, and what of it has no effect.
-fn draw_row_notes(ui: &mut egui::Ui, form: &ActionsForm, cfg: &Config, row: usize, open: bool) {
+fn draw_row_notes(ui: &mut egui::Ui, form: &ActionsForm, page: &Page<'_>, row: usize, open: bool) {
     let mut notes: Vec<(Tone, String)> = Vec::new();
     match &form.list.rows[row] {
         Item::Broken { why, .. } => notes.push((Tone::Warn, why.clone())),
         Item::Ok(entry) => {
             if let Some(why) = entry.problem() {
-                notes.push((Tone::Warn, why));
-            } else if let Err(why) = form.list.destination(entry, cfg) {
+                // Nothing is wrong with one that was just added.
+                let new = open && entry.id.starts_with(PROVISIONAL);
+                notes.push((if new { Tone::Neutral } else { Tone::Warn }, why));
+            } else if let Err(why) = form.list.destination(entry, page.cfg) {
                 // A connection set up right here says it at its own field.
                 if !(open && form.sets_up_here(entry)) {
                     notes.push((Tone::Warn, format!("{why}.")));
                 }
+            }
+            // An open row says it at the shortcut.
+            if let Some(why) = page.shortcuts[row].as_ref().filter(|_| !open) {
+                notes.push((Tone::Warn, why.clone()));
             }
             notes.extend(entry.notes().into_iter().map(|n| (Tone::Neutral, n)));
         }
@@ -963,11 +1038,12 @@ fn draw_fields(
     ui: &mut egui::Ui,
     f: Form,
     model: &mut SettingsModel,
-    cfg: &Config,
+    page: &Page<'_>,
     row: usize,
     change: &mut Option<Change>,
     outcome: &mut Option<SettingsOutcome>,
 ) {
+    let cfg = page.cfg;
     let session = model.session;
     let form = &mut model.actions;
     let key = form.keys[row];
@@ -1101,6 +1177,10 @@ fn draw_fields(
             entry.set_glossary(on);
         }
     }
+    shortcut::draw(ui, f, model, page, row);
+    let Item::Ok(entry) = &mut model.actions.list.rows[row] else {
+        return;
+    };
     draw_result(ui, f, entry);
 
     // The template is shared by every action of its kind, so it has its
@@ -1136,8 +1216,14 @@ fn draw_fields(
 /// Where the result goes.
 fn draw_result(ui: &mut egui::Ui, f: Form, entry: &mut Entry) {
     let p = theme::palette(ui);
-    let has_shortcut = entry.usable_hotkey().is_some();
-    let help = match entry.output {
+    let no_replace = if !entry.can_replace() {
+        Some("Needs a saved instruction")
+    } else if entry.usable_hotkey().is_none() {
+        Some("Needs a shortcut")
+    } else {
+        None
+    };
+    let help = match entry.result() {
         Output::Copy => "Copies the result to the clipboard.",
         Output::Review => "Shows the result first. Good for checking a new action.",
         Output::Replace => {
@@ -1152,19 +1238,18 @@ fn draw_result(ui: &mut egui::Ui, f: Form, entry: &mut Entry) {
                 (Output::Review, "Open in Review"),
                 (Output::Replace, "Replace the selection"),
             ] {
-                let enabled = output != Output::Replace || has_shortcut;
+                let missing = no_replace.filter(|_| output == Output::Replace);
                 ui.horizontal(|ui| {
                     ui.set_min_height(theme::control_height(ui.ctx()) - 4.0);
-                    let radio = egui::RadioButton::new(entry.output == output, label);
-                    let resp = ui.add_enabled(enabled, radio);
+                    let radio = egui::RadioButton::new(entry.result() == output, label);
+                    let resp = ui.add_enabled(missing.is_none(), radio);
                     widgets::focus_ring(ui, &resp);
                     if resp.clicked() {
                         entry.output = output;
                     }
-                    if !enabled {
+                    if let Some(missing) = missing {
                         ui.add(
-                            egui::Label::new(text::small("Needs a shortcut").color(p.ink_3))
-                                .selectable(false),
+                            egui::Label::new(text::small(missing).color(p.ink_3)).selectable(false),
                         );
                     }
                 });

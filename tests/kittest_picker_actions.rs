@@ -411,6 +411,48 @@ fn typing_continues_from_the_list() {
     assert_eq!(state.lock().unwrap().search.query, "own ");
 }
 
+/// What the footer says about Enter is what Enter does.
+#[test]
+fn the_footer_says_what_enter_does_now() {
+    let cfg = config(false);
+    let model = model(&named_list(), &cfg);
+    let size = natural_size(&cfg, &model);
+    let (mut h, state) = searching(cfg, model, size);
+    let has = |h: &Harness<'_>, label: &str| h.query_by_label(label).is_some();
+    settle(&mut h);
+    assert!(has(&h, "sends focused"));
+    assert!(has(&h, "close"), "Esc, also with the search field");
+    type_text(&mut h, "own");
+    assert!(has(&h, "runs the first") && !has(&h, "sends focused"));
+    state.lock().unwrap().search.enter_selects = true;
+    settle(&mut h);
+    assert!(has(&h, "selects the first") && !has(&h, "runs the first"));
+    state.lock().unwrap().search.enter_selects = false;
+    state.lock().unwrap().search.into_list = true;
+    settle(&mut h);
+    assert_eq!(state.lock().unwrap().focused, Some(5));
+    assert!(has(&h, "sends focused") && !has(&h, "runs the first"));
+    assert!(has(&h, "clears the search"));
+}
+
+#[test]
+fn the_footer_does_not_promise_to_run_what_cannot() {
+    let cfg = config(false);
+    let toml = format!(
+        "{}[[action]]\nid = \"z\"\nname = \"Zusammenfassung\"\ndoes = \"rewrite\"\n\
+         provider = \"gemini\"\n",
+        list(10)
+    );
+    let model = model(&toml, &cfg);
+    let size = natural_size(&cfg, &model);
+    let (mut h, _state) = searching(cfg, model, size);
+    type_text(&mut h, "zus");
+    assert_eq!(status(&h), "1 action: Zusammenfassung");
+    let has = |label: &str| h.query_all_by_label(label).count();
+    assert_eq!(has("shows why not"), 2, "the digit and Enter");
+    assert_eq!(has("runs the first") + has("send now"), 0);
+}
+
 #[test]
 fn the_window_keeps_its_size_while_searching() {
     let cfg = config(false);

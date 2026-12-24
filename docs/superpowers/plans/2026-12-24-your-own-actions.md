@@ -38,6 +38,11 @@ This plan builds on [checked-translations](2026-12-24-checked-translations.md) a
   used action is below row 9, the line is that action instead: a button marked `↵`, with the focus. It is repeated
   there, not moved. All rows have one height, so rows 1–9 are always at the same place for the mouse.
 - The window grows with the list, up to about 740 px; on a short display the existing compression levels apply first.
+  X11 names one work area for all displays together (`_NET_WORKAREA`); each display is cut to it, and counts as a whole
+  if that leaves nothing or none is named. It is asked for each time the window is shown, for Settings and the other
+  windows too: their Save row would otherwise be behind a panel. Because an X11 window manager places a window
+  when it is shown, the window is fitted once more for two seconds after that, until the mouse is pressed in it. On
+  Wayland, which says no position, only the size is fitted.
   Its size doesn't change while filtering.
 
 **Finding an action** (more than nine only)
@@ -47,6 +52,18 @@ This plan builds on [checked-translations](2026-12-24-checked-translations.md) a
 | Just opened | all | runs the focused row | runs that row | closes | the focused row |
 | Typed `kun` | matches only, best first, renumbered from 1 | runs the first match (marked `↵`) | runs that match | clears the text; the focus returns to the row it had on opening | `2 actions. First: Kundenmail DE` |
 | Nothing matches | `No action matches "xyz"` | nothing | nothing | as above | the same sentence |
+
+Erasing the text does the same as Esc. The footer names what Enter does at the moment: `sends focused` on a row, `runs
+the first` in the field.
+
+One case needs a second Enter. The new window gets the keyboard only after it is drawn: 50 to 120 ms after the shortcut
+was let go, but 170 to 280 ms at the first opening. What is typed in between is lost: of `re` the search gets `e`, and its first
+match may be another action with another provider. So if the focus came more than 120 ms after the shortcut (counted
+from its release if that came first; if it came after the focus, nothing is lost) and the first letter within 250 ms of
+the focus, Enter only selects the first match, the footer says `selects the first`, and the next Enter runs it
+(`late_focus.rs`). Otherwise one Enter, as in the table. A slow later opening counts too: at 130 ms, `t` of `tr` was lost
+and the first match for `r` ran. Not covered: if every letter is lost, nothing was searched, and Enter runs the row that
+has the focus, as it does without typing.
 
 Nothing runs without Enter, a digit or a click, not even a single remaining match. Matching ignores case and accents and
 looks at name and language code: start of name, start of a word, anywhere. `↓` moves into the list. `Cmd/Ctrl+F` focuses
@@ -105,6 +122,10 @@ text: `Replaces the selection when you use the shortcut. From the picker, the re
 shortcut`. Removing the shortcut sets the result back to Copy, announced as `Result is now Copy`. A file that says
 `replace` without a usable shortcut copies.
 
+An action that asks for its instruction (Custom… and `does = "ask"`) can't replace: its window takes the focus from
+the selection. The choice is disabled with `Needs a saved instruction`. The window's title is the action's name. A file that says `replace` for one copies, and
+its row says so: `Its result is copied. Only an action with a saved instruction can replace the selection.`
+
 Shift and "Review before copying" still force Review in the picker. Results flagged by the checks go to Review or Held
 work, whatever the output says.
 
@@ -112,17 +133,18 @@ work, whatever the output says.
 
 | Case | What happens |
 |---|---|
-| Nothing selected, protected field, keys still held | Notification `No selected text read` with the reason. The clipboard is never used instead. |
+| Nothing selected, protected field, keys still held | Notification `No selected text read` with the reason. The clipboard is never used instead. The shortcut can be tried again at once. |
 | Only the last highlighted text is known (X11, native-selection §5.4) | The picker opens with that text, labelled `Last highlighted text`, and the focus on this action. Nothing is sent unseen. |
 | Selection over `[ui] confirm_size_threshold` | Straight to the size question for this action, with its destination. For Replace its result line is native-selection's: `The selection stays as it is. The result is copied to your clipboard`. |
 | A request is running | Its progress window is shown. Nothing new is sent. |
 | Another clipt9n window is open | It comes to the front. Nothing is sent. |
-| Pressed again within 500 ms | Ignored |
+| Pressed again within 500 ms of sending | Ignored |
+| A shortcut on the C or V key arrives while clipt9n presses Ctrl+C or Ctrl+V itself, or up to 300 ms later | Ignored: it may be our own keystroke (native-selection §5.3, `own_keys.rs`), and would send the text to that action's provider. Any other shortcut is the user's. |
 | Action asks for an instruction | The Custom editor opens with the selection |
 
 ### 2.3 Settings › Actions (replaces the Languages page)
 
-Intro: `The picker shows these in this order. The first nine run with one digit.`
+Intro: `The picker shows these in this order. The first nine run with one digit. Alt+↑ and Alt+↓ move an action.`
 
 ```
  1  English                 en                       >
@@ -163,7 +185,8 @@ A row is a button with an expanded state; one is open at a time. Fields:
 - **Move:** the buttons, or `Alt+↑/↓` on a row. Announced: `Kundenmail DE, position 3 of 10`.
 - **Delete** shows `Deleted Kundenmail DE.` with **Undo**, which takes the focus and works for every delete until the
   page is saved. The last remaining action can't be deleted.
-- **Restore standard actions** adds the missing ones of the eight at the end.
+- **Restore standard actions** adds the missing ones of the eight at the end. If Undo then brings back the same one, it
+  takes the place of the restored one; if that was changed meanwhile, both stay and the undone one is a copy.
 
 **Templates or actions?** *A template is the text around every action of a kind; an action says which language or which
 instruction.* Each is editable in one place only. Each action says `Uses the "Custom" base prompt.` with the link **Edit
@@ -189,7 +212,11 @@ Help text on Windows: `Ctrl+Alt is also AltGr, with or without Shift. On some ke
 | Given up on the Hotkeys page, but held until the restart | `Cmd+Option+Y is free after a restart. Until then this action works in the picker only.` |
 | The system refused it on Save | Settings stays open on this action, focus on Shortcut: `Saved. Cmd+Option+Shift+K is used by another app. This action works in the picker only.` |
 | The system refused it at the start | the same without `Saved.`, and the amber tray warning that exists for this |
-| Wayland | `Shortcuts don't work in Wayland sessions. In your desktop's keyboard settings, add one that runs: clipt9n --action kundenmail-de` |
+| Wayland | `Shortcuts don't work in Wayland sessions. Add one in your desktop's keyboard settings instead. It uses the text you copied, not the selection. Command: clipt9n --action kundenmail-de` |
+
+Fields and messages use the names of the keys on the system: outside macOS `Ctrl` and `Alt`, also on the Hotkeys page.
+There `Ctrl` is offered once; the files keep `cmd` or `ctrl`, whichever is in them, and a new one is `cmd`. The picker's
+shortcut is `Prompt window` everywhere.
 
 ### 2.4 Hotkeys page
 
@@ -287,9 +314,11 @@ would then send the gateway's key, and the text, to api.openai.com.
 - `SystemCredentialStore::store` takes the place as a parameter: when the keychain write fails, it falls back to a key
   file named after the provider type (config_commit.rs:286, 313), which would be the main one. That fallback also sets
   an absolute path (318–319), which is never written to actions.toml.
-- Save keeps the key in a place only if the saved entry has the same address as that type's entry in the loaded file or,
-  if the file is gone or unreadable, in the last good copy. Otherwise it deletes the key first, with rollback. If two
-  old entries of the type have different addresses, it is deleted. So an old key never goes to a new address.
+- Save keeps the key in a place only if the saved entry has the same address and the same storage as that type's entry
+  in the file it replaces or, if the file is gone or unreadable, in the last good copy. Otherwise it deletes the key
+  first, with rollback, and the page asks for a key. If two old entries of the type have different addresses, it is
+  deleted. So an old key never goes to a new address. After **Overwrite** the file it replaces is the one on disk now,
+  not the one Settings was opened with: another copy of the app may have saved another address and its key.
   This applies only when actions.toml is written, and an entry that Save doesn't change keeps its key, even a broken one.
   The key of a removed entry goes with it.
 - Only a variable can still be shared. `prepare` and Save check it with `uses_main_key(entry: &ConnectionId, main:
@@ -319,7 +348,10 @@ would then send the gateway's key, and the text, to api.openai.com.
   arrive together use the updated list. Space and Enter stay with a focused row.
 - `KeyArming::mute_letter(key)` is called when a shortcut opens a window, with the shortcut's letter. Presses of that
   key (logical or physical) and the text right after them are dropped until its release, or a pause longer than
-  `REPEAT_GAP`. It never filters text today: from now on every press it drops takes its text along, so a digit held
+  `REPEAT_GAP`. The window often can't see the release (it went to the app that had the focus, or on X11 to the
+  shortcut's own grab), so `HotKeyState::Released` of that shortcut ends it as well, before the keys of the same frame
+  are looked at; without it the first letter typed within half a second is lost. If repeats already came to the window,
+  its own release event follows and counts instead. A system that reports no release has the pause. It never filters text today: from now on every press it drops takes its text along, so a digit held
   after it ran a row doesn't type either. This also protects the Custom editor.
 - `pub fn find(rows: &[PickerRow], query: &str) -> Vec<usize>` is pure. Accents are folded with a small table for Latin
   letters plus `to_lowercase`; no dependency.
@@ -339,23 +371,28 @@ provider changes neither what the shortcut does nor where it sends.
 
 ```rust
 pub trait HotkeyRegistrar { fn register(&mut self, k: HotKey) -> Result<(), String>; fn unregister(&mut self, k: HotKey); }
-pub enum Refusal { UsedBy(String), FreeAfterRestart, System }
+pub enum Refusal { UsedBy(NamedBinding), FreeAfterRestart, System }
 pub struct Taken { pub live: Vec<NamedBinding>, pub saved: Vec<NamedBinding> }     // startup_hotkeys, cfg.hotkey
-pub struct Reconcile { pub drop: Vec<HotKey>, pub add: Vec<(HotKey, String)>, pub refused: Vec<(String, Refusal)> }
-pub fn reconcile(live: &[(HotKey, String)], wanted: &Actions, taken: &Taken) -> Reconcile;
+pub struct Wanted { pub row: usize, pub binding: NamedBinding, pub refusal: Option<Refusal> }
+pub fn wanted(list: &Actions, cfg: &Config, taken: &Taken) -> Vec<Wanted>;          // also what Settings shows
+pub struct Reconcile { pub drop: Vec<HotKey>, pub keep: Vec<(HotKey, String)>, pub add: Vec<(HotKey, String)> }
+pub fn reconcile(live: &[(HotKey, String)], list: &Actions, cfg: &Config, taken: &Taken) -> Reconcile;
 ```
 
 - `main.rs` registers the existing shortcuts first, as today, then hands the manager to the app (`attach_hotkeys(Box<dyn
-  HotkeyRegistrar>)`, like `attach_tray`). Actions follow in list order through the existing `register_binding`, each on
-  its own: one failure affects nothing else and is shown at that action.
+  HotkeyRegistrar>)`, like `attach_tray`). Actions follow in list order, each on its own: one failure affects nothing
+  else and is shown at that action. At the start they are registered in passes of the window loop, for at most 100 ms
+  each: on X11 forty shortcuts took 2.1 s, and the picker's shortcut has to work meanwhile. After a save or an edit of
+  the file all are registered at once.
 - An action shortcut equal to an existing one is not registered, so the existing one always wins (0.2.0 may have
   assigned the same keys).
 - The four existing shortcuts change only at a restart (`startup_hotkeys`). So both the live and the saved ones count as
   taken; one that is live but no longer saved gives `FreeAfterRestart`, not "used by another app".
-- `apply_settings` returns the refusals of the system. If there are any, Settings doesn't close: it is filled again from
-  what was just saved and opens that action. At the start they set the existing `hotkey_in_use` (amber tray warning); it
-  goes away with the last refusal.
-- On Save, removed and changed ones are unregistered first, then new ones registered, so two actions can swap.
+- The refusals of the system stay with the registered shortcuts. If there are any after a save that changed the list or
+  the shortcuts, Settings doesn't close: it is filled again from what was just saved and opens that action. The tray
+  shows the existing `hotkey_in_use` warning (amber) until the last refusal is gone.
+- On Save, removed ones are unregistered first, then new ones registered. Keys that only change their action stay
+  registered, so two actions can swap.
 - `HotkeyAction` gains `Action(u32)`: the id of the registered shortcut (global-hotkey derives it from the keys), never
   a position in the list. It is looked up after the reload; if that dropped the shortcut, nothing runs. `ActionHotkey {
   modifier, option, shift, key }`: letter A–Z and base modifier as today; Option or Shift is required.
@@ -366,20 +403,23 @@ pub fn reconcile(live: &[(HotKey, String)], wanted: &Actions, taken: &Taken) -> 
 |---|---|
 | macOS | Reports a clash with an app that holds the keys exclusively. A clash with a system shortcut can go unnoticed. |
 | Windows | Reports clashes with other registered shortcuts. |
-| X11 | Reports clashes. The library handles one registration per 50 ms, so ten shortcuts add half a second at start. |
+| X11 | Reports clashes. The library handles one registration per 50 ms, so they are registered while the window loop runs. |
 | Wayland | No shortcuts, as today, but registering can report success: the library returns `Ok` when its thread has ended, and XWayland accepts the grab. So `Platform::selection_automation()` decides; if unsupported, nothing is registered and no warning is set. |
 
 Running one: `replace` calls native-selection's Replace capture and `start_translation_inline`; the others use the
-Picker capture and `submit_job` with a hidden (copy) or visible (review) `Translating` state. All go through `summon`,
-which shows a running job or focuses an open window. A press within 500 ms of the last send is ignored **before** the
-capture: `submit_job` would otherwise switch from Idle to `Showing` without opening a window (translation.rs:73–87).
+Picker capture and `start_job` with a hidden (copy) or visible (review) `Translating` state. `send_selection` chooses,
+and asks first if the text is long. All go through `summon`, which shows a running job or focuses an open window. A
+press within 500 ms of the last send is ignored **before** the capture: `submit_job` would otherwise switch from Idle to
+`Showing` without opening a window.
 
 ### 3.6 Loading
 
 `load` parses the file as a TOML table, then each entry alone. It runs at start, when Settings opens, and in the Idle
 branch of `summon` if the file's time or size changed (one `stat`). The picker shortcuts, action shortcuts and the
 tray's **Translate** go through it, and no window is open then. A reload also runs `reconcile`. So a hand edit works
-from the next picker or action shortcut on, and rows never change under an open picker. After every load or save without
+from the next picker or action shortcut on, and rows never change under an open picker, with one exception: if the
+chosen action's own connection has another address or storage in the file now, nothing is sent; the picker shows the new
+list and `The connection of this action was just changed. Choose again.` After every load or save without
 a broken file, a copy is kept as `actions.last-good.toml`, written only when it differs (a failure is only logged).
 
 | File | Result | Shown |
@@ -404,17 +444,22 @@ code is in config.toml. Only edits to the list have to settle a broken actions.t
 1. Compare every file to be written with its baseline, before anything is stored. If one changed on disk, the existing
    conflict banner names it and nothing has been written.
 2. Validate everything, including `uses_main_key`. A connection edited on this page needs its key.
-3. Store typed keys through `SystemCredentialStore`, with its rollback. A typed key stays bound to the connection it was
-   typed for (`sync_key_draft`).
+3. Delete the keys whose address or storage changes.
 4. Commit actions.toml through `atomic::commit`, which checks the baseline once more.
-5. Commit config.toml.
-6. If 5 fails: put the old actions.toml and keys back. The form keeps the edits.
-7. Publish: list, provider cache, shortcuts.
+5. Store typed keys through `SystemCredentialStore`, with its rollback. A typed key stays bound to the connection it was
+   typed for (`sync_key_draft`). If the keychain didn't keep one, it is in a key file, and actions.toml is written once
+   more to say so.
+6. Commit config.toml.
+7. If 5 or 6 fails: take back the new keys, then actions.toml, then the deleted keys, and stop at the first step that
+   fails, so that a key only goes back to its own address. The form keeps the edits; for 5 it says `nothing was saved:
+   storing the key for OpenAI failed (…)`.
+8. Publish: list, provider cache, shortcuts.
 
-If the app dies between 4 and 5, both files are valid on their own.
+If the app dies in between, both files are valid on their own, and an address on disk may be without its key but never
+has another one's.
 
 Everything of config.toml that can fail without writing (validation, key, provider, glossary, templates) is done in
-step 2, so step 6 is rare. A new action gets its id at Save, from the name it has then; until that the form uses a
+step 2, so step 7 is rare. A new action gets its id at Save, from the name it has then; until that the form uses a
 provisional one. Bringing the last list back and keeping the standard one write at once and leave the other edits alone.
 
 **Backup before losing anything.** Serializing drops comments; Settings already does that to config.toml, without a
@@ -436,8 +481,9 @@ config.toml.bak.` If `actions.toml` is a symlink, its target is written.
 |---|---|
 | checked-translations | `Action` is unchanged, so its levels apply: translate / grammar / rewrite as for the standard ones; own instructions like Custom: one request, never split, markers only. With a base prompt the user has changed, nothing is split either. `glossary.enabled = false` in the effective config also switches off the glossary check. |
 | Long selections | settled in native-selection §4: above `confirm_size_threshold` straight to the size question for the action asked for, on every path. Action shortcuts follow it. |
+| native-selection reads and replaces | One way for all shortcuts: `capture_selection` with the purpose Replace for `output = "replace"`, otherwise Picker; then `send_selection`, which asks if the text is long and else starts the request. It waits up to 1.5 s until the keys are up, so its own Ctrl+C can't become Ctrl+Alt+Shift+C, the shortcut of another action. Checked on X11 with an action on K and another on C, each with its own provider: K held for 0.05 to 1 s runs K and never C, and a paste never runs an action on V. |
 | native-selection §5.4, `last_highlighted` | text from the X11 highlight only goes to the picker, also for action shortcuts (§2.2) |
-| native-selection §4: original stays reachable; Replace card | the same code for actions that replace; its card text is extended (§2.4) |
+| native-selection §4: original stays reachable; Replace card | the same code (`deliver_replacement`) for actions that replace, so the same checks, notifications, held work and **Copy last replaced text**; the card's text is extended (§2.4) |
 | [screen-text](2026-12-24-screen-text.md): key `E` for Edit text | works with up to nine actions; above that, letters go to the field and the button stays |
 | screen-text: fifth shortcut, `HotkeyIds` | joins `taken`; whichever plan lands second adapts the list |
 | [review-that-learns](2026-12-24-review-that-learns.md) | gets `action_id`, `Action` and the effective config from `Job`; reuses the preset `Shorten` |
@@ -457,7 +503,9 @@ With it, a Wayland desktop's own shortcut settings can run an action. Errors, ex
 - `No action "Kunden". Available: English, Deutsch, …`
 - `Two actions are called "Kundenmail". Use the id: kundenmail, kundenmail-2`
 - `Custom… asks for an instruction. Use --custom "…"`
-- a broken file; the last good copy is not used here
+- an action that can't run, with the reason Settings gives; `There is no API key for api.openai.com yet. Open Settings,
+  Actions.`
+- a broken file; the last good copy is not used here, and nothing is written
 
 `Cli::action_or_none` stays as it is; `main.rs` asks a new `Cli::is_cli()`.
 
@@ -516,6 +564,11 @@ the name, are unique, and never change when the name does.
 stays where it is: 0.2.0 never opens it. Upgrading once more brings everything back.
 
 **Both versions on one folder.** If Settings is open in one while the other saves, the existing conflict banner appears.
+The other copy may also have saved another address with its key while text waits here. **Retry** therefore reads a
+changed file first and asks as for any new address. Whoever reads a stored key checks *after* it that the file still has
+the same connection (Save writes the address before the key), and otherwise sends nothing: `OpenAI was set up differently
+in the meantime, so nothing was sent`, with Retry. The same goes for an action with another model on the main
+connection and config.toml.
 `state.toml` is last-writer-wins as today; only the "last used" mark is at stake. A shortcut held by one version is
 reported as taken in the other.
 
@@ -569,7 +622,8 @@ reads one key.
 - `find`: ranking; `turk` finds `Türkçe`; 40 rows; an empty query keeps the order.
 - `route_picker`: every row of the digit table with US, AZERTY (`é`, `-`), Czech (`č`) and Lithuanian (`Ą`) events, each
   with empty and non-empty query; `k` and `é` in one batch.
-- `mute_letter`: `t` repeating after the modifiers are released, release, pause, missed release.
+- `mute_letter`: `t` repeating after the modifiers are released, release, pause, missed release; the system's release,
+  then `tr` after 0.15 s and 0.45 s and in the same frame.
 - `reconcile`: swap, one failure among five, existing shortcut wins, freed key, names containing " and ".
 - `backup_if_lossy`: exact bytes, second name, no comments → no file, failure stops the save.
 
@@ -606,9 +660,9 @@ VoiceOver and NVDA.
 
 ## 10. Steps
 
-Each compiles, lints and passes on its own. This feature is built first; checked-translations and native-selection adapt
-to it at the points of §3.8. Until they land: the length estimate uses its own small `weight()`, shortcuts use today's
-selection capture, `replace` uses today's `start_translation_inline`, and there is no highlighted-text case.
+Each compiles, lints and passes on its own. This feature was built first and then merged with native-selection, which
+landed before it; checked-translations adapts to it at the points of §3.8. Until that lands, the length estimate uses
+its own small `weight()`.
 
 1. Golden files and fixtures from the current code. `backup_if_lossy`, used for config.toml.
 2. `actions.rs`: types, standard list, load, last good copy, save, `uses_main_key`. Not used yet.
@@ -631,4 +685,4 @@ selection capture, `replace` uses today's `start_translation_inline`, and there 
 | A letter typed by habit starts a search | only with more than nine actions; Esc clears; nothing is sent |
 | A variable named for an action gets another address's key later | blocked while the main connection uses it for another address; beyond that it is the user's own setting outside clipt9n |
 | Two files saved together | order, restore and crash case in §3.7, each with a test |
-| X11 start slows down with many shortcuts | measured in step 8; if more than 1 s, action shortcuts are registered after the window loop starts |
+| X11 start slows down with many shortcuts | measured: 0.5 s for ten, 2.1 s for forty; they are registered in short passes after the window loop starts |

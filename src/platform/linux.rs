@@ -73,6 +73,10 @@ impl Platform for LinuxPlatform {
         }
     }
 
+    fn desktop_work_area(&self) -> Option<[i32; 4]> {
+        self.has_x11().then(x11::work_area).flatten()
+    }
+
     fn held_keys_are_stuck(&self) -> bool {
         self.has_x11() && x11::held_keys_are_stuck()
     }
