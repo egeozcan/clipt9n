@@ -1,7 +1,9 @@
 //! Source lint: views must use the shared, focus-ring-painting wrappers in
 //! `src/ui/widgets.rs` (`widgets::button`, `widgets::checkbox`) instead of
 //! raw `ui.button(` / `ui.checkbox(`, so no control can silently skip the
-//! keyboard focus ring (design plan §2.1 "Focus ≠ selection").
+//! keyboard focus ring (design plan §2.1 "Focus ≠ selection"). The same for
+//! menus and combo boxes: raw ones stay open when an item is chosen by
+//! keyboard.
 //!
 //! `#[ignore]` until the views are migrated to the new components (design
 //! plan phases 4–7); the last migration commit removes the `#[ignore]`.
@@ -9,7 +11,14 @@
 
 use std::path::Path;
 
-const FORBIDDEN: &[&str] = &["ui.button(", "ui.checkbox("];
+const FORBIDDEN: &[&str] = &[
+    "ui.button(",
+    "ui.checkbox(",
+    ".selectable_label(",
+    ".selectable_value(",
+    ".show_ui(",
+    "Popup::menu(",
+];
 const EXEMPT: &[&str] = &["widgets.rs", "theme.rs"];
 
 fn offenders(dir: &Path) -> Vec<String> {
@@ -44,7 +53,7 @@ fn views_use_focus_ring_wrappers() {
     let bad = offenders(&dir);
     assert!(
         bad.is_empty(),
-        "use widgets::button / widgets::checkbox instead of:\n{}",
+        "use widgets::button / checkbox / combo_box / menu_item instead of:\n{}",
         bad.join("\n")
     );
 }
@@ -71,7 +80,6 @@ fn lint_detects_raw_calls() {
 fn migrated_views_use_focus_ring_wrappers() {
     const MIGRATED: &[&str] = &[
         "prompt.rs",
-        "screen_text.rs",
         "custom_prompt.rs",
         "translating.rs",
         "result.rs",
@@ -81,6 +89,9 @@ fn migrated_views_use_focus_ring_wrappers() {
         "history.rs",
         "setup.rs",
         "settings.rs",
+        "actions.rs",
+        "connections.rs",
+        "shortcut.rs",
         "glossary.rs",
         "templates.rs",
         "conflict.rs",
@@ -96,7 +107,7 @@ fn migrated_views_use_focus_ring_wrappers() {
         .collect();
     assert!(
         bad.is_empty(),
-        "use widgets::button / widgets::checkbox instead of:\n{}",
+        "use widgets::button / checkbox / combo_box / menu_item instead of:\n{}",
         bad.join("\n")
     );
 }

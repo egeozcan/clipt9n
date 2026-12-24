@@ -23,6 +23,7 @@ use clipt9n::ui;
 use clipt9n::ui::prompt::{GlossaryHit, PromptModel, SourceKind};
 use clipt9n::ui::theme::ThemePref;
 use egui::Vec2;
+use egui_kittest::kittest::Queryable;
 use egui_kittest::Harness;
 use zeroize::Zeroizing;
 
@@ -101,124 +102,6 @@ fn measuring_ctx() -> egui::Context {
     ctx
 }
 
-/// Text from the screen: the picker, every message, and the wait.
-fn screen_text_shots(mctx: &egui::Context) {
-    use clipt9n::screen_text::{Install, ScreenProblem, ScreenTextError, Stage, System};
-    let screen = |text: &str| PromptModel {
-        clipboard_text: text.into(),
-        detected_lang: Some("de".into()),
-        source_kind: SourceKind::Screen,
-        last_slot: Some(1),
-        ..Default::default()
-    };
-    let shoot = |name: &str, model: PromptModel, height: Option<f32>| {
-        let cfg = Config::default();
-        let mut size = ui::prompt::picker_size(mctx, &cfg, &model);
-        size.y = height.unwrap_or(size.y);
-        shoot_themed(name, size, picker(cfg, model, None));
-    };
-    let short = "Der Aufzug ist heute außer Betrieb.\nBitte die Treppe benutzen.";
-    let long: Vec<String> = (1..=9)
-        .map(|n| format!("{n}. Der Aufzug ist heute außer Betrieb, bitte die Treppe benutzen."))
-        .collect();
-    let noted = PromptModel {
-        source_note: Some("Some words were hard to read. Check them before you send.".into()),
-        ..screen(&long.join("\n"))
-    };
-    shoot("20_screen_text", screen(short), None);
-    shoot("20b_screen_text_note", noted.clone(), None);
-    shoot("20c_screen_text_480", noted.clone(), Some(480.0));
-    shoot("20d_screen_text_170", noted, Some(170.0));
-    let large = PromptModel {
-        glossary_hits: vec![ui::prompt::GlossaryHit {
-            source: "Aufzug".into(),
-            target: "lift".into(),
-        }],
-        ..screen(&long.join("\n").repeat(20))
-    };
-    shoot("20g_screen_text_large_480", large, Some(480.0));
-    shoot("20e_screen_empty_picker", PromptModel::default(), None);
-    shoot(
-        "20f_screen_no_selection",
-        PromptModel {
-            notice: Some("No text selected".into()),
-            clipboard_offer: true,
-            ..Default::default()
-        },
-        None,
-    );
-
-    let maim = Install {
-        what: "maim".into(),
-        command: Some("sudo apt install maim".into()),
-    };
-    let languages = || vec!["en".to_string(), "de".to_string()];
-    let problems = [
-        (
-            "nothing",
-            ScreenTextError::NothingFound {
-                looked_for: languages(),
-            },
-            System::Linux,
-            false,
-        ),
-        (
-            "unreadable",
-            ScreenTextError::Unreadable {
-                installed: languages(),
-            },
-            System::Windows,
-            false,
-        ),
-        ("access", ScreenTextError::NoAccess, System::MacOs, false),
-        ("access_off", ScreenTextError::NoAccess, System::MacOs, true),
-        (
-            "tool",
-            ScreenTextError::NoCaptureTool(maim),
-            System::Linux,
-            false,
-        ),
-        (
-            "languages",
-            ScreenTextError::NoLanguages,
-            System::Windows,
-            false,
-        ),
-        ("timeout", ScreenTextError::TimedOut, System::Linux, false),
-        (
-            "failed",
-            ScreenTextError::Failed(Stage::Capture),
-            System::Linux,
-            false,
-        ),
-    ];
-    for (name, error, system, asked) in problems {
-        let model = PromptModel {
-            screen_problem: ScreenProblem::new(&error, system, asked),
-            ..Default::default()
-        };
-        shoot(&format!("21_screen_problem_{name}"), model, None);
-    }
-    let edit = |text: String| ui::screen_text::SourceEditModel {
-        text,
-        focus: true,
-        ..Default::default()
-    };
-    for (name, text) in [("short", short.to_string()), ("long", long.join("\n\n"))] {
-        let mut model = edit(text);
-        shoot_themed(
-            &format!("23_screen_edit_{name}"),
-            ui::custom_prompt::SIZE,
-            move |ui| {
-                let _ = ui::screen_text::draw_editor(ui, &mut model);
-            },
-        );
-    }
-    shoot_themed("22_screen_reading", Vec2::new(520.0, 176.0), |ui| {
-        let _ = ui::screen_text::draw_reading(ui, Duration::from_millis(1400), true);
-    });
-}
-
 fn hist(
     id: i64,
     ago: i64,
@@ -257,8 +140,23 @@ fn gloss(source: &str, target: &str, langs: &[&str], note: Option<&str>) -> Glos
 #[ignore]
 fn render_all_screens() {
     render_transient_windows();
+    render_own_actions();
     render_history_and_setup();
     render_settings_glossary_templates();
+}
+
+/// The picker with the user's own actions.
+#[test]
+#[ignore]
+fn render_action_lists() {
+    render_own_actions();
+}
+
+/// Settings › Actions.
+#[test]
+#[ignore]
+fn render_settings_actions() {
+    render_actions_page();
 }
 
 /// History and Setup only (editor windows migrated to the palette).
@@ -537,8 +435,6 @@ fn render_transient_windows() {
     let size = ui::prompt::picker_size(&mctx, &cfg, &model);
     shoot_themed("01c_picker_custom_origin", size, picker(cfg, model, None));
 
-    screen_text_shots(&mctx);
-
     // Picker — squeezed to 480pt: compression keeps all eight rows.
     let cfg = Config::default();
     let model = prompt_model(hits.clone());
@@ -635,12 +531,24 @@ fn render_transient_windows() {
         action_label: "Translate to English".into(),
         destination: "api.anthropic.com".into(),
         review: false,
-        source: SourceKind::Clipboard,
-        replace: false,
+        replaces: false,
+        selection: false,
         large: true,
         origin_change: None,
         confirm_id: 0,
     };
+    let replace = ui::size_confirm::SizeConfirmModel {
+        replaces: true,
+        selection: true,
+        ..sm.clone()
+    };
+    shoot_themed(
+        "06b_size_confirm_replace",
+        Vec2::new(520.0, 340.0),
+        move |ui| {
+            let _ = ui::size_confirm::draw(ui, &replace);
+        },
+    );
     shoot_themed("06_size_confirm", Vec2::new(520.0, 340.0), move |ui| {
         let _ = ui::size_confirm::draw(ui, &sm);
     });
@@ -725,6 +633,133 @@ fn render_transient_windows() {
     );
 }
 
+/// actions.toml with the standard eight, then own actions up to `n`.
+fn actions_toml(n: usize) -> String {
+    let own = [
+        "name = \"Kundenmail DE\"\ndoes = \"translate\"\nlanguage = \"German, formal\"\ncode = \"de\"",
+        "name = \"Bullet points\"\ndoes = \"instruction\"\ninstruction = \"x\"\noutput = \"review\"",
+        "name = \"Explain simply for people who have never heard of it\"\ndoes = \"instruction\"\n\
+         instruction = \"x\"\noutput = \"review\"\nprovider = \"openai\"",
+        "name = \"Polski\"\ndoes = \"translate\"\nlanguage = \"Polish\"\ncode = \"pl\"\n\
+         provider = \"deepseek\"",
+        "name = \"Shorten\"\ndoes = \"instruction\"\ninstruction = \"x\"\nprovider = \"gemini\"",
+    ];
+    let mut s: String = clipt9n::actions::STANDARD_IDS
+        .iter()
+        .take(n)
+        .map(|id| match *id {
+            "fix_grammar" => {
+                format!(
+                    "[[action]]\nid = \"{id}\"\nprovider = \"openai\"\nmodel = \"gpt-6-luna\"\n"
+                )
+            }
+            id => format!("[[action]]\nid = \"{id}\"\n"),
+        })
+        .collect();
+    for i in 8..n {
+        let fields = own[(i - 8) % own.len()];
+        let fields = match (i - 8) / own.len() {
+            0 => fields.to_owned(),
+            round => fields.replacen("\"\n", &format!(" {round}\"\n"), 1),
+        };
+        s.push_str(&format!("[[action]]\nid = \"own-{i}\"\n{fields}\n"));
+    }
+    s.push_str("[[connection]]\ntype = \"openai\"\n[connection.api_key]\nsource = \"file\"\n");
+    s.push_str(
+        "[[connection]]\ntype = \"deepseek\"\n\
+         base_url = \"https://llm-gateway.platform.internal.example-corporation.com:8443/v1\"\n\
+         model = \"house/model\"\n[connection.api_key]\nsource = \"file\"\n",
+    );
+    s
+}
+
+fn with_actions(toml: &str, cfg: &Config, last: u8) -> PromptModel {
+    let dir = std::path::Path::new("/config");
+    let actions = clipt9n::actions::Actions::parse(toml, dir, cfg).unwrap();
+    PromptModel {
+        actions: actions.rows_for_picker(cfg),
+        last_slot: Some(last),
+        ..prompt_model(vec![])
+    }
+}
+
+fn render_own_actions() {
+    let mctx = measuring_ctx();
+    for (name, n, last, compact) in [
+        ("20_actions_9", 9, 6, false),
+        ("20b_actions_12", 12, 1, false),
+        ("20c_actions_40", 40, 3, false),
+        ("20d_actions_13_compact", 13, 6, true),
+        ("20e_actions_3", 3, 2, false),
+    ] {
+        let mut cfg = Config::default();
+        if compact {
+            cfg.ui.density = "compact".into();
+        }
+        let model = with_actions(&actions_toml(n), &cfg, last);
+        let size = ui::prompt::picker_size(&mctx, &cfg, &model);
+        shoot_themed(name, size, picker(cfg, model, None));
+    }
+    // Searching: matches, none, and an action used last that has no digit.
+    for (name, n, query, last) in [
+        ("22_search_matches", 40, "ku", 3),
+        ("22b_search_none", 12, "xyz", 3),
+        ("22c_last_used_far", 14, "", 13),
+    ] {
+        let cfg = Config::default();
+        let model = with_actions(&actions_toml(n), &cfg, last);
+        let size = ui::prompt::picker_size(&mctx, &cfg, &model);
+        shoot_themed(name, size, searching_picker(cfg, model, query));
+    }
+    let cfg = Config::default();
+    let model = with_actions(&actions_toml(40), &cfg, 13);
+    shoot_themed(
+        "22d_search_480",
+        Vec2::new(520.0, 480.0),
+        searching_picker(cfg, model, ""),
+    );
+    // Something in the file needs a look, and a pick that couldn't run.
+    let cfg = Config::default();
+    let mut model = with_actions(
+        "[[action]]\nid = \"kunden\"\nname = \"Kundenmail DE\"\ndoes = \"translate\"\n\
+         language = \"German\"\nprovider = \"gemini\"\n[[action]]\nid = \"slot_1\"\n\
+         [[action]]\nid = \"slot_2\"\noutput = \"rewiew\"\n[[action]]\nid = \"custom\"\n",
+        &cfg,
+        1,
+    );
+    model.list_notice = Some("actions.toml: \"acton\" is unknown and was ignored.".into());
+    let size = ui::prompt::picker_size(&mctx, &cfg, &model);
+    shoot_themed(
+        "21_actions_broken",
+        size,
+        picker(cfg.clone(), model.clone(), None),
+    );
+    model.notice = model.actions[0].blocked.clone();
+    shoot_themed(
+        "21b_actions_why",
+        size,
+        picker(cfg, model, Some("Held (2)")),
+    );
+}
+
+/// The picker after typing `query`.
+fn searching_picker(
+    cfg: Config,
+    model: PromptModel,
+    query: &'static str,
+) -> impl FnMut(&mut egui::Ui) + Clone + 'static {
+    let mut search = ui::prompt::Search::default();
+    let mut frame = 0;
+    move |ui| {
+        let target = (frame == 0).then_some(model.last_slot.unwrap_or(1));
+        if frame == 1 && !query.is_empty() {
+            ui.input_mut(|i| i.events.push(egui::Event::Text(query.into())));
+        }
+        frame += 1;
+        let _ = ui::prompt::draw_searching(ui, &cfg, &model, None, &mut search, target, &mut None);
+    }
+}
+
 fn picker(
     cfg: Config,
     model: PromptModel,
@@ -780,6 +815,163 @@ fn settings_model(tab: ui::settings::SettingsTab) -> ui::settings::SettingsModel
         config_path_display: "~/Library/Application Support/dev.egecan.clipt9n/config.toml".into(),
         ..Default::default()
     }
+}
+
+/// Settings at its default size after `act`, in both themes.
+fn shoot_settings_after(
+    name: &str,
+    model: ui::settings::SettingsModel,
+    act: impl Fn(&mut Harness<'_>),
+) {
+    for (pref, theme_name) in [(ThemePref::Dark, "dark"), (ThemePref::Light, "light")] {
+        let mut model = model.clone();
+        let mut h = Harness::builder()
+            .with_size(ui::settings::SETTINGS_INNER_SIZE)
+            .with_pixels_per_point(2.0)
+            .wgpu()
+            .with_context_setup(move |ctx| ui::theme::install_with(ctx, pref))
+            .build_ui(move |ui| {
+                ui::theme::install_with(ui.ctx(), pref);
+                full_window(ui, &mut |ui: &mut egui::Ui| {
+                    let _ = ui::settings::draw(ui, &mut model);
+                });
+            });
+        h.run_steps(3);
+        act(&mut h);
+        h.run_steps(8);
+        let path = out_dir().join(format!("{name}_{theme_name}.png"));
+        h.render().expect("render").save(&path).unwrap();
+        eprintln!("wrote {}", path.display());
+    }
+}
+
+/// The page for a folder holding `files`.
+fn actions_form(files: &[(&str, &str)], cfg: &Config) -> ui::settings::ActionsForm {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, contents) in files {
+        std::fs::write(dir.path().join(name), contents).unwrap();
+    }
+    ui::settings::ActionsForm::new(clipt9n::actions::Actions::load(dir.path(), cfg))
+}
+
+fn render_actions_page() {
+    use ui::settings::SettingsTab;
+    let shoot = |name: &str, model: ui::settings::SettingsModel| {
+        let mut shown: Option<ui::settings::SettingsModel> = None;
+        shoot_editor(name, ui::settings::SETTINGS_INNER_SIZE, move |ui| {
+            let m = shown.get_or_insert_with(|| model.clone());
+            let _ = ui::settings::draw(ui, m);
+        });
+    };
+    let page = |toml: &str, open: Option<usize>| {
+        let mut m = settings_model(SettingsTab::Actions);
+        m.actions = actions_form(&[(clipt9n::actions::FILE, toml)], &m.cfg);
+        if let Some(row) = open {
+            m.actions.open_row(row);
+        }
+        m
+    };
+    let list = actions_toml(14).replacen(
+        "id = \"own-8\"\n",
+        "id = \"own-8\"\ncolour = \"red\"\nhotkey = { modifier = \"cmd\", option = true, \
+         shift = true, key = \"K\" }\noutput = \"replace\"\n",
+        1,
+    );
+    let broken = format!("{list}[[action]]\nid = \"x\"\nname = \"Typo\"\ndoes = \"transalte\"\n");
+    shoot("30_actions_page", page(&broken, None));
+    shoot("30b_actions_standard_open", page(&actions_toml(8), Some(0)));
+    shoot("30c_actions_translate_open", page(&broken, Some(8)));
+    shoot("30d_actions_instruction_open", page(&broken, Some(9)));
+    shoot("30e_actions_broken_open", page(&broken, Some(14)));
+    shoot_settings_after("30h_actions_add_menu", page(&actions_toml(8), None), |h| {
+        h.get_by_label("Add action").click();
+    });
+    shoot_settings_after(
+        "30i_actions_deleted",
+        page(&actions_toml(8), Some(2)),
+        |h| {
+            h.get_by_label("Delete").click();
+        },
+    );
+    let plain: String = clipt9n::actions::STANDARD_IDS
+        .iter()
+        .map(|id| format!("[[action]]\nid = \"{id}\"\n"))
+        .collect();
+    let choose = |h: &mut Harness<'_>, provider: &str| {
+        use egui::accesskit::Role;
+        h.get_by_role_and_label(Role::ComboBox, "Send to").click();
+        h.run_steps(3);
+        h.get_by_label(provider).click();
+        h.run_steps(3);
+    };
+    shoot_settings_after("31_actions_new_connection", page(&plain, Some(6)), |h| {
+        choose(h, "OpenAI")
+    });
+    let gateway = |h: &mut Harness<'_>, provider: &str| {
+        use egui::accesskit::Role;
+        choose(h, provider);
+        h.get_by_role_and_label(Role::TextInput, "Base URL").focus();
+        h.run_steps(1);
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+        h.run_steps(1);
+        h.event(egui::Event::Text("https://llm.example.com/openai".into()));
+    };
+    shoot_settings_after(
+        "31b_actions_connection_consent",
+        page(&plain, Some(6)),
+        |h| gateway(h, "OpenAI"),
+    );
+    shoot_settings_after("31c_actions_ollama", page(&plain, Some(6)), |h| {
+        choose(h, "Ollama (local)")
+    });
+    shoot_settings_after("31d_actions_connection_list", page(&broken, Some(5)), |h| {
+        h.get_by_label("Edit the OpenAI connection").click();
+    });
+    let with_keys = actions_toml(11)
+        .replace(
+            "language = \"German, formal\"\n",
+            "language = \"German, formal\"\noutput = \"replace\"\n\
+             hotkey = { modifier = \"cmd\", option = true, shift = true, key = \"K\" }\n",
+        )
+        .replace(
+            "output = \"review\"\n",
+            "output = \"review\"\n\
+             hotkey = { modifier = \"cmd\", option = true, shift = true, key = \"K\" }\n",
+        );
+    let mut keys = page(&with_keys, Some(8));
+    shoot("32_actions_shortcut", keys.clone());
+    let own = keys.actions.list().entry("own-8").unwrap();
+    keys.actions.refused = vec![own.usable_hotkey().unwrap().native().unwrap()];
+    keys.actions.open_refused("own-8");
+    shoot("32b_actions_shortcut_refused", keys.clone());
+    keys.actions.open_row(9);
+    shoot("32c_actions_shortcut_clash", keys.clone());
+    keys.actions.no_shortcuts = true;
+    keys.actions.open_row(10);
+    shoot("32d_actions_shortcut_wayland", keys);
+    let mut repair = page(&actions_toml(8), None);
+    let openai = repair.actions.list().connection("openai").unwrap();
+    let failed = clipt9n::config::ConnectionId::new(openai, &openai.api_key.source);
+    let banner =
+        ui::settings::key_missing_banner("api.openai.com", ui::settings::KeyStorage::File, "");
+    assert!(repair.actions.repair(&failed, banner, true));
+    shoot("31f_actions_repair", repair);
+    let mut away = page(&plain, None);
+    let toml = "[[action]]\nid = \"slot_1\"\n[[action]]\nid = \"rewrite\"\nprovider = \"gemini\"\n\
+                [[action]]\nid = \"fix_grammar\"\nprovider = \"gemini\"\n\
+                [[action]]\nid = \"custom\"\nprovider = \"deepseek\"\n";
+    away.actions = actions_form(&[(clipt9n::actions::FILE, toml)], &away.cfg);
+    shoot("31e_actions_not_set_up", away);
+    use clipt9n::actions::{FILE, LAST_GOOD_FILE};
+    let mut gone = settings_model(SettingsTab::Actions);
+    gone.actions = actions_form(&[(LAST_GOOD_FILE, &list)], &gone.cfg);
+    shoot("30f_actions_gone", gone);
+    let mut unreadable = settings_model(SettingsTab::Actions);
+    unreadable.actions = actions_form(
+        &[(LAST_GOOD_FILE, &list), (FILE, "[[action]\n")],
+        &unreadable.cfg,
+    );
+    shoot("30g_actions_unreadable", unreadable);
 }
 
 fn glossary_entries() -> Vec<GlossaryEntry> {

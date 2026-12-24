@@ -1,4 +1,0 @@
-[]
-Mon	Tue	Wed	Thu	Fri
-Dentist at nine	Team lunch	Parents evening	Swimming	Train to Graz
-Send invoices	Pack the tent
