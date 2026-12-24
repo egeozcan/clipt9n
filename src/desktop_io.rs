@@ -31,8 +31,8 @@ pub use own_keys::may_be_own_keystroke;
 pub struct DesktopTarget {
     identity: Option<DestinationIdentity>,
     recheck: Recheck,
-    /// The text came from a copy with HTML next to it.
-    formatted: bool,
+    /// The text came from a copy whose HTML has paragraphs.
+    has_paragraphs: bool,
 }
 
 /// How the selected text is read a second time before anything is written.
@@ -54,10 +54,10 @@ impl DesktopTarget {
             .filter(|identity| identity.is_exact())
     }
 
-    /// Whether the line breaks around the text may stand for paragraphs: as
-    /// plain text, an app adds an empty line after each.
-    pub fn is_formatted(&self) -> bool {
-        self.formatted
+    /// Whether an empty line at the end of the text may stand for the space
+    /// after a paragraph.
+    pub fn has_paragraphs(&self) -> bool {
+        self.has_paragraphs
     }
 
     /// The app this is in, for things to be said once per app.
@@ -70,14 +70,14 @@ impl DesktopTarget {
         Self {
             identity: Some(DestinationIdentity::for_test(process_id, destination_id)),
             recheck: Recheck::Copy,
-            formatted: false,
+            has_paragraphs: false,
         }
     }
 
     #[cfg(test)]
-    pub(crate) fn formatted_for_test(process_id: i32, destination_id: u64) -> Self {
+    pub(crate) fn with_paragraphs_for_test(process_id: i32, destination_id: u64) -> Self {
         Self {
-            formatted: true,
+            has_paragraphs: true,
             ..Self::for_test(process_id, destination_id)
         }
     }
@@ -96,7 +96,7 @@ impl DesktopTarget {
         Self {
             identity: None,
             recheck: Recheck::Copy,
-            formatted: false,
+            has_paragraphs: false,
         }
     }
 }
@@ -712,7 +712,7 @@ fn capture_live<P: Platform + ?Sized>(
         let target = DesktopTarget {
             identity,
             recheck,
-            formatted: html.is_some(),
+            has_paragraphs: html.as_deref().is_some_and(crate::markup::has_paragraphs),
         };
         Ok(SelectionSnapshot {
             selected_text: text,
@@ -801,7 +801,7 @@ fn capture_by_copy<P: Platform + ?Sized>(
             target: DesktopTarget {
                 identity: None,
                 recheck: Recheck::Never(NoWrite::Unsafe),
-                formatted: false,
+                has_paragraphs: false,
             },
             last_highlighted: true,
         })
@@ -845,7 +845,7 @@ fn capture_by_copy<P: Platform + ?Sized>(
                 target: DesktopTarget {
                     identity: copied.from,
                     recheck,
-                    formatted: html.is_some(),
+                    has_paragraphs: html.as_deref().is_some_and(crate::markup::has_paragraphs),
                 },
                 html,
                 last_highlighted: false,
@@ -1123,7 +1123,7 @@ pub(crate) fn capture_selection_with<C: DesktopClipboard, P: Platform + ?Sized>(
         target: DesktopTarget {
             identity: copied.from,
             recheck: Recheck::Copy,
-            formatted: false,
+            has_paragraphs: false,
         },
         last_highlighted: false,
     })

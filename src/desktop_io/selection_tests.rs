@@ -384,14 +384,13 @@ fn target(recheck: Recheck) -> DesktopTarget {
     DesktopTarget {
         identity: Some(DestinationIdentity::for_test(41, 7)),
         recheck,
-        formatted: false,
+        has_paragraphs: false,
     }
 }
 
-/// The copy came with HTML.
-fn formatted(recheck: Recheck) -> DesktopTarget {
+fn with_paragraphs(recheck: Recheck) -> DesktopTarget {
     DesktopTarget {
-        formatted: true,
+        has_paragraphs: true,
         ..target(recheck)
     }
 }
@@ -801,13 +800,13 @@ fn web(text: &str) -> NativeSelection {
 #[test]
 fn web_content_is_copied_for_its_html_and_checked_through_the_os() {
     let desk = desk();
-    let html = "<b>Guten</b> Morgen";
+    let html = "<p><b>Guten</b> Morgen</p>";
     desk.selects(web(SOURCE))
         .copies("Guten Morgen\r\n", CopiedHtml::Html(html.into()));
     let snapshot = desk.capture(CapturePurpose::Replace).unwrap();
     assert_eq!(snapshot.html.as_deref(), Some(html));
     assert_eq!(snapshot.selected_text, SOURCE, "without the copy's break");
-    assert_eq!(snapshot.target, formatted(native()));
+    assert_eq!(snapshot.target, with_paragraphs(native()));
     assert_eq!(*desk.clipboard.borrow(), "mine");
 
     // The copy says something else than the OS: check it by copying.
@@ -970,7 +969,11 @@ fn a_copy_asks_for_html_only_to_replace() {
     desk.copies(SOURCE, html);
     let snapshot = desk.capture(CapturePurpose::Replace).unwrap();
     assert_eq!(snapshot.html.as_deref(), Some("<i>Guten Morgen</i>"));
-    assert_eq!(snapshot.target, formatted(Recheck::Copy));
+    assert_eq!(snapshot.target, target(Recheck::Copy));
+
+    desk.copies(SOURCE, CopiedHtml::Html("<p>Guten Morgen</p>".into()));
+    let snapshot = desk.capture(CapturePurpose::Replace).unwrap();
+    assert_eq!(snapshot.target, with_paragraphs(Recheck::Copy));
 }
 
 #[test]

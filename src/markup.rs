@@ -26,6 +26,19 @@ const OBJECTS: &[&str] = &[
     "progress", "select", "svg", "table", "textarea", "video",
 ];
 
+/// Elements that apps copy as plain text with an empty line after them.
+const PARAGRAPHS: &[&str] = &["blockquote", "h1", "h2", "h3", "h4", "h5", "h6", "p"];
+
+/// Whether an empty line at the end of the copied text may stand for the
+/// space after a paragraph. In code editors and in Gmail, which have only
+/// `div` and `br`, the user has selected it.
+pub fn has_paragraphs(html: &str) -> bool {
+    html.split('<').skip(1).any(|tag| {
+        let name = tag.split(|c: char| !c.is_ascii_alphanumeric()).next();
+        name.is_some_and(|name| PARAGRAPHS.iter().any(|p| p.eq_ignore_ascii_case(name)))
+    })
+}
+
 /// Elements whose content is not markup.
 const RAW_TEXT: &[&str] = &["script", "style", "title"];
 
@@ -189,6 +202,33 @@ mod tests {
             "<b title='x>y",
         ] {
             assert!(loses_content("x", Some(html)), "{html}");
+        }
+    }
+
+    #[test]
+    fn only_paragraphs_come_with_empty_lines_of_their_own() {
+        for html in [
+            "<p>a</p>",
+            "<meta charset='utf-8'><P class=MsoNormal>a",
+            "<p></p><p style=\"margin:0\">a</p>",
+            "<h2>a</h2>",
+            "<blockquote>a</blockquote>",
+        ] {
+            assert!(has_paragraphs(html), "{html}");
+        }
+        for html in [
+            "",
+            "<b>a</b>",
+            "<pre>a\n\n</pre>",
+            "<picture>",
+            "a &lt;p&gt; <",
+            "<header>a</header><hr>",
+            // VS Code, Monaco.
+            "<meta charset='utf-8'><div style=\"color: #000;white-space: pre;\"><div><span>a &lt;p&gt;</span></div><br></div>",
+            // Gmail.
+            "<div>a</div><div><br></div>",
+        ] {
+            assert!(!has_paragraphs(html), "{html}");
         }
     }
 

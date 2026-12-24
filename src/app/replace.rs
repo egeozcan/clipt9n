@@ -30,7 +30,7 @@ impl super::ClipApp {
                 action: job.action_label,
             };
         }
-        let in_place = as_in(&job.source_text, &text, target.is_formatted());
+        let in_place = as_in(&job.source_text, &text, target.has_paragraphs());
         let refused = match self
             .desktop_io
             .write_selection(target, &job.source_text, &in_place)
@@ -195,15 +195,15 @@ impl super::ClipApp {
 /// `text` with the white space that `source` has around it, and with its
 /// kind of line breaks. A provider's reply comes without that space: in
 /// place of a whole line it would be joined with the next one.
-fn as_in(source: &str, text: &str, formatted: bool) -> String {
+fn as_in(source: &str, text: &str, has_paragraphs: bool) -> String {
     let has_crlf = source.contains("\r\n");
     let source = with_lf(source);
     let after_start = source.trim_start();
     let start = &source[..source.len() - after_start.len()];
     let mut end = &after_start[after_start.trim_end().len()..];
-    if formatted {
-        // A paragraph is copied with an empty line after it, which would
-        // come back as an empty paragraph.
+    if has_paragraphs {
+        // They are copied with an empty line after them, which would come
+        // back as an empty paragraph.
         end = end.find('\n').map_or(end, |at| &end[..=at]);
     }
     let text = format!("{start}{}{end}", with_lf(text.trim()));
