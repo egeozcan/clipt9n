@@ -206,8 +206,10 @@ impl Checked {
 
     fn not_translated(&mut self, masked: &str, units: &Units<'_>, from: &str) {
         let source = CopiedWords::of(masked);
+        // A line alone doesn't show that it is in a code block.
+        let output = spans::mask(units.output_text);
         for (i, unit) in units.output.iter().enumerate() {
-            if source.make_up(&spans::mask(unit), from) {
+            if source.make_up(&output[place(unit, units.output_text)], from) {
                 // Copied text begins like its source.
                 let paragraph = if units.source.len() == units.output.len() {
                     units.source[i]
@@ -352,9 +354,7 @@ impl<'a> Units<'a> {
 
     /// Where the source's unit `i` is in the source.
     fn range(&self, i: usize) -> Range<usize> {
-        let unit = self.source[i];
-        let start = unit.as_ptr() as usize - self.source_text.as_ptr() as usize;
-        start..start + unit.len()
+        place(self.source[i], self.source_text)
     }
 
     /// The source's unit around this place.
@@ -362,6 +362,12 @@ impl<'a> Units<'a> {
         let i = (0..self.source.len()).find(|i| self.range(*i).contains(&place))?;
         Some(self.source[i])
     }
+}
+
+/// Where `unit`, a piece of `text`, is in it.
+fn place(unit: &str, text: &str) -> Range<usize> {
+    let start = unit.as_ptr() as usize - text.as_ptr() as usize;
+    start..start + unit.len()
 }
 
 /// The units of `text` as the checks count them if it came from `source`.
