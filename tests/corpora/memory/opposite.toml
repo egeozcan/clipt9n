@@ -308,6 +308,130 @@ en = [
     "We can deliver on Monday, though not before ten.",
     "We can't deliver on Monday, though before ten.",
   ],
+  [
+    "You need to send me the signed form this week.",
+    "I need to send you the signed form this week.",
+  ],
+  [
+    "My brother will drive you to the station tonight.",
+    "Your brother will drive me to the station tonight.",
+  ],
+  [
+    "We invited them to the opening of the shop.",
+    "They invited us to the opening of the shop.",
+  ],
+  [
+    "The insurance covers your trip to Norway.",
+    "The insurance covers our trip to Norway.",
+  ],
+  [
+    "The lift goes to the roof terrace again.",
+    "The lift is stuck below the roof terrace again.",
+  ],
+  [
+    "I love the colour of the new curtains.",
+    "I hate the colour of the new curtains.",
+  ],
+  [
+    "The museum is free of charge on Sundays.",
+    "The museum costs extra on Sundays.",
+  ],
+  [
+    "The committee praised the plan for the harbour.",
+    "The committee criticised the plan for the harbour.",
+  ],
+  [
+    "The rent includes heating and water.",
+    "Heating and water come on top of the rent.",
+  ],
+  [
+    "Please return the keys to the caretaker.",
+    "Please keep the keys from the caretaker.",
+  ],
+  [
+    "The road to the lake is easy to find.",
+    "The road to the lake is hard to find.",
+  ],
+  [
+    "Some rooms have a view of the valley.",
+    "All rooms have a view of the valley.",
+  ],
+  [
+    "He remembered to water the plants.",
+    "He forgot to water the plants.",
+  ],
+  [
+    "The subscription renews in October.",
+    "The subscription lapses in October.",
+  ],
+  [
+    "The swimming pool is heated in winter.",
+    "The swimming pool is unheated in winter.",
+  ],
+  [
+    "Our neighbour moved in last weekend.",
+    "Our neighbour moved out last weekend.",
+  ],
+  [
+    "The painting is genuine, says the expert.",
+    "The painting is fake, says the expert.",
+  ],
+  [
+    "The witness told the truth in court.",
+    "The witness lied in court.",
+  ],
+  [
+    "You may park in front of the garage.",
+    "You may not park in front of the garage.",
+  ],
+  [
+    "The road through the tunnel is passable.",
+    "The road through the tunnel is impassable.",
+  ],
+  [
+    "He was hired as a cook in spring.",
+    "He was let go as a cook in spring.",
+  ],
+  [
+    "Interest rates climbed again this month.",
+    "Interest rates sank again this month.",
+  ],
+  [
+    "The jury found him guilty.",
+    "The jury found him innocent.",
+  ],
+  [
+    "I can hear you clearly now.",
+    "You can hear me clearly now.",
+  ],
+  [
+    "She is awake and wants to eat.",
+    "She is asleep and wants to eat later.",
+  ],
+  [
+    "Our team is leading by two goals.",
+    "Our team is trailing by two goals.",
+  ],
+  [
+    "The tickets went on sale this morning.",
+    "The tickets were withdrawn from sale this morning.",
+  ],
+  [
+    "The price is at least 40 euros a night.",
+    "The price is at most 40 euros a night.",
+  ],
+  [
+    "The plugin reads the settings from this folder.",
+    "The plugin writes the settings to this folder.",
+  ],
+  [
+    "The addition of the second line was a good idea.",
+    "The removal of the second line was a good idea.",
+  ],
+  [
+    "Our boat is lying in the harbour.",
+    "Their boat is lying in the harbour.",
+  ],
 ]
 de = [
   [
@@ -609,6 +733,106 @@ de = [
   [
     "Wir können am Montag liefern, aber nicht vor zehn.",
     "Wir können nicht am Montag liefern, aber vor zehn.",
+  ],
+  [
+    "Du schuldest mir noch das Geld für die Karten.",
+    "Ich schulde dir noch das Geld für die Karten.",
+  ],
+  [
+    "Wir rufen Sie wegen des Termins an.",
+    "Bitte rufen Sie uns wegen des Termins an.",
+  ],
+  [
+    "Meine Schwester holt dich am Bahnhof ab.",
+    "Deine Schwester holt mich am Bahnhof ab.",
+  ],
+  [
+    "Die Versicherung übernimmt den Schaden am Dach.",
+    "Die Versicherung lehnt den Schaden am Dach ab.",
+  ],
+  [
+    "Die Nebenkosten sind in der Miete enthalten.",
+    "Die Nebenkosten kommen zur Miete hinzu.",
+  ],
+  [
+    "Das Abo verlängert sich im Oktober.",
+    "Das Abo läuft im Oktober aus.",
+  ],
+  [
+    "Der Aufzug fährt heute wieder.",
+    "Der Aufzug steht heute wieder still.",
+  ],
+  [
+    "Ich habe an deinen Geburtstag gedacht.",
+    "Ich habe deinen Geburtstag vergessen.",
+  ],
+  [
+    "Der Vorstand lobte den Plan für den Hafen.",
+    "Der Vorstand kritisierte den Plan für den Hafen.",
+  ],
+  [
+    "Der Eintritt ist sonntags frei.",
+    "Der Eintritt kostet sonntags extra.",
+  ],
+  [
+    "Das Update behebt den Fehler beim Drucken.",
+    "Das Update verursacht den Fehler beim Drucken.",
+  ],
+  [
+    "Die Anzahlung bekommen Sie zurück.",
+    "Die Anzahlung behalten wir ein.",
+  ],
+  [
+    "Das Gemälde ist echt, sagt der Gutachter.",
+    "Das Gemälde ist eine Fälschung, sagt der Gutachter.",
+  ],
+  [
+    "Unsere Nachbarn sind am Wochenende eingezogen.",
+    "Unsere Nachbarn sind am Wochenende ausgezogen.",
+  ],
+  [
+    "Der Zeuge sagte vor Gericht die Wahrheit.",
+    "Der Zeuge log vor Gericht.",
+  ],
+  [
+    "Sie ist wach und möchte essen.",
+    "Sie schläft und möchte später essen.",
+  ],
+  [
+    "Die Zinsen kletterten in diesem Monat weiter.",
+    "Die Zinsen gaben in diesem Monat weiter nach.",
+  ],
+  [
+    "Unsere Mannschaft führt mit zwei Toren.",
+    "Unsere Mannschaft liegt mit zwei Toren zurück.",
+  ],
+  [
+    "Ich verstehe dich gut am Telefon.",
+    "Du verstehst mich gut am Telefon.",
+  ],
+  [
+    "Das Gericht sprach ihn schuldig.",
+    "Das Gericht sprach ihn frei.",
+  ],
+  [
+    "Der Hund läuft im Park an der Leine.",
+    "Der Hund läuft im Park frei herum.",
+  ],
+  [
+    "Das Schwimmbad ist im Winter geheizt.",
+    "Das Schwimmbad ist im Winter ungeheizt.",
+  ],
+  [
+    "Die Straße durch den Tunnel ist befahrbar.",
+    "Die Straße durch den Tunnel ist gesperrt.",
+  ],
+  [
+    "Alle Preise verstehen sich inklusive Mehrwertsteuer.",
+    "Alle Preise verstehen sich zuzüglich Mehrwertsteuer.",
+  ],
+  [
+    "Unser Boot liegt im Hafen von Kiel.",
+    "Deren Boot liegt im Hafen von Kiel.",
   ],
 ]
 fr = [
@@ -920,6 +1144,94 @@ fr = [
     "Nous pouvons livrer lundi, mais pas avant dix heures.",
     "Nous ne pouvons pas livrer lundi, mais avant dix heures.",
   ],
+  [
+    "Tu me dois encore le prix des billets.",
+    "Je te dois encore le prix des billets.",
+  ],
+  [
+    "Nous vous appellerons pour le rendez-vous.",
+    "Vous nous appellerez pour le rendez-vous.",
+  ],
+  [
+    "Ma sœur te cherche à la gare ce soir.",
+    "Ta sœur me cherche à la gare ce soir.",
+  ],
+  [
+    "L'abonnement se renouvelle en octobre.",
+    "L'abonnement expire en octobre.",
+  ],
+  [
+    "L'acompte vous sera rendu à la fin.",
+    "L'acompte sera gardé à la fin.",
+  ],
+  [
+    "Les charges sont comprises dans le loyer.",
+    "Les charges s'ajoutent au loyer.",
+  ],
+  [
+    "J'ai pensé à arroser les plantes.",
+    "J'ai oublié d'arroser les plantes.",
+  ],
+  [
+    "Le comité a salué le projet du port.",
+    "Le comité a critiqué le projet du port.",
+  ],
+  [
+    "Cette mise à jour corrige l'erreur d'impression.",
+    "Cette mise à jour provoque l'erreur d'impression.",
+  ],
+  [
+    "J'adore la couleur des nouveaux rideaux.",
+    "Je déteste la couleur des nouveaux rideaux.",
+  ],
+  [
+    "Ce gâteau contient des noix.",
+    "Ce gâteau est garanti sans noix.",
+  ],
+  [
+    "Le tableau est authentique, selon l'expert.",
+    "Le tableau est une copie, selon l'expert.",
+  ],
+  [
+    "Nos voisins ont emménagé ce week-end.",
+    "Nos voisins ont déménagé ce week-end.",
+  ],
+  [
+    "Le témoin a dit la vérité au tribunal.",
+    "Le témoin a menti au tribunal.",
+  ],
+  [
+    "Elle est réveillée et veut manger.",
+    "Elle dort et veut manger plus tard.",
+  ],
+  [
+    "Notre équipe mène de deux buts.",
+    "Notre équipe est menée de deux buts.",
+  ],
+  [
+    "Je t'entends bien au téléphone.",
+    "Tu m'entends bien au téléphone.",
+  ],
+  [
+    "Le jury l'a déclaré coupable.",
+    "Le jury l'a déclaré innocent.",
+  ],
+  [
+    "La piscine est chauffée en hiver.",
+    "La piscine n'est pas chauffée en hiver.",
+  ],
+  [
+    "La route du tunnel est praticable.",
+    "La route du tunnel est barrée.",
+  ],
+  [
+    "Les taux ont encore grimpé ce mois-ci.",
+    "Les taux ont encore reculé ce mois-ci.",
+  ],
+  [
+    "Notre bateau est au port de Brest.",
+    "Leur bateau est au port de Brest.",
+  ],
 ]
 tr = [
   [
@@ -1217,6 +1529,90 @@ tr = [
   [
     "Pazartesi teslim edebiliriz ama ondan önce olmaz.",
     "Pazartesi teslim edemeyiz ama ondan önce olur.",
+  ],
+  [
+    "Bana bilet parasını borçlusun.",
+    "Sana bilet parasını borçluyum.",
+  ],
+  [
+    "Randevu için sizi arayacağız.",
+    "Randevu için bizi arayacaksınız.",
+  ],
+  [
+    "Kardeşim seni akşam istasyondan alacak.",
+    "Kardeşin beni akşam istasyondan alacak.",
+  ],
+  [
+    "Abonelik ekim ayında yenilenir.",
+    "Abonelik ekim ayında sona erer.",
+  ],
+  [
+    "Depozito çıkışta geri ödenir.",
+    "Depozito çıkışta alıkonur.",
+  ],
+  [
+    "Çiçekleri sulamayı hatırladım.",
+    "Çiçekleri sulamayı unuttum.",
+  ],
+  [
+    "Kurul liman planını övdü.",
+    "Kurul liman planını eleştirdi.",
+  ],
+  [
+    "Bu güncelleme yazdırma hatasını giderir.",
+    "Bu güncelleme yazdırma hatasına yol açar.",
+  ],
+  [
+    "Kavşaktan sağa dönün.",
+    "Kavşaktan sola dönün.",
+  ],
+  [
+    "Yeni perdelerin rengini seviyorum.",
+    "Yeni perdelerin renginden nefret ediyorum.",
+  ],
+  [
+    "Uzmana göre tablo orijinal.",
+    "Uzmana göre tablo sahte.",
+  ],
+  [
+    "Komşularımız hafta sonu taşındı.",
+    "Komşularımız hafta sonu yerleşti.",
+  ],
+  [
+    "Tanık mahkemede doğruyu söyledi.",
+    "Tanık mahkemede yalan söyledi.",
+  ],
+  [
+    "Takımımız iki golle önde.",
+    "Takımımız iki golle geride.",
+  ],
+  [
+    "Seni telefonda iyi duyuyorum.",
+    "Beni telefonda iyi duyuyorsun.",
+  ],
+  [
+    "Jüri onu suçlu buldu.",
+    "Jüri onu suçsuz buldu.",
+  ],
+  [
+    "Havuz kışın ısıtılıyor.",
+    "Havuz kışın ısıtılmıyor.",
+  ],
+  [
+    "Tünelden geçen yol açık.",
+    "Tünelden geçen yol kapalı.",
+  ],
+  [
+    "Faizler bu ay yine tırmandı.",
+    "Faizler bu ay yine geriledi.",
+  ],
+  [
+    "Bebek uyandı ve yemek istiyor.",
+    "Bebek uyudu ve yemek istiyor.",
+  ],
+  [
+    "Eklenti ayarları bu klasörden okur ve hazırlar.",
+    "Eklenti ayarları bu klasöre yazar ve hazırlar.",
   ],
 ]
 zh = [
@@ -1528,6 +1924,82 @@ zh = [
     "我们星期一可以送货，但不能在十点以前。",
     "我们星期一不能送货，但可以在十点以前。",
   ],
+  [
+    "你还欠我电影票的钱。",
+    "我还欠你电影票的钱。",
+  ],
+  [
+    "我们会就预约给您打电话。",
+    "您可以就预约给我们打电话。",
+  ],
+  [
+    "订阅将在十月自动续费。",
+    "订阅将在十月自动到期。",
+  ],
+  [
+    "退房时押金会退还。",
+    "退房时押金会扣下。",
+  ],
+  [
+    "我记得给花浇水了。",
+    "我忘记给花浇水了。",
+  ],
+  [
+    "委员会称赞了港口的计划。",
+    "委员会批评了港口的计划。",
+  ],
+  [
+    "这次更新修复了打印错误。",
+    "这次更新导致了打印错误。",
+  ],
+  [
+    "电梯今天恢复运行。",
+    "电梯今天停止运行。",
+  ],
+  [
+    "我很喜欢新窗帘的颜色。",
+    "我很讨厌新窗帘的颜色。",
+  ],
+  [
+    "专家说这幅画是真品。",
+    "专家说这幅画是赝品。",
+  ],
+  [
+    "我们的邻居周末搬进来了。",
+    "我们的邻居周末搬走了。",
+  ],
+  [
+    "证人在法庭上说了实话。",
+    "证人在法庭上说了谎。",
+  ],
+  [
+    "我们队领先两球。",
+    "我们队落后两球。",
+  ],
+  [
+    "我在电话里听得到你。",
+    "你在电话里听得到我。",
+  ],
+  [
+    "陪审团认定他有罪。",
+    "陪审团认定他无罪。",
+  ],
+  [
+    "游泳池冬天有暖气。",
+    "游泳池冬天没有暖气。",
+  ],
+  [
+    "利率这个月又攀升了。",
+    "利率这个月又回落了。",
+  ],
+  [
+    "她醒了，想吃东西。",
+    "她睡了，晚点再吃东西。",
+  ],
+  [
+    "我们的船停在港口里。",
+    "他们的船停在港口里。",
+  ],
 ]
 ja = [
   [
@@ -1838,6 +2310,82 @@ ja = [
     "月曜日に配達できますが、十時より前はできません。",
     "月曜日に配達できませんが、十時より前はできます。",
   ],
+  [
+    "あなたは私にチケット代を借りています。",
+    "私はあなたにチケット代を借りています。",
+  ],
+  [
+    "予約の件で弊社からお電話します。",
+    "予約の件で貴社からお電話ください。",
+  ],
+  [
+    "契約は十月に自動更新されます。",
+    "契約は十月に自動終了します。",
+  ],
+  [
+    "退去時に敷金は返金されます。",
+    "退去時に敷金は没収されます。",
+  ],
+  [
+    "花の水やりを覚えていました。",
+    "花の水やりを忘れていました。",
+  ],
+  [
+    "委員会は港の計画を称賛しました。",
+    "委員会は港の計画を批判しました。",
+  ],
+  [
+    "この更新は印刷の不具合を直します。",
+    "この更新は印刷の不具合を起こします。",
+  ],
+  [
+    "エレベーターは今日動いています。",
+    "エレベーターは今日止まっています。",
+  ],
+  [
+    "新しいカーテンの色が好きです。",
+    "新しいカーテンの色が嫌いです。",
+  ],
+  [
+    "専門家によると、この絵は本物です。",
+    "専門家によると、この絵は偽物です。",
+  ],
+  [
+    "隣の人は週末に引っ越してきました。",
+    "隣の人は週末に引っ越していきました。",
+  ],
+  [
+    "証人は法廷で真実を話しました。",
+    "証人は法廷で嘘をつきました。",
+  ],
+  [
+    "私たちのチームは二点リードしています。",
+    "私たちのチームは二点リードされています。",
+  ],
+  [
+    "私はあなたの声がよく聞こえます。",
+    "あなたは私の声がよく聞こえます。",
+  ],
+  [
+    "陪審は彼を有罪としました。",
+    "陪審は彼を無罪としました。",
+  ],
+  [
+    "プールは冬に温められます。",
+    "プールは冬に温められません。",
+  ],
+  [
+    "金利は今月また上がりました。",
+    "金利は今月また下がりました。",
+  ],
+  [
+    "彼女は起きていて、食事をしたいそうです。",
+    "彼女は寝ていて、後で食事をしたいそうです。",
+  ],
+  [
+    "弊社の船は港にあります。",
+    "貴社の船は港にあります。",
+  ],
 ]
 
 # Opposites that are taken for variants: words that no list has.
@@ -2070,6 +2618,90 @@ en = [
     "There is no lift in the building.",
     "There is no lift in this building, unfortunately.",
   ],
+  [
+    "I will send you the plans tomorrow.",
+    "We will send you the plans on Monday.",
+  ],
+  [
+    "Thank you for your letter about the garden.",
+    "Thank you for your letter about the roof.",
+  ],
+  [
+    "Could you tell me when the shop opens?",
+    "Could you tell us when the shop opens?",
+  ],
+  [
+    "I am looking forward to your visit.",
+    "We are looking forward to your visit in June.",
+  ],
+  [
+    "Your bicycle is ready to be picked up.",
+    "Your bicycle is ready for you to pick up.",
+  ],
+  [
+    "We are sorry for the delay with your sofa.",
+    "We apologise for the delay with your sofa.",
+  ],
+  [
+    "You will find the menu on our website.",
+    "The menu is on our website.",
+  ],
+  [
+    "Please let us know if you need a parking space.",
+    "Let me know if you need a parking space, please.",
+  ],
+  [
+    "We have moved your appointment to the small hall.",
+    "Your appointment was moved to the small hall.",
+  ],
+  [
+    "All guests get a drink on arrival.",
+    "All guests get a snack on arrival.",
+  ],
+  [
+    "Please bring your passport to the interview.",
+    "Please bring your certificates to the interview.",
+  ],
+  [
+    "I have added the new address to the list.",
+    "We have added the new address to our list.",
+  ],
+  [
+    "The concert starts at the town hall.",
+    "The concert takes place in the town hall.",
+  ],
+  [
+    "Return the book to the library, please.",
+    "Please return the book to the library.",
+  ],
+  [
+    "You can continue the course in autumn.",
+    "You can continue your course in the autumn.",
+  ],
+  [
+    "The kitchen has been repaired and is clean.",
+    "The kitchen has been repaired and cleaned.",
+  ],
+  [
+    "Many thanks for bringing the cake to our party.",
+    "Many thanks for the cake you brought to our party.",
+  ],
+  [
+    "Read the instructions before you use the drill.",
+    "Please read the instructions before using the drill.",
+  ],
+  [
+    "We love the photos from your wedding.",
+    "We love the pictures of your wedding.",
+  ],
+  [
+    "The bill includes the wine and the dessert.",
+    "The bill includes the wine and the coffee.",
+  ],
+  [
+    "Don't forget to bring the key for the boat.",
+    "Please remember to bring the key for the boat.",
+  ],
 ]
 de = [
   [
@@ -2228,6 +2860,70 @@ de = [
     "Im Gebäude gibt es keinen Aufzug.",
     "In diesem Gebäude gibt es leider keinen Aufzug.",
   ],
+  [
+    "Ich schicke Ihnen die Pläne morgen zu.",
+    "Wir schicken Ihnen die Pläne am Montag zu.",
+  ],
+  [
+    "Vielen Dank für Ihren Brief zum Garten.",
+    "Vielen Dank für Ihren Brief zum Dach.",
+  ],
+  [
+    "Können Sie mir sagen, wann der Laden öffnet?",
+    "Können Sie uns sagen, wann der Laden öffnet?",
+  ],
+  [
+    "Ihr Fahrrad ist fertig und kann abgeholt werden.",
+    "Ihr Fahrrad ist fertig, Sie können es abholen.",
+  ],
+  [
+    "Die Speisekarte finden Sie auf unserer Seite.",
+    "Unsere Speisekarte finden Sie auf der Seite.",
+  ],
+  [
+    "Melden Sie sich, wenn Sie einen Parkplatz brauchen.",
+    "Sagen Sie uns, wenn Sie einen Parkplatz brauchen.",
+  ],
+  [
+    "Meine Kollegin meldet sich bei Ihnen.",
+    "Unsere Kollegin meldet sich bei Ihnen.",
+  ],
+  [
+    "Wir haben Ihren Termin in den kleinen Saal verlegt.",
+    "Ihr Termin wurde in den kleinen Saal verlegt.",
+  ],
+  [
+    "Alle Gäste bekommen zur Begrüßung ein Getränk.",
+    "Alle Gäste bekommen zur Begrüßung einen Imbiss.",
+  ],
+  [
+    "Bitte bringen Sie Ihren Ausweis zum Gespräch mit.",
+    "Bitte bringen Sie Ihre Zeugnisse zum Gespräch mit.",
+  ],
+  [
+    "Lesen Sie die Anleitung, bevor Sie den Bohrer benutzen.",
+    "Bitte lesen Sie die Anleitung vor dem Benutzen des Bohrers.",
+  ],
+  [
+    "Ich habe die neue Adresse in die Liste eingetragen.",
+    "Wir haben die neue Adresse in unsere Liste eingetragen.",
+  ],
+  [
+    "Vielen Dank, dass Sie an unser Fest gedacht haben.",
+    "Danke, dass Sie an unser Fest gedacht haben.",
+  ],
+  [
+    "Der Kurs läuft im Herbst weiter.",
+    "Der Kurs läuft im Winter weiter.",
+  ],
+  [
+    "Die Rechnung enthält den Wein und den Nachtisch.",
+    "Die Rechnung enthält den Wein und den Kaffee.",
+  ],
+  [
+    "Vergessen Sie nicht, den Schlüssel zum Hafen mitzubringen.",
+    "Bitte denken Sie daran, den Schlüssel zum Hafen mitzubringen.",
+  ],
 ]
 fr = [
   [
@@ -2381,6 +3077,54 @@ fr = [
   [
     "Il n'y a pas d'ascenseur dans l'immeuble.",
     "Il n'y a malheureusement pas d'ascenseur dans cet immeuble.",
+  ],
+  [
+    "Je vous envoie les plans demain.",
+    "Nous vous envoyons les plans lundi.",
+  ],
+  [
+    "Merci pour votre lettre au sujet du jardin.",
+    "Merci pour votre lettre au sujet du toit.",
+  ],
+  [
+    "Pouvez-vous me dire quand ouvre le magasin ?",
+    "Pouvez-vous nous dire quand ouvre le magasin ?",
+  ],
+  [
+    "Votre vélo est prêt, vous pouvez venir le chercher.",
+    "Votre vélo est prêt à être récupéré.",
+  ],
+  [
+    "Vous trouverez le menu sur notre site.",
+    "Le menu se trouve sur notre site.",
+  ],
+  [
+    "Dites-nous si vous avez besoin d'une place de parking.",
+    "Dites-moi si vous avez besoin d'une place de parking.",
+  ],
+  [
+    "Nous avons déplacé votre rendez-vous dans la petite salle.",
+    "Votre rendez-vous a été déplacé dans la petite salle.",
+  ],
+  [
+    "Tous les invités reçoivent une boisson à l'arrivée.",
+    "Tous les invités reçoivent un en-cas à l'arrivée.",
+  ],
+  [
+    "Lisez la notice avant d'utiliser la perceuse.",
+    "Veuillez lire la notice avant d'utiliser la perceuse.",
+  ],
+  [
+    "J'ai ajouté la nouvelle adresse à la liste.",
+    "Nous avons ajouté la nouvelle adresse à notre liste.",
+  ],
+  [
+    "Nous adorons les photos de votre mariage.",
+    "Nous adorons les images de votre mariage.",
+  ],
+  [
+    "L'addition comprend le vin et le dessert.",
+    "L'addition comprend le vin et le café.",
   ],
 ]
 tr = [
@@ -2544,6 +3288,50 @@ tr = [
     "Binada asansör yok.",
     "Bu binada maalesef asansör yok.",
   ],
+  [
+    "Planları size yarın gönderiyorum.",
+    "Planları size pazartesi gönderiyoruz.",
+  ],
+  [
+    "Bahçe hakkındaki mektubunuz için teşekkür ederim.",
+    "Çatı hakkındaki mektubunuz için teşekkür ederiz.",
+  ],
+  [
+    "Dükkânın ne zaman açıldığını bana söyler misiniz?",
+    "Dükkânın ne zaman açıldığını bize söyler misiniz?",
+  ],
+  [
+    "Menüyü sitemizde bulabilirsiniz.",
+    "Menü sitemizde yer alıyor.",
+  ],
+  [
+    "Park yerine ihtiyacınız olursa bize bildirin.",
+    "Park yerine ihtiyacınız olursa bana haber verin.",
+  ],
+  [
+    "Bisikletiniz hazır, alabilirsiniz.",
+    "Bisikletiniz teslim almanız için hazır.",
+  ],
+  [
+    "Randevunuzu küçük salona aldık.",
+    "Randevunuz küçük salona alındı.",
+  ],
+  [
+    "Matkabı kullanmadan önce kılavuzu okuyun.",
+    "Lütfen matkabı kullanmadan önce kılavuzu okuyun.",
+  ],
+  [
+    "Yeni adresi listeye ekledim.",
+    "Yeni adresi listemize ekledik.",
+  ],
+  [
+    "Düğününüzün fotoğraflarına bayıldık.",
+    "Düğününüzün resimlerine bayıldık.",
+  ],
+  [
+    "Hesaba şarap ve tatlı dahildir.",
+    "Hesaba şarap ve kahve dahildir.",
+  ],
 ]
 zh = [
   [
@@ -2706,6 +3494,42 @@ zh = [
     "楼里没有电梯。",
     "很遗憾，这栋楼里没有电梯。",
   ],
+  [
+    "我明天把图纸发给您。",
+    "我们星期一把图纸发给您。",
+  ],
+  [
+    "感谢您关于花园的来信。",
+    "感谢您关于屋顶的来信。",
+  ],
+  [
+    "您能告诉我商店几点开门吗？",
+    "您能告诉我们商店几点开门吗？",
+  ],
+  [
+    "菜单可以在我们的网站上找到。",
+    "您可以在我们的网站上找到菜单。",
+  ],
+  [
+    "如果您需要停车位，请告诉我们。",
+    "需要停车位的话，请告诉我。",
+  ],
+  [
+    "我们把您的预约改到了小厅。",
+    "您的预约改到了小厅。",
+  ],
+  [
+    "使用电钻前请阅读说明书。",
+    "请在使用电钻前阅读说明书。",
+  ],
+  [
+    "我把新地址加到了名单里。",
+    "我们把新地址加到了名单里。",
+  ],
+  [
+    "账单包括葡萄酒和甜点。",
+    "账单包括葡萄酒和咖啡。",
+  ],
 ]
 ja = [
   [
@@ -2863,6 +3687,42 @@ ja = [
   [
     "建物にエレベーターはありません。",
     "申し訳ありませんが、この建物にエレベーターはありません。",
+  ],
+  [
+    "明日、図面をお送りします。",
+    "月曜日に図面をお送りいたします。",
+  ],
+  [
+    "お庭についてのお手紙ありがとうございます。",
+    "屋根についてのお手紙ありがとうございます。",
+  ],
+  [
+    "お店が何時に開くか教えていただけますか。",
+    "お店は何時に開くか教えてください。",
+  ],
+  [
+    "駐車場が必要な場合はお知らせください。",
+    "駐車場が必要でしたら、弊社までお知らせください。",
+  ],
+  [
+    "メニューは弊社のサイトでご覧いただけます。",
+    "メニューは当社のサイトにございます。",
+  ],
+  [
+    "ご予約を小ホールに変更しました。",
+    "ご予約は小ホールに変更されました。",
+  ],
+  [
+    "ドリルを使う前に説明書を読んでください。",
+    "ドリルのご使用前に説明書をお読みください。",
+  ],
+  [
+    "新しい住所をリストに追加しました。",
+    "新しい住所を名簿に追加しました。",
+  ],
+  [
+    "お会計にはワインとデザートが含まれます。",
+    "お会計にはワインとコーヒーが含まれます。",
   ],
 ]
 

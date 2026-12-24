@@ -10,11 +10,11 @@ use std::collections::{HashMap, HashSet};
 
 use crate::scan::is_cjk;
 
-use super::opposite_words::{Language, DE, EN, FR, JA, TR, ZH};
+use super::opposite_words::{Language, Person, DE, EN, FR, JA, TR, ZH};
 use super::words::{each, is_block, plain, push_words};
 
 /// Whether two sentences in `language`, a two-letter code, may say opposite
-/// things. Always for a language without a table. It takes 0.1 to 0.2 ms, so
+/// things. Always for a language without a table. It takes 0.2 to 0.3 ms, so
 /// ask only about sentences that are similar.
 pub fn may_differ(language: &str, a: &str, b: &str) -> bool {
     let table = match language {
@@ -33,6 +33,7 @@ pub fn may_differ(language: &str, a: &str, b: &str) -> bool {
         || has_turned_word(table, &a, &b)
         || has_other_side(table.pairs, &a, &b)
         || has_other_party(table, &a, &b)
+        || has_other_persons(table, &a, &b)
         || has_other_subject(table, &a, &b)
         || are_exchanged(&a, &b)
 }
@@ -318,6 +319,65 @@ fn parties<'a>(table: &Language, words: &'a Words) -> Vec<&'a str> {
     found.sort_unstable();
     found.dedup();
     found.into_iter().map(|(_, party)| party).collect()
+}
+
+/// Whether another one acts or owns: "you owe us" and "we owe you", "my
+/// brother" and "your brother".
+fn has_other_persons(table: &Language, a: &Words, b: &Words) -> bool {
+    struct Found {
+        acts: bool,
+        is_acted_on: bool,
+        owns: bool,
+        first: Option<usize>,
+    }
+    let find = |words: &Words, person: &Person| {
+        let first = |list: &str| {
+            let places = (!list.is_empty()).then(|| words.places(&[list]));
+            places.unwrap_or_default().first().copied()
+        };
+        let (acts, is_acted_on) = (first(person.acts), first(person.is_acted_on));
+        let owns = first(person.owns);
+        Found {
+            acts: acts.is_some(),
+            is_acted_on: is_acted_on.is_some(),
+            owns: owns.is_some(),
+            first: [acts, is_acted_on, owns, first(person.any)]
+                .into_iter()
+                .flatten()
+                .min(),
+        }
+    };
+    let in_a = table.persons.each_ref().map(|person| find(a, person));
+    let in_b = table.persons.each_ref().map(|person| find(b, person));
+
+    let is_reversed = in_a.iter().zip(&in_b).any(|(a, b)| {
+        let only_acts = |found: &Found| found.acts && !found.is_acted_on;
+        let only_acted_on = |found: &Found| found.is_acted_on && !found.acts;
+        only_acts(a) && only_acted_on(b) || only_acted_on(a) && only_acts(b)
+    });
+    let has_forms = table.persons.iter().any(|person| !person.acts.is_empty());
+    let pairs = [(0, 1), (0, 2), (1, 2)];
+    let is_another_owner = pairs.iter().any(|(x, y)| {
+        let gives_way = |from: &[Found; 3], to: &[Found; 3], x: usize, y: usize| {
+            from[x].owns && !to[x].owns && to[y].owns && !from[y].owns
+        };
+        gives_way(&in_a, &in_b, *x, *y) || gives_way(&in_b, &in_a, *x, *y)
+    });
+    let is_another = pairs.iter().any(|(x, y)| {
+        match (
+            in_a[*x].first,
+            in_a[*y].first,
+            in_b[*x].first,
+            in_b[*y].first,
+        ) {
+            (Some(_), None, None, Some(_)) | (None, Some(_), Some(_), None) => true,
+            (Some(a_x), Some(a_y), Some(b_x), Some(b_y)) => {
+                !has_forms && (a_x < a_y) != (b_x < b_y)
+            }
+            _ => false,
+        }
+    });
+    is_reversed || is_another_owner || is_another
 }
 
 /// Whether a clause begins with an article and another noun: "The band

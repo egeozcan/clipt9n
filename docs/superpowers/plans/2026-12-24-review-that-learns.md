@@ -328,11 +328,14 @@ skipped, at no token cost, when the two sources differ in one of these (`opposit
    `iptal`, `禁止`), or the words before and after them ("must register but needn't pay" / "needn't register but must pay").
    "Not only", 不过, かもしれない or "don't forget" don't count.
 2. **A word turned around:** with `un-`, `in-`, `-siz`, or `ein-` for `aus-`.
-3. **A pair of opposites:** on/off, before/after, rise/fall, must/may, … (80–100 pairs per language).
+3. **A pair of opposites:** on/off, before/after, rise/fall, must/may, renews/expires, tenant/landlord, … (100–120 pairs
+   per language).
 4. **Another party:** 210–260 words per language for people and organisations (tenant, employer, buyer, doctor, court …), and
    in Chinese and Japanese any word ending in 人, 員, 者, 师. Also another noun after the first article: "The band pays" /
    "The venue pays".
-5. **Exchanged places:** "The referee apologised to the coach" / "The coach apologised to the referee".
+5. **Another speaker or owner:** I or we for you or them ("you owe us" / "we owe you", "my brother" / "your brother"). "I" for
+   "we" doesn't count, and neither does "you will find the menu" for "the menu is".
+6. **Exchanged places:** "The referee apologised to the coach" / "The coach apologised to the referee".
 
 The table covers six languages. **Other or unrecognised languages get no examples** until they have a table and a test.
 
@@ -348,12 +351,23 @@ The table covers six languages. **Other or unrecognised languages get no example
 | New useful variants, kept | 8/8 | 8/8 | 7/8 | 8/8 | 8/8 | 7/8 |
 
 The new pairs were written after the rules were frozen and run once; by the author of the rules, so real texts may do worse.
-Most words they showed to be missing are in the lists now. On 1,144 matches of real translated strings (German, French,
-Turkish, Chinese) the rule skips 15 %; of 150 German and Turkish ones that it lets through none was an opposite, apart from
-options such as `--commit` and `--abort`. One comparison takes 0.1 to 0.2 ms, so only sentences found as similar are compared.
+Most words they showed to be missing are in the lists now.
 
-**What it can't catch:** opposites by words that no list has ("withstood" / "gave way"), and rare parties in the middle of a
-sentence. `tests/corpora/memory/opposite.toml` holds the known ones. Section 5.5 catches some of these, and 5.7 counts them.
+| Later trials with everyday sentences, similar enough to be offered | Before the word lists of the trial | After |
+|---|---|---|
+| 100 opposites written by someone else | 67 stopped | 98 |
+| 9 with "I" and "you" in other roles, by someone else | 0 | 9 |
+| 56 opposites, own | 20, with the rule for "I" and "you" | 55 |
+| 55 opposites on other subjects, own, lists frozen before | **25** | 55 |
+| 65 useful variants, half of them with "I", "we" or "you" | 0 stopped | 0 |
+
+**The bold figure is the one to expect:** the lists stop nearly every denial, reversed role and common party, but only about half
+of the opposites by a word they haven't seen ("genuine" / "fake", "guilty" / "innocent"). On 1,144 matches of real translated
+strings (German, French, Turkish, Chinese) the rules skip 16 %. Of those they let through, 1–2 % were opposites, nearly all by one
+replaced word ("addition" / "deletion"). One comparison takes 0.2 to 0.3 ms, so only sentences found as similar are compared.
+
+**What it can't catch:** opposites by words that no list has, and rare parties in the middle of a sentence.
+`tests/corpora/memory/opposite.toml` holds the known ones. Section 5.5 is there for these, and 5.7 counts them.
 
 ### 5.5 Choice, and never worse
 
