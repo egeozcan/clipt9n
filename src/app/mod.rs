@@ -493,8 +493,8 @@ pub struct ClipApp {
     source_mark: held::ClipboardMark,
     /// One command per key press (`keys::KeyArming`, B14).
     key_arming: keys::KeyArming,
-    /// The window opened by itself, and the user may still be typing for
-    /// another one.
+    /// The window opened by itself, and the user hasn't clicked or asked for
+    /// it since: they may be typing for another one.
     key_rest: Option<keys::KeyRest>,
     /// Window commands routed out of the raw input, tagged with the view
     /// that accepted them.
@@ -663,20 +663,24 @@ impl ClipApp {
         self.screen.correct_focus(raw_input);
         self.input_view = Some(self.app_state.label());
         let now = self.key_arming.batch_arrives();
-        let reader = &self.screen.reader;
-        let rests =
-            |rest: &mut keys::KeyRest| rest.goes_on(raw_input, now, &|| reader.keys_released());
         let picker = matches!(
             self.app_state,
             AppState::Showing | AppState::ReadingScreen { .. }
         );
-        if !(picker && self.key_rest.as_mut().is_some_and(rests)) {
-            self.key_rest = None;
-        }
+        self.key_rest = self.key_rest.take().filter(|_| picker);
+        let reader = &self.screen.reader;
+        let rests = self
+            .key_rest
+            .as_mut()
+            .is_some_and(|rest| rest.goes_on(raw_input, now, &|| reader.keys_released()));
         // It has to see what goes up in any case.
         self.key_arming.filter_at(&mut raw_input.events, now);
-        if self.key_rest.is_some() {
+        if rests {
             raw_input.events.retain(|event| !keys::is_keyboard(event));
+        }
+        if raw_input.events.iter().any(keys::is_click) {
+            // The user is in this window now.
+            self.key_rest = None;
         }
         if self.app_state.has_modal() {
             keys::strip_window_shortcuts(&mut raw_input.events);
@@ -1013,8 +1017,7 @@ impl ClipApp {
             // A view change is an executed command: a key still held from
             // it must not act on the next view (B14).
             let _ = self.execute(ui.ctx());
-            // Only the mouse gets here while the keyboard rests: the user is
-            // in this window now.
+            // Whoever ran an action here is in this window now.
             self.key_rest = None;
         }
         // Queued commands never outlive the pass for their view.

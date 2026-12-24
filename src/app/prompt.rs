@@ -11,6 +11,7 @@ use crate::translator::Action;
 use crate::ui::{custom_prompt as prompt_custom, prompt, result, size_confirm, translating};
 
 use super::held::{HeldWork, Job};
+use super::keys::KeyRest;
 use super::pure;
 use super::AppState;
 
@@ -338,6 +339,7 @@ impl super::ClipApp {
         } else {
             self.held_button_label()
         };
+        self.prompt_model.caution = self.key_rest.as_ref().and_then(KeyRest::says);
         let mut focused_slot = None;
         let click = prompt::draw_with_held(
             ui,
@@ -370,6 +372,7 @@ impl super::ClipApp {
         // that keeps the picker (a rate-limited pick, the Review toggle),
         // so a held key can't send on a later repeat.
         let outcome = outcome.filter(|_| self.execute(ctx));
+        let outcome = outcome.filter(|outcome| self.is_meant(ctx, *outcome));
         match outcome {
             Some(prompt::PromptOutcome::Pick(n)) => {
                 // dispatch() may transition to any of the new states; restore
@@ -406,6 +409,26 @@ impl super::ClipApp {
                 self.app_state = AppState::Showing;
             }
         }
+    }
+
+    /// Whether what was done in the picker counts. While the user may be
+    /// typing for another app, a key only chooses, see [`KeyRest`].
+    fn is_meant(&mut self, ctx: &egui::Context, outcome: prompt::PromptOutcome) -> bool {
+        use prompt::PromptOutcome::{Cancel, Pick, SetReview};
+        let Some(rest) = &mut self.key_rest else {
+            return true;
+        };
+        let enter = ctx.input(|i| i.key_pressed(Key::Enter));
+        if matches!(outcome, Cancel | SetReview(_)) || rest.runs(outcome, enter) {
+            return true;
+        }
+        if let Pick(slot) = outcome {
+            self.picker_focus = Some(slot);
+            self.initial_focus_pending = true;
+        }
+        // To say so.
+        ctx.request_repaint();
+        false
     }
 
     pub(super) fn update_entering_custom(

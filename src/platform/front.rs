@@ -17,10 +17,31 @@ pub fn in_front() -> Option<u64> {
 }
 
 /// Whether every key is up, as far as the system tells.
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 pub fn all_keys_are_up() -> bool {
     use super::Platform as _;
     super::current().keys_released()
+}
+
+/// macOS only tells an app that may read the keyboard which keys are down, but
+/// any app when the last one went down. This is false for a moment after that,
+/// about as long as a quick press lasts.
+#[cfg(target_os = "macos")]
+pub fn all_keys_are_up() -> bool {
+    seconds_since_a_key() > 0.05
+}
+
+#[cfg(target_os = "macos")]
+fn seconds_since_a_key() -> f64 {
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        safe fn CGEventSourceSecondsSinceLastEventType(state: i32, event: u32) -> f64;
+    }
+    /// `kCGEventSourceStateCombinedSessionState`, the whole session.
+    const SESSION: i32 = 0;
+    /// `kCGEventKeyDown`.
+    const KEY_DOWN: u32 = 10;
+    CGEventSourceSecondsSinceLastEventType(SESSION, KEY_DOWN)
 }
 
 /// [`super::Platform::keys_released`] only asks for the modifiers here, the
@@ -196,5 +217,15 @@ mod x11 {
         // Our window is shown over another connection, which must come second.
         change.check()?;
         Ok(())
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    #[test]
+    fn macos_says_when_a_key_was_pressed() {
+        let seconds = super::seconds_since_a_key();
+        assert!(seconds.is_finite() && seconds >= 0.0, "{seconds}");
+        println!("MACOS: the last key {seconds:.0} s ago");
     }
 }

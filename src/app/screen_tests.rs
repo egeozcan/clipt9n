@@ -2,13 +2,15 @@
 //! picker with a text nobody has seen before, and the other shortcuts while
 //! such a text is open. The reader is a double; no picture is ever taken.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use super::channels::HotkeyAction;
 use super::flow_tests::{frame, frame_focus, held_kinds, key_event, native_close, new_app, tab_to};
 use super::held::{blur_action, BlurAction, ClipboardMark, HeldKind, HeldWork};
-use super::screen::{ReadPhase, ReadStep, ScreenState, PROGRESS_AFTER};
+use super::keys::KeyRest;
+use super::screen::{goes_down, ReadPhase, ReadStep, ScreenState, PROGRESS_AFTER};
 use super::test_support::{FakeDesktop, FakeReader, FakeScreen};
 use super::translation::TranslationOutcome;
 use super::{AppState, ClipApp};
@@ -17,7 +19,7 @@ use crate::platform::screen::SYSTEM;
 use crate::screen_text::{
     Install, ScreenAction, ScreenProblem, ScreenText, ScreenTextError, Stage, System,
 };
-use crate::ui::prompt::SourceKind;
+use crate::ui::prompt::{Caution, SourceKind};
 use crate::ui::result::CLIPBOARD_CHANGED;
 use crate::ui::size_confirm::SizeConfirmOutcome;
 
@@ -87,17 +89,30 @@ impl Test {
             self.app.follow_screen_read(&ctx(BEHIND), start);
             std::thread::sleep(Duration::from_millis(1));
         }
-        self.look();
+        if self.app.key_rest.as_ref().is_some_and(KeyRest::is_typing) {
+            self.look_for(Duration::from_millis(1500));
+            assert_eq!(self.caution(), Some(Caution::Choose));
+        } else {
+            self.look();
+        }
     }
 
     /// The user looks at the window that opened, without touching a key.
     fn look(&mut self) {
+        self.look_for(Duration::from_millis(600));
+        assert_eq!(self.caution(), None, "the keyboard is dead");
+    }
+
+    fn look_for(&mut self, time: Duration) {
         for _ in 0..2 {
-            self.app.preprocess_input(&mut egui::RawInput::default());
-            self.app.key_arming.let_pass(Duration::from_millis(600));
+            frame(&mut self.app, &self.window, Vec::new());
+            self.app.key_arming.let_pass(time);
         }
-        self.app.preprocess_input(&mut egui::RawInput::default());
-        assert!(self.app.key_rest.is_none(), "the keyboard is dead");
+        frame(&mut self.app, &self.window, Vec::new());
+    }
+
+    fn caution(&self) -> Option<Caution> {
+        self.app.key_rest.as_ref().and_then(KeyRest::says)
     }
 
     /// Until the worker has asked the reader `n` times in all.
@@ -232,6 +247,19 @@ impl Test {
                 .collect();
         }
         labels
+    }
+
+    /// What a screen reader says by itself in the next frame.
+    fn read_out(&mut self) -> Vec<String> {
+        self.window.enable_accesskit();
+        let mut input = egui::RawInput::default();
+        self.app.preprocess_input(&mut input);
+        let mut out = self.window.run_ui(input, |ui| self.app.render(ui));
+        out.textures_delta.clear();
+        let nodes = out.platform_output.accesskit_update.unwrap().nodes;
+        let live = nodes.iter().filter(|(_, n)| n.live().is_some());
+        live.filter_map(|(_, n)| n.value().map(str::to_string))
+            .collect()
     }
 
     fn copy(&self, text: &str) {
@@ -623,12 +651,131 @@ fn what_is_typed_for_another_app_sends_nothing() {
                 }
             }
             t.assert_text(TEXT);
-            // Now the user looks at it, and the first digit counts.
-            t.look();
-            t.press(egui::Key::Num1);
+            // Now the user looks at it. The first digit chooses.
+            t.look_for(Duration::from_millis(1500));
+            assert_eq!(t.caution(), Some(Caution::Choose));
+            t.press(egui::Key::Num3);
+            t.assert_text(TEXT);
+            assert_eq!(t.app.picker_focus, Some(3));
+            t.look_for(Duration::from_millis(1000));
+            assert_eq!(t.caution(), Some(Caution::Confirm));
+            t.press(egui::Key::Enter);
             assert_eq!(t.sent(), TEXT);
+            assert_eq!(t.app.state.last_slot, Some(3));
         }
     }
+}
+
+/// An open picker, and a letter that was typed there after the first look.
+fn typed_into_the_picker() -> Test {
+    let mut t = Test::with_text(TEXT);
+    for batch in typing("a") {
+        frame(&mut t.app, &t.window, batch);
+    }
+    assert_eq!(t.caution(), Some(Caution::Ignored));
+    t.look_for(Duration::from_millis(1500));
+    assert_eq!(t.caution(), Some(Caution::Choose));
+    t
+}
+
+#[test]
+fn after_a_letter_the_picker_says_what_the_keys_do() {
+    let mut t = typed_into_the_picker();
+    let says = |t: &mut Test, caution: Caution| {
+        assert_eq!(t.caution(), Some(caution));
+        assert_eq!(t.read_out(), [caution.text()]);
+    };
+    says(&mut t, Caution::Choose);
+    // The focused row is chosen by Enter as well, and by the arrows.
+    t.press(egui::Key::ArrowDown);
+    t.press(egui::Key::Enter);
+    t.assert_text(TEXT);
+    says(&mut t, Caution::Chosen);
+    // Impatient: nothing runs, and it starts again.
+    t.press(egui::Key::Enter);
+    t.assert_text(TEXT);
+    says(&mut t, Caution::Ignored);
+    t.look_for(Duration::from_millis(1500));
+    t.press(egui::Key::Space);
+    t.look_for(Duration::from_millis(1000));
+    says(&mut t, Caution::Confirm);
+    // No other key confirms.
+    t.press(egui::Key::Space);
+    t.look_for(Duration::from_millis(1000));
+    t.assert_text(TEXT);
+    t.press(egui::Key::Enter);
+    assert_eq!(t.sent(), TEXT);
+}
+
+#[test]
+fn a_click_or_the_picker_shortcut_ends_the_caution() {
+    let mut t = typed_into_the_picker();
+    // On nothing in particular.
+    let click = egui::Event::PointerButton {
+        pos: egui::pos2(3.0, 100.0),
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: egui::Modifiers::NONE,
+    };
+    frame(&mut t.app, &t.window, vec![click]);
+    assert_eq!(t.caution(), None);
+    t.press(egui::Key::Num1);
+    assert_eq!(t.sent(), TEXT);
+
+    let mut t = typed_into_the_picker();
+    t.app.summon_picker(&ctx(IN_FRONT));
+    t.press(egui::Key::Num1);
+    assert_eq!(t.sent(), TEXT);
+
+    // Esc closes it as always.
+    let mut t = typed_into_the_picker();
+    t.press(egui::Key::Escape);
+    assert_eq!(t.state(), "idle");
+}
+
+/// The first key the window sees can be a digit after a pause.
+#[test]
+fn who_typed_while_the_reading_went_on_is_known() {
+    let start = Instant::now();
+    for typed in [false, true] {
+        let mut t = Test::new();
+        t.app.translate_from_screen(&ctx(BEHIND), true);
+        t.captured(start);
+        if typed {
+            t.step(ReadStep::Typing, start);
+        }
+        t.step(ReadStep::Done(Ok(read_of(TEXT))), start);
+        t.look_for(Duration::from_millis(1500));
+        t.press(egui::Key::Num1);
+        if typed {
+            t.assert_text(TEXT);
+            // A reading later nobody types.
+            t.app.dismiss_to_idle(&ctx(IN_FRONT));
+            t.app.translate_from_screen(&ctx(BEHIND), true);
+            t.step(ReadStep::Done(Ok(read_of(TEXT))), start);
+            t.look();
+            t.press(egui::Key::Num1);
+        }
+        assert_eq!(t.sent(), TEXT);
+    }
+}
+
+#[test]
+fn a_key_that_goes_down_during_the_reading_is_noticed() {
+    let notices = |up: &[bool]| {
+        let ended = AtomicBool::new(false);
+        let mut looks = up.iter();
+        let mut look = || {
+            ended.store(looks.len() == 1, Ordering::Release);
+            *looks.next().unwrap()
+        };
+        goes_down(&mut look, &ended)
+    };
+    assert!(!notices(&[true, true, true]));
+    assert!(notices(&[true, true, false, true]));
+    // The Enter that ended the selection is still down at first.
+    assert!(!notices(&[false, false, true, true]));
+    assert!(notices(&[false, false, true, false]));
 }
 
 #[test]
@@ -1145,21 +1292,50 @@ fn a_large_text_asks_and_says_what_it_is() {
     assert_eq!(t.sent(), TEXT);
 }
 
+/// Translate the text, and take in the result.
+fn finish(t: &mut Test) {
+    t.app.dispatch(&ctx(IN_FRONT), 1);
+    let AppState::Translating { gen, job, .. } = &t.app.app_state else {
+        panic!("{}", t.state());
+    };
+    let outcome = TranslationOutcome {
+        result: Ok("The lift is out of order today.".into()),
+        gen: *gen,
+        job: job.clone(),
+        target: None,
+    };
+    t.app.handle_translation_done(outcome, &ctx(IN_FRONT));
+}
+
+/// A picture that was copied is a copy, an emptied clipboard isn't.
+#[test]
+fn only_an_emptied_clipboard_takes_the_result_all_the_same() {
+    for (non_text, copied) in [
+        (ClipboardPrint::Empty, true),
+        (ClipboardPrint::Other(7), false),
+    ] {
+        for revision in [None, Some(1)] {
+            let mut t = Test::new();
+            t.desktop.lock().unwrap().revision = revision;
+            t.next(Ok(read_of(TEXT)));
+            t.app.translate_from_screen(&ctx(BEHIND), true);
+            t.wait();
+            let mut desktop = t.desktop.lock().unwrap();
+            desktop.text = None;
+            desktop.non_text = Some(non_text.clone());
+            desktop.revision = revision.map(|n| n + 1);
+            drop(desktop);
+            t.app.on_hotkey(&ctx(BEHIND), HotkeyAction::Prompt);
+            t.assert_text(TEXT);
+            finish(&mut t);
+            let writes = t.desktop.lock().unwrap().writes.len();
+            assert_eq!(writes == 1, copied, "{non_text:?} {revision:?}");
+        }
+    }
+}
+
 #[test]
 fn a_copy_made_later_wins() {
-    let finish = |t: &mut Test| {
-        t.app.dispatch(&ctx(IN_FRONT), 1);
-        let AppState::Translating { gen, job, .. } = &t.app.app_state else {
-            panic!();
-        };
-        let outcome = TranslationOutcome {
-            result: Ok("The lift is out of order today.".into()),
-            gen: *gen,
-            job: job.clone(),
-            target: None,
-        };
-        t.app.handle_translation_done(outcome, &ctx(IN_FRONT));
-    };
     // While the picker is open.
     let mut t = Test::with_text(TEXT);
     t.copy("newer");
@@ -1200,18 +1376,22 @@ fn the_log_says_nothing_about_the_text() {
             Ok(())
         }
     }
+    let read_twice = || {
+        let mut t = Test::with_text(TEXT);
+        t.next(Err(ScreenTextError::TimedOut));
+        t.app.translate_from_screen(&ctx(BEHIND), true);
+        t.wait();
+    };
+    // `tracing` asks who listens when a message is first reached. If another
+    // test got there while this one listens, the answer would be nobody.
+    read_twice();
     let log = Log::default();
     let sink = log.clone();
     let subscriber = tracing_subscriber::fmt()
         .with_max_level(tracing::Level::TRACE)
         .with_writer(move || sink.clone())
         .finish();
-    tracing::subscriber::with_default(subscriber, || {
-        let mut t = Test::with_text(TEXT);
-        t.next(Err(ScreenTextError::TimedOut));
-        t.app.translate_from_screen(&ctx(BEHIND), true);
-        t.wait();
-    });
+    tracing::subscriber::with_default(subscriber, read_twice);
     let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
     assert!(log.contains("text read from the screen"), "{log}");
     for word in TEXT.split_whitespace() {

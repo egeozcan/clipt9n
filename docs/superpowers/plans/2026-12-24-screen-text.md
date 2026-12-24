@@ -181,8 +181,23 @@ text, for a message (§3.3) and for the progress window:
 - *Its keyboard is dead at first.* Every key is dropped, whatever it is, held or released, and what it writes too, until none has
   arrived for 500 ms in the focused window. On X11 and Windows, which tell whether a key is down, one that is held without
   repeating extends this to 1 s; on macOS a key starts to repeat within the 500 ms, unless the user has chosen a longer delay. A key
-  that goes down in the window says that it has the focus, should the news of that be missing. The mouse works at once, and
-  so does the keyboard after a click that leads somewhere or after the picker shortcut.
+  that goes down in the window says that it has the focus, should the news of that be missing.
+- *Whoever was typing chooses first and confirms with Enter.* No pause is long enough for somebody who types without looking and
+  stops to think. A letter means nothing in the picker, so it is the sign of typing; so are a space as the first key, two different
+  digits, an input method, and a key that goes down in another app between the end of the drag and the opening of the window.
+  After it the rest lasts 1.5 s, and from then on a key that would run something (digit, Enter, Space, a button) only chooses it and
+  moves the focus there. **Enter** runs it, but not before 1 s has passed. An Enter that comes sooner, and any other letter, start
+  this again. Esc closes the picker as always.
+
+  Any second key would not do: in "on 3 May at 5", "room 11" or "see you at 5" and Enter the second one comes from typing as
+  well. Simulated with people who look away for ten seconds, that sends up to every second text with digits. With Enter after a
+  second, what is left are people who type with two fingers and end a line as short as "5" a second later (2 to 6 % of such lines).
+- *The picker says so* in the line beside its name, where nothing has to move for it, and to screen readers: `Typing is ignored for
+  a moment.`, `Pick an action, then press Enter.`, `Wait a moment, then press Enter.`, `Press Enter to run it.`
+
+Who just waits and presses a digit or Enter notices nothing of this. That is also its limit: a sentence that goes on with a
+digit after a break, with no key before it since the drag, looks the same. A click, the picker shortcut and the tray item end
+all of it at once.
 
 | System | What is in front | Opening without the focus |
 |---|---|---|
@@ -405,7 +420,8 @@ AppState::EditingSource { model: SourceEditModel }     // the text, the id of it
   - `HotkeyAction::Prompt` and the tray's Translate: if resting and `clipboard_changed(&self.source_mark)`, set `Idle` and go
     on as from `Idle`, so the app in front becomes the previous app. If our own window has the focus, `previous_app_pid` stays
     as it was: `frontmost_app_pid()` can answer clipt9n itself on macOS, and the focus would never go back to the user's
-    app. If it isn't resting, or the clipboard is unchanged: focus, as `summon` does today.
+    app. If it isn't resting, or the clipboard is unchanged: focus, as `summon` does today. An emptied clipboard isn't a copy: the
+    text comes back, with a new `source_mark`, so that the result can go there.
   - `Selection`, `Replace` and `Action(_)`: if resting **and our window doesn't have the focus**, set `Idle` and go on. If the
     state is still `Idle` afterwards, put back everything that belongs to the screen text: state, source text, its kind and
     `source_mark`, because an action may have replaced them before it failed. If a request has started, hide our window.
@@ -423,6 +439,7 @@ AppState::EditingSource { model: SourceEditModel }     // the text, the id of it
   starts. It is not held during recognition: a stuck recogniser must not block the next attempt.
 - The window in front is noted at the command, and by the worker as soon as the user has chosen: until the app takes that in, they can
   have clicked elsewhere. Both count as the place where the user was, because the drag itself can bring a window to the front.
+- The worker also watches the keys until it ends. The first one that goes down after all were up says that the user types.
 - The clipboard mark is taken when the selection is finished, not when the picker opens: what the user copies while the text
   is being read, which can take seconds, is as new as what they copy later, and must not be overwritten by the result.
 
@@ -752,7 +769,8 @@ There is no language setting, threshold, tool path or engine option: each would 
   this card only; clash with each of the four and with an action.
 - Flow tests with `FakeReader`: every row of §5.3 and §3.3; stale `gen`; copy during reading → result held; large text asks;
   permission text appears before any `read` call, and `read` is never called without a gesture; quit during a read cancels
-  it; the log contains neither text nor path. **Blur:** recognised text, edited text and the size question survive it, a
+  it; the log contains neither text nor path. **Typing:** 800 people with four habits type texts with digits and Enter over a
+  picker that opens at any moment, and nothing runs; a digit after a short look does. **Blur:** recognised text, edited text and the size question survive it, a
   clipboard picker still closes; a new selection that is cancelled or fails keeps the old text. **Progress:** nothing at
   700 ms, window at 900 ms.
 - **One flow test per shortcut** (picker, tray › Translate clipboard, selection, Replace, action), each with a resting screen text
@@ -819,7 +837,10 @@ use the new form. `blur_action(Showing)` for a clipboard text stays `Dismiss`.
 4. **macOS:** permission, `screencapture`, Vision, fixtures, CI step, Info.plist.
 5. **Windows:** capture, overlay, OCR, CI steps.
 6. **Edit text** (§3.2). Separate commit; everything else works without it.
-7. **Shortcut:** `[screen]` in actions.toml, `reconcile`, Settings card, hint line.
+7. **Shortcut:** `[screen]` in actions.toml, `reconcile`, Settings card, hint line. If the picker has the search field of "Your own
+   actions" by then: in a picker that opened by itself, letters are still dropped during the rest (§3.1). After it they may
+   filter, but they count as typing all the same, so the next Enter chooses the first match and only the one after it runs it. A
+   letter that filters doesn't have to start the rest again; it does take back what was chosen.
 8. **Words:** README, CHANGELOG, `TESTING.md`, `LINUX-RUNTIME.txt`.
 
 ## 11. Rejected

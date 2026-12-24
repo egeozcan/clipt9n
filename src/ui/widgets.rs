@@ -1468,6 +1468,27 @@ pub fn header(
     subtitle: Option<&str>,
     right: impl FnOnce(&mut Ui),
 ) -> Response {
+    header_impl(ui, title, subtitle, false, right)
+}
+
+/// [`header`] with something to know in place of the subtitle. It is read out
+/// as soon as it changes.
+pub fn header_with_status(
+    ui: &mut Ui,
+    title: &str,
+    status: &str,
+    right: impl FnOnce(&mut Ui),
+) -> Response {
+    header_impl(ui, title, Some(status), true, right)
+}
+
+fn header_impl(
+    ui: &mut Ui,
+    title: &str,
+    subtitle: Option<&str>,
+    is_status: bool,
+    right: impl FnOnce(&mut Ui),
+) -> Response {
     let p = theme::palette(ui);
     let (rect, drag) =
         ui.allocate_exact_size(vec2(ui.available_width(), HEADER_HEIGHT), Sense::DRAG);
@@ -1501,11 +1522,17 @@ pub fn header(
     }
     child.add(egui::Label::new(text::body_strong(title).color(p.ink)).selectable(false));
     if let Some(sub) = subtitle {
-        child.add(
-            egui::Label::new(text::small(sub).color(p.ink_3))
+        let colour = if is_status { p.accent_text } else { p.ink_3 };
+        let sub = child.add(
+            egui::Label::new(text::small(sub).color(colour))
                 .truncate()
                 .selectable(false),
         );
+        if is_status {
+            child.ctx().accesskit_node_builder(sub.id, |node| {
+                node.set_live(egui::accesskit::Live::Polite);
+            });
+        }
     }
     child.with_layout(Layout::right_to_left(Align::Center), right);
     drag

@@ -90,6 +90,32 @@ pub struct PromptModel {
     pub source_note: Option<String>,
     /// The user has changed the screen text: from now on it is their work.
     pub source_edited: bool,
+    /// The keys don't do what they always do.
+    pub caution: Option<Caution>,
+}
+
+/// What the keys do in a picker that opened by itself while the user was
+/// typing for another app.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Caution {
+    /// Nothing yet.
+    Ignored,
+    /// The next one only chooses its action.
+    Choose,
+    /// One has done that. Enter doesn't work at once.
+    Chosen,
+    Confirm,
+}
+
+impl Caution {
+    pub fn text(self) -> &'static str {
+        match self {
+            Caution::Ignored => "Typing is ignored for a moment.",
+            Caution::Choose => "Pick an action, then press Enter.",
+            Caution::Chosen => "Wait a moment, then press Enter.",
+            Caution::Confirm => "Press Enter to run it.",
+        }
+    }
 }
 
 impl PromptModel {
@@ -627,18 +653,18 @@ fn held_control(ui: &mut Ui, held_label: Option<&str>, out: &mut Option<PromptOu
 
 fn header(
     ui: &mut Ui,
+    model: &PromptModel,
     subtitle: Option<&str>,
     held_label: Option<&str>,
     out: &mut Option<PromptOutcome>,
 ) {
-    widgets::header(
-        ui,
-        "clipt9n",
-        Some(subtitle.unwrap_or("Choose an action")),
-        |ui| {
-            held_control(ui, held_label, out);
-        },
-    );
+    let held = |ui: &mut Ui| held_control(ui, held_label, out);
+    if let Some(caution) = model.caution {
+        widgets::header_with_status(ui, "clipt9n", caution.text(), held);
+    } else {
+        let subtitle = subtitle.unwrap_or("Choose an action");
+        widgets::header(ui, "clipt9n", Some(subtitle), held);
+    }
 }
 
 /// The empty fallback picker's action that loads the clipboard.
@@ -652,7 +678,7 @@ fn draw_empty(
     focus_target: Option<u8>,
     out: &mut Option<PromptOutcome>,
 ) {
-    header(ui, None, held_label, out);
+    header(ui, model, None, held_label, out);
     let notice = model.notice.as_deref();
     let sel = &cfg.hotkey.selection;
     let body = match &model.empty_hint {
@@ -708,6 +734,15 @@ fn draw_empty(
 }
 
 fn hints(cfg: &Config, model: &PromptModel) -> [(&'static str, &'static str); 5] {
+    if !matches!(model.caution, None | Some(Caution::Ignored)) {
+        return [
+            ("1–8", "choose"),
+            ("Enter", "runs it"),
+            ("Shift", "hold to review"),
+            ("Esc", "close"),
+            ("8", "opens editor"),
+        ];
+    }
     let first = if should_warn_large_paste(&model.clipboard_text, cfg) {
         ("1–7", "send (you'll confirm first)")
     } else {
@@ -735,7 +770,7 @@ fn draw_full(
 ) {
     // A short status (e.g. a rate-limited pick) replaces the subtitle;
     // the notice banner is the empty state's.
-    header(ui, model.notice.as_deref(), held_label, out);
+    header(ui, model, model.notice.as_deref(), held_label, out);
     let hint_list = hints(cfg, model);
     widgets::with_footer_emphasized(
         ui,
@@ -1454,6 +1489,10 @@ fn draw_tiny(
             .layout(Layout::left_to_right(Align::Center)),
         |ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
+            if let Some(caution) = model.caution {
+                ui.add(egui::Label::new(text::small(caution.text())).selectable(false));
+                return;
+            }
             widgets::kbd(ui, "Up");
             widgets::kbd(ui, "Down");
             ui.add(egui::Label::new(text::small("more").color(p.ink_3)).selectable(false));

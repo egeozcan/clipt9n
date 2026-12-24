@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 use super::held::{ClipboardMark, Job};
 use super::keys::KeyRest;
 use super::{pure, AppState};
+use crate::desktop_io::ClipboardPrint;
 use crate::platform::screen::SYSTEM;
 use crate::screen_text::{
     languages, ReadControl, ReadRequest, ScreenAccess, ScreenAction, ScreenProblem, ScreenReader,
@@ -40,6 +41,8 @@ const SETTLE: Duration = Duration::from_millis(match SYSTEM {
     System::Windows => 400,
     System::Linux | System::MacOs => 200,
 });
+/// Between two looks at the keys. A quick press lasts about 50 ms.
+const KEYS_POLL: Duration = Duration::from_millis(20);
 /// How long quitting waits for the capture tool and its temporary file.
 const QUIT_WAIT: Duration = Duration::from_secs(1);
 
@@ -56,6 +59,8 @@ pub(super) enum ReadPhase {
 pub(super) enum ReadStep {
     /// The user has chosen an area. The window in front right then.
     Captured(Option<u64>),
+    /// A key went down after that.
+    Typing,
     Done(Result<ScreenText, ScreenTextError>),
 }
 
@@ -82,6 +87,8 @@ pub(super) struct ScreenState {
     fronts: Vec<u64>,
     /// The system was told not to give our window the focus.
     without_focus: bool,
+    /// A key went down since the end of the drag, in whatever window.
+    typing: bool,
 }
 
 impl ScreenState {
@@ -96,6 +103,7 @@ impl ScreenState {
             access_asked: false,
             fronts: Vec::new(),
             without_focus: false,
+            typing: false,
         }
     }
 
@@ -136,6 +144,22 @@ impl ScreenState {
             let _ = worker.ended.recv_timeout(QUIT_WAIT);
         }
     }
+}
+
+/// Wait until a key goes down or the reading has `ended`. Who presses one
+/// while there is no window of ours is typing for another app. A key that is
+/// down from the start may have ended the selection.
+pub(super) fn goes_down(all_up: &mut dyn FnMut() -> bool, ended: &AtomicBool) -> bool {
+    let mut were_up = false;
+    while !ended.load(Ordering::Acquire) {
+        let are_up = all_up();
+        if were_up && !are_up {
+            return true;
+        }
+        were_up |= are_up;
+        std::thread::sleep(KEYS_POLL);
+    }
+    false
 }
 
 impl PromptModel {
@@ -198,6 +222,9 @@ impl super::ClipApp {
             self.show_window_with_current_prompt_text(ctx);
             return;
         }
+        // Whatever was typed, now the user is about to drag.
+        self.key_rest = None;
+        self.screen.typing = false;
         self.screen.fronts.clear();
         if !ours {
             self.screen.fronts.extend(reader.front_window());
@@ -238,11 +265,24 @@ impl super::ClipApp {
                 ctx.request_repaint();
             }
         };
+        let ended = Arc::new(AtomicBool::new(false));
         let control = ReadControl::new(cancelled, {
-            let (send, reader) = (send.clone(), Arc::clone(&reader));
-            // Asked here: until the app looks, the user can have clicked
-            // elsewhere.
-            move || send(ReadStep::Captured(reader.front_window()))
+            let (send, reader, ended) = (send.clone(), Arc::clone(&reader), Arc::clone(&ended));
+            move || {
+                // Asked here: until the app looks, the user can have clicked
+                // elsewhere.
+                send(ReadStep::Captured(reader.front_window()));
+                let (send, reader, ended) = (send.clone(), Arc::clone(&reader), Arc::clone(&ended));
+                let watch = move || {
+                    if goes_down(&mut || reader.keys_released(), &ended) {
+                        send(ReadStep::Typing);
+                    }
+                };
+                let thread = std::thread::Builder::new().name("clipt9n-keys".into());
+                if let Err(error) = thread.spawn(watch) {
+                    tracing::warn!(%error, "nobody looks whether the user types");
+                }
+            }
         });
         // A plain thread: quitting would wait for a blocking task of the
         // runtime.
@@ -253,6 +293,7 @@ impl super::ClipApp {
                 tracing::error!("reading from the screen panicked");
                 Err(ScreenTextError::Failed(Stage::Recognise))
             });
+            ended.store(true, Ordering::Release);
             // The reader may hold a file or a tool; let go before telling.
             drop(control);
             drop(reader);
@@ -303,6 +344,7 @@ impl super::ClipApp {
             }
             let phase = phase.clone();
             match step {
+                ReadStep::Typing => self.screen.typing = true,
                 ReadStep::Captured(front) => {
                     let mark = self.capture_clipboard_mark();
                     self.screen.fronts.extend(front);
@@ -371,7 +413,8 @@ impl super::ClipApp {
         } else {
             self.bring_to_front(ctx);
         }
-        self.key_rest = Some(KeyRest::default());
+        let typing = self.key_rest.as_ref().is_some_and(KeyRest::is_typing);
+        self.key_rest = Some(KeyRest::new(typing || self.screen.typing));
     }
 
     fn finish_screen_read(
@@ -415,10 +458,13 @@ impl super::ClipApp {
                 self.leave_screen_read(ctx);
                 if matches!(self.app_state, AppState::Showing) {
                     // The key that ended the selection can still be down.
-                    self.key_rest = Some(KeyRest::default());
+                    self.key_rest = Some(KeyRest::new(false));
                 }
             }
             Err(error) => {
+                if error == ScreenTextError::KeyPressed {
+                    self.screen.typing = true;
+                }
                 // Without access macOS may hand out a picture of the empty
                 // desktop, in which there is of course no text.
                 let blind = matches!(
@@ -684,11 +730,14 @@ impl super::ClipApp {
             let text = self.prompt_model.source_kind == SourceKind::Screen
                 && !self.prompt_model.clipboard_text.is_empty();
             let mark = self.source_mark.clone();
+            let changed = self.clipboard_changed(&mark);
             // Only for something to translate: a password manager empties the
             // clipboard, and a copied picture can't be sent.
-            if text
-                && (!self.clipboard_changed(&mark) || self.snapshot_clipboard().trim().is_empty())
-            {
+            if text && (!changed || self.snapshot_clipboard().trim().is_empty()) {
+                if changed && self.desktop_io.clipboard_print() == Some(ClipboardPrint::Empty) {
+                    // Nothing was copied that the result could overwrite.
+                    self.source_mark = self.capture_clipboard_mark();
+                }
                 self.prompt_model.screen_problem = None;
                 if !ours {
                     // The user may have changed to another app since.
