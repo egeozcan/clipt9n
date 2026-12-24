@@ -181,12 +181,15 @@ const QUOTE_PAIRS: &[(char, char)] = &[
 /// Every mark a text can start or end with when the quotes are its own.
 const QUOTE_MARKS: &str = "\"“”„«»‹›'‘’「」『』《》";
 
+/// What can stand before or after such a mark: `**"Yes"**`, `("Yes")`.
+const AROUND_QUOTES: &[char] = &['*', '_', '~', '#', '>', '-', '(', ')', '[', ']', ' '];
+
 /// Remove quotes the model put around the whole reply. They are the
 /// text's own if the source starts or ends with a quotation mark of any
 /// kind (the model may write another one), or if the same mark also occurs
 /// inside: a text that begins and ends with speech isn't one quotation.
 fn strip_wrapping_quotes_if_safe(text: &str, source: &str) -> String {
-    let source = source.trim();
+    let source = source.trim().trim_matches(AROUND_QUOTES);
     let mut inner = text.chars();
     let (Some(first), Some(last)) = (inner.next(), inner.next_back()) else {
         return text.to_string();
@@ -366,6 +369,9 @@ mod tests {
             "「行きます。」",
             // Only the end is quoted.
             "Sie sagte: „Ich komme.“",
+            "**„Ich komme.“**",
+            "(„Ich komme.“)",
+            "> - „Ich komme“, sagte sie.",
         ] {
             assert_eq!(
                 post_process("\"I will come.\"", source),
