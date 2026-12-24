@@ -22,6 +22,8 @@ pub struct Tools {
     pub editing: Option<Id>,
     /// What the text on screen is, if not the first result ("Shorter").
     pub shown: Option<String>,
+    /// Its number, if an earlier version is called the same.
+    pub version: Option<usize>,
     /// The version from the service that the user made it from, or itself.
     /// They share a place to scroll to: typing doesn't move the text.
     pub edited_from: usize,
@@ -95,6 +97,17 @@ struct Entry {
     sends: bool,
 }
 
+/// Which of the buttons there is room for.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum Shown {
+    #[default]
+    None,
+    /// Those that send nothing: the address has no room, and nothing is sent
+    /// without the user seeing where.
+    Local,
+    All,
+}
+
 fn button_id(name: &str) -> Id {
     Id::unique(("clipt9n.review.tool", name))
 }
@@ -107,7 +120,7 @@ impl Tools {
             .filter(|changes| changes.open && self.editing.is_none())
     }
 
-    fn entries(&self) -> Vec<Entry> {
+    fn entries(&self, shown: Shown) -> Vec<Entry> {
         let editing = self.editing.is_some();
         let mut out = Vec::new();
         if self.changes.is_some() {
@@ -168,15 +181,20 @@ impl Tools {
                 sends: false,
             });
         }
+        out.retain(|entry| match shown {
+            Shown::None => false,
+            Shown::Local => !entry.sends,
+            Shown::All => true,
+        });
         out
     }
 
     /// The buttons in as many lines as `width` takes, and the room that is
     /// left behind the last one.
-    fn lines(&self, ctx: &Context, width: f32) -> (Vec<Vec<Entry>>, f32) {
+    fn lines(&self, ctx: &Context, width: f32, shown: Shown) -> (Vec<Vec<Entry>>, f32) {
         let mut lines: Vec<Vec<Entry>> = Vec::new();
         let mut used = f32::INFINITY;
-        for entry in self.entries() {
+        for entry in self.entries(shown) {
             let w = match entry.icon {
                 Some(_) => theme::control_height(ctx),
                 None => widgets::tool_button_width(ctx, &self.button(&entry)),
@@ -202,17 +220,17 @@ impl Tools {
         }
     }
 
-    pub(super) fn height(&self, ctx: &Context, width: f32) -> f32 {
-        let lines = self.lines(ctx, width).0.len() as f32;
+    pub(super) fn height(&self, ctx: &Context, width: f32, shown: Shown) -> f32 {
+        let lines = self.lines(ctx, width, shown).0.len() as f32;
         lines * (theme::control_height(ctx) + space::XS) - space::XS
     }
 
-    pub(super) fn draw(&self, ui: &mut Ui) -> Option<ResultOutcome> {
-        self.keep_focus(ui.ctx());
+    pub(super) fn draw(&self, ui: &mut Ui, shown: Shown) -> Option<ResultOutcome> {
+        self.keep_focus(ui.ctx(), shown);
         let mut clicked = None;
         ui.scope(|ui| {
             ui.spacing_mut().item_spacing = vec2(GAP, space::XS);
-            let (lines, room) = self.lines(ui.ctx(), ui.available_width());
+            let (lines, room) = self.lines(ui.ctx(), ui.available_width(), shown);
             for (n, line) in lines.iter().enumerate() {
                 ui.horizontal(|ui| {
                     for entry in line {
@@ -220,7 +238,8 @@ impl Tools {
                             clicked = Some(entry.does);
                         }
                     }
-                    if n + 1 == lines.len() && self.note_width(ui.ctx()) <= room {
+                    let is_last = n + 1 == lines.len() && shown == Shown::All;
+                    if is_last && self.note_width(ui.ctx()) <= room {
                         self.note(ui);
                     }
                 });
@@ -248,7 +267,8 @@ impl Tools {
     /// Whether [`Self::note`] still has to be shown in another row: the user
     /// always sees where a button would send the text.
     pub(super) fn needs_room_for_note(&self, ctx: &Context, width: f32) -> bool {
-        !self.note_text().1.is_empty() && self.note_width(ctx) > self.lines(ctx, width).1
+        !self.note_text().1.is_empty()
+            && self.note_width(ctx) > self.lines(ctx, width, Shown::All).1
     }
 
     /// Show it at the end of a row, shortened in the middle if it has to be.
@@ -300,10 +320,10 @@ impl Tools {
     /// Going to another version can take the button with the focus away. The
     /// one that leads back gets it: with the focus nowhere, the next Enter
     /// would copy.
-    fn keep_focus(&self, ctx: &Context) {
+    fn keep_focus(&self, ctx: &Context, shown: Shown) {
         let (next, previous) = (button_id("next"), button_id("previous"));
         let focused = ctx.memory(|m| m.focused());
-        let entries = self.entries();
+        let entries = self.entries(shown);
         let shown = |id| entries.iter().any(|entry| entry.id == id);
         for (gone, other) in [(next, previous), (previous, next)] {
             if focused == Some(gone) && !shown(gone) && shown(other) {
@@ -313,12 +333,12 @@ impl Tools {
     }
 
     /// What the letter that was just pressed does.
-    pub(super) fn typed(&self, ctx: &Context) -> Option<Typed> {
+    pub(super) fn typed(&self, ctx: &Context, shown: Shown) -> Option<Typed> {
         if self.editing.is_some() || Popup::is_any_open(ctx) {
             return None;
         }
         let letter = ctx.input(|i| typed_letter(&i.events))?;
-        let entries = self.entries();
+        let entries = self.entries(shown);
         let entry = entries.iter().find(|entry| entry.letter == Some(letter))?;
         Some(match self.is_off(entry) {
             true => Typed::Off,

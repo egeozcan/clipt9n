@@ -6,9 +6,10 @@
 
 use egui::{Context, Id};
 
+use super::tools::Shown;
 use super::ResultModel;
-use crate::ui::check;
-use crate::ui::theme::{self, space};
+use crate::ui::check::{self, CheckView};
+use crate::ui::theme::{self, size, space};
 use crate::ui::widgets;
 
 /// Width of the window.
@@ -39,14 +40,18 @@ const CARD_MIN: f32 = 48.0;
 const CARD_WANTED: f32 = 72.0;
 /// The card's margins and border, above and below together.
 pub(super) const CARD_FRAME: f32 = 22.0;
+/// What it keeps of the warning's room while the text is edited, also if all
+/// findings are listed: four lines.
+const CARD_EDITED: f32 = CARD_FRAME + 4.0 * size::READING_LINE;
 
 /// The heights of the rows between the header and the footer.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct Rows {
-    /// The warning, if there is one.
+    /// Whether there is only one line for the notice.
+    pub(super) short_notice: bool,
+    /// The warning. Solved in the open editor, it leaves its room.
     pub(super) check: f32,
-    /// Whether there is room for the tools.
-    pub(super) tools: bool,
+    pub(super) tools: Shown,
     pub(super) card: f32,
     /// Whether there is room for the Source row.
     pub(super) source_row: bool,
@@ -57,10 +62,12 @@ pub(super) struct Rows {
 /// Heights of the rows around the card, each with the space below it.
 #[derive(Debug, Clone, Copy)]
 struct Fixed {
-    /// The body's margins and the banner.
+    /// The body's margins.
     around: f32,
-    /// The tools, if there are any.
-    tools: Option<f32>,
+    /// The notice, whole and as one line.
+    notice: [f32; 2],
+    /// The tools, if there are any: all, and those that send nothing.
+    tools: Option<[f32; 2]>,
     /// The row with the button for the source. An original has none.
     source_row: Option<f32>,
 }
@@ -69,34 +76,88 @@ struct Fixed {
 fn fixed(ctx: &Context, model: &ResultModel, width: f32) -> Fixed {
     let width = width - 2.0 * space::L;
     let below = |height: f32| height + space::S;
-    let mut around = space::M + space::S;
-    if let Some(banner) = &model.banner {
+    let notice = model.banner.as_ref().map_or([0.0; 2], |banner| {
         let width = match model.can_close_banner {
             true => width - super::close_width(ctx),
             false => width,
         };
-        around += below(widgets::banner_height(ctx, width, banner));
-    }
+        let line = widgets::banner_height(ctx, f32::INFINITY, "x");
+        [
+            below(widgets::banner_height(ctx, width, banner)),
+            below(line),
+        ]
+    });
     let tools = model.tools.as_ref();
+    let tools = tools.map(|tools| {
+        [Shown::All, Shown::Local].map(|shown| below(tools.height(ctx, width, shown)))
+    });
     Fixed {
-        around,
-        tools: tools.map(|tools| below(tools.height(ctx, width))),
+        around: space::M + space::S,
+        notice,
+        tools,
         source_row: (!model.original).then(|| below(theme::control_height(ctx))),
     }
+}
+
+/// The warning when the editor was opened, or as it is since then.
+#[derive(Clone)]
+struct Kept {
+    editor: Id,
+    /// Whether all findings were listed.
+    listed: bool,
+    view: Option<CheckView>,
+    height: f32,
+}
+
+fn kept_id() -> Id {
+    Id::unique("clipt9n.review.kept_check")
+}
+
+/// The height of the warning as long as the text is edited: what the user
+/// solves there takes no line away, or the text would move under the
+/// pointer.
+fn kept_height(ctx: &Context, model: &ResultModel) -> Option<f32> {
+    let editor = model.tools.as_ref()?.editing?;
+    let kept: Kept = ctx.data(|d| d.get_temp(kept_id()))?;
+    let is_same = kept.editor == editor && kept.listed == check::is_open(ctx, model.item_id);
+    // Unchanged, it follows the window.
+    (is_same && kept.view != model.check && kept.height > 0.0).then_some(kept.height)
+}
+
+/// Remember the height that the warning got while the text is edited.
+pub(super) fn keep_height(ctx: &Context, model: &ResultModel, rows: Rows) {
+    let editor = model.tools.as_ref().and_then(|tools| tools.editing);
+    let Some(editor) = editor.filter(|_| kept_height(ctx, model).is_none()) else {
+        return;
+    };
+    let kept = Kept {
+        editor,
+        listed: check::is_open(ctx, model.item_id),
+        view: model.check.clone(),
+        height: rows.check,
+    };
+    ctx.data_mut(|d| d.insert_temp(kept_id(), kept));
 }
 
 /// Divide the body's `height`. If it is not enough, the Source block gets
 /// smaller first, then the warning, then the tools go. If there is no room
 /// for the Source row either, the tools get its place as long as they fit.
-/// Without room for the warnings and the result, Copy would be off.
+/// Without room for the warnings and the result, Copy would be off, so in
+/// the end the notice has one line only.
 pub(super) fn divide(ctx: &Context, model: &ResultModel, width: f32, height: f32) -> Rows {
     let fixed = fixed(ctx, model, width);
+    let kept = kept_height(ctx, model);
+    let has_check = model.check.is_some() || kept.is_some();
     let mut left = height - fixed.around;
     // The warning takes at least this much.
-    let check = model
-        .check
-        .as_ref()
-        .map_or(0.0, |_| check::wanted_height(ctx, model.item_id) + space::S);
+    let check = if has_check {
+        check::wanted_height(ctx, model.item_id) + space::S
+    } else {
+        0.0
+    };
+    let [notice, line] = fixed.notice;
+    let short_notice = left - notice < check + CARD_MIN;
+    left -= if short_notice { line } else { notice };
 
     let source_row = fixed
         .source_row
@@ -107,22 +168,39 @@ pub(super) fn divide(ctx: &Context, model: &ResultModel, width: f32, height: f32
     left -= source_row.unwrap_or(0.0) + if open { space::S } else { 0.0 };
     let source_wanted = if open { SOURCE_BLOCK_WANTED } else { 0.0 };
 
-    let tools = fixed
-        .tools
-        .filter(|tools| left - tools >= check + CARD_MIN + source_wanted);
-    left -= tools.unwrap_or(0.0);
-
-    let check = model.check.as_ref().map_or(0.0, |view| {
-        // Who opens the list wants to read it.
-        let card = if check::is_open(ctx, model.item_id) {
-            CARD_MIN
-        } else {
-            CARD_WANTED
+    let width = width - 2.0 * space::L;
+    let mut tools = Shown::None;
+    if let (Some(model), Some([all, local])) = (&model.tools, fixed.tools) {
+        // Behind the buttons or in the Source row.
+        let has_address = source_row.is_some() || !model.needs_room_for_note(ctx, width);
+        let (shown, tools_height) = match has_address {
+            true => (Shown::All, all),
+            false => (Shown::Local, local),
         };
-        let most = left - card - source_wanted - space::S;
-        check::height(ctx, view, model.item_id, width - 2.0 * space::L, most)
-    });
-    if model.check.is_some() {
+        if left - tools_height >= check + CARD_MIN + source_wanted {
+            tools = shown;
+            left -= tools_height;
+        }
+    }
+
+    let editing = model.tools.as_ref().is_some_and(|t| t.editing.is_some());
+    let card = if editing {
+        CARD_EDITED
+    } else if check::is_open(ctx, model.item_id) {
+        // Who opens the list wants to read it.
+        CARD_MIN
+    } else {
+        CARD_WANTED
+    };
+    let most = left - card - source_wanted - space::S;
+    let most = most.max(check::least_height(ctx));
+    let height = |view: &CheckView, most| check::height(ctx, view, model.item_id, width, most);
+    let check = match (&model.check, kept.map(|kept| kept.min(most))) {
+        (Some(view), Some(kept)) => height(view, kept).max(kept),
+        (Some(view), None) => height(view, most),
+        (None, kept) => kept.unwrap_or(0.0),
+    };
+    if has_check {
         left -= check + space::S;
     }
 
@@ -133,8 +211,9 @@ pub(super) fn divide(ctx: &Context, model: &ResultModel, width: f32, height: f32
         0.0
     };
     Rows {
+        short_notice,
         check,
-        tools: tools.is_some(),
+        tools,
         card: (left - source).max(CARD_MIN),
         source_row: source_row.is_some(),
         source,
@@ -154,7 +233,8 @@ pub fn wanted_height(ctx: &Context, model: &ResultModel, source: bool) -> f32 {
     let check = model.check.as_ref().map_or(0.0, |view| {
         check::usual_height(ctx, view, WIDTH - 2.0 * space::L) + space::S
     });
-    let around = fixed.around + check + fixed.tools.unwrap_or(0.0);
+    let tools = fixed.tools.map_or(0.0, |[all, _]| all);
+    let around = fixed.around + fixed.notice[0] + check + tools;
     let rows = around + fixed.source_row.unwrap_or(0.0) + source + CARD_FRAME + TEXT;
     let window = widgets::HEADER_HEIGHT + rows + widgets::footer_height(ctx);
     window.max(MIN_HEIGHT).ceil()
@@ -168,7 +248,7 @@ mod tests {
     use crate::ui::check::CheckView;
     use crate::ui::widgets::{Icon, Kind, Tone};
     use egui::vec2;
-    use egui_kittest::kittest::Queryable;
+    use egui_kittest::kittest::{NodeT, Queryable};
     use egui_kittest::Harness;
 
     /// The window as it was before there were tools: whether everything
@@ -220,7 +300,10 @@ mod tests {
                 let wanted = if listed { 48.0 } else { 72.0 };
                 let source = if open { 40.0 } else { 0.0 };
                 let others = banner_h + wanted + below + source + space::S;
-                check::banner(ui, view, model.item_id, ui.available_height() - others);
+                let most = ui.available_height() - others;
+                let width = ui.available_width();
+                let height = check::height(ctx, view, model.item_id, width, most);
+                check::banner(ui, view, model.item_id, height);
             }
             if let Some(banner) = &model.banner {
                 widgets::banner(ui, Tone::Bad, banner);
@@ -373,8 +456,9 @@ mod tests {
                             assert!(copy_enabled(&now.ctx), "{case}");
                         }
                         let shown = super::super::tools_shown_id();
-                        let shown = now.ctx.data(|d| d.get_temp::<bool>(shown));
-                        hidden += usize::from(shown == Some(false) && copy_enabled(&now.ctx));
+                        let shown = now.ctx.data(|d| d.get_temp::<Shown>(shown));
+                        let is_hidden = shown == Some(Shown::None);
+                        hidden += usize::from(is_hidden && copy_enabled(&now.ctx));
                     }
                 }
             }
@@ -419,7 +503,12 @@ mod tests {
                 let body = height - widgets::HEADER_HEIGHT - widgets::footer_height(&view.ctx);
                 let rows = divide(&view.ctx, &model, WIDTH, body);
                 let case = format!("{banner:?}, {found}, source {source}: {height}, {rows:?}");
-                assert!(rows.tools && copy_enabled(&view.ctx), "{case}");
+                assert!(copy_enabled(&view.ctx), "{case}");
+                assert_eq!(
+                    (rows.tools, rows.short_notice),
+                    (Shown::All, false),
+                    "{case}"
+                );
                 assert!(rows.card - CARD_FRAME >= TEXT, "{case}");
                 if height > MIN_HEIGHT {
                     assert!(rows.card - CARD_FRAME < TEXT + 1.0, "{case}");
@@ -427,8 +516,12 @@ mod tests {
                 set_source_open(&view.ctx, true);
                 view.run();
                 let rows = divide(&view.ctx, &model, WIDTH, body);
-                assert!(rows.tools && copy_enabled(&view.ctx), "{case}");
-                assert_eq!(rows.source, SOURCE_BLOCK, "{case}");
+                assert!(copy_enabled(&view.ctx), "{case}");
+                assert_eq!(
+                    (rows.tools, rows.source),
+                    (Shown::All, SOURCE_BLOCK),
+                    "{case}"
+                );
             }
         }
     }
@@ -454,7 +547,7 @@ mod tests {
             view.run();
             let shown = |view: &Harness<'_, ResultModel>| {
                 let id = super::super::tools_shown_id();
-                view.ctx.data(|d| d.get_temp::<bool>(id)).unwrap()
+                view.ctx.data(|d| d.get_temp::<Shown>(id)) != Some(Shown::None)
             };
             assert!(shown(&view));
             view.get_by_label("Source").focus();
@@ -474,5 +567,278 @@ mod tests {
             view.run();
             assert!(view.get_by_label("Source").is_focused(), "{size}");
         }
+    }
+
+    type View<'a> = Harness<'a, ResultModel>;
+
+    /// The harness has this margin around the window.
+    const AROUND: egui::Vec2 = egui::Vec2::splat(16.0);
+
+    fn view<'a>(model: ResultModel, size: egui::Vec2) -> View<'a> {
+        let mut view = Harness::builder()
+            .with_context_setup(crate::ui::theme::install)
+            .with_size(size + AROUND)
+            .build_ui_state(
+                |ui, model: &mut ResultModel| {
+                    draw(ui, model);
+                },
+                model,
+            );
+        view.run();
+        view
+    }
+
+    fn resize(view: &mut View<'_>, size: egui::Vec2) {
+        view.set_size(size + AROUND);
+        view.run();
+    }
+
+    /// The rows of the window as it is now.
+    fn rows(view: &View<'_>, size: egui::Vec2) -> Rows {
+        let around = widgets::HEADER_HEIGHT + widgets::footer_height(&view.ctx);
+        divide(&view.ctx, view.state(), size.x, size.y - around)
+    }
+
+    fn set_editing(view: &mut View<'_>, editor: Option<&str>) {
+        let editor = editor.map(|name| Id::unique(("editor", name)));
+        view.state_mut().tools.as_mut().unwrap().editing = editor;
+        view.run();
+    }
+
+    fn set_findings(view: &mut View<'_>, count: usize) {
+        view.state_mut().check = CheckView::new(&findings(count), true);
+        view.run();
+    }
+
+    /// The text doesn't move under the pointer when the user solves what the
+    /// warning says, or takes the solution back.
+    #[test]
+    fn the_editor_keeps_its_place_when_a_warning_is_solved() {
+        let sizes = [
+            (520.0, 520.0),
+            (416.0, 420.0),
+            (416.0, 700.0),
+            (480.0, 300.0),
+        ];
+        for (size, found, listed) in sizes.into_iter().flat_map(|(width, height)| {
+            [(1, false), (3, false), (9, false), (9, true)]
+                .map(|(found, listed)| (vec2(width, height), found, listed))
+        }) {
+            let case = format!("{size}, {found}, {listed}");
+            let mut view = view(model(None), size);
+            set_findings(&mut view, found);
+            if listed {
+                view.get_by_label_contains("Show ").click();
+                view.run();
+            }
+            set_editing(&mut view, Some("a"));
+            let top = |view: &View<'_>| view.get_by_label("Result").rect().top();
+            let place = top(&view);
+            for left in [found - 1, 0, found, 0] {
+                set_findings(&mut view, left);
+                assert_eq!(top(&view), place, "{case}: {left} left");
+                assert!(copy_enabled(&view.ctx), "{case}: {left} left");
+                let solved = view.query_by_label("Solved");
+                assert_eq!(solved.is_some(), left == 0, "{case}: {left} left");
+                if let Some(solved) = solved {
+                    let live = solved.accesskit_node().live();
+                    assert_eq!(live, egui::accesskit::Live::Polite, "{case}");
+                }
+            }
+            // In a smaller window it gives way like the warning itself.
+            resize(&mut view, vec2(size.x, 284.0));
+            assert!(copy_enabled(&view.ctx), "{case}");
+            resize(&mut view, size);
+            assert_eq!(top(&view), place, "{case}");
+
+            // The room is the text's again when the editor closes, and the
+            // next one starts without it.
+            set_editing(&mut view, None);
+            assert!(view.query_by_label("Solved").is_none(), "{case}");
+            assert_eq!(rows(&view, size).check, 0.0, "{case}");
+            set_editing(&mut view, Some("b"));
+            assert!(view.query_by_label("Solved").is_none(), "{case}");
+            assert_eq!(rows(&view, size).check, 0.0, "{case}");
+        }
+    }
+
+    /// A warning that comes back while the text is edited has a row again.
+    #[test]
+    fn a_warning_that_comes_back_is_shown() {
+        let size = vec2(WIDTH, 520.0);
+        let mut view = view(model(None), size);
+        set_editing(&mut view, Some("a"));
+        set_findings(&mut view, 2);
+        let height = rows(&view, size).check;
+        assert_eq!(height, whole_height(&view, size));
+        set_findings(&mut view, 1);
+        assert_eq!(rows(&view, size).check, height);
+    }
+
+    /// The height of the warning with all that it says.
+    fn whole_height(view: &View<'_>, size: egui::Vec2) -> f32 {
+        let (check, width) = (view.state().check.as_ref(), size.x - 2.0 * space::L);
+        check::height(
+            &view.ctx,
+            check.unwrap(),
+            view.state().item_id,
+            width,
+            1_000.0,
+        )
+    }
+
+    /// Only what the user solves leaves the warning's height as it is. A
+    /// larger window shows more of it, and so does the list.
+    #[test]
+    fn an_unsolved_warning_follows_the_window_and_the_list() {
+        let (small, large) = (vec2(WIDTH, 340.0), vec2(WIDTH, 760.0));
+        let mut view = view(model(None), small);
+        set_findings(&mut view, 3);
+        set_editing(&mut view, Some("a"));
+        let whole = whole_height(&view, large);
+        assert!(rows(&view, small).check < whole);
+        resize(&mut view, large);
+        assert_eq!(rows(&view, large).check, whole);
+
+        set_findings(&mut view, 9);
+        set_editing(&mut view, None);
+        set_editing(&mut view, Some("b"));
+        set_findings(&mut view, 8);
+        let before = rows(&view, large).check;
+        view.get_by_label_contains("Show all").click();
+        view.run();
+        assert!(rows(&view, large).check > before + 40.0);
+    }
+
+    /// All findings are listed, and the text to correct is still there.
+    #[test]
+    fn the_editor_has_some_lines_beside_the_list() {
+        for size in [vec2(WIDTH, 520.0), vec2(416.0, 520.0), vec2(WIDTH, 420.0)] {
+            let mut view = view(model(None), size);
+            set_findings(&mut view, 20);
+            view.get_by_label_contains("Show all").click();
+            view.run();
+            let list = rows(&view, size);
+            set_editing(&mut view, Some("a"));
+            let edited = rows(&view, size);
+            assert!(edited.card >= CARD_EDITED, "{size}: {edited:?}");
+            assert!(edited.check < list.check, "{size}: {edited:?}");
+            assert!(copy_enabled(&view.ctx));
+        }
+    }
+
+    /// The line that is being written stays in sight when a row above the
+    /// editor comes or goes.
+    #[test]
+    fn the_cursor_stays_in_sight_when_the_editor_gets_smaller() {
+        let size = vec2(WIDTH, 420.0);
+        let mut view = view(model(None), size);
+        set_editing(&mut view, Some("a"));
+        // To the last visible line of the text.
+        let cursor = |view: &View<'_>| {
+            let editor = view.get_by_label("Result").rect();
+            let ime = view.output().platform_output.ime.unwrap();
+            (ime.cursor_rect, editor)
+        };
+        let before = rows(&view, size).card;
+        loop {
+            view.key_press(egui::Key::ArrowDown);
+            view.run();
+            let (line, editor) = cursor(&view);
+            if line.bottom() + 2.0 * size::READING_LINE > editor.top() + before {
+                break;
+            }
+        }
+        set_findings(&mut view, 3);
+        let card = rows(&view, size).card;
+        assert!(card < before - 40.0);
+        let (line, _) = cursor(&view);
+        let bottom = view.get_by_label("Source").rect().top();
+        assert!(line.bottom() < bottom - space::S, "{line:?}, {bottom}");
+        assert!(line.top() > bottom - card, "{line:?}, {bottom}");
+    }
+
+    /// The notice has only one line where all of it would take the last room
+    /// of the result. Nothing of it is lost.
+    #[test]
+    fn a_long_notice_never_switches_copy_off() {
+        let long = "Couldn't change the text: the connection to llm-gateway.example.com failed, \
+                    because its certificate isn't valid. Your text is unchanged. Try again later.";
+        let size = vec2(480.0, 300.0);
+        for (found, can_close_banner) in [(0, true), (1, true), (3, true), (3, false)] {
+            let model = ResultModel {
+                can_close_banner,
+                check: CheckView::new(&findings(found), false),
+                ..model(Some(long))
+            };
+            let mut view = view(model, size);
+            let case = format!("{found}, {can_close_banner}");
+            assert!(copy_enabled(&view.ctx), "{case}");
+            assert_eq!(rows(&view, size).short_notice, found > 0, "{case}");
+            let notice = view.get_by_label(long).rect();
+            assert!(notice.right() <= size.x + 8.0 - space::L + 0.5, "{case}");
+            resize(&mut view, vec2(480.0, 520.0));
+            assert!(!rows(&view, vec2(480.0, 520.0)).short_notice, "{case}");
+            assert!(view.get_by_label(long).rect().height() > notice.height() - 0.5);
+        }
+    }
+
+    /// Nothing is sent without the user seeing where: the buttons that send
+    /// are there only together with the address, and so are their letters.
+    #[test]
+    fn the_buttons_that_send_need_the_address() {
+        let (mut local, mut all) = (0, 0);
+        for refine in [
+            Refine::To("api.anthropic.com".into()),
+            Refine::Off("Too long to change in one step".into()),
+        ] {
+            let note = match &refine {
+                Refine::To(origin) => format!("Sends to {origin}"),
+                Refine::Off(why) => why.clone(),
+            };
+            for (width, found) in [416.0, 480.0, 520.0].map(|w| [(w, 0), (w, 3)]).concat() {
+                let mut model = ResultModel {
+                    check: CheckView::new(&findings(found), false),
+                    ..model(None)
+                };
+                model.tools.as_mut().unwrap().refine = refine.clone();
+                let mut view = view(model, vec2(width, 420.0));
+                for height in (240..=520).step_by(8) {
+                    resize(&mut view, vec2(width, height as f32));
+                    let case = format!("{width}×{height}, {found}, {note}");
+                    let sends = view.query_by_label("Shorter").is_some();
+                    let shown = rows(&view, vec2(width, height as f32)).tools;
+                    assert_eq!(sends, view.query_by_label(&note).is_some(), "{case}");
+                    assert_eq!(sends, shown == Shown::All, "{case}");
+                    let edits = view.query_by_label("Edit").is_some();
+                    assert_eq!(edits, shown != Shown::None, "{case}");
+                    local += usize::from(shown == Shown::Local);
+                    all += usize::from(sends);
+                    for (key, text, acts) in
+                        [(egui::Key::S, "s", sends), (egui::Key::E, "e", edits)]
+                    {
+                        let event = |pressed| egui::Event::Key {
+                            key,
+                            physical_key: None,
+                            pressed,
+                            repeat: false,
+                            modifiers: egui::Modifiers::NONE,
+                        };
+                        let write = egui::Event::Text(text.into());
+                        let input = egui::RawInput {
+                            events: vec![event(true), write, event(false)],
+                            ..Default::default()
+                        };
+                        let mut typed = None;
+                        let ctx = view.ctx.clone();
+                        let model = view.state().clone();
+                        let _ =
+                            ctx.run_ui(input, |ui| typed = super::super::typed(ui.ctx(), &model));
+                        assert_eq!(typed.is_some(), acts, "{case}: {text}");
+                    }
+                }
+            }
+        }
+        assert!(local > 5 && all > 100, "{local}, {all}");
     }
 }

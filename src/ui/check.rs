@@ -14,6 +14,7 @@ const SHOWN: usize = 3;
 const NAMED: usize = 12;
 
 const TITLE: &str = "Check this before you use it:";
+const SOLVED: &str = "Solved";
 /// Above the button in the row of the title.
 const PAD_TOP: f32 = 4.0;
 
@@ -119,7 +120,7 @@ pub fn is_open(ctx: &Context, item: u64) -> bool {
 }
 
 /// The height that [`banner`] takes at least, open or not.
-fn least_height(ctx: &Context) -> f32 {
+pub fn least_height(ctx: &Context) -> f32 {
     height_of(ctx, f32::INFINITY, "x", true)
 }
 
@@ -136,7 +137,7 @@ pub fn usual_height(ctx: &Context, view: &CheckView, width: f32) -> f32 {
     height_of(ctx, width, &shown, view.leaves_out(&shown))
 }
 
-/// The height that [`banner`] takes of at most `height`.
+/// The height that [`banner`] needs of at most `height`.
 pub fn height(ctx: &Context, view: &CheckView, item: u64, width: f32, height: f32) -> f32 {
     let most = height.max(least_height(ctx));
     let shown = view.shown(ctx, item, width, most);
@@ -159,13 +160,13 @@ fn title_bottom(ctx: &Context, button: bool) -> f32 {
     }
 }
 
-/// Draw it in at most `height`, or in [`least_height`] if that is more.
+/// Draw it `height` high, which is at least what [`height`] gives. What it
+/// doesn't need is left empty below the lines.
 pub fn banner(ui: &mut egui::Ui, view: &CheckView, item: u64, height: f32) {
     let ctx = &ui.ctx().clone();
     let width = ui.available_width();
-    let most = height.max(least_height(ctx));
     let open = is_open(ctx, item);
-    let shown = view.shown(ctx, item, width, most);
+    let shown = view.shown(ctx, item, width, height);
     let button = open || view.leaves_out(&shown);
     let needed = height_of(ctx, width, &shown, button);
     let row = title_bottom(ctx, button);
@@ -183,7 +184,7 @@ pub fn banner(ui: &mut egui::Ui, view: &CheckView, item: u64, height: f32) {
     let card = widgets::banner_card(
         ui,
         Tone::Warn,
-        needed.min(most),
+        height,
         title_y + title.size().y / 2.0,
         &view.spoken(),
     );
@@ -205,7 +206,7 @@ pub fn banner(ui: &mut egui::Ui, view: &CheckView, item: u64, height: f32) {
         toggle(ui, &view.open_label(&shown), item, place)
     });
     if open {
-        list(ui, view, item, rows, &shown, needed > most);
+        list(ui, view, item, rows, &shown, needed > height + 0.5);
         // The list lies over the lower edge of the ring.
         if let Some(toggle) = toggle {
             widgets::focus_ring(ui, &toggle);
@@ -214,6 +215,27 @@ pub fn banner(ui: &mut egui::Ui, view: &CheckView, item: u64, height: f32) {
         let shown = layout(ui, &shown, widgets::banner_text_width(width));
         ui.painter().galley(rows.min.round(), shown, ink);
     }
+}
+
+/// In the place of [`banner`] once everything in it was solved, as long as
+/// the text is still being edited.
+pub fn solved(ui: &mut egui::Ui, height: f32) {
+    let p = theme::palette(ui);
+    let font = FontId::proportional(size::BODY);
+    let text = ui.painter().layout_no_wrap(SOLVED.into(), font, p.ink_3);
+    let (rect, place) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
+    let at = rect.min + vec2(widgets::BANNER_TEXT_X, widgets::BANNER_PAD_Y);
+    let icon = pos2(
+        rect.left() + space::M + widgets::ICON_SIZE / 2.0,
+        at.y + text.size().y / 2.0,
+    );
+    let icon = Rect::from_center_size(icon, egui::Vec2::splat(widgets::ICON_SIZE));
+    widgets::paint_icon(ui.painter(), Icon::Check, icon, p.ink_3);
+    ui.painter().galley(at.round(), text, p.ink_3);
+    place.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Status, true, SOLVED));
+    ui.ctx().accesskit_node_builder(place.id, |node| {
+        node.set_live(egui::accesskit::Live::Polite)
+    });
 }
 
 fn toggle(ui: &mut egui::Ui, open_label: &str, item: u64, place: Rect) -> egui::Response {

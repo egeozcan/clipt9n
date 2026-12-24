@@ -53,6 +53,7 @@ fn result_model(
             refine,
             editing: draft.editing.then(|| draft.field_id()),
             shown: draft.label().map(String::from),
+            version: draft.number(),
             edited_from: draft.edited_from(),
             previous: draft.previous(),
             next: draft.next().map(|version| match draft.is_edit(version) {

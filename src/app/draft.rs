@@ -239,6 +239,16 @@ impl Draft {
         Some(version.refined.as_deref().unwrap_or("Your edit"))
     }
 
+    /// The number of the shown version, counted from 1, if an earlier one has
+    /// the same [`Self::label`].
+    pub(super) fn number(&self) -> Option<usize> {
+        let label = |version: &Version| version.refined.clone();
+        let shown = self.shown.checked_sub(1)?;
+        let is_same = |version| label(version) == label(&self.newer[shown]);
+        let repeats = self.newer[..shown].iter().any(is_same);
+        repeats.then_some(self.shown + 1)
+    }
+
     /// The text field for the shown version. It is another one for each
     /// version that is written, so Undo never brings back the text of
     /// another version or result; the first key, which makes the version,

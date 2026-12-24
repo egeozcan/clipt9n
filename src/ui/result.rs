@@ -24,8 +24,9 @@ pub use changes::Changes;
 pub use height::{source_open, wanted_height, WIDTH};
 pub use tools::{Next, Refine, Refinement, Tools, Typed};
 
-use height::{divide, source_open_id, Rows, CARD_FRAME};
+use height::{divide, keep_height, source_open_id, Rows, CARD_FRAME};
 use place::{reading_job, Scroll, View};
+use tools::Shown;
 
 use crate::ui::check::{self, CheckView};
 use crate::ui::theme::{self, size, space, text, RADIUS_CARD};
@@ -124,14 +125,16 @@ pub fn draw(ui: &mut egui::Ui, model: &mut ResultModel) -> Option<ResultOutcome>
         widgets::header(ui, title, Some(&subtitle), |_| {});
         let body_size = ui.available_size() - egui::vec2(0.0, widgets::footer_height(ui.ctx()));
         let rows = divide(ui.ctx(), model, body_size.x, body_size.y);
+        keep_height(ui.ctx(), model, rows);
         ui.ctx()
             .data_mut(|d| d.insert_temp(tools_shown_id(), rows.tools));
         let editing = model.tools.as_ref().is_some_and(|t| t.editing.is_some());
         let waits = model.tools.as_ref().is_some_and(|t| t.waits);
+        let has_tools = rows.tools != Shown::None;
         // The last ones go when there is no room.
         let hints: &[widgets::Hint<'_>] = if editing {
             &[("Esc", "done"), ("Cmd+Enter", "copy")]
-        } else if waits && model.check.is_some() && !rows.tools {
+        } else if waits && model.check.is_some() && !has_tools {
             &[("Enter", "after a pause"), ("Esc", "later")]
         } else if waits && model.check.is_some() {
             &[
@@ -139,13 +142,13 @@ pub fn draw(ui: &mut egui::Ui, model: &mut ResultModel) -> Option<ResultOutcome>
                 ("A–Z", "after a pause"),
                 ("Esc", "later"),
             ]
-        } else if rows.tools && waits {
+        } else if has_tools && waits {
             &[
                 ("A–Z", "after a pause"),
                 ("Enter", "copy"),
                 ("Esc", "later"),
             ]
-        } else if rows.tools {
+        } else if has_tools {
             &[("Enter", "copy"), ("Esc", "later"), ("E", "edit")]
         } else {
             &[("Enter", "copy"), ("Esc", "later")]
@@ -179,8 +182,8 @@ pub fn draw(ui: &mut egui::Ui, model: &mut ResultModel) -> Option<ResultOutcome>
 /// What a letter typed in this pass does: it presses its button, if that is
 /// on screen. Call after [`draw`].
 pub fn typed(ctx: &Context, model: &ResultModel) -> Option<Typed> {
-    let shown = ctx.data(|d| d.get_temp::<bool>(tools_shown_id())) == Some(true);
-    model.tools.as_ref().filter(|_| shown)?.typed(ctx)
+    let shown = ctx.data(|d| d.get_temp(tools_shown_id()));
+    model.tools.as_ref()?.typed(ctx, shown.unwrap_or_default())
 }
 
 /// Lays out the body and records whether all of it fits inside the body
@@ -198,18 +201,20 @@ fn body(ui: &mut egui::Ui, model: &mut ResultModel, rows: Rows) -> Option<Result
         })
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = space::S;
-            if let Some(view) = &model.check {
-                check::banner(ui, view, model.item_id, rows.check);
+            match &model.check {
+                Some(view) => check::banner(ui, view, model.item_id, rows.check),
+                None if rows.check > 0.0 => check::solved(ui, rows.check),
+                None => {}
             }
             if let Some(banner) = &model.banner {
-                if notice(ui, banner, model.can_close_banner) {
+                if notice(ui, banner, model.can_close_banner, rows.short_notice) {
                     clicked = Some(ResultOutcome::CloseNotice);
                 }
             }
-            if let Some(tools) = model.tools.as_ref().filter(|_| rows.tools) {
-                clicked = clicked.or(tools.draw(ui));
+            if let Some(tools) = model.tools.as_ref().filter(|_| rows.tools != Shown::None) {
+                clicked = clicked.or(tools.draw(ui, rows.tools));
             }
-            announce(ui, model, rows.tools);
+            announce(ui, model, rows);
             card(ui, model, rows);
             if !rows.source_row {
                 return;
@@ -241,10 +246,9 @@ fn body(ui: &mut egui::Ui, model: &mut ResultModel, rows: Rows) -> Option<Result
                     open = !open;
                     ui.ctx().data_mut(|d| d.insert_temp(source_open_id(), open));
                 }
-                let note = model
-                    .tools
-                    .as_ref()
-                    .filter(|tools| rows.tools && tools.needs_room_for_note(ui.ctx(), full_width));
+                let note = model.tools.as_ref().filter(|tools| {
+                    rows.tools == Shown::All && tools.needs_room_for_note(ui.ctx(), full_width)
+                });
                 if let Some(tools) = note {
                     tools.note(ui);
                     return toggle.id;
@@ -301,10 +305,15 @@ fn body(ui: &mut egui::Ui, model: &mut ResultModel, rows: Rows) -> Option<Result
     clicked
 }
 
-/// The banner. Returns whether the user closed it.
-fn notice(ui: &mut egui::Ui, text: &str, can_close: bool) -> bool {
+/// The banner, in one line if it is `short`. Returns whether the user closed
+/// it.
+fn notice(ui: &mut egui::Ui, text: &str, can_close: bool, short: bool) -> bool {
+    let banner = match short {
+        true => widgets::banner_line,
+        false => widgets::banner,
+    };
     if !can_close {
-        widgets::banner(ui, Tone::Bad, text);
+        banner(ui, Tone::Bad, text);
         return false;
     }
     let width = ui.available_width() - close_width(ui.ctx());
@@ -312,7 +321,7 @@ fn notice(ui: &mut egui::Ui, text: &str, can_close: bool) -> bool {
         ui.spacing_mut().item_spacing.x = space::XS;
         ui.scope(|ui| {
             ui.set_max_width(width);
-            widgets::banner(ui, Tone::Bad, text);
+            banner(ui, Tone::Bad, text);
         });
         widgets::icon_button(ui, Icon::X, "Close message").clicked()
     })
@@ -326,19 +335,35 @@ fn close_width(ctx: &Context) -> f32 {
 
 /// Tell a screen reader what is on screen now, whenever that changes: a
 /// key can show another text, and none of the controls says so.
-fn announce(ui: &mut egui::Ui, model: &ResultModel, tools_shown: bool) {
+fn announce(ui: &mut egui::Ui, model: &ResultModel, rows: Rows) {
     let Some(tools) = &model.tools else {
         return;
     };
-    let mut status = tools.shown.clone().unwrap_or(model.action_label.clone());
-    if let Some(changes) = tools.open_changes().filter(|_| tools_shown) {
+    let shown = tools.shown.as_ref();
+    let mut status = shown.unwrap_or(&model.action_label).clone();
+    if let Some(number) = tools.version {
+        status.push_str(&format!(", version {number}"));
+    }
+    if let Some(changes) = tools.open_changes().filter(|_| rows.tools != Shown::None) {
         let shown = changes.shown(ui.ctx(), &model.result_text);
         status.push_str(&format!(", {}", shown.heading));
     }
-    let id = Id::unique("clipt9n.review.status");
+    say(ui, "status", &status);
+    if tools.waits {
+        let waits = match &model.check {
+            Some(_) => "Enter and letters work after a pause",
+            None => "Letters work after a pause",
+        };
+        say(ui, "waits", waits);
+    }
+}
+
+/// Text that only a screen reader has, and reads when it changes.
+fn say(ui: &mut egui::Ui, name: &str, text: &str) {
+    let id = Id::unique(("clipt9n.review", name));
     let at = egui::Rect::from_min_size(ui.cursor().min, egui::Vec2::ZERO);
     ui.interact(at, id, egui::Sense::hover())
-        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Status, true, &status));
+        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Status, true, text));
     ui.ctx().accesskit_node_builder(id, |node| {
         node.set_live(egui::accesskit::Live::Polite);
     });
@@ -351,7 +376,7 @@ fn card(ui: &mut egui::Ui, model: &mut ResultModel, rows: Rows) {
     let editor = model.tools.as_ref().and_then(|tools| tools.editing);
     // Without the button that switches back, only the text is shown: it is
     // what Copy copies.
-    let changes = model.tools.as_ref().filter(|_| rows.tools);
+    let changes = model.tools.as_ref().filter(|_| rows.tools != Shown::None);
     let changes = changes.and_then(Tools::open_changes).cloned();
     // Typing makes a version, but doesn't move the text.
     let version = model.tools.as_ref().map_or(0, |tools| tools.edited_from);
@@ -426,9 +451,10 @@ fn edit(ui: &mut egui::Ui, text: &mut String, id: Id, height: f32, start: CCurso
     let p = theme::palette(ui);
     let last_id = Id::unique("clipt9n.review.last_editor");
     let pass = ui.ctx().cumulative_pass_nr();
-    let last: Option<(Id, u64)> = ui.data(|d| d.get_temp(last_id));
-    let was_open = last.is_some_and(|(last, at)| last == id && at + 1 >= pass);
-    ui.data_mut(|d| d.insert_temp(last_id, (id, pass)));
+    let last: Option<(Id, u64, f32)> = ui.data(|d| d.get_temp(last_id));
+    let last = last.filter(|(last, at, _)| *last == id && at + 1 >= pass);
+    let was_open = last.is_some();
+    ui.data_mut(|d| d.insert_temp(last_id, (id, pass, height)));
     if !was_open {
         let mut state = TextEditState::load(ui.ctx(), id).unwrap_or_default();
         state.cursor.set_char_range(Some(CCursorRange::one(start)));
@@ -437,28 +463,35 @@ fn edit(ui: &mut egui::Ui, text: &mut String, id: Id, height: f32, start: CCurso
     let mut layouter = |ui: &egui::Ui, text: &dyn egui::TextBuffer, width: f32| {
         ui.fonts_mut(|f| f.layout_job(reading_job(text.as_str(), p, width)))
     };
-    let response = ui.add(
-        egui::TextEdit::multiline(text)
-            .id(id)
-            .layouter(&mut layouter)
-            .frame(egui::Frame::NONE)
-            // The whole card takes a click.
-            .min_size(egui::vec2(0.0, height))
-            .desired_width(f32::INFINITY)
-            .desired_rows(1)
-            // Esc closes the editor, which is not the field's business.
-            .event_filter(egui::EventFilter {
-                horizontal_arrows: true,
-                vertical_arrows: true,
-                escape: true,
-                tab: false,
-            }),
-    );
+    let output = egui::TextEdit::multiline(text)
+        .id(id)
+        .layouter(&mut layouter)
+        .frame(egui::Frame::NONE)
+        // The whole card takes a click.
+        .min_size(egui::vec2(0.0, height))
+        .desired_width(f32::INFINITY)
+        .desired_rows(1)
+        // Esc closes the editor, which is not the field's business.
+        .event_filter(egui::EventFilter {
+            horizontal_arrows: true,
+            vertical_arrows: true,
+            escape: true,
+            tab: false,
+        })
+        .show(ui);
     ui.ctx()
         .accesskit_node_builder(id, |node| node.set_label("Result"));
 
     if !was_open {
-        widgets::focus_and_reveal(ui, &response);
+        widgets::focus_and_reveal(ui, &output.response.response);
+    }
+    // A row above that comes or goes must not hide where the user writes.
+    if let (Some((.., before)), Some(cursor)) = (last, output.cursor_range) {
+        if (before - height).abs() > 0.5 {
+            let row = output.galley.pos_from_cursor(cursor.primary);
+            let row = row.translate(output.galley_pos.to_vec2());
+            ui.scroll_to_rect(row.expand(space::XS), None);
+        }
     }
 }
 

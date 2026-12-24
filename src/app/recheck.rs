@@ -870,6 +870,21 @@ mod tests {
         assert!(hint(&mut review));
     }
 
+    /// What the user solves in the editor is said there, and the text stays
+    /// where it is.
+    #[test]
+    fn the_window_says_that_a_warning_is_solved() {
+        let mut review = flagged();
+        let solved = |review: &mut Review| review.labels().iter().any(|l| l == "Solved");
+        edit_price(&mut review);
+        assert!(!solved(&mut review));
+        write_price(&mut review);
+        review.pause(500);
+        assert!(!warns(&mut review) && solved(&mut review));
+        review.escape();
+        assert!(!warns(&mut review) && !solved(&mut review));
+    }
+
     fn answer(review: &mut Review, text: &str, own: Vec<Finding>) {
         let AppState::Translating { job, .. } = &review.app.app_state else {
             panic!("{}", review.app.app_state.label());

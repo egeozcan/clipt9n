@@ -678,7 +678,7 @@ fn button_colors(p: &Palette, kind: Kind, state: VisualState) -> ButtonColors {
     }
 }
 
-const ICON_SIZE: f32 = 16.0;
+pub const ICON_SIZE: f32 = 16.0;
 const ICON_GAP: f32 = 6.0;
 
 fn layout(ui: &Ui, s: &str, font: FontId, color: Color32) -> Arc<Galley> {
@@ -1411,6 +1411,26 @@ pub fn banner(ui: &mut Ui, tone: Tone, message: &str) -> Response {
     let text = resp.rect.min + vec2(BANNER_TEXT_X, BANNER_PAD_Y);
     ui.painter().galley(text.round(), galley, ink);
     resp
+}
+
+/// A [`banner`] that is one line high, for a window without room for all of
+/// it. The whole message is read out, and shown under the pointer.
+pub fn banner_line(ui: &mut Ui, tone: Tone, message: &str) -> Response {
+    let ink = theme::palette(ui).ink;
+    let font = FontId::proportional(size::BODY);
+    let mut job = egui::text::LayoutJob::simple_singleline(message.to_owned(), font, ink);
+    let width = banner_text_width(ui.available_width());
+    job.wrap = egui::text::TextWrapping::truncate_at_width(width);
+    let galley = ui.painter().layout_job(job);
+    let height = banner_height(ui.ctx(), f32::INFINITY, "x");
+    let resp = banner_card(ui, tone, height, height / 2.0, message);
+    let text = resp.rect.min + vec2(BANNER_TEXT_X, (height - galley.size().y) / 2.0);
+    let is_cut = galley.elided;
+    ui.painter().galley(text.round(), galley, ink);
+    match is_cut {
+        true => resp.on_hover_text(message),
+        false => resp,
+    }
 }
 
 /// A [`banner`] without its text, for one that holds more than that.

@@ -91,7 +91,7 @@ For Fix grammar, Rewrite and Custom (against the source) and after a refinement 
 | Everything deleted | Copy and Enter are off; Copy in the list of held work opens Review. |
 | Undo | Text undo in the editor, and `Previous version`. **The version it leaves is kept and offered beside it: `Your edits  B`** (`Newer text  B` after a refinement). B always goes to the version that was left, so B twice changes nothing; the icon goes further back, so every version stays reachable. **The order is the one in which they were last on screen** when the newest was made: Fix grammar → `S` → `B` → edit → `B` shows the text that was edited, and only then the short one. |
 | Edit or refinement of an older version | Becomes the newest version. Each opening of the editor in which something is typed makes one. None is dropped before Copy or Discard. |
-| Another text appears after a key | A short live text for screen readers: `Fix grammar, 4 changes`, `Shorter`, `Your edit`. |
+| Another text appears after a key | A short live text for screen readers: `Fix grammar, 4 changes`, `Shorter`, `Your edit`; the second Shorter is `Shorter, version 3`. It says as well that a warning is solved, and that letters wait. |
 | Flagged result, edited | The checks run again 400 ms after the last key, and at once when the editor closes, the text is copied or the window is left. Solved problems leave the banner; none are added. **Only four kinds can be solved by a change**: leftover model text, when it is gone, and a number, a kept span or a glossary term, when it stands as a whole in a line that was there before (not in an added or moved one) and the check of the whole text doesn't miss it any more. Everything else (a missing, short or untranslated paragraph, an unknown end …) stays until the text is copied or discarded and says `before your changes: …`: a warning that stays too long is a nuisance, one that goes too early is dangerous. Each version has its own warnings, so `B` brings them back, and held work says `Check result` for the version last shown. |
 | Flagged result, refined | The reply is compared with the text on screen, not with the source: a shorter text may lack numbers. What was wrong with that text and still is stays in the banner, because the source still has it. New ones: only leftovers of the chat format and an unknown end. |
 | Formatted result (native-selection), edited or refined | Copies plain text; the Source row says `Copies without formatting`. |
@@ -117,12 +117,17 @@ Copy and Enter work only while everything in the body fits (`copy_enabled`, `ui/
 - **Wanted height** when Review opens = the fixed rows + the measured banner (`widgets::banner_height`) + tools + memory line
   + Source block if open + **160 pt for the text**, at least 420 pt, at most the work area. The window grows when a banner
   appears and never shrinks while open. Opening Source later takes 92 pt of the 160; more than the 48 pt minimum is left.
+- **While the text is edited, nothing above it moves.** The check banner keeps the height it had when the editor opened; when
+  everything in it is solved, `Solved` stands there until the editor closes. If a row does come or go, the line with the
+  cursor is scrolled into view. An open list of findings leaves the editor four lines.
 - It replaces `REVIEW_SIZE`.
 - **If the screen is too small,** rows give way in this order: Source block from 84 to 40 pt, the check banner down to one line,
-  tools row, memory line. What remains is today's layout, where the Source row can go, too; then the tools get its place if
-  they fit. It is shown with the text instead of Changes, as nothing could switch back. By font widths the tools
-  row fits one line at 520 pt, also with `Your edits  B` (about 480 of 488 pt), but only with borderless buttons and the
-  letters as plain text, not key caps. Narrower, it wraps; its measured height counts.
+  tools row, memory line. A notice (`Couldn't change the text: …`) becomes one line, with the whole text under the pointer
+  and for screen readers, if Copy would go off otherwise. The buttons that send are there only together with the address,
+  which can move to the Source row; without room for either, `S` and `F` do nothing. What remains is today's layout,
+  where the Source row can go, too; then the tools get its place if they fit. It is shown with the text instead of Changes, as
+  nothing could switch back. By font widths the tools row fits one line at 520 pt, also with `Your edits  B` (about 480 of
+  488 pt), but only with borderless buttons and the letters as plain text, not key caps. Narrower, it wraps; its measured height counts.
 
 Worst case: Source open, a memory line, and a check banner whose long German terms wrap to seven lines.
 

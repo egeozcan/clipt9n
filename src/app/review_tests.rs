@@ -890,6 +890,34 @@ fn a_screen_reader_is_told_what_is_shown() {
     assert_eq!(said(&mut review), "Fix grammar");
 }
 
+/// Two versions can have the same name, and no key does nothing in silence.
+#[test]
+fn a_screen_reader_hears_of_every_version_and_of_letters_that_wait() {
+    let mut review = Review::of("Hello");
+    let says = |review: &mut Review, text: &str| {
+        let live = review.nodes(|node| {
+            let live = node.live() == Some(egui::accesskit::Live::Polite);
+            live.then(|| node.label()).flatten()
+        });
+        live.iter().any(|label| label == text)
+    };
+    for said in ["Shorter", "Shorter, version 3"] {
+        assert!(!says(&mut review, said));
+        review.app.last_translation_at = None;
+        review.letter('s');
+        review.answer(Ok("Hi"));
+        review.pause(500);
+        assert!(says(&mut review, said), "{said}");
+    }
+    let waits = "Letters work after a pause";
+    review.letter('x');
+    assert!(!says(&mut review, waits));
+    review.letter('e');
+    assert!(says(&mut review, waits));
+    review.pause(1_500);
+    assert!(!says(&mut review, waits));
+}
+
 /// Undo in the editor never brings back the text of another version.
 #[test]
 fn undo_stays_within_a_version() {
