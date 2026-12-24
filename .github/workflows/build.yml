@@ -33,5 +33,5 @@ jobs:
           DIAG_DELAYS="$near" "$exe" --nocapture diag_lost || true
           DIAG_DELAYS="80" "$exe" --nocapture diag_lost || true
           failed=0
-          for i in $(seq 1 25); do "$exe" --nocapture a_selection_is_replaced_in_place > out.txt 2>&1 || { failed=$((failed+1)); cat out.txt; }; grep "RAN\|SKIPPED\|attempt [23]" out.txt || true; done
-          echo "DIAG test runs: 25, failed: $failed"
+          for i in $(seq 1 15); do "$exe" --nocapture a_selection_is_replaced_in_place > out.txt 2>&1 || { failed=$((failed+1)); cat out.txt; }; grep "RAN\|SKIPPED\|attempt [23]" out.txt || true; done
+          echo "DIAG test runs: 15, failed: $failed"
