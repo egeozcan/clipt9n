@@ -1,0 +1,968 @@
+//! The decisions around a selection: how it is read, how it is checked
+//! before anything is written, and in which order.
+
+use super::*;
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+const SOURCE: &str = "Guten Morgen";
+
+/// One app with a selection, its clipboard and the OS in between. Every
+/// look and every keystroke is logged.
+#[derive(Clone)]
+struct Desk(Rc<DeskState>);
+
+struct DeskState {
+    log: RefCell<Vec<&'static str>>,
+    /// Focused destination; `None`: the OS can't name it.
+    focus: Cell<Option<u64>>,
+    /// `keys_released` says no this many times.
+    keys_held_for: Cell<usize>,
+    /// The focus moves here once the keys are up.
+    focus_after_keys: Cell<Option<u64>>,
+    /// Keys go down again after this many looks at them.
+    keys_down_after: Cell<Option<usize>>,
+    /// What the OS says is selected.
+    read: RefCell<SelectionRead>,
+    gestures: Cell<Gestures>,
+    /// What a copy puts on the clipboard; `None`: it does nothing.
+    copied: RefCell<Option<(String, CopiedHtml)>>,
+    /// Another app writes right after the copy.
+    foreign_write: Cell<bool>,
+    clipboard: RefCell<String>,
+    clipboard_html: RefCell<CopiedHtml>,
+    revision: Cell<i64>,
+    plain: Cell<bool>,
+    rich: RefCell<Option<RichClipboard>>,
+    /// The clipboard changes while its formats are read.
+    write_during_rich_snapshot: Cell<bool>,
+    native_write: Cell<NativeWrite>,
+    /// What the OS says is selected after a paste.
+    read_after_paste: RefCell<Option<SelectionRead>>,
+    /// The focus moves here with the paste.
+    focus_after_paste: Cell<Option<u64>>,
+}
+
+fn desk() -> Desk {
+    Desk(Rc::new(DeskState {
+        log: RefCell::default(),
+        focus: Cell::new(Some(7)),
+        keys_held_for: Cell::new(0),
+        focus_after_keys: Cell::new(None),
+        keys_down_after: Cell::new(None),
+        read: RefCell::new(SelectionRead::Unavailable),
+        gestures: Cell::new(Gestures::CopyAndPaste),
+        copied: RefCell::new(Some((SOURCE.into(), CopiedHtml::None))),
+        foreign_write: Cell::new(false),
+        clipboard: RefCell::new("mine".into()),
+        clipboard_html: RefCell::default(),
+        revision: Cell::new(1),
+        plain: Cell::new(true),
+        rich: RefCell::new(None),
+        write_during_rich_snapshot: Cell::new(false),
+        native_write: Cell::new(NativeWrite::Replaced),
+        read_after_paste: RefCell::new(None),
+        focus_after_paste: Cell::new(None),
+    }))
+}
+
+impl std::ops::Deref for Desk {
+    type Target = DeskState;
+    fn deref(&self) -> &DeskState {
+        &self.0
+    }
+}
+
+impl DeskState {
+    fn note(&self, what: &'static str) {
+        self.log.borrow_mut().push(what);
+    }
+
+    fn count(&self, what: &str) -> usize {
+        self.log.borrow().iter().filter(|w| **w == what).count()
+    }
+
+    fn write(&self, text: &str, html: CopiedHtml) {
+        *self.clipboard.borrow_mut() = text.into();
+        *self.clipboard_html.borrow_mut() = html;
+        self.revision.set(self.revision.get() + 1);
+    }
+
+    fn selects(&self, live: NativeSelection) -> &Self {
+        *self.read.borrow_mut() = SelectionRead::Text(live);
+        self
+    }
+
+    fn copies(&self, text: &str, html: CopiedHtml) -> &Self {
+        *self.copied.borrow_mut() = Some((text.into(), html));
+        self
+    }
+}
+
+impl Desk {
+    fn capture(&self, purpose: CapturePurpose) -> Result<SelectionSnapshot, TranslateError> {
+        self.capture_in(SelectionMode::Auto, purpose)
+    }
+
+    fn capture_in(
+        &self,
+        mode: SelectionMode,
+        purpose: CapturePurpose,
+    ) -> Result<SelectionSnapshot, TranslateError> {
+        let open = || {
+            self.note("open clipboard");
+            Ok(self.clone())
+        };
+        capture_with(open, self, purpose, mode, Duration::ZERO)
+    }
+
+    fn check(&self, target: &DesktopTarget) -> SelectionCheck {
+        self.log.borrow_mut().clear();
+        let open = || Ok(self.clone());
+        check_selection_with(open, self, target, SOURCE, Duration::ZERO)
+    }
+
+    /// Send the paste, then look at what became of it.
+    fn paste(&self, target: &DesktopTarget) -> PasteDisposition {
+        self.log.borrow_mut().clear();
+        match paste_if_target_current_with(self, target).unwrap() {
+            PasteDisposition::Pasted => paste_outcome(self, target, SOURCE, &mut |_| {}),
+            not_sent => not_sent,
+        }
+    }
+}
+
+impl DesktopClipboard for Desk {
+    fn snapshot(&mut self) -> Result<ClipboardContents, TranslateError> {
+        Ok(ClipboardContents::Text(self.clipboard.borrow().clone()))
+    }
+
+    fn read_copied_text(&mut self) -> Result<String, TranslateError> {
+        Ok(self.clipboard.borrow().clone())
+    }
+
+    fn read_copied_html(&mut self) -> CopiedHtml {
+        self.note("read html");
+        self.clipboard_html.borrow().clone()
+    }
+
+    fn restore(&mut self, contents: ClipboardContents) -> Result<(), TranslateError> {
+        self.note("restore");
+        let ClipboardContents::Text(text) = contents else {
+            panic!("the fake only holds text");
+        };
+        self.write(&text, CopiedHtml::None);
+        Ok(())
+    }
+
+    fn write_text(&mut self, text: &str) -> Result<(), TranslateError> {
+        self.write(text, CopiedHtml::None);
+        Ok(())
+    }
+}
+
+impl Platform for Desk {
+    fn read_selection(&self) -> SelectionRead {
+        self.note("read");
+        self.read.borrow().clone()
+    }
+
+    fn gestures(&self) -> Gestures {
+        self.gestures.get()
+    }
+
+    fn write_selection(&self, _: &DestinationIdentity, _: &str, _: &str) -> NativeWrite {
+        self.note("write");
+        self.native_write.get()
+    }
+
+    fn snapshot_rich_clipboard(&self) -> Option<(RichClipboard, Option<i64>)> {
+        let revision = self.revision.get();
+        if self.write_during_rich_snapshot.get() {
+            self.revision.set(revision + 1);
+        }
+        self.rich
+            .borrow()
+            .clone()
+            .map(|rich| (rich, Some(revision)))
+    }
+
+    fn restore_rich_clipboard(&self, saved: &RichClipboard) -> Result<(), TranslateError> {
+        self.note("restore rich");
+        assert_eq!(Some(saved), self.rich.borrow().as_ref());
+        self.write("mine", CopiedHtml::None);
+        Ok(())
+    }
+
+    fn keys_released(&self) -> bool {
+        self.note("keys");
+        if let Some(left) = self.keys_down_after.get() {
+            self.keys_down_after.set(left.checked_sub(1));
+            if left == 0 {
+                self.keys_held_for.set(usize::MAX);
+            }
+        }
+        let held_for = self.keys_held_for.get();
+        if held_for > 0 {
+            self.keys_held_for.set(held_for - 1);
+            return false;
+        }
+        if let Some(focus) = self.focus_after_keys.take() {
+            self.focus.set(Some(focus));
+        }
+        true
+    }
+
+    fn copy_selection_to_clipboard(&self) -> Result<(), TranslateError> {
+        self.note("ctrl+c");
+        if let Some((text, html)) = self.copied.borrow().clone() {
+            self.write(&text, html);
+        }
+        if self.foreign_write.get() {
+            self.write("theirs", CopiedHtml::None);
+        }
+        Ok(())
+    }
+
+    fn paste_from_clipboard(&self) -> Result<(), TranslateError> {
+        self.note("ctrl+v");
+        if let Some(read) = self.read_after_paste.take() {
+            *self.read.borrow_mut() = read;
+        }
+        if let Some(focus) = self.focus_after_paste.take() {
+            self.focus.set(Some(focus));
+        }
+        Ok(())
+    }
+
+    fn active_destination_identity(&self) -> Option<DestinationIdentity> {
+        self.note("identity");
+        self.focus
+            .get()
+            .map(|id| DestinationIdentity::for_test(41, id))
+    }
+
+    fn clipboard_revision(&self) -> Option<i64> {
+        Some(self.revision.get())
+    }
+
+    fn clipboard_is_plain(&self) -> Option<bool> {
+        Some(self.plain.get())
+    }
+
+    fn clipboard_revision_counts_writes(&self) -> bool {
+        true
+    }
+}
+
+fn live(text: &str) -> NativeSelection {
+    NativeSelection {
+        text: text.into(),
+        range: Some((3, 12)),
+        focused: true,
+        writable: false,
+        web: false,
+    }
+}
+
+fn target(recheck: Recheck) -> DesktopTarget {
+    DesktopTarget {
+        identity: Some(DestinationIdentity::for_test(41, 7)),
+        recheck,
+    }
+}
+
+fn native() -> Recheck {
+    Recheck::Native {
+        range: Some((3, 12)),
+    }
+}
+
+fn never(why: NoWrite) -> Recheck {
+    Recheck::Never(why)
+}
+
+// --------------------------------------------------------------------
+// Waiting for the keys. These count looks and pauses, never real time.
+// --------------------------------------------------------------------
+
+fn wait_counting(mut held: impl FnMut(usize) -> bool) -> (bool, usize, usize) {
+    let (looks, sleeps) = (Cell::new(0), Cell::new(0));
+    let released = wait_for_keys(
+        || {
+            let look = looks.get();
+            looks.set(look + 1);
+            !held(look)
+        },
+        |pause| {
+            assert_eq!(pause, KEYS_RELEASED_POLL);
+            sleeps.set(sleeps.get() + 1);
+        },
+    );
+    (released, looks.get(), sleeps.get())
+}
+
+#[test]
+fn already_released_keys_need_no_sleep() {
+    assert_eq!(wait_counting(|_| false), (true, 1, 0));
+}
+
+#[test]
+fn keys_released_before_the_timeout_end_the_wait() {
+    assert_eq!(wait_counting(|look| look < 2), (true, 3, 2));
+}
+
+#[test]
+fn keys_held_for_the_whole_wait_give_an_actionable_error_without_a_keystroke() {
+    let (released, looks, sleeps) = wait_counting(|_| true);
+    assert!(!released);
+    assert_eq!(looks, KEYS_RELEASED_MAX_WAITS + 1);
+    assert_eq!(sleeps, KEYS_RELEASED_MAX_WAITS);
+    assert_eq!(
+        KEYS_RELEASED_POLL * sleeps as u32,
+        Duration::from_millis(500)
+    );
+
+    let desk = desk();
+    desk.keys_held_for.set(usize::MAX);
+    let error = desk.capture(CapturePurpose::Replace).unwrap_err();
+    assert!(matches!(error, TranslateError::KeysHeld));
+    assert_eq!(
+        error.to_string(),
+        "the shortcut keys are still pressed; release them and try again"
+    );
+    assert_eq!(desk.count("ctrl+c"), 0);
+    assert_eq!(*desk.clipboard.borrow(), "mine");
+    assert_eq!(desk.revision.get(), 1, "the clipboard was not touched");
+}
+
+#[test]
+fn the_capture_waits_before_it_looks_at_the_focus() {
+    let desk = desk();
+    desk.keys_held_for.set(2);
+    desk.focus_after_keys.set(Some(9));
+    let snapshot = desk.capture(CapturePurpose::Replace).unwrap();
+    assert_eq!(
+        snapshot.target,
+        DesktopTarget::for_test(41, 9),
+        "the window that has the focus once the keys are up"
+    );
+    let log = desk.log.borrow();
+    let first_look = log.iter().position(|w| *w == "identity").unwrap();
+    let looks_at_keys = log[..first_look].iter().filter(|w| **w == "keys").count();
+    assert_eq!(looks_at_keys, 3);
+}
+
+#[test]
+fn a_window_switch_during_the_wait_sends_no_key() {
+    for recheck in [Recheck::Copy, native()] {
+        let desk = desk();
+        desk.selects(live(SOURCE));
+        // Alt+Tab: the other window gets the focus as Alt goes up.
+        desk.keys_held_for.set(3);
+        desk.focus_after_keys.set(Some(9));
+        let target = target(recheck);
+        assert_eq!(desk.check(&target), SelectionCheck::Different);
+        assert_eq!(desk.count("ctrl+c"), 0);
+        assert_eq!(desk.paste(&target), PasteDisposition::TargetChanged);
+        assert_eq!(desk.count("ctrl+v"), 0);
+        assert_eq!(desk.revision.get(), 1);
+    }
+}
+
+#[test]
+fn a_key_pressed_after_the_wait_counts_as_changed() {
+    // Between the check's look at the focus and its copy. The copy waits
+    // once more, then gives up.
+    let desk = desk();
+    desk.keys_down_after.set(Some(1));
+    assert_eq!(
+        desk.check(&target(Recheck::Copy)),
+        SelectionCheck::Different
+    );
+    assert_eq!(desk.count("ctrl+c"), 0);
+    assert_eq!(*desk.clipboard.borrow(), "mine");
+
+    // Between that wait and the keystroke: no more waiting.
+    let desk = self::desk();
+    desk.keys_down_after.set(Some(2));
+    assert_eq!(
+        desk.check(&target(Recheck::Copy)),
+        SelectionCheck::Different
+    );
+    assert_eq!(desk.count("keys"), 3);
+    assert_eq!(desk.count("ctrl+c"), 0);
+    assert_eq!(*desk.clipboard.borrow(), "mine");
+
+    // Between the check and the paste.
+    let desk = self::desk();
+    assert_eq!(desk.check(&target(Recheck::Copy)), SelectionCheck::Same);
+    desk.keys_held_for.set(1);
+    assert_eq!(
+        desk.paste(&target(Recheck::Copy)),
+        PasteDisposition::TargetChanged
+    );
+    assert_eq!(*desk.log.borrow(), ["identity", "keys"], "one look, no key");
+}
+
+#[test]
+fn keys_held_through_the_check_count_as_changed() {
+    let desk = desk();
+    desk.keys_held_for.set(usize::MAX);
+    assert_eq!(
+        desk.check(&target(Recheck::Copy)),
+        SelectionCheck::Different
+    );
+    assert_eq!(desk.count("ctrl+c"), 0);
+}
+
+#[test]
+fn a_paste_only_looks_then_sends() {
+    let desk = desk();
+    assert_eq!(desk.paste(&target(Recheck::Copy)), PasteDisposition::Pasted);
+    assert_eq!(*desk.log.borrow(), ["identity", "keys", "ctrl+v"]);
+}
+
+// --------------------------------------------------------------------
+// Capture
+// --------------------------------------------------------------------
+
+#[test]
+fn a_protected_field_is_neither_copied_nor_read() {
+    for purpose in [CapturePurpose::Picker, CapturePurpose::Replace] {
+        let desk = desk();
+        *desk.read.borrow_mut() = SelectionRead::Protected;
+        assert!(matches!(
+            desk.capture(purpose),
+            Err(TranslateError::ProtectedField)
+        ));
+        assert_eq!(*desk.log.borrow(), ["read"]);
+    }
+}
+
+#[test]
+fn a_live_selection_opens_no_clipboard_for_the_picker() {
+    // Whatever the control allows.
+    for (writable, web) in [(false, false), (true, false), (false, true)] {
+        let desk = desk();
+        desk.selects(NativeSelection {
+            writable,
+            web,
+            ..live(SOURCE)
+        });
+        desk.gestures.set(Gestures::Neither);
+        let snapshot = desk.capture(CapturePurpose::Picker).unwrap();
+        assert_eq!(snapshot.selected_text, SOURCE);
+        assert!(!snapshot.last_highlighted);
+        assert_eq!(*desk.log.borrow(), ["read"]);
+    }
+}
+
+#[test]
+fn a_live_selection_is_replaced_without_the_clipboard_where_the_app_allows_it() {
+    let row = |writable, gestures| {
+        let desk = desk();
+        desk.selects(NativeSelection {
+            writable,
+            ..live(SOURCE)
+        });
+        desk.gestures.set(gestures);
+        let snapshot = desk.capture(CapturePurpose::Replace).unwrap();
+        assert_eq!(snapshot.selected_text, SOURCE);
+        assert_eq!(snapshot.html, None);
+        assert_eq!(*desk.log.borrow(), ["read", "identity"], "no clipboard");
+        snapshot.target
+    };
+    assert_eq!(row(true, Gestures::CopyAndPaste), target(native()));
+    // A write needs no keystroke.
+    assert_eq!(row(true, Gestures::Neither), target(native()));
+    assert_eq!(row(false, Gestures::CopyAndPaste), target(native()));
+    assert_eq!(
+        row(false, Gestures::CopyOnly(NoWrite::BuiltInTerminal)),
+        target(never(NoWrite::BuiltInTerminal))
+    );
+    assert_eq!(
+        row(false, Gestures::Neither),
+        target(never(NoWrite::Unsafe))
+    );
+}
+
+#[test]
+fn a_live_selection_of_white_space_is_no_text() {
+    let desk = desk();
+    desk.selects(live(" \n"));
+    assert!(matches!(
+        desk.capture(CapturePurpose::Replace),
+        Err(TranslateError::NoSelectedText)
+    ));
+    assert_eq!(*desk.log.borrow(), ["read"]);
+}
+
+fn web(text: &str) -> NativeSelection {
+    NativeSelection {
+        web: true,
+        ..live(text)
+    }
+}
+
+#[test]
+fn web_content_is_copied_for_its_html_and_checked_through_the_os() {
+    let desk = desk();
+    let html = "<b>Guten</b> Morgen";
+    desk.selects(web(SOURCE))
+        .copies("Guten Morgen\r\n", CopiedHtml::Html(html.into()));
+    let snapshot = desk.capture(CapturePurpose::Replace).unwrap();
+    assert_eq!(snapshot.html.as_deref(), Some(html));
+    assert_eq!(snapshot.target, target(native()));
+    assert_eq!(*desk.clipboard.borrow(), "mine");
+
+    // The copy says something else than the OS: check it by copying.
+    let desk = self::desk();
+    desk.selects(web(SOURCE)).copies("Guten", CopiedHtml::None);
+    let snapshot = desk.capture(CapturePurpose::Replace).unwrap();
+    assert_eq!(snapshot.selected_text, "Guten");
+    assert_eq!(snapshot.target, target(Recheck::Copy));
+}
+
+#[test]
+fn web_content_without_a_copy_is_plain() {
+    // The clipboard can't be put back, or nothing was copied.
+    for (plain, copied) in [(false, true), (true, false)] {
+        let desk = desk();
+        desk.selects(web(SOURCE));
+        desk.plain.set(plain);
+        if !copied {
+            *desk.copied.borrow_mut() = None;
+        }
+        let snapshot = desk.capture(CapturePurpose::Replace).unwrap();
+        assert_eq!(snapshot.selected_text, SOURCE);
+        assert_eq!(snapshot.html, None);
+        assert_eq!(snapshot.target, target(native()));
+        assert_eq!(*desk.clipboard.borrow(), "mine");
+    }
+}
+
+fn highlighted(text: &str) -> NativeSelection {
+    NativeSelection {
+        range: None,
+        focused: false,
+        ..live(text)
+    }
+}
+
+#[test]
+fn a_terminal_gets_no_keystroke_and_offers_the_highlighted_text() {
+    for purpose in [CapturePurpose::Picker, CapturePurpose::Replace] {
+        let desk = desk();
+        desk.gestures.set(Gestures::Neither);
+        desk.selects(highlighted("ls -l"));
+        let snapshot = desk.capture(purpose).unwrap();
+        assert_eq!(snapshot.selected_text, "ls -l");
+        assert!(snapshot.last_highlighted, "never sent unseen");
+        assert_eq!(snapshot.target.recheck, never(NoWrite::Unsafe));
+        assert_eq!(*desk.log.borrow(), ["read"]);
+
+        *desk.read.borrow_mut() = SelectionRead::Unavailable;
+        assert!(matches!(
+            desk.capture(purpose),
+            Err(TranslateError::NoSelectedText)
+        ));
+        assert_eq!(desk.count("ctrl+c"), 0);
+    }
+}
+
+#[test]
+fn highlighted_text_stands_in_only_for_a_copy_that_is_impossible() {
+    // The clipboard can't be put back: the picker may show it.
+    let desk = desk();
+    desk.selects(highlighted("old"));
+    desk.plain.set(false);
+    let snapshot = desk.capture(CapturePurpose::Picker).unwrap();
+    assert_eq!(snapshot.selected_text, "old");
+    assert!(snapshot.last_highlighted);
+    // Replacing may not use it.
+    assert!(matches!(
+        desk.capture(CapturePurpose::Replace),
+        Err(TranslateError::ClipboardNotPlain)
+    ));
+
+    // Nothing copied, another app's copy, keys held: no stand-in.
+    let refuses = |change: &dyn Fn(&DeskState)| {
+        let desk = self::desk();
+        desk.selects(highlighted("old"));
+        change(&desk);
+        desk.capture(CapturePurpose::Picker).unwrap_err()
+    };
+    assert!(matches!(
+        refuses(&|desk| *desk.copied.borrow_mut() = None),
+        TranslateError::NoSelectedText
+    ));
+    assert!(matches!(
+        refuses(&|desk| desk.foreign_write.set(true)),
+        TranslateError::ClipboardChangedDuringCapture
+    ));
+    assert!(matches!(
+        refuses(&|desk| desk.keys_held_for.set(usize::MAX)),
+        TranslateError::KeysHeld
+    ));
+
+    // A copy that works wins over it.
+    let desk = self::desk();
+    desk.selects(highlighted("old"));
+    let snapshot = desk.capture(CapturePurpose::Picker).unwrap();
+    assert_eq!(snapshot.selected_text, SOURCE);
+    assert!(!snapshot.last_highlighted);
+}
+
+#[test]
+fn a_copy_asks_for_html_only_to_replace() {
+    let html = CopiedHtml::Html("<i>Guten Morgen</i>".into());
+    let desk = desk();
+    desk.copies(SOURCE, html.clone());
+    let snapshot = desk.capture(CapturePurpose::Picker).unwrap();
+    assert_eq!(snapshot.html, None);
+    assert_eq!(desk.count("read html"), 0);
+
+    desk.copies(SOURCE, html);
+    let snapshot = desk.capture(CapturePurpose::Replace).unwrap();
+    assert_eq!(snapshot.html.as_deref(), Some("<i>Guten Morgen</i>"));
+    assert_eq!(snapshot.target, target(Recheck::Copy));
+}
+
+#[test]
+fn an_app_that_may_only_be_copied_from_once_is_never_checked_or_written_to() {
+    for why in [NoWrite::Unsafe, NoWrite::BuiltInTerminal] {
+        let desk = desk();
+        desk.gestures.set(Gestures::CopyOnly(why));
+        let snapshot = desk.capture(CapturePurpose::Replace).unwrap();
+        assert_eq!(snapshot.target, target(never(why)));
+        assert_eq!(desk.count("ctrl+c"), 1);
+
+        assert_eq!(desk.check(&snapshot.target), SelectionCheck::No(why));
+        assert_eq!(
+            desk.paste(&snapshot.target),
+            PasteDisposition::Unsupported,
+            "also if someone asks for it"
+        );
+        assert!(desk.log.borrow().is_empty());
+    }
+}
+
+#[test]
+fn a_whole_line_copy_may_come_from_nothing_selected() {
+    let recheck = |copied: &str, read: Option<NativeSelection>| {
+        let desk = desk();
+        desk.copies(copied, CopiedHtml::None);
+        if let Some(read) = read {
+            desk.selects(read);
+        }
+        let snapshot = desk.capture(CapturePurpose::Replace).unwrap();
+        assert_eq!(snapshot.selected_text, copied);
+        snapshot.target.recheck
+    };
+    for line in ["let a = 1;\n", "let a = 1;\r\n"] {
+        assert_eq!(recheck(line, None), never(NoWrite::Unsafe), "{line:?}");
+    }
+    // Several lines, or a part of one, are a selection.
+    for text in ["let a = 1;", "a\nb\n", "\n\nb"] {
+        assert_eq!(recheck(text, None), Recheck::Copy, "{text:?}");
+    }
+    // Highlighted with the mouse, line break included.
+    assert_eq!(
+        recheck("let a = 1;\n", Some(highlighted("let a = 1;\n"))),
+        Recheck::Copy
+    );
+    // Highlighted earlier: the same words, but not this line.
+    assert_eq!(
+        recheck("let a = 1;\n", Some(highlighted("let a = 1;"))),
+        never(NoWrite::Unsafe)
+    );
+}
+
+#[test]
+fn a_selection_with_more_than_text_is_never_replaced() {
+    let recheck = |desk: &Desk| {
+        let snapshot = desk.capture(CapturePurpose::Replace).unwrap();
+        snapshot.target.recheck
+    };
+    let table = || CopiedHtml::Html("<table><tr><td>Guten Morgen</table>".into());
+    // Copied.
+    let desk = desk();
+    desk.copies(SOURCE, table());
+    assert_eq!(recheck(&desk), never(NoWrite::Objects));
+    // Web content that the OS can read as well.
+    desk.selects(web(SOURCE));
+    assert_eq!(recheck(&desk), never(NoWrite::Objects));
+    // Native, also where the control could be written to.
+    for writable in [false, true] {
+        let desk = self::desk();
+        desk.selects(NativeSelection {
+            writable,
+            ..live("a \u{fffc} b")
+        });
+        assert_eq!(recheck(&desk), never(NoWrite::Objects));
+    }
+    // An earlier reason stays.
+    let desk = self::desk();
+    desk.copies(SOURCE, table());
+    desk.gestures
+        .set(Gestures::CopyOnly(NoWrite::BuiltInTerminal));
+    assert_eq!(recheck(&desk), never(NoWrite::BuiltInTerminal));
+    // HTML that can't be read may hold anything.
+    let desk = self::desk();
+    desk.copies(SOURCE, CopiedHtml::Unreadable);
+    assert_eq!(recheck(&desk), never(NoWrite::Unsafe));
+}
+
+#[test]
+fn a_rich_clipboard_is_put_back_through_the_platform() {
+    let desk = desk();
+    desk.plain.set(false);
+    *desk.rich.borrow_mut() = Some(RichClipboard(vec![(
+        "public.html".into(),
+        b"<b>mine</b>".to_vec(),
+    )]));
+    let snapshot = desk.capture(CapturePurpose::Picker).unwrap();
+    assert_eq!(snapshot.selected_text, SOURCE);
+    assert_eq!(desk.count("restore rich"), 1);
+    assert_eq!(desk.count("restore"), 0);
+    assert_eq!(*desk.clipboard.borrow(), "mine");
+
+    // Also when nothing was copied.
+    *desk.copied.borrow_mut() = None;
+    assert!(desk.capture(CapturePurpose::Picker).is_err());
+    assert_eq!(desk.count("restore rich"), 2);
+
+    // Not over another app's copy.
+    desk.foreign_write.set(true);
+    desk.copies(SOURCE, CopiedHtml::None);
+    assert!(matches!(
+        desk.capture(CapturePurpose::Picker),
+        Err(TranslateError::ClipboardChangedDuringCapture)
+    ));
+    assert_eq!(desk.count("restore rich"), 2);
+    assert_eq!(*desk.clipboard.borrow(), "theirs");
+}
+
+#[test]
+fn a_rich_clipboard_that_cannot_be_put_back_is_left_alone() {
+    // A format that can't be restored.
+    let desk = desk();
+    desk.plain.set(false);
+    assert!(matches!(
+        desk.capture(CapturePurpose::Replace),
+        Err(TranslateError::ClipboardNotPlain)
+    ));
+    // Changed while its formats were read.
+    *desk.rich.borrow_mut() = Some(RichClipboard(vec![]));
+    desk.write_during_rich_snapshot.set(true);
+    assert!(matches!(
+        desk.capture(CapturePurpose::Replace),
+        Err(TranslateError::ClipboardChangedDuringCapture)
+    ));
+    assert_eq!(desk.count("ctrl+c") + desk.count("restore rich"), 0);
+}
+
+#[test]
+fn copy_mode_never_asks_the_os() {
+    let desk = desk();
+    desk.selects(NativeSelection {
+        writable: true,
+        ..live("something else")
+    });
+    let snapshot = desk
+        .capture_in(SelectionMode::Copy, CapturePurpose::Replace)
+        .unwrap();
+    assert_eq!(snapshot.selected_text, SOURCE);
+    assert_eq!(snapshot.target, target(Recheck::Copy));
+    assert_eq!(desk.count("read"), 0);
+    // So nothing is written through it either.
+    assert_eq!(
+        write_selection_with(&desk, &snapshot.target, SOURCE, "Good morning"),
+        NativeWrite::NotWritten
+    );
+    assert_eq!(desk.count("write"), 0);
+}
+
+// --------------------------------------------------------------------
+// Check, write, paste
+// --------------------------------------------------------------------
+
+#[test]
+fn the_same_text_may_differ_in_line_endings_and_a_last_break() {
+    assert!(same_text("a\r\nb", "a\nb"));
+    assert!(same_text("a\rb\n", "a\nb"));
+    assert!(same_text("a", "a\r\n"));
+    assert!(!same_text("a", "a\n\n"));
+    assert!(!same_text("a", "a "));
+    assert!(!same_text("a", "A"));
+}
+
+#[test]
+fn a_check_by_copy_compares_and_puts_the_clipboard_back() {
+    let target = target(Recheck::Copy);
+    let desk = desk();
+    assert_eq!(desk.check(&target), SelectionCheck::Same);
+    assert_eq!(*desk.clipboard.borrow(), "mine");
+    assert_eq!(desk.count("ctrl+c"), 1);
+
+    desk.copies("Guten Abend", CopiedHtml::None);
+    assert_eq!(desk.check(&target), SelectionCheck::Different);
+    assert_eq!(*desk.clipboard.borrow(), "mine");
+
+    // Nothing selected any more.
+    *desk.copied.borrow_mut() = None;
+    assert_eq!(desk.check(&target), SelectionCheck::Different);
+    assert_eq!(*desk.clipboard.borrow(), "mine");
+
+    // Another app writes meanwhile: its copy stays.
+    desk.copies(SOURCE, CopiedHtml::None);
+    desk.foreign_write.set(true);
+    assert_eq!(desk.check(&target), SelectionCheck::ClipboardChanged);
+    assert_eq!(*desk.clipboard.borrow(), "theirs");
+}
+
+#[test]
+fn a_clipboard_that_could_be_put_back_at_capture_and_cannot_now_has_changed() {
+    let desk = desk();
+    desk.plain.set(false);
+    assert_eq!(
+        desk.check(&target(Recheck::Copy)),
+        SelectionCheck::ClipboardChanged
+    );
+    assert_eq!(desk.count("ctrl+c"), 0);
+}
+
+#[test]
+fn a_native_check_needs_the_same_text_at_the_same_place() {
+    let target = target(native());
+    let check = |read: SelectionRead| {
+        let desk = desk();
+        *desk.read.borrow_mut() = read;
+        let answer = desk.check(&target);
+        assert_eq!(desk.revision.get(), 1, "no clipboard");
+        assert_eq!(desk.count("ctrl+c"), 0);
+        answer
+    };
+    let text = SelectionRead::Text;
+    assert_eq!(check(text(live(SOURCE))), SelectionCheck::Same);
+    assert_eq!(check(text(live("Guten Abend"))), SelectionCheck::Different);
+    let elsewhere = NativeSelection {
+        range: Some((40, 12)),
+        ..live(SOURCE)
+    };
+    assert_eq!(check(text(elsewhere)), SelectionCheck::Different);
+    assert_eq!(check(text(highlighted(SOURCE))), SelectionCheck::Different);
+    assert_eq!(check(SelectionRead::Unavailable), SelectionCheck::Different);
+    assert_eq!(check(SelectionRead::Protected), SelectionCheck::Different);
+}
+
+#[test]
+fn no_key_goes_to_an_app_the_user_moved_to_or_that_has_no_name() {
+    for recheck in [Recheck::Copy, native()] {
+        let desk = desk();
+        desk.focus.set(Some(8));
+        assert_eq!(
+            desk.check(&target(recheck.clone())),
+            SelectionCheck::Different
+        );
+        desk.focus.set(None);
+        assert_eq!(
+            desk.check(&target(recheck.clone())),
+            SelectionCheck::No(NoWrite::Unsafe)
+        );
+        let nameless = DesktopTarget {
+            identity: None,
+            recheck,
+        };
+        assert_eq!(desk.check(&nameless), SelectionCheck::No(NoWrite::Unsafe));
+        assert_eq!(desk.count("ctrl+c"), 0);
+        assert_eq!(desk.revision.get(), 1);
+    }
+}
+
+#[test]
+fn a_write_in_place_needs_focus_range_and_the_exact_text() {
+    let writable = || NativeSelection {
+        writable: true,
+        ..live(SOURCE)
+    };
+    let written = |change: &dyn Fn(&DeskState), recheck: Recheck| {
+        let desk = desk();
+        desk.selects(writable());
+        change(&desk);
+        let outcome = write_selection_with(&desk, &target(recheck), SOURCE, "Good morning");
+        assert_eq!(
+            outcome == NativeWrite::Replaced,
+            desk.count("write") == 1,
+            "asked exactly when it may"
+        );
+        outcome
+    };
+    let nothing: &dyn Fn(&DeskState) = &|_| {};
+    assert_eq!(written(nothing, native()), NativeWrite::Replaced);
+
+    let refused = NativeWrite::NotWritten;
+    assert_eq!(written(nothing, Recheck::Copy), refused);
+    assert_eq!(written(nothing, never(NoWrite::Objects)), refused);
+    assert_eq!(written(&|desk| desk.focus.set(Some(8)), native()), refused);
+    assert_eq!(written(&|desk| desk.focus.set(None), native()), refused);
+    assert_eq!(
+        written(&|desk| desk.keys_held_for.set(usize::MAX), native()),
+        refused
+    );
+    for changed in [
+        live(SOURCE),
+        highlighted(SOURCE),
+        NativeSelection {
+            text: "Guten Morgen\n".into(),
+            ..writable()
+        },
+        NativeSelection {
+            range: Some((4, 12)),
+            ..writable()
+        },
+    ] {
+        let change = |desk: &DeskState| {
+            desk.selects(changed.clone());
+        };
+        assert_eq!(written(&change, native()), refused, "{changed:?}");
+    }
+}
+
+#[test]
+fn after_a_paste_the_os_says_whether_the_text_is_gone() {
+    let target = target(native());
+    let outcome = |after: SelectionRead| {
+        let desk = desk();
+        desk.selects(live(SOURCE));
+        *desk.read_after_paste.borrow_mut() = Some(after);
+        let outcome = desk.paste(&target);
+        assert_eq!(desk.count("ctrl+v"), 1);
+        assert_eq!(desk.count("ctrl+c"), 0, "a copy could overtake the paste");
+        outcome
+    };
+    let caret = NativeSelection {
+        range: Some((15, 0)),
+        ..live("")
+    };
+    assert_eq!(
+        outcome(SelectionRead::Text(caret)),
+        PasteDisposition::Confirmed
+    );
+    assert_eq!(
+        outcome(SelectionRead::Unavailable),
+        PasteDisposition::Pasted,
+        "no answer is no confirmation"
+    );
+    assert_eq!(
+        outcome(SelectionRead::Text(live(SOURCE))),
+        PasteDisposition::NotAccepted
+    );
+
+    // The user has moved on: nothing can be said about this app.
+    let desk = desk();
+    desk.selects(live(SOURCE));
+    desk.focus_after_paste.set(Some(9));
+    assert_eq!(desk.paste(&target), PasteDisposition::Pasted);
+}

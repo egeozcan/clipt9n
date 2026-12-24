@@ -116,6 +116,7 @@ fn held_kinds(app: &ClipApp) -> Vec<&'static str> {
         .map(|h| match &h.kind {
             HeldKind::Result { .. } => "result",
             HeldKind::Problem { .. } => "problem",
+            HeldKind::Original => "original",
         })
         .collect()
 }
@@ -1913,7 +1914,7 @@ fn holding_space_on_discard_removes_only_that_held_card() {
         .iter()
         .map(|h| match &h.kind {
             HeldKind::Result { text, .. } => text.clone(),
-            HeldKind::Problem { .. } => String::new(),
+            HeldKind::Problem { .. } | HeldKind::Original => String::new(),
         })
         .collect();
     assert_eq!(left, ["r0", "r1"], "the newest card (shown first) went");

@@ -1,42 +1,119 @@
-//! Safe, testable boundary for selected-text capture and inline paste.
+//! Safe, testable boundary for selected-text capture and in-place
+//! replacement.
+//!
+//! The rule for every write into another app: the same window (and the
+//! same control, where the OS names it) still has the focus, no shortcut
+//! key is held, and the text selected there was read again and equals the
+//! captured source. Whatever can't be established counts as "no".
 
 use std::borrow::Cow;
 use std::time::Duration;
 
 use crate::error::TranslateError;
-use crate::platform::{DestinationIdentity, Platform};
+use crate::platform::{
+    Chord, ChordResult, CopiedHtml, DestinationIdentity, Gestures, NativeSelection, NativeWrite,
+    NoWrite, Platform, RichClipboard, SelectionRead,
+};
+use crate::state::SelectionMode;
 
+#[cfg(test)]
+mod selection_tests;
+
+/// Where a selection was captured, and how to make sure it is still there.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DesktopTarget(Option<DestinationIdentity>);
+pub struct DesktopTarget {
+    identity: Option<DestinationIdentity>,
+    recheck: Recheck,
+}
+
+/// How the selected text is read a second time before anything is written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Recheck {
+    /// Through the OS; text and range must match.
+    Native { range: Option<(usize, usize)> },
+    /// By another synthetic copy; the text must match.
+    Copy,
+    /// Not at all: nothing may be written here.
+    Never(NoWrite),
+}
 
 impl DesktopTarget {
-    fn from_identity(identity: Option<DestinationIdentity>) -> Self {
-        Self(identity)
+    /// The app this is in, for things to be said once per app.
+    pub fn app_key(&self) -> Option<u64> {
+        self.identity.as_ref().map(DestinationIdentity::app_key)
+    }
+
+    /// Whether [`DesktopIo::check_selection`] copies, and so moves the
+    /// clipboard's revision itself.
+    pub fn check_uses_clipboard(&self) -> bool {
+        self.recheck == Recheck::Copy
     }
 
     #[cfg(test)]
     pub(crate) fn for_test(process_id: i32, destination_id: u64) -> Self {
-        Self(Some(DestinationIdentity::for_test(
-            process_id,
-            destination_id,
-        )))
+        Self {
+            identity: Some(DestinationIdentity::for_test(process_id, destination_id)),
+            recheck: Recheck::Copy,
+        }
+    }
+
+    /// Read through the OS, so checked that way.
+    #[cfg(test)]
+    pub(crate) fn native_for_test(process_id: i32, destination_id: u64) -> Self {
+        Self {
+            recheck: Recheck::Native { range: None },
+            ..Self::for_test(process_id, destination_id)
+        }
     }
 
     #[cfg(test)]
     pub(crate) fn unsupported() -> Self {
-        Self(None)
+        Self {
+            identity: None,
+            recheck: Recheck::Copy,
+        }
     }
+}
+
+/// What the captured text is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CapturePurpose {
+    /// The picker shows it first; nothing is written into the app.
+    Picker,
+    /// It is sent at once and replaced.
+    Replace,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SelectionSnapshot {
     pub selected_text: String,
+    /// The HTML that came with a copy for [`CapturePurpose::Replace`].
+    pub html: Option<String>,
     pub target: DesktopTarget,
+    /// The last highlighted text (X11's `PRIMARY`), not known to be
+    /// selected now. The user must see it before it goes anywhere.
+    pub last_highlighted: bool,
+}
+
+/// Whether the captured text is still what a replacement would hit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SelectionCheck {
+    Same,
+    /// Another window, control or selection, or a key is held.
+    Different,
+    No(NoWrite),
+    /// Another app wrote to the clipboard during the check.
+    ClipboardChanged,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PasteDisposition {
+    /// Sent, and the app no longer has the source selected.
+    Confirmed,
+    /// Sent; the app can't say what became of it.
     Pasted,
+    /// Sent, but the app still has the source selected.
+    NotAccepted,
     TargetChanged,
     Unsupported,
 }
@@ -44,8 +121,26 @@ pub enum PasteDisposition {
 pub trait DesktopIo: Send {
     fn capture_selection(
         &mut self,
+        purpose: CapturePurpose,
         copy_delay: Duration,
     ) -> Result<SelectionSnapshot, TranslateError>;
+
+    /// Replace `source` in place through the OS, without the clipboard,
+    /// where the control allows it.
+    fn write_selection(
+        &mut self,
+        target: &DesktopTarget,
+        source: &str,
+        result: &str,
+    ) -> NativeWrite;
+
+    /// Read the selection again and compare it with `source`.
+    fn check_selection(
+        &mut self,
+        target: &DesktopTarget,
+        source: &str,
+        copy_delay: Duration,
+    ) -> SelectionCheck;
 
     fn write_clipboard(&mut self, text: &str) -> Result<(), TranslateError>;
 
@@ -62,9 +157,13 @@ pub trait DesktopIo: Send {
         self.read_clipboard_text().ok().map(ClipboardPrint::Text)
     }
 
+    /// Paste over `source`. Only after [`Self::check_selection`] said
+    /// [`SelectionCheck::Same`]; checks once more where the keys would go,
+    /// and never waits before sending them.
     fn paste_if_target_current(
         &mut self,
         target: &DesktopTarget,
+        source: &str,
     ) -> Result<PasteDisposition, TranslateError>;
 }
 
@@ -82,15 +181,53 @@ pub enum ClipboardPrint {
 /// Production desktop adapter. Clipboard handles are opened per operation so
 /// app construction remains infallible in headless or pre-login sessions.
 #[derive(Default)]
-pub struct SystemDesktopIo;
+pub struct SystemDesktopIo {
+    mode: SelectionMode,
+}
+
+impl SystemDesktopIo {
+    pub fn new(mode: SelectionMode) -> Self {
+        Self { mode }
+    }
+}
 
 impl DesktopIo for SystemDesktopIo {
     fn capture_selection(
         &mut self,
+        purpose: CapturePurpose,
         copy_delay: Duration,
     ) -> Result<SelectionSnapshot, TranslateError> {
-        let mut clipboard = ArboardDesktopClipboard::new()?;
-        capture_selection_with(&mut clipboard, &crate::platform::current(), copy_delay)
+        capture_with(
+            ArboardDesktopClipboard::new,
+            &crate::platform::current(),
+            purpose,
+            self.mode,
+            copy_delay,
+        )
+    }
+
+    fn write_selection(
+        &mut self,
+        target: &DesktopTarget,
+        source: &str,
+        result: &str,
+    ) -> NativeWrite {
+        write_selection_with(&crate::platform::current(), target, source, result)
+    }
+
+    fn check_selection(
+        &mut self,
+        target: &DesktopTarget,
+        source: &str,
+        copy_delay: Duration,
+    ) -> SelectionCheck {
+        check_selection_with(
+            ArboardDesktopClipboard::new,
+            &crate::platform::current(),
+            target,
+            source,
+            copy_delay,
+        )
     }
 
     fn write_clipboard(&mut self, text: &str) -> Result<(), TranslateError> {
@@ -112,11 +249,18 @@ impl DesktopIo for SystemDesktopIo {
     fn paste_if_target_current(
         &mut self,
         target: &DesktopTarget,
+        source: &str,
     ) -> Result<PasteDisposition, TranslateError> {
-        // Let the destination observe the clipboard ownership change before
-        // sending Paste, then verify focus at the last possible moment.
-        std::thread::sleep(Duration::from_millis(20));
-        paste_if_target_current_with(&crate::platform::current(), target)
+        let platform = crate::platform::current();
+        match paste_if_target_current_with(&platform, target)? {
+            PasteDisposition::Pasted => Ok(paste_outcome(
+                &platform,
+                target,
+                source,
+                &mut std::thread::sleep,
+            )),
+            not_sent => Ok(not_sent),
+        }
     }
 }
 
@@ -134,6 +278,10 @@ pub(crate) enum ClipboardContents {
 pub(crate) trait DesktopClipboard {
     fn snapshot(&mut self) -> Result<ClipboardContents, TranslateError>;
     fn read_copied_text(&mut self) -> Result<String, TranslateError>;
+    /// The HTML next to the copied text.
+    fn read_copied_html(&mut self) -> CopiedHtml {
+        CopiedHtml::None
+    }
     fn restore(&mut self, contents: ClipboardContents) -> Result<(), TranslateError>;
     fn write_text(&mut self, text: &str) -> Result<(), TranslateError>;
 }
@@ -203,6 +351,14 @@ impl DesktopClipboard for ArboardDesktopClipboard {
         })
     }
 
+    fn read_copied_html(&mut self) -> CopiedHtml {
+        match self.inner.get().html() {
+            Ok(html) => CopiedHtml::Html(html),
+            Err(arboard::Error::ContentNotAvailable) => CopiedHtml::None,
+            Err(_) => CopiedHtml::Unreadable,
+        }
+    }
+
     fn restore(&mut self, contents: ClipboardContents) -> Result<(), TranslateError> {
         match contents {
             ClipboardContents::Empty => self
@@ -239,15 +395,24 @@ fn clipboard_error(action: &str, error: arboard::Error) -> TranslateError {
     TranslateError::InvalidClipboard(format!("{action} clipboard: {error}"))
 }
 
-struct ClipboardRestoreGuard<'a, C: DesktopClipboard> {
-    clipboard: &'a mut C,
-    original: Option<ClipboardContents>,
+/// The clipboard as it was before the synthetic copy.
+enum Saved {
+    Contents(ClipboardContents),
+    /// More than plain text, but every part of it can be put back.
+    Rich(RichClipboard),
 }
 
-impl<'a, C: DesktopClipboard> ClipboardRestoreGuard<'a, C> {
-    fn new(clipboard: &'a mut C, original: ClipboardContents) -> Self {
+struct ClipboardRestoreGuard<'a, C: DesktopClipboard, P: Platform + ?Sized> {
+    clipboard: &'a mut C,
+    platform: &'a P,
+    original: Option<Saved>,
+}
+
+impl<'a, C: DesktopClipboard, P: Platform + ?Sized> ClipboardRestoreGuard<'a, C, P> {
+    fn new(clipboard: &'a mut C, platform: &'a P, original: Saved) -> Self {
         Self {
             clipboard,
+            platform,
             original: Some(original),
         }
     }
@@ -259,16 +424,23 @@ impl<'a, C: DesktopClipboard> ClipboardRestoreGuard<'a, C> {
 
     fn restore_now(mut self) -> Result<(), TranslateError> {
         let original = self.original.take().expect("restore guard is armed");
-        self.clipboard.restore(original)
+        self.put_back(original)
+    }
+
+    fn put_back(&mut self, original: Saved) -> Result<(), TranslateError> {
+        match original {
+            Saved::Contents(contents) => self.clipboard.restore(contents),
+            Saved::Rich(rich) => self.platform.restore_rich_clipboard(&rich),
+        }
     }
 }
 
-impl<C: DesktopClipboard> Drop for ClipboardRestoreGuard<'_, C> {
+impl<C: DesktopClipboard, P: Platform + ?Sized> Drop for ClipboardRestoreGuard<'_, C, P> {
     fn drop(&mut self) {
         let Some(original) = self.original.take() else {
             return;
         };
-        if let Err(error) = self.clipboard.restore(original) {
+        if let Err(error) = self.put_back(original) {
             tracing::warn!(%error, "failed to restore clipboard after selected-text capture");
         }
     }
@@ -282,14 +454,406 @@ fn selection_probe_text() -> String {
     format!("clipt9n-selection-probe-{suffix}")
 }
 
-/// Selected-text capture: snapshot, synthetic copy, read, restore.
+/// How long the keys of the shortcut may take to come up, and how often to
+/// look.
+const KEYS_RELEASED_POLL: Duration = Duration::from_millis(10);
+const KEYS_RELEASED_MAX_WAITS: usize = 50;
+
+/// Wait until no key is down that would change what a synthetic keystroke
+/// means. `false`: one was held for the whole time.
+///
+/// This comes before anything else is looked at. The focus can move while
+/// it waits (letting go of Alt+Tab is what switches the window), so every
+/// check has to follow it.
+fn wait_for_keys(mut keys_released: impl FnMut() -> bool, mut sleep: impl FnMut(Duration)) -> bool {
+    for wait in 0..=KEYS_RELEASED_MAX_WAITS {
+        if keys_released() {
+            return true;
+        }
+        if wait < KEYS_RELEASED_MAX_WAITS {
+            sleep(KEYS_RELEASED_POLL);
+        }
+    }
+    false
+}
+
+/// Whether two readings of a selection are the same text. Apps differ in
+/// line endings, and in whether a line's own break belongs to it.
+pub(crate) fn same_text(a: &str, b: &str) -> bool {
+    let normalized = |text: &str| {
+        let text = with_lf(text);
+        text.strip_suffix('\n').map(str::to_string).unwrap_or(text)
+    };
+    normalized(a) == normalized(b)
+}
+
+fn with_lf(text: &str) -> String {
+    text.replace("\r\n", "\n").replace('\r', "\n")
+}
+
+/// Read the selected text of the focused app: through the OS where it
+/// reports the live selection, otherwise by a synthetic copy. The clipboard
+/// is opened only for the copy.
+pub(crate) fn capture_with<C: DesktopClipboard, P: Platform + ?Sized>(
+    open_clipboard: impl FnOnce() -> Result<C, TranslateError>,
+    platform: &P,
+    purpose: CapturePurpose,
+    mode: SelectionMode,
+    copy_delay: Duration,
+) -> Result<SelectionSnapshot, TranslateError> {
+    let read = match mode {
+        SelectionMode::Auto => platform.read_selection(),
+        SelectionMode::Copy => SelectionRead::Unavailable,
+    };
+    let copy = |with_html| {
+        copy_selection(
+            &mut open_clipboard()?,
+            platform,
+            copy_delay,
+            CopyRequest {
+                from: None,
+                with_html,
+            },
+        )
+    };
+    let (route, captured) = match read {
+        SelectionRead::Protected => ("protected", Err(TranslateError::ProtectedField)),
+        SelectionRead::Text(live) if live.focused => capture_live(copy, platform, purpose, live),
+        SelectionRead::Text(highlighted) => {
+            capture_by_copy(copy, platform, purpose, Some(highlighted.text))
+        }
+        SelectionRead::Unavailable => capture_by_copy(copy, platform, purpose, None),
+    };
+    let captured = captured.map_err(|error| match error {
+        TranslateError::EmptyOrNonTextClipboard => TranslateError::NoSelectedText,
+        other => other,
+    });
+    match &captured {
+        Ok(snapshot) => {
+            tracing::info!(route, ?purpose, recheck = ?snapshot.target.recheck, "selection read");
+        }
+        Err(error) => {
+            tracing::info!(route, ?purpose, reason = %error.category(), "selection not read");
+        }
+    }
+    captured
+}
+
+type Captured = (&'static str, Result<SelectionSnapshot, TranslateError>);
+
+/// The OS reported the live selection of the focused control.
+fn capture_live<P: Platform + ?Sized>(
+    copy: impl FnOnce(bool) -> Result<Copied, TranslateError>,
+    platform: &P,
+    purpose: CapturePurpose,
+    live: NativeSelection,
+) -> Captured {
+    if live.text.trim().is_empty() {
+        return ("native", Err(TranslateError::NoSelectedText));
+    }
+    let snapshot = |text: String, html, identity, recheck| {
+        Ok(SelectionSnapshot {
+            selected_text: text,
+            html,
+            target: DesktopTarget { identity, recheck },
+            last_highlighted: false,
+        })
+    };
+    if purpose == CapturePurpose::Picker {
+        // Nothing will be written, so nothing has to be found again.
+        let recheck = Recheck::Never(NoWrite::Unsafe);
+        return ("native", snapshot(live.text, None, None, recheck));
+    }
+    let native = Recheck::Native { range: live.range };
+    let recheck = match platform.gestures() {
+        _ if live.writable => native,
+        Gestures::CopyOnly(why) => Recheck::Never(why),
+        Gestures::Neither => Recheck::Never(NoWrite::Unsafe),
+        Gestures::CopyAndPaste => {
+            if live.web {
+                // The copy brings the HTML along.
+                if let Ok(copied) = copy(true) {
+                    let recheck = if same_text(&copied.text, &live.text) {
+                        native
+                    } else {
+                        Recheck::Copy
+                    };
+                    let (html, recheck) = without_objects(&copied.text, copied.html, recheck);
+                    return ("copy", snapshot(copied.text, html, copied.from, recheck));
+                }
+            }
+            native
+        }
+    };
+    let (_, recheck) = without_objects(&live.text, CopiedHtml::None, recheck);
+    let identity = platform.active_destination_identity();
+    ("native", snapshot(live.text, None, identity, recheck))
+}
+
+/// The OS can't name the live selection. `highlighted` is the last
+/// highlighted text, where there is such a thing.
+fn capture_by_copy<P: Platform + ?Sized>(
+    copy: impl FnOnce(bool) -> Result<Copied, TranslateError>,
+    platform: &P,
+    purpose: CapturePurpose,
+    highlighted: Option<String>,
+) -> Captured {
+    let use_highlighted = |text| {
+        Ok(SelectionSnapshot {
+            selected_text: text,
+            html: None,
+            target: DesktopTarget {
+                identity: None,
+                recheck: Recheck::Never(NoWrite::Unsafe),
+            },
+            last_highlighted: true,
+        })
+    };
+    let gestures = platform.gestures();
+    if gestures == Gestures::Neither {
+        return match highlighted {
+            Some(text) => ("highlighted", use_highlighted(text)),
+            None => ("none", Err(TranslateError::NoSelectedText)),
+        };
+    }
+    let copied = match (copy(purpose == CapturePurpose::Replace), highlighted) {
+        (Err(TranslateError::ClipboardNotPlain), Some(text))
+            if purpose == CapturePurpose::Picker =>
+        {
+            return ("highlighted", use_highlighted(text));
+        }
+        (Err(error), _) => return ("copy", Err(error)),
+        (Ok(copied), highlighted) => {
+            let recheck = match gestures {
+                Gestures::CopyOnly(why) => Recheck::Never(why),
+                _ if is_whole_line(&copied.text)
+                    && !highlighted.is_some_and(|text| with_lf(&text) == with_lf(&copied.text)) =>
+                {
+                    Recheck::Never(NoWrite::Unsafe)
+                }
+                _ => Recheck::Copy,
+            };
+            let (html, recheck) = without_objects(&copied.text, copied.html, recheck);
+            SelectionSnapshot {
+                selected_text: copied.text,
+                html,
+                target: DesktopTarget {
+                    identity: copied.from,
+                    recheck,
+                },
+                last_highlighted: false,
+            }
+        }
+    };
+    ("copy", Ok(copied))
+}
+
+/// Editors copy the caret's line when nothing is selected. Pasting would
+/// then insert the result instead of replacing anything.
+fn is_whole_line(copied: &str) -> bool {
+    with_lf(copied)
+        .strip_suffix('\n')
+        .is_some_and(|line| !line.contains('\n'))
+}
+
+/// Nothing may be written over a selection that holds more than text.
+fn without_objects(text: &str, html: CopiedHtml, recheck: Recheck) -> (Option<String>, Recheck) {
+    let (html, unknown) = match html {
+        CopiedHtml::Html(html) => (Some(html), false),
+        CopiedHtml::None => (None, false),
+        CopiedHtml::Unreadable => (None, true),
+    };
+    let recheck = match recheck {
+        Recheck::Never(why) => Recheck::Never(why),
+        _ if crate::markup::loses_content(text, html.as_deref()) => {
+            Recheck::Never(NoWrite::Objects)
+        }
+        _ if unknown => Recheck::Never(NoWrite::Unsafe),
+        checkable => checkable,
+    };
+    (html, recheck)
+}
+
+/// Whether the captured text still is what a replacement would hit.
+/// No keystroke goes to an app the user has moved to.
+pub(crate) fn check_selection_with<C: DesktopClipboard, P: Platform + ?Sized>(
+    open_clipboard: impl FnOnce() -> Result<C, TranslateError>,
+    platform: &P,
+    target: &DesktopTarget,
+    source: &str,
+    copy_delay: Duration,
+) -> SelectionCheck {
+    if let Recheck::Never(why) = target.recheck {
+        return SelectionCheck::No(why);
+    }
+    let Some(identity) = target.identity.as_ref() else {
+        return SelectionCheck::No(NoWrite::Unsafe);
+    };
+    if !wait_for_keys(|| platform.keys_released(), std::thread::sleep) {
+        return SelectionCheck::Different;
+    }
+    match platform.active_destination_identity() {
+        None => return SelectionCheck::No(NoWrite::Unsafe),
+        Some(current) if current != *identity => return SelectionCheck::Different,
+        Some(_) => {}
+    }
+    match target.recheck {
+        Recheck::Never(why) => SelectionCheck::No(why),
+        // The control answered at capture. An answer that is missing now
+        // most likely means that nothing is selected any more.
+        Recheck::Native { range } => match platform.read_selection() {
+            SelectionRead::Text(now)
+                if now.focused && now.range == range && same_text(&now.text, source) =>
+            {
+                SelectionCheck::Same
+            }
+            _ => SelectionCheck::Different,
+        },
+        Recheck::Copy => {
+            let copied = open_clipboard().and_then(|mut clipboard| {
+                copy_selection(
+                    &mut clipboard,
+                    platform,
+                    copy_delay,
+                    CopyRequest {
+                        from: Some(identity),
+                        with_html: false,
+                    },
+                )
+            });
+            match copied {
+                Ok(copied) if same_text(&copied.text, source) => SelectionCheck::Same,
+                Ok(_)
+                | Err(
+                    TranslateError::EmptyOrNonTextClipboard
+                    | TranslateError::NoSelectedText
+                    | TranslateError::KeysHeld,
+                ) => SelectionCheck::Different,
+                // It could be put back at capture, so it isn't the same one.
+                Err(
+                    TranslateError::ClipboardChangedDuringCapture
+                    | TranslateError::ClipboardNotPlain,
+                ) => SelectionCheck::ClipboardChanged,
+                Err(error) => {
+                    tracing::warn!(%error, "couldn't read the selection again");
+                    SelectionCheck::No(NoWrite::Unsafe)
+                }
+            }
+        }
+    }
+}
+
+/// Replace `source` through the OS, if everything about it is as captured.
+pub(crate) fn write_selection_with<P: Platform + ?Sized>(
+    platform: &P,
+    target: &DesktopTarget,
+    source: &str,
+    result: &str,
+) -> NativeWrite {
+    let (Recheck::Native { range }, Some(identity)) = (&target.recheck, target.identity.as_ref())
+    else {
+        return NativeWrite::NotWritten;
+    };
+    if !wait_for_keys(|| platform.keys_released(), std::thread::sleep)
+        || platform.active_destination_identity().as_ref() != Some(identity)
+    {
+        return NativeWrite::NotWritten;
+    }
+    match platform.read_selection() {
+        SelectionRead::Text(now)
+            if now.focused && now.writable && now.range == *range && now.text == source =>
+        {
+            platform.write_selection(identity, source, result)
+        }
+        _ => NativeWrite::NotWritten,
+    }
+}
+
+/// How long an app may take to act on a paste, and how often to look.
+const PASTE_SETTLES: Duration = Duration::from_millis(300);
+const PASTE_SETTLES_POLL: Duration = Duration::from_millis(25);
+
+/// What became of a paste that was sent. Only the OS is asked: another
+/// synthetic copy could overtake a slow paste. An app that doesn't answer
+/// has confirmed nothing.
+fn paste_outcome<P: Platform + ?Sized>(
+    platform: &P,
+    target: &DesktopTarget,
+    source: &str,
+    sleep: &mut dyn FnMut(Duration),
+) -> PasteDisposition {
+    let Recheck::Native { range } = target.recheck else {
+        return PasteDisposition::Pasted;
+    };
+    let mut outcome = PasteDisposition::Pasted;
+    let polls = PASTE_SETTLES.as_millis() / PASTE_SETTLES_POLL.as_millis();
+    for _ in 0..polls {
+        sleep(PASTE_SETTLES_POLL);
+        outcome = match platform.read_selection() {
+            SelectionRead::Text(now) if now.focused => {
+                if now.range == range && same_text(&now.text, source) {
+                    PasteDisposition::NotAccepted
+                } else {
+                    PasteDisposition::Confirmed
+                }
+            }
+            _ => PasteDisposition::Pasted,
+        };
+        if platform.active_destination_identity() != target.identity {
+            // Whatever was read may belong to another app.
+            return PasteDisposition::Pasted;
+        }
+        if outcome == PasteDisposition::Confirmed {
+            break;
+        }
+    }
+    outcome
+}
+
+struct CopyRequest<'a> {
+    /// Copy only if this destination has the focus; `None`: from whatever
+    /// has it now.
+    from: Option<&'a DestinationIdentity>,
+    with_html: bool,
+}
+
+struct Copied {
+    text: String,
+    html: CopiedHtml,
+    from: Option<DestinationIdentity>,
+}
+
+/// [`copy_selection`] from whatever has the focus, as a snapshot.
+#[cfg(test)]
+pub(crate) fn capture_selection_with<C: DesktopClipboard, P: Platform + ?Sized>(
+    clipboard: &mut C,
+    platform: &P,
+    copy_delay: Duration,
+) -> Result<SelectionSnapshot, TranslateError> {
+    let request = CopyRequest {
+        from: None,
+        with_html: false,
+    };
+    copy_selection(clipboard, platform, copy_delay, request).map(|copied| SelectionSnapshot {
+        selected_text: copied.text,
+        html: None,
+        target: DesktopTarget {
+            identity: copied.from,
+            recheck: Recheck::Copy,
+        },
+        last_highlighted: false,
+    })
+}
+
+/// Read the selection by a synthetic copy: snapshot, copy, read, restore.
 ///
 /// Guards (B21, best-effort):
 /// - Where the platform can inspect formats, a clipboard holding more
 ///   than one plain-text item (or anything it can't inspect) is refused
-///   *before* the copy — restoring it through text/image snapshots would
-///   degrade it. The inspection and the snapshot must see the same
-///   revision, else the capture is refused too.
+///   *before* the copy, unless the platform can put back every part of
+///   it: restoring it through text/image snapshots would degrade it. The
+///   inspection and the snapshot must see the same revision, else the
+///   capture is refused too.
 /// - Where one copy moves the revision by exactly one, a larger jump
 ///   across the copy delay means another app wrote meanwhile: the
 ///   restore *and* the send are skipped (success and error paths alike),
@@ -301,14 +865,21 @@ fn selection_probe_text() -> String {
 ///   after the delay must be the process that owned the foreground window
 ///   before the copy. A mismatch or an unknown owner fails closed the same
 ///   way (no restore, no send).
-pub(crate) fn capture_selection_with<C: DesktopClipboard, P: Platform + ?Sized>(
+fn copy_selection<C: DesktopClipboard, P: Platform + ?Sized>(
     clipboard: &mut C,
     platform: &P,
     copy_delay: Duration,
-) -> Result<SelectionSnapshot, TranslateError> {
+    request: CopyRequest<'_>,
+) -> Result<Copied, TranslateError> {
+    if !wait_for_keys(|| platform.keys_released(), std::thread::sleep) {
+        return Err(TranslateError::KeysHeld);
+    }
     // Destination identity must be captured before Copy: Copy itself can
     // trigger focus changes in applications with custom clipboard handling.
-    let target = DesktopTarget::from_identity(platform.active_destination_identity());
+    let from = match request.from {
+        Some(expected) => Some(expected.clone()),
+        None => platform.active_destination_identity(),
+    };
     let attribute = platform.clipboard_owner_attribution();
     let copy_target = if attribute {
         platform.copy_target_process()
@@ -324,32 +895,49 @@ pub(crate) fn capture_selection_with<C: DesktopClipboard, P: Platform + ?Sized>(
         let Some(baseline) = platform.read_clipboard_baseline() else {
             return Err(TranslateError::ClipboardChangedDuringCapture);
         };
-        if !baseline.plain {
-            return Err(TranslateError::ClipboardNotPlain);
+        if baseline.plain {
+            let original = match baseline.text {
+                Some(text) => ClipboardContents::Text(text),
+                None => ClipboardContents::Empty,
+            };
+            (Some(baseline.revision), Saved::Contents(original))
+        } else {
+            // Read in one locked snapshot again, so its own revision is
+            // the baseline.
+            let Some((rich, Some(revision))) = platform.snapshot_rich_clipboard() else {
+                return Err(TranslateError::ClipboardNotPlain);
+            };
+            if platform.clipboard_revision() != Some(revision) {
+                return Err(TranslateError::ClipboardChangedDuringCapture);
+            }
+            (Some(revision), Saved::Rich(rich))
         }
-        let original = match baseline.text {
-            Some(text) => ClipboardContents::Text(text),
-            None => ClipboardContents::Empty,
-        };
-        (Some(baseline.revision), original)
     } else {
         let before_change_count = platform.clipboard_revision();
-        if platform.clipboard_is_plain() == Some(false) {
-            return Err(TranslateError::ClipboardNotPlain);
-        }
-        let original = clipboard.snapshot()?;
+        let original = if platform.clipboard_is_plain() == Some(false) {
+            match platform.snapshot_rich_clipboard() {
+                None => return Err(TranslateError::ClipboardNotPlain),
+                Some((_, revision)) if revision != before_change_count => {
+                    return Err(TranslateError::ClipboardChangedDuringCapture);
+                }
+                Some((rich, _)) => Saved::Rich(rich),
+            }
+        } else {
+            Saved::Contents(clipboard.snapshot()?)
+        };
         if platform.clipboard_revision() != before_change_count {
             // The inspection and the snapshot saw different clipboards.
             return Err(TranslateError::ClipboardChangedDuringCapture);
         }
         (before_change_count, original)
     };
-    let restore = ClipboardRestoreGuard::new(clipboard, original);
+    let restore = ClipboardRestoreGuard::new(clipboard, platform, original);
     // Linux does not expose a clipboard generation through the platform
-    // seam (and Windows can report none without clipboard access). Put a unique non-secret probe on the clipboard
-    // before Copy so a no-op gesture is distinguishable even when the selected
-    // text happens to equal the user's original clipboard. The restore guard
-    // puts text, image, or empty contents back on every exit path.
+    // seam (and Windows can report none without clipboard access). Put a
+    // unique non-secret probe on the clipboard before Copy so a no-op
+    // gesture is distinguishable even when the selected text happens to
+    // equal the user's original clipboard. The restore guard puts the
+    // original contents back on every exit path.
     let probe = if before_change_count.is_none() {
         let probe = selection_probe_text();
         if let Err(e) = restore.clipboard.write_text(&probe) {
@@ -362,9 +950,14 @@ pub(crate) fn capture_selection_with<C: DesktopClipboard, P: Platform + ?Sized>(
         None
     };
 
-    if let Err(e) = platform.copy_selection_to_clipboard() {
-        // The gesture failed (e.g. Windows timed out waiting for the
-        // hotkey modifiers). Another app may have written meanwhile:
+    let sent = match platform.send_chord(Chord::Copy, from.as_ref()) {
+        Ok(ChordResult::Sent) => Ok(()),
+        Ok(ChordResult::KeysHeld) => Err(TranslateError::KeysHeld),
+        Ok(ChordResult::FocusChanged) => Err(TranslateError::NoSelectedText),
+        Err(error) => Err(error),
+    };
+    if let Err(e) = sent {
+        // The gesture failed. Another app may have written meanwhile:
         // restore only when the clipboard provably still holds what we
         // left there — never over a newer copy.
         if clipboard_still_ours(
@@ -388,10 +981,18 @@ pub(crate) fn capture_selection_with<C: DesktopClipboard, P: Platform + ?Sized>(
             before_change_count,
             copy_target,
             probe,
-            target,
+            CopyRequest {
+                from: from.as_ref(),
+                ..request
+            },
         );
     }
     let read = restore.clipboard.read_copied_text();
+    let html = if request.with_html && read.is_ok() {
+        restore.clipboard.read_copied_html()
+    } else {
+        CopiedHtml::None
+    };
     let after_change_count = platform.clipboard_revision();
     if let (Some(before), Some(after)) = (before_change_count, after_change_count) {
         if platform.clipboard_revision_counts_writes() && after - before > 1 {
@@ -414,9 +1015,10 @@ pub(crate) fn capture_selection_with<C: DesktopClipboard, P: Platform + ?Sized>(
     }
 
     restore.restore_now()?;
-    Ok(SelectionSnapshot {
-        selected_text,
-        target,
+    Ok(Copied {
+        text: selected_text,
+        html,
+        from,
     })
 }
 
@@ -456,19 +1058,19 @@ fn clipboard_still_ours<C: DesktopClipboard, P: Platform + ?Sized>(
 /// inconsistent read, another owner, an unknown owner, a later write —
 /// skips both the restore and the send.
 fn finish_attributed_capture<C: DesktopClipboard, P: Platform + ?Sized>(
-    restore: ClipboardRestoreGuard<'_, C>,
+    restore: ClipboardRestoreGuard<'_, C, P>,
     platform: &P,
     before: Option<i64>,
     copy_target: Option<u32>,
     probe: Option<String>,
-    target: DesktopTarget,
-) -> Result<SelectionSnapshot, TranslateError> {
-    let fail_closed = |restore: ClipboardRestoreGuard<'_, C>, why: &str| {
+    request: CopyRequest<'_>,
+) -> Result<Copied, TranslateError> {
+    let fail_closed = |restore: ClipboardRestoreGuard<'_, C, P>, why: &str| {
         tracing::warn!(?copy_target, why, "skipping clipboard restore and send");
         restore.disarm();
         Err(TranslateError::ClipboardChangedDuringCapture)
     };
-    let Some(snapshot) = platform.read_attributed_clipboard_text() else {
+    let Some(snapshot) = platform.read_attributed_clipboard_text(request.with_html) else {
         return fail_closed(
             restore,
             "clipboard text, owner and revision not read consistently",
@@ -503,11 +1105,12 @@ fn finish_attributed_capture<C: DesktopClipboard, P: Platform + ?Sized>(
         return fail_closed(restore, "clipboard changed after the attributed read");
     }
     match selected {
-        Ok(selected_text) => {
+        Ok(text) => {
             restore.restore_now()?;
-            Ok(SelectionSnapshot {
-                selected_text,
-                target,
+            Ok(Copied {
+                text,
+                html: snapshot.html,
+                from: request.from.cloned(),
             })
         }
         // Nothing usable was copied: the guard puts the original back.
@@ -515,22 +1118,22 @@ fn finish_attributed_capture<C: DesktopClipboard, P: Platform + ?Sized>(
     }
 }
 
-fn paste_if_target_current_with<P: Platform>(
+/// Send the paste keystroke, if `target` still has the focus and no key is
+/// held. No waiting here: the selection was checked a moment ago.
+fn paste_if_target_current_with<P: Platform + ?Sized>(
     platform: &P,
     target: &DesktopTarget,
 ) -> Result<PasteDisposition, TranslateError> {
-    let Some(expected_destination) = target.0.as_ref() else {
+    let (Some(identity), Recheck::Native { .. } | Recheck::Copy) =
+        (target.identity.as_ref(), &target.recheck)
+    else {
         return Ok(PasteDisposition::Unsupported);
     };
-    let Some(current_destination) = platform.active_destination_identity() else {
-        return Ok(PasteDisposition::Unsupported);
-    };
-    if &current_destination != expected_destination {
-        return Ok(PasteDisposition::TargetChanged);
-    }
-
-    platform.paste_from_clipboard()?;
-    Ok(PasteDisposition::Pasted)
+    Ok(match platform.send_chord(Chord::Paste, Some(identity))? {
+        ChordResult::Sent => PasteDisposition::Pasted,
+        // With Alt down, for example, a window switch is under way.
+        ChordResult::KeysHeld | ChordResult::FocusChanged => PasteDisposition::TargetChanged,
+    })
 }
 
 #[cfg(test)]

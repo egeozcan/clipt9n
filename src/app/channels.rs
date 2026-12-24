@@ -203,6 +203,7 @@ impl super::ClipApp {
             crate::tray::ID_JOB_SHOW => self.dispatch_show_job(ctx),
             crate::tray::ID_JOB_CANCEL => self.dispatch_cancel_job(ctx),
             crate::tray::ID_HELD => self.dispatch_open_held(ctx),
+            crate::tray::ID_REPLACED_COPY => self.copy_last_replaced(),
             other => {
                 tracing::debug!(id = %other, "tray menu event (handler not yet wired)");
             }

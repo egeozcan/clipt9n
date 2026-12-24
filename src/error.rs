@@ -41,12 +41,18 @@ pub enum TranslateError {
     /// the path for display.
     FileConflict(String),
     /// Selection capture refused before copying: the clipboard holds
-    /// more than one plain-text item (rich text, files, images, several
-    /// items), which a copy + restore could degrade.
+    /// something (files, several items, an app's own format) that a copy
+    /// and restore would degrade.
     ClipboardNotPlain,
     /// Another app wrote to the clipboard while the selection was being
     /// copied. Neither the restore nor the send happened.
     ClipboardChangedDuringCapture,
+    /// The focused field hides its text (a password field).
+    ProtectedField,
+    NoSelectedText,
+    /// A key of the shortcut was held for too long to send another
+    /// keystroke.
+    KeysHeld,
 }
 
 impl fmt::Display for TranslateError {
@@ -80,8 +86,11 @@ impl fmt::Display for TranslateError {
             Self::FileConflict(path) => format!(
                 "{path} changed on disk since it was loaded; nothing was saved"
             ),
-            Self::ClipboardNotPlain => "the clipboard holds more than plain text, so it was left untouched; copy the text yourself, then try again".to_string(),
+            Self::ClipboardNotPlain => "the clipboard holds content that clipt9n can't put back, so it was left untouched".to_string(),
             Self::ClipboardChangedDuringCapture => "another app changed the clipboard while the selection was being copied; nothing was sent and the clipboard was left as is".to_string(),
+            Self::ProtectedField => "this field is protected, so its text was not read".to_string(),
+            Self::NoSelectedText => "no text is selected".to_string(),
+            Self::KeysHeld => "the shortcut keys are still pressed; release them and try again".to_string(),
         };
         f.write_str(&bounded_sanitized(&raw))
     }
@@ -128,11 +137,14 @@ impl TranslateError {
             Self::SetupWizard(_) => "setup could not finish".into(),
             Self::FileConflict(_) => "a file changed on disk; nothing was saved".into(),
             Self::ClipboardNotPlain => {
-                "the clipboard holds more than plain text, so it was left untouched".into()
+                "the clipboard holds content that clipt9n can't put back".into()
             }
             Self::ClipboardChangedDuringCapture => {
                 "another app changed the clipboard during the copy".into()
             }
+            Self::ProtectedField => "the field is protected".into(),
+            Self::NoSelectedText => "no text is selected".into(),
+            Self::KeysHeld => "the shortcut keys were still pressed".into(),
         }
     }
 }

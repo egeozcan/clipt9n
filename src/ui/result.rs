@@ -16,6 +16,9 @@ use crate::ui::widgets::{self, Icon, Kind, Tone};
 /// View model for the Review result window.
 #[derive(Debug, Clone, Default)]
 pub struct ResultModel {
+    /// `result_text` is the text from before a replacement, not a result:
+    /// it has no source of its own to show.
+    pub original: bool,
     /// The result text.
     pub result_text: String,
     /// The action that produced it ("Translate to Deutsch").
@@ -38,6 +41,9 @@ pub const COPY_FAILED: &str =
 /// Banner text when an automatic copy was skipped because the clipboard
 /// changed after the source was captured (spec §5).
 pub const CLIPBOARD_CHANGED: &str = "You copied something else meanwhile — result held";
+
+/// Banner over the text that an unconfirmed replacement was made from.
+pub const BEFORE_REPLACEMENT: &str = "This is the text before the last replacement.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResultOutcome {
@@ -72,7 +78,12 @@ const SOURCE_BLOCK: f32 = 84.0;
 pub fn draw(ui: &mut egui::Ui, model: &ResultModel) -> Option<ResultOutcome> {
     let mut clicked = None;
     widgets::transient_window(ui, |ui| {
-        widgets::header(ui, "Review result", Some(&model.action_label), |_| {});
+        let title = if model.original {
+            "Original text"
+        } else {
+            "Review result"
+        };
+        widgets::header(ui, title, Some(&model.action_label), |_| {});
         widgets::with_footer(
             ui,
             &[("Enter", "copy"), ("Esc", "later")],
@@ -118,9 +129,13 @@ fn body(ui: &mut egui::Ui, model: &ResultModel) {
                 .ctx()
                 .data(|d| d.get_temp::<bool>(source_open_id()).unwrap_or(false));
             // Space left for the result card after the fixed rows below.
-            let below = theme::control_height(ui.ctx())
-                + space::S
-                + if open { SOURCE_BLOCK + space::S } else { 0.0 };
+            let below = if model.original {
+                0.0
+            } else {
+                theme::control_height(ui.ctx())
+                    + space::S
+                    + if open { SOURCE_BLOCK + space::S } else { 0.0 }
+            };
             let card_h = (ui.available_height() - below).max(48.0);
             let w = ui.available_width();
             egui::Frame::new()
@@ -144,6 +159,9 @@ fn body(ui: &mut egui::Ui, model: &ResultModel) {
                             );
                         });
                 });
+            if model.original {
+                return;
+            }
             let toggle = ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = space::S;
                 let toggle = widgets::button(
@@ -244,6 +262,7 @@ mod tests {
             source_text: "Guten Morgen.".into(),
             banner: Some(CLIPBOARD_CHANGED.into()),
             item_id: 1,
+            original: false,
         };
         let mut harness = Harness::builder()
             .with_context_setup(crate::ui::theme::install)
@@ -333,6 +352,7 @@ mod tests {
             source_text: "Hello".into(),
             banner: banner.map(String::from),
             item_id: 1,
+            original: false,
         }
     }
 

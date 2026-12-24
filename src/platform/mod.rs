@@ -4,10 +4,19 @@
 
 use crate::error::TranslateError;
 
-/// Opaque identity for the exact desktop destination that currently owns
-/// keyboard focus. On macOS this retains the Accessibility focused-window and
-/// focused-UI-element identities. Platforms that cannot provide a reliable
-/// identity return `None` instead of constructing this value.
+pub(crate) mod selection;
+pub use selection::{
+    Chord, ChordResult, CopiedHtml, Gestures, NativeSelection, NativeWrite, NoWrite, RichClipboard,
+    SelectionRead,
+};
+
+/// Opaque identity for the desktop destination that currently owns keyboard
+/// focus, as exact as the OS can tell. On macOS this retains the
+/// Accessibility focused-window and focused-UI-element identities. Where
+/// two fields of one window look the same to the OS, so do their
+/// identities; replacing text therefore also needs the selection check
+/// (`desktop_io`). Platforms that cannot provide a reliable identity return
+/// `None` instead of constructing this value.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DestinationIdentity(DestinationIdentityInner);
 
@@ -35,6 +44,17 @@ impl DestinationIdentity {
             destination_id,
         })
     }
+
+    /// Names the app for the rest of this session, however many of its
+    /// windows get the focus.
+    pub fn app_key(&self) -> u64 {
+        match self.0 {
+            #[cfg(target_os = "macos")]
+            DestinationIdentityInner::MacOs(ref identity) => identity.app_key(),
+            #[cfg(test)]
+            DestinationIdentityInner::Test { process_id, .. } => process_id as u64,
+        }
+    }
 }
 
 /// The clipboard's text, its owner and its revision, read as **one**
@@ -46,6 +66,8 @@ impl DestinationIdentity {
 pub struct AttributedClipboardText {
     /// The text; `None` when the clipboard holds no text format.
     pub text: Option<String>,
+    /// The HTML next to it, if it was asked for.
+    pub html: CopiedHtml,
     /// Process owning the clipboard (its owner window's process).
     pub owner: Option<u32>,
     /// `clipboard_revision` the text and owner belong to.
@@ -141,16 +163,85 @@ pub trait Platform {
         SelectionAutomation::Supported
     }
 
+    /// Read the selected text of the focused app through the OS, without
+    /// touching the clipboard. Bounded: an app that doesn't answer in time
+    /// is `Unavailable`.
+    fn read_selection(&self) -> SelectionRead {
+        SelectionRead::Unavailable
+    }
+
+    /// Which keystrokes are harmless in the focused app.
+    fn gestures(&self) -> Gestures {
+        Gestures::CopyAndPaste
+    }
+
+    /// Replace the selected text of the control `at` through the OS, if it
+    /// still is `expected`. Never writes more than once.
+    fn write_selection(
+        &self,
+        at: &DestinationIdentity,
+        expected: &str,
+        replacement: &str,
+    ) -> NativeWrite {
+        let _ = (at, expected, replacement);
+        NativeWrite::NotWritten
+    }
+
+    /// Every format of a clipboard that holds more than plain text, with
+    /// the revision it was read at. `None` when a part of it couldn't be
+    /// put back exactly; it must then be left alone.
+    fn snapshot_rich_clipboard(&self) -> Option<(RichClipboard, Option<i64>)> {
+        None
+    }
+
+    /// Put back what [`Self::snapshot_rich_clipboard`] saved.
+    fn restore_rich_clipboard(&self, saved: &RichClipboard) -> Result<(), TranslateError> {
+        let _ = saved;
+        Err(TranslateError::Internal(
+            "restoring formatted clipboard content is not implemented on this platform".into(),
+        ))
+    }
+
+    /// Whether no key is down that would change what a synthetic keystroke
+    /// means (or, on X11, keep it from arriving).
+    fn keys_released(&self) -> bool {
+        true
+    }
+
+    /// Send the copy or paste keystroke, but only to `expected` and only
+    /// with no other key held. Never waits: waiting between the check and
+    /// the keystroke would give the focus time to move. `expected` is
+    /// `None` only for a first copy where the OS can't name the window.
+    fn send_chord(
+        &self,
+        chord: Chord,
+        expected: Option<&DestinationIdentity>,
+    ) -> Result<ChordResult, TranslateError> {
+        if expected.is_some() && self.active_destination_identity().as_ref() != expected {
+            return Ok(ChordResult::FocusChanged);
+        }
+        if !self.keys_released() {
+            return Ok(ChordResult::KeysHeld);
+        }
+        match chord {
+            Chord::Copy => self.copy_selection_to_clipboard()?,
+            Chord::Paste => self.paste_from_clipboard()?,
+        }
+        Ok(ChordResult::Sent)
+    }
+
     /// Ask the foreground app to copy its current selection to the system
     /// clipboard. This intentionally performs only the copy gesture; callers
-    /// decide whether and how to restore prior clipboard contents.
+    /// decide whether and how to restore prior clipboard contents. Use
+    /// [`Self::send_chord`], which checks first where the keystroke goes.
     fn copy_selection_to_clipboard(&self) -> Result<(), TranslateError> {
         Err(TranslateError::Internal(
             "selected-text capture is not implemented on this platform".into(),
         ))
     }
 
-    /// Ask the foreground app to paste from the system clipboard.
+    /// Ask the foreground app to paste from the system clipboard. Use
+    /// [`Self::send_chord`], which checks first where the keystroke goes.
     fn paste_from_clipboard(&self) -> Result<(), TranslateError> {
         Err(TranslateError::Internal(
             "clipboard paste is not implemented on this platform".into(),
@@ -209,12 +300,14 @@ pub trait Platform {
         None
     }
 
-    /// Text, owner and revision as one snapshot ([`AttributedClipboardText`]).
+    /// Text (with the HTML next to it, if asked for), owner and revision
+    /// as one snapshot ([`AttributedClipboardText`]).
     /// `None` when they can't be read consistently (the clipboard changed
     /// during the read, couldn't be opened, or its text couldn't be read);
     /// attribution then fails closed. Only consulted where
     /// [`Self::clipboard_owner_attribution`] is true.
-    fn read_attributed_clipboard_text(&self) -> Option<AttributedClipboardText> {
+    fn read_attributed_clipboard_text(&self, with_html: bool) -> Option<AttributedClipboardText> {
+        let _ = with_html;
         None
     }
 
@@ -226,8 +319,9 @@ pub trait Platform {
         None
     }
 
-    /// Identity of the exact focused paste destination, when it can be
-    /// captured and revalidated reliably. Returning `None` makes inline
+    /// Identity of the focused paste destination, as exact as the OS can
+    /// tell, when it can be captured and revalidated reliably. Replacing
+    /// also needs the selection check. Returning `None` makes inline
     /// replacement clipboard-only; callers must never fall back to a PID.
     fn active_destination_identity(&self) -> Option<DestinationIdentity> {
         None

@@ -217,7 +217,9 @@ the field. X11 focus `None` or `PointerRoot` gives no identity. `fn app_key(&sel
 resource base) serves the once-per-app hint. The trait doc changes from "exact element" to "as exact as the OS can tell;
 replacing also needs the selection check".
 
-`AttributedClipboardText` gains `html: Option<String>`, read inside the same locked session (Windows).
+`AttributedClipboardText` gains `html: CopiedHtml`, read inside the same locked session (Windows).
+`enum CopiedHtml { None, Html(String), Unreadable }`: HTML that is there but can't be read may hold a picture, so it means
+`Never(Unsafe)`, not "plain text".
 
 ### 5.2 Verified write (same file, pure, tested on every OS)
 
@@ -263,27 +265,29 @@ trait DesktopIo {
     fn capture_selection(&mut self, purpose: CapturePurpose, copy_delay: Duration) -> Result<SelectionSnapshot, TranslateError>;
     fn write_selection(&mut self, target: &DesktopTarget, source: &str, result: &str) -> NativeWrite;
     fn check_selection(&mut self, target: &DesktopTarget, source: &str, copy_delay: Duration) -> SelectionCheck;
-    fn write_clipboard_html(&mut self, text: &str, html: &str) -> Result<(), TranslateError>;
+    fn write_clipboard_html(&mut self, text: &str, html: &str) -> Result<(), TranslateError>; // with §6
     fn paste_if_target_current(&mut self, target: &DesktopTarget, source: &str) -> Result<PasteDisposition, TranslateError>;
     // write_clipboard, read_clipboard_text, clipboard_revision, clipboard_print unchanged
 }
 ```
 
-- `capture_selection_with(clipboard, platform, delay)` stays as **the copy route**, with every B21 guard. New: it waits for
-  the keys, then takes the identity, then `send_chord(Copy, identity)`. And `clipboard_is_plain() == Some(false)` now tries
-  `snapshot_rich_clipboard()`; `None`, or a revision that moved, refuses exactly as today.
-  `ClipboardContents::Rich(RichClipboard)` is restored through the platform. An inner variant with `want_html` serves Replace.
-- `capture_with(open_clipboard, platform, purpose, delay)` is the tree in §5.4. The clipboard is opened lazily,
-  so a native read never touches it.
+- `copy_selection(clipboard, platform, delay, request)` is **the copy route**, with every B21 guard (`capture_selection_with`
+  stays as its test entry). New: it waits for the keys, then takes the identity, then `send_chord(Copy, identity)`. And
+  `clipboard_is_plain() == Some(false)` now tries `snapshot_rich_clipboard()`; `None`, or a revision that moved, refuses
+  exactly as today. A rich clipboard is restored through the platform. The request says whether HTML is wanted (Replace),
+  and which destination has to have the focus (the check).
+- `capture_with(open_clipboard, platform, purpose, mode, delay)` is the tree in §5.4. The clipboard is opened lazily,
+  so a native read never touches it. `mode` is `--selection` (§5.9).
 - `check_selection` waits for the keys first, then compares the identity: no keystroke goes to an app the user moved to.
-  `Recheck::Copy` calls `capture_selection_with` again, so it inherits its restore and foreign-write rules. No second
-  clipboard state machine exists.
+  `Recheck::Copy` runs the copy route again, so it inherits its restore and foreign-write rules. No second
+  clipboard state machine exists. A clipboard that can't be put back now, but could at capture, counts as `ClipboardChanged`;
+  a control that no longer answers the native read as `Different`.
 - `paste_if_target_current` is `send_chord(Paste, identity)` and has no wait of its own, so no 500 ms can pass between the
   selection check and the paste.
 - `same_text(a, b)`: equal after CRLF/CR → LF and dropping one trailing line break. Native writes compare exactly.
 - After a paste with `Recheck::Native`, the OS is polled for 300 ms: source no longer selected → `Confirmed`,
-  still selected → `NotAccepted`. With `Recheck::Copy` the answer is `Pasted`: another copy could overtake a slow
-  paste, so none is sent.
+  still selected → `NotAccepted`, no answer → `Pasted`. With `Recheck::Copy` the answer is `Pasted`: another copy could
+  overtake a slow paste, so none is sent.
 
 ### 5.4 Capture decision tree
 
@@ -299,7 +303,8 @@ read_selection()                                        bounded: AX 300 ms in to
 ├─ gestures = Neither                       → PRIMARY text, last_highlighted | none: NoSelectedText. No Ctrl+C
 └─ copy route
    ├─ copied                                → use it, with HTML for Replace. Recheck:
-   │                                          CopyOnly(why) → Never(why); whole-line copy → Never(Unsafe)
+   │                                          CopyOnly(why) → Never(why); whole-line copy → Never(Unsafe);
+   │                                          HTML that can't be read → Never(Unsafe)
    │                                          a focused read has the same text → Native, else Copy
    ├─ ClipboardNotPlain, Picker, PRIMARY    → use PRIMARY, last_highlighted
    └─ otherwise                             → error; PRIMARY is not used
@@ -336,7 +341,7 @@ write_selection                    only for Recheck::Native, and focus, range an
 clipboard changed since capture    → hold (existing rule)
 check_selection
 ├─ ClipboardChanged               → hold
-├─ any other                      → new clipboard mark, write result (HTML + text if §6 produced it), history
+├─ any other                      → new clipboard mark if the check copied, write result (HTML + text if §6 produced it), history
 │    write failed / mark changed  → hold
 ├─ Same                           → paste → Confirmed / Pasted / NotAccepted / TargetChanged; remember original if pasted
 ├─ Different                      → "The window or the selection changed…"
@@ -347,8 +352,9 @@ check_selection
   `HeldKind::Original` holds the source of an unconfirmed write; Copy on it adds nothing to History, Quit treats it like any
   other held item.
 - `TrayActivity` gains `replaced: bool` and the item id `clipt9n.replaced.copy`.
-- History insertion moves out of `write_result_if_unchanged`'s success path into a shared `record_delivered(job, text)`,
-  called once per delivery.
+- History insertion moves out of `write_result_if_unchanged`'s success path to its callers (`schedule_history_insert`),
+  once per delivery.
+- A keystroke that fails with an error is told like `No(Unsafe)`; today it is only logged.
 - The confirmed long selection goes through `submit_job`, so rate limit and cancel behave as for the picker. A clipboard mark
   is taken before the window opens. If the text is one part, its formatting reaches the clipboard too (§6).
 - `prompt::SourceKind` gains `LastHighlighted`.
@@ -461,8 +467,8 @@ check_selection
 
 ### 5.9 Escape hatch and logs
 
-`clipt9n --selection=copy` makes `read_selection` return `Unavailable` and `write_selection` `NotWritten`, now and at later
-starts; `--selection=auto` undoes it. If one app misbehaves in the field, the user is back on copy and paste, with the
+With `clipt9n --selection=copy` the capture never asks the OS for the selection, so nothing is checked or written that way
+either, now and at later starts; `--selection=auto` undoes it. If one app misbehaves in the field, the user is back on copy and paste, with the
 stricter check, without an update. It is stored in `state.toml` like `--show-tray` (`selection = "copy"`, a scalar, so
 declared before `[tray]`). `config.toml` would be the wrong place: `deny_unknown_fields` would make 0.2.0 refuse the
 file. 0.2.0 ignores the state key and drops it at its next save. An unknown value counts as `auto` with a log line (its own

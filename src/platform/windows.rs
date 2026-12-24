@@ -27,9 +27,6 @@ const MODIFIER_KEYS: [u16; 5] = [
     VK_LEFT_WINDOWS_VALUE,
     VK_RIGHT_WINDOWS_VALUE,
 ];
-const MODIFIER_RELEASE_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(500);
-const MODIFIER_RELEASE_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(10);
-const MODIFIER_RELEASE_MAX_WAITS: usize = 50;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct KeyboardInputSpec {
@@ -96,40 +93,24 @@ fn cleanup_for_inserted_prefix(
 
 fn send_keyboard_inputs_with(
     inputs: &[KeyboardInputSpec],
-    max_waits: usize,
-    mut modifiers_are_down: impl FnMut() -> bool,
-    mut sleep: impl FnMut(std::time::Duration),
     mut insert: impl FnMut(&[KeyboardInputSpec]) -> usize,
 ) -> Result<(), crate::error::TranslateError> {
-    for wait in 0..=max_waits {
-        if !modifiers_are_down() {
-            let inserted = insert(inputs);
-            if inserted == inputs.len() {
-                return Ok(());
-            }
-
-            let cleanup = cleanup_for_inserted_prefix(inputs, inserted);
-            let cleanup_inserted = if cleanup.is_empty() {
-                0
-            } else {
-                insert(&cleanup)
-            };
-            return Err(crate::error::TranslateError::Internal(format!(
-                "SendInput inserted {inserted} of {} keyboard events; cleanup inserted \
-                 {cleanup_inserted} of {} key-release events. Release any stuck keys and try again",
-                inputs.len(),
-                cleanup.len()
-            )));
-        }
-        if wait == max_waits {
-            return Err(crate::error::TranslateError::Internal(format!(
-                "Windows hotkey modifiers remained pressed for {} ms; release Ctrl, Alt, Shift, or Windows keys and try again",
-                MODIFIER_RELEASE_TIMEOUT.as_millis()
-            )));
-        }
-        sleep(MODIFIER_RELEASE_POLL_INTERVAL);
+    let inserted = insert(inputs);
+    if inserted == inputs.len() {
+        return Ok(());
     }
-    unreachable!("bounded modifier wait always returns")
+    let cleanup = cleanup_for_inserted_prefix(inputs, inserted);
+    let cleanup_inserted = if cleanup.is_empty() {
+        0
+    } else {
+        insert(&cleanup)
+    };
+    Err(crate::error::TranslateError::Internal(format!(
+        "SendInput inserted {inserted} of {} keyboard events; cleanup inserted \
+         {cleanup_inserted} of {} key-release events. Release any stuck keys and try again",
+        inputs.len(),
+        cleanup.len()
+    )))
 }
 
 #[cfg(target_os = "windows")]
@@ -178,13 +159,7 @@ fn insert_native_keyboard_inputs(inputs: &[KeyboardInputSpec]) -> usize {
 fn send_keyboard_inputs(inputs: &[KeyboardInputSpec]) -> Result<(), crate::error::TranslateError> {
     #[cfg(target_os = "windows")]
     {
-        send_keyboard_inputs_with(
-            inputs,
-            MODIFIER_RELEASE_MAX_WAITS,
-            native_modifiers_are_down,
-            std::thread::sleep,
-            insert_native_keyboard_inputs,
-        )
+        send_keyboard_inputs_with(inputs, insert_native_keyboard_inputs)
     }
     #[cfg(not(target_os = "windows"))]
     {
@@ -278,6 +253,17 @@ impl Platform for WindowsPlatform {
         }
     }
 
+    fn keys_released(&self) -> bool {
+        #[cfg(target_os = "windows")]
+        {
+            !native_modifiers_are_down()
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            true
+        }
+    }
+
     fn copy_selection_to_clipboard(&self) -> Result<(), crate::error::TranslateError> {
         send_keyboard_inputs(&copy_chord_inputs())
     }
@@ -357,13 +343,17 @@ impl Platform for WindowsPlatform {
         }
     }
 
-    fn read_attributed_clipboard_text(&self) -> Option<super::AttributedClipboardText> {
+    fn read_attributed_clipboard_text(
+        &self,
+        with_html: bool,
+    ) -> Option<super::AttributedClipboardText> {
         #[cfg(target_os = "windows")]
         {
-            attributed_clipboard_text()
+            attributed_clipboard_text(with_html)
         }
         #[cfg(not(target_os = "windows"))]
         {
+            let _ = with_html;
             None
         }
     }
@@ -493,7 +483,7 @@ fn formats_are_plain(formats: &[u32]) -> bool {
 /// right before restoring. Fails closed (`None`) on any error, including
 /// text that is announced but can't be read.
 #[cfg(target_os = "windows")]
-fn attributed_clipboard_text() -> Option<super::AttributedClipboardText> {
+fn attributed_clipboard_text(_with_html: bool) -> Option<super::AttributedClipboardText> {
     locked_clipboard_read(false).map(|(_, read)| read)
 }
 
@@ -576,6 +566,7 @@ fn locked_clipboard_read(
             formats.flatten(),
             super::AttributedClipboardText {
                 text: text?,
+                html: super::CopiedHtml::None,
                 owner,
                 revision: i64::from(revision),
             },
@@ -621,113 +612,21 @@ mod tests {
     use std::cell::{Cell, RefCell};
 
     #[test]
-    fn already_released_modifiers_inject_without_sleeping() {
-        let checks = Cell::new(0);
-        let sleeps = Cell::new(0);
-        let injections = Cell::new(0);
-        let inputs = copy_chord_inputs();
-
-        let result = send_keyboard_inputs_with(
-            &inputs,
-            MODIFIER_RELEASE_MAX_WAITS,
-            || {
-                checks.set(checks.get() + 1);
-                false
-            },
-            |_| sleeps.set(sleeps.get() + 1),
-            |batch| {
-                injections.set(injections.get() + 1);
-                batch.len()
-            },
-        );
-
-        assert!(result.is_ok());
-        assert_eq!(checks.get(), 1);
-        assert_eq!(sleeps.get(), 0);
-        assert_eq!(injections.get(), 1);
-    }
-
-    #[test]
-    fn modifiers_releasing_before_timeout_then_injects() {
-        let checks = Cell::new(0);
-        let sleeps = Cell::new(0);
-        let injections = Cell::new(0);
-        let inputs = paste_chord_inputs();
-
-        let result = send_keyboard_inputs_with(
-            &inputs,
-            MODIFIER_RELEASE_MAX_WAITS,
-            || {
-                let check = checks.get();
-                checks.set(check + 1);
-                check < 2
-            },
-            |_| sleeps.set(sleeps.get() + 1),
-            |batch| {
-                injections.set(injections.get() + 1);
-                batch.len()
-            },
-        );
-
-        assert!(result.is_ok());
-        assert_eq!(checks.get(), 3);
-        assert_eq!(sleeps.get(), 2);
-        assert_eq!(injections.get(), 1);
-    }
-
-    #[test]
-    fn modifier_release_timeout_returns_actionable_error_without_injection() {
-        let checks = Cell::new(0);
-        let sleeps = Cell::new(0);
-        let injections = Cell::new(0);
-        let inputs = copy_chord_inputs();
-
-        let error = send_keyboard_inputs_with(
-            &inputs,
-            MODIFIER_RELEASE_MAX_WAITS,
-            || {
-                checks.set(checks.get() + 1);
-                true
-            },
-            |_| sleeps.set(sleeps.get() + 1),
-            |batch| {
-                injections.set(injections.get() + 1);
-                batch.len()
-            },
-        )
-        .unwrap_err();
-
-        assert_eq!(checks.get(), MODIFIER_RELEASE_MAX_WAITS + 1);
-        assert_eq!(sleeps.get(), MODIFIER_RELEASE_MAX_WAITS);
-        assert_eq!(injections.get(), 0);
-        assert!(error
-            .to_string()
-            .contains("release Ctrl, Alt, Shift, or Windows"));
-        assert!(error.to_string().contains("try again"));
-    }
-
-    #[test]
     fn partial_insertion_attempts_key_up_cleanup_and_reports_counts() {
         let inputs = copy_chord_inputs();
         let batches = RefCell::new(Vec::<Vec<KeyboardInputSpec>>::new());
         let calls = Cell::new(0);
 
-        let error = send_keyboard_inputs_with(
-            &inputs,
-            0,
-            || false,
-            |_| unreachable!("already released"),
-            |batch| {
-                batches.borrow_mut().push(batch.to_vec());
-                let call = calls.get();
-                calls.set(call + 1);
-                if call == 0 {
-                    2
-                } else {
-                    batch.len()
-                }
-            },
-        )
+        let error = send_keyboard_inputs_with(&inputs, |batch| {
+            batches.borrow_mut().push(batch.to_vec());
+            let call = calls.get();
+            calls.set(call + 1);
+            if call == 0 {
+                2
+            } else {
+                batch.len()
+            }
+        })
         .unwrap_err();
 
         assert_eq!(

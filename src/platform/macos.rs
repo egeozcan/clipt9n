@@ -304,6 +304,12 @@ pub(super) struct MacOsDestinationIdentity {
     focused_ui_element: RetainedAxElement,
 }
 
+impl MacOsDestinationIdentity {
+    pub(super) fn app_key(&self) -> u64 {
+        self.process_id as u64
+    }
+}
+
 impl Clone for MacOsDestinationIdentity {
     fn clone(&self) -> Self {
         Self {
