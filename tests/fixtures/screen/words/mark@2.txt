@@ -1,0 +1,45 @@
+look Normal en de tr ja
+line
+G 16 23 60 44 The
+G 70 23 130 44 lease
+G 140 29 190 44 runs
+G 199 23 232 44 for
+G 240 23 320 44 twelve
+G 330 23 426 44 months.
+G 437 23 507 45 Either
+G 515 23 563 45 side
+G 572 29 622 49 may
+G 630 23 673 45 end
+G 683 23 698 45 it
+G 706 23 758 45 with
+G 767 23 832 45 three
+G 841 23 931 45 months
+G 940 23 964 45 of
+line
+G 18 67 98 92 notice,
+G 108 67 127 88 in
+G 136 67 227 93 writing,
+G 237 67 311 88 unless
+G 321 69 369 88 rent
+G 378 67 394 88 is
+G 403 67 508 88 overdue.
+G 519 67 605 93 Repairs
+G 615 67 685 88 under
+G 693 67 767 93 eighty
+G 775 73 841 88 euros
+G 850 74 887 88 are
+G 897 67 946 93 paid
+G 957 67 984 93 by
+G 991 67 1030 88 the
+line
+G 17 113 102 135 tenant,
+B 113 111 245 137 (Elemeleri
+G 255 111 282 137 by
+G 290 111 329 132 the
+G 338 118 414 132 owner
+G 422 111 496 132 within
+B 506 111 641 132 ARA
+G 652 113 700 132 Pets
+G 710 111 767 132 need
+G 778 111 915 137 permission.
+unread 0

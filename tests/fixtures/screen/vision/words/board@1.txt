@@ -1,0 +1,28 @@
+look Normal en de fr it es pt zh ko ja ru uk th vi ar
+whole
+G 16.241379 19.23077 63.31034 34.846153 Waiting
+whole
+G 27.224136 53.5 141.75862 67.63846 Order new door signs
+whole
+G 28.793106 70.761536 68.01724 83.253845 Office
+whole
+G 27.224136 116 180.98276 130.1 Call the roofer about the leak
+whole
+G 33.5 134.78462 68.01724 148.83846 Urgent
+whole
+G 249.98413 19.057594 331.63657 35.01933 Working on it
+whole
+G 257.96667 51.5 400.53333 70 Translate the visitor guide
+whole
+G 265.7069 70.761536 292.3793 84.815384 Text
+whole
+G 261 115.25373 397.5 130.5 Repaint the bicycle stand
+whole
+G 265.7069 134.78462 306.5 147.27692 Outside
+whole
+G 483.59677 16.976522 537.3342 33.977325 Finished
+whole
+G 491.63794 52 675.2069 69.2 Replace batteries in smoke alarms
+whole
+G 496.34482 70.761536 534 84.815384 Safety
+unread 0

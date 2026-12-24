@@ -1,0 +1,5 @@
+ja@2 96.0 96.0
+jaset@1 93.2 93.2 # a few characters misread; Windows does not tell how sure it is
+jnews@1 97.2 97.2
+ko_mail@1 0.0 0.0
+zh@2 62.9 62.9

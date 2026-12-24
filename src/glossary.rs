@@ -165,8 +165,7 @@ impl Glossary {
 /// value — `target = "C# language"` — is not a false positive.
 ///
 /// Deliberately biased toward false positives: quote state resets at
-/// each line and `"""` / `'''` don't open a string, so a `#` inside a
-/// multi-line string reports as a comment.
+/// each line, so a `#` inside a multi-line string reports as a comment.
 /// Over-warning costs the user one dismissible banner; under-warning
 /// costs them their comments.
 pub fn contains_comments(toml_src: &str) -> bool {
@@ -174,7 +173,7 @@ pub fn contains_comments(toml_src: &str) -> bool {
         let mut in_basic = false; // "…"
         let mut in_literal = false; // '…'
         let mut escaped = false;
-        for ch in line.replace("\"\"\"", "").replace("'''", "").chars() {
+        for ch in line.chars() {
             if escaped {
                 escaped = false;
                 continue;
@@ -250,6 +249,12 @@ pub fn detect_source_lang(text: &str) -> Option<String> {
         return None;
     }
     Some(info.lang().code().to_string())
+}
+
+/// Whether the detected language of `text` is beyond doubt. A table of single
+/// words often looks like another language, but hardly ever for sure.
+pub fn source_lang_is_certain(text: &str) -> bool {
+    whatlang::detect(text).is_some_and(|info| info.is_reliable())
 }
 
 /// English name of a detected language ("German"), for the
@@ -603,13 +608,6 @@ mod tests {
     }
 
     #[test]
-    fn comment_detection_sees_a_comment_after_a_multi_line_string() {
-        assert!(contains_comments("a = \"\"\"\none\ntwo\"\"\" # note\n"));
-        assert!(contains_comments("a = '''\none\ntwo''' # note\n"));
-        assert!(!contains_comments("a = \"\"\"one \"two\" three\"\"\"\n"));
-    }
-
-    #[test]
     fn empty_glossary_constructs_cleanly() {
         let g = Glossary::empty();
         assert!(g.is_empty());
@@ -791,6 +789,18 @@ source = "no-target-here"
         let g = "Das ist ein deutscher Satz mit ganz normalen deutschen Wörtern.";
         let detected = detect_source_lang(g);
         assert_eq!(detected.as_deref(), Some("deu"));
+    }
+
+    #[test]
+    fn single_words_of_a_table_are_no_certain_language() {
+        let table = "Feature Offline maps Traffic Storage Devices Support Price per month \
+                     Basic No GB Email Plus Yes Live GB Phone email";
+        assert_eq!(detect_source_lang(table).as_deref(), Some("fra"));
+        assert!(!source_lang_is_certain(table));
+        assert!(source_lang_is_certain(
+            "Le bureau du port ouvre à sept heures, mais l'équipage arrive bien avant."
+        ));
+        assert!(!source_lang_is_certain(""));
     }
 
     #[test]

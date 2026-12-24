@@ -1,0 +1,65 @@
+look Normal en de tr ja
+line
+G 16 18 109 42 Montag
+line
+G 16 129 119 155 Dienstag
+line
+G 16 242 97 268 Freitag
+line
+G 174 16 291 42 Reinigung
+G 300 16 339 37 der
+G 446 18 496 37 Frau
+G 507 16 568 37 Holm
+line
+G 173 59 262 78 Fenster
+G 271 57 314 78 und
+G 323 58 390 78 Türen
+line
+G 174 129 268 155 Prüfung
+G 276 129 315 150 der
+G 446 131 498 150 Herr
+G 507 129 554 150 Lind
+line
+G 173 170 269 196 Heizung
+G 278 170 305 191 im
+G 316 170 382 191 Keller
+line
+G 173 242 285 268 Lieferung
+G 293 248 335 263 von
+G 446 242 512 263 Firma
+G 523 242 602 263 Brandt
+line
+G 174 283 248 309 Papier
+look Normal de en tr
+line
+G 16 18 109 42 Montag
+line
+G 16 129 119 155 Dienstag
+line
+G 16 242 97 268 Freitag
+line
+G 174 16 291 42 Reinigung
+G 300 16 339 37 der
+G 446 18 496 37 Frau
+G 507 16 568 37 Holm
+line
+G 173 59 262 78 Fenster
+G 271 57 314 78 und
+G 323 58 390 78 Türen
+line
+G 174 129 268 155 Prüfung
+G 276 129 315 150 der
+G 446 131 498 150 Herr
+G 507 129 554 150 Lind
+line
+G 173 170 269 196 Heizung
+G 278 170 305 191 im
+G 316 170 382 191 Keller
+line
+G 173 242 285 268 Lieferung
+G 293 248 335 263 von
+G 446 242 512 263 Firma
+G 523 242 602 263 Brandt
+line
+G 174 283 248 309 Papier
+unread 0

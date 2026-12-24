@@ -1,0 +1,129 @@
+look Normal en de tr ja
+line
+G 9 8.5 80 18 Malerbetrieb
+G 84.5 8.5 113.5 18.5 Kühn
+line
+G 9 23 83.5 33 Lindenstraße
+G 88 24 94 33.5 8
+line
+G 8.5 39 44 48.5 50674
+G 48.5 38.5 73 48.5 Köln
+line
+G 9 67.5 90 84 Rechnung
+G 96 67.5 118.5 80.5 für
+G 124 67.5 302 84 Renovierungsarbeiten
+line
+G 11 104.5 52 114 Wände
+G 56 104.5 108 114.5 streichen
+line
+G 11 124 44.5 133 Türen
+G 49 123.5 100 133.5 lackieren
+line
+G 12 142.5 44.5 152 Farbe
+G 49 142.5 69.5 152.5 und
+G 74.5 142.5 119.5 152 Material
+line
+G 9 174.5 33.5 184 Bitte
+G 38 174.5 103.5 184.5 überweisen
+G 108.5 174.5 126 184.5 Sie
+G 130.5 174.5 151 184 den
+G 156.5 175 193 187 Betrag
+G 198 174.5 250.5 184 innerhalb
+G 254.5 177 275 184.5 von
+G 279 174.5 327.5 184 vierzehn
+G 332 175 369.5 187 Tagen.
+line
+G 8.5 192.5 61 202.5 zwischen
+G 65.5 192.5 89.5 202.5 acht
+G 94 192.5 114 202 und
+G 119 192.5 170 202 siebzehn
+G 175 192.5 197 202 Uhr.
+line
+G 503 8.5 560.5 21 Rechnung
+G 565.5 9 593 18 2217
+line
+G 503 24 540 33 Datum
+G 544 24 607.5 33.5 03.11.2026
+line
+G 403 105 416 114.5 32
+G 421 104.5 468.5 114.5 Stunden
+G 555.5 105 604.5 116 1.440,00
+line
+G 426 124 432 133 6
+G 437 123.5 469 133.5 Stück
+G 566 124 604.5 135 390,00
+line
+G 417.5 140.5 468 157 pauschal
+G 566 143 604.5 154 215,50
+line
+G 375 174.5 392 184 Bei
+G 397 175 437 187 Fragen
+G 441.5 174.5 495 184.5 erreichen
+G 500 174.5 517.5 184.5 Sie
+G 522 177 542 184.5 uns
+G 546 174.5 598 187 werktags
+look Normal de en tr
+line
+G 9 8.5 80 18 Malerbetrieb
+G 84.5 8.5 113.5 18.5 Kühn
+line
+G 9 23 83.5 33 Lindenstraße
+G 88 24 94 33.5 8
+line
+G 8.5 39 44 48.5 50674
+G 48.5 38.5 73 48.5 Köln
+line
+G 9 67.5 90 84 Rechnung
+G 96 67.5 118.5 80.5 für
+G 124 67.5 302 84 Renovierungsarbeiten
+line
+G 11 104.5 52 114 Wände
+G 56 104.5 108 114.5 streichen
+line
+G 11 124 44.5 133 Türen
+G 49 123.5 100 133.5 lackieren
+line
+G 12 142.5 44.5 152 Farbe
+G 49 142.5 69.5 152.5 und
+G 74.5 142.5 119.5 152 Material
+line
+G 9 174.5 33.5 184 Bitte
+G 38 174.5 103.5 184.5 überweisen
+G 108.5 174.5 126 184.5 Sie
+G 130.5 174.5 151 184 den
+G 156.5 175 193 187 Betrag
+G 198 174.5 250.5 184 innerhalb
+G 254.5 177 275 184.5 von
+G 279 174.5 327.5 184 vierzehn
+G 332 175 369.5 187 Tagen.
+line
+G 8.5 192.5 61 202.5 zwischen
+G 65.5 192.5 89.5 202.5 acht
+G 94 192.5 114 202 und
+G 119 192.5 170 202 siebzehn
+G 175 192.5 197 202 Uhr.
+line
+G 503 8.5 560.5 21 Rechnung
+G 565.5 9 593 18 2217
+line
+G 503 24 540 33 Datum
+G 544 24 607.5 33.5 03.11.2026
+line
+G 403 105 416 114.5 32
+G 421 104.5 468.5 114.5 Stunden
+G 555.5 105 604.5 116 1.440,00
+line
+G 426 124 432 133 6
+G 437 123.5 469 133.5 Stück
+G 566 124 604.5 135 390,00
+line
+G 417.5 140.5 468 157 pauschal
+G 566 143 604.5 154 215,50
+line
+G 375 174.5 392 184 Bei
+G 397 175 437 187 Fragen
+G 441.5 174.5 495 184.5 erreichen
+G 500 174.5 517.5 184.5 Sie
+G 522 177 542 184.5 uns
+G 546 174.5 598 187 werktags
+unread 0

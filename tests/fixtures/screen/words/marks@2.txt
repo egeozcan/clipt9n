@@ -1,0 +1,97 @@
+look Normal en de tr ja
+line
+G 20 17 146 40 Feature
+line
+G 19 90 114 114 Offline
+G 128 96 206 119 maps
+line
+G 17 164 105 188 Traffic
+line
+G 19 239 133 267 Storage
+line
+G 20 312 134 336 Devices
+line
+G 19 387 135 415 Support
+line
+G 20 460 89 484 Price
+G 102 466 150 489 per
+G 162 460 254 484 month
+line
+G 351 16 436 40 Basic
+line
+G 351 91 388 114 No
+line
+G 351 239 365 261 2
+G 379 239 419 262 GB
+line
+G 351 386 429 409 Email
+line
+G 350 461 366 483 0
+G 377 461 394 484 を
+line
+G 532 16 600 40 Plus
+line
+G 530 91 576 114 Yes
+line
+G 532 164 589 188 Live
+line
+G 532 239 566 262 50
+G 579 239 619 262 GB
+line
+G 532 313 546 336 5
+line
+G 532 386 621 410 Phone
+G 635 390 654 409 +
+G 668 386 747 410 email
+line
+G 531 461 547 483 4
+G 559 461 575 484 も
+unread 4
+look Local en de tr ja
+line
+G 20 17 146 40 Feature
+line
+G 19 90 114 114 Offline
+G 128 96 206 119 maps
+line
+G 17 164 105 188 Traffic
+line
+G 19 239 133 267 Storage
+line
+G 20 312 134 336 Devices
+line
+G 19 387 135 415 Support
+line
+G 20 460 89 484 Price
+G 102 466 150 489 per
+G 162 460 254 484 month
+line
+G 351 16 436 40 Basic
+line
+G 351 91 388 113 No
+line
+G 351 239 365 261 2
+G 379 239 419 262 GB
+line
+G 351 386 429 409 Email
+line
+G 350 461 366 483 0
+G 377 461 394 484 を
+line
+G 532 16 600 40 Plus
+line
+G 530 91 576 114 Yes
+line
+G 532 164 589 188 Live
+line
+G 532 239 566 262 50
+G 579 239 619 262 GB
+line
+G 532 313 546 336 5
+line
+G 532 386 621 410 Phone
+G 635 390 654 409 +
+G 668 386 747 410 email
+line
+G 531 461 575 484 4€
+unread 4

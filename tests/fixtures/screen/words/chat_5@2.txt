@@ -1,0 +1,161 @@
+look Normal en de tr ja
+line
+G 37 35 102 57 Selin
+line
+G 37 74 139 101 Toplanti
+G 150 76 204 96 saat
+G 214 74 282 101 kacta
+G 294 74 409 101 basliyor?
+G 419 74 545 96 Takvimde
+line
+G 37 112 192 139 göremedim.
+line
+G 413 185 469 204 Selin
+line
+G 413 218 500 241 Toplantı
+G 510 219 556 237 saat
+G 564 218 623 241 kaçta
+G 633 218 732 241 başlıyor?
+line
+G 394 255 453 287 Üçte
+G 464 260 566 287 başlıyor
+G 575 265 628 282 ama
+G 638 265 709 287 yarım
+G 721 262 774 282 saat
+G 784 260 855 282 erken
+G 866 260 968 287 gelirsen
+line
+G 394 298 559 325 projeksiyonu
+G 571 298 667 320 kurarız.
+G 916 308 971 324 10:04
+line
+G 37 373 102 395 Selin
+line
+G 57 410 100 428 Sen
+line
+G 57 447 117 465 yarım
+G 127 444 173 460 saat
+G 181 442 243 460 erken
+G 252 442 340 465 gelirsen
+G 350 442 491 465 projeksiyonu
+G 501 442 577 460 kurarız
+line
+G 37 484 95 510 Olur,
+G 107 484 201 511 gelirim.
+G 213 484 285 506 Kablo
+G 295 484 374 506 sende
+G 385 484 427 505 mi?
+G 523 494 577 510 10:05
+line
+G 685 560 746 586 Evet,
+G 758 560 894 587 çantamda.
+G 916 570 971 586 10:05
+look Normal tr en de
+line
+G 37 35 102 57 Selin
+line
+G 37 74 139 101 Toplantı
+G 150 76 204 96 saat
+G 214 74 282 101 kaçta
+G 294 74 409 101 başlıyor?
+G 419 74 545 96 Takvimde
+line
+G 37 112 192 139 göremedim.
+line
+G 413 185 469 204 Selin
+line
+G 413 218 500 241 Toplantı
+G 510 219 556 237 saat
+G 564 218 623 241 kaçta
+G 633 218 732 241 başlıyor?
+line
+G 394 255 453 287 Üçte
+G 464 260 566 287 başlıyor
+G 575 265 628 282 ama
+G 638 265 709 287 yarım
+G 721 262 774 282 saat
+G 784 260 855 282 erken
+G 866 260 968 287 gelirsen
+line
+G 394 298 559 325 projeksiyonu
+G 571 298 667 320 kurarız.
+G 916 308 971 324 10:04
+line
+G 37 373 102 395 Selin
+line
+G 57 410 100 428 Sen
+line
+G 57 447 117 465 yarım
+G 127 444 173 460 saat
+G 181 442 243 460 erken
+G 252 442 340 465 gelirsen
+G 350 442 491 465 projeksiyonu
+G 501 442 577 460 kurarız
+line
+G 37 484 95 510 Olur,
+G 107 484 201 511 gelirim.
+G 213 484 285 506 Kablo
+G 295 484 374 506 sende
+G 385 484 427 505 mi?
+G 523 494 577 510 10:05
+line
+G 685 560 746 586 Evet,
+G 758 560 894 587 çantamda.
+G 916 570 971 586 10:05
+unread 4
+look Local tr en de
+line
+G 37 35 102 57 Selin
+line
+G 37 74 139 101 Toplantı
+G 150 76 204 95 saat
+G 214 75 282 101 kaçta
+G 294 74 409 101 başlıyor?
+G 419 74 545 95 Takvimde
+line
+G 37 112 192 139 göremedim.
+line
+G 561 122 614 138 10:02
+line
+G 413 186 468 204 Selin
+line
+G 413 218 500 241 Toplantı
+G 510 220 556 236 saat
+G 564 218 623 241 kaçta
+G 633 218 732 241 başlıyor?
+line
+G 394 255 453 287 Üçte
+G 464 260 566 287 başlıyor
+G 575 265 628 281 ama
+G 639 265 709 287 yarım
+G 721 262 774 281 saat
+G 784 261 855 281 erken
+G 866 260 968 287 gelirsen
+line
+B 373 298 559 339 projeksiyonu
+G 571 294 667 328 kurarız.
+G 916 308 971 324 10:04
+D 980 324 991 338 ,
+line
+G 37 373 102 395 Selin
+line
+G 57 410 99 428 Sen
+line
+G 57 447 117 465 yarım
+G 127 444 173 460 saat
+G 181 442 242 460 erken
+G 252 442 339 465 gelirsen
+G 350 442 491 465 projeksiyonu
+G 501 442 577 460 kurarız
+line
+G 37 484 95 510 Olur,
+G 107 484 201 511 gelirim.
+G 213 484 285 505 Kablo
+G 295 485 374 505 sende
+G 385 484 427 505 mi?
+G 523 494 577 510 10:05
+line
+G 685 561 746 586 Evet,
+G 758 561 894 587 çantamda.
+G 917 570 970 586 10:05
+unread 0

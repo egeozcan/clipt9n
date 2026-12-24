@@ -1,0 +1,61 @@
+look Normal en
+line
+U 9 76.5 52 88.5 Trains
+U 57 76.5 90.5 88.5 back
+U 95 80 112.5 88 on
+U 118 76.5 182 88 schedule
+line
+U 8 98 33.5 107 After
+U 37 98 55.5 107.5 buo
+U 59 98 84 109 days
+U 88 97.5 98 107.5 of
+U 101 98 138 109 delays,
+U 142 98 186 107.5 services
+U 190 99.5 206.5 107.5 are
+line
+U 8.5 115 47.5 126.5 running
+U 52 115 97 126 normally
+U 100.5 115 132 126.5 again,
+U 136 115 152.5 124 the
+U 156.5 115 201 126 operator
+line
+U 8 132 32.5 141.5 said.
+line
+U 233.5 76.5 274.5 88.5 Storm
+U 279.5 77 336.5 91 waming
+U 342 76.5 376.5 88.5 lifted
+line
+U 232 97.5 252.5 107 The
+U 256.5 98 285 107.5 coast
+U 288 98 318.5 109 guard
+U 322.5 98 341.5 107.5 has
+U 345.5 98 395 109 reopened
+U 399 98 415.5 107.5 the
+line
+U 232.5 115 275.5 124 harbour.
+U 280 114.5 316.5 124.5 Ferries
+U 320.5 115 348.5 124.5 leave
+U 352.5 116.5 381.5 126 every
+U 385.5 115 409 124 hour
+line
+U 232 131.5 255.5 141 from
+U 260 133.5 288.5 141.5 noon.
+line
+U 456.5 76.5 516 88.5 Museum
+U 521.5 80 565 91 opens
+U 570 76.5 595 88 late
+line
+U 456 98 495 107.5 Visitors
+U 499 99.5 517.5 107.5 can
+U 521.5 99.5 540.5 107 see
+U 544 98 560.5 107 the
+U 564.5 100 586 107 new
+U 590 98 639.5 107.5 exhibition
+line
+U 456.5 115 478 124.5 until
+U 481 115 497.5 124 ten
+U 501.5 115 511.5 124 at
+U 515.5 115 541 126.5 night
+U 544.5 116.5 557 124.5 on
+U 561.5 114.5 602.5 126.5 Fridays.
+unread 0

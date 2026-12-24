@@ -1,0 +1,8 @@
+[missing]
+Feature	Basic	Plus
+Offline maps	No	Yes
+Traffic	Live
+Storage	2 GB	50 GB
+Devices	5
+Support	Email	Phone + email
+Price per month	0€	4€

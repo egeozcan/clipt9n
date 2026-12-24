@@ -1,0 +1,35 @@
+look Normal en de tr ja
+line
+G 9 9 16.5 20.5 9
+G 22.5 9 65.5 20.5 March
+G 99.5 9 139.5 20.5 Board
+G 146 9 201 23.5 meeting
+G 207 9 218 20 in
+G 223 9 245 20.5 the
+G 251 9 305.5 20.5 harbour
+G 310.5 8 349.5 20.5 office
+G 377 9 409.5 20.5 Tove
+line
+G 99 31 129 42.5 Visit
+G 133 30.5 165.5 42.5 from
+G 170.5 31 192.5 42.5 the
+G 198 31 266 42.5 insurance
+G 271.5 33.5 336 45 company
+G 377.5 31 412.5 42.5 Marit
+line
+G 8.5 54 23 65.5 10
+G 29 54 72 65.5 March
+G 99.5 54 171.5 68 Inspection
+G 177 53.5 191 65.5 of
+G 195 54 217 65.5 the
+G 223 54 282 65.5 northern
+G 288 54 314 68 pier
+G 377.5 54 402.5 65.5 Ivar
+line
+G 99.5 76 141.5 87.5 Lunch
+G 147 76 175 87 with
+G 180 76 202.5 87.5 the
+G 208 78.5 236 87.5 new
+G 241.5 76 292 90 captain
+G 377 76 409.5 87.5 Tove
+unread 0

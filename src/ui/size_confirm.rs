@@ -8,6 +8,7 @@
 use egui::text::{LayoutJob, TextFormat, TextWrapping};
 use egui::{pos2, vec2, Align, FontId, Layout, Rect, Sense, Stroke, StrokeKind, UiBuilder};
 
+use crate::ui::prompt::SourceKind;
 use crate::ui::theme::{self, size, space, text, RADIUS_CARD};
 use crate::ui::widgets::{self, Icon, Kind, Tone};
 
@@ -27,11 +28,11 @@ pub struct SizeConfirmModel {
     pub destination: String,
     /// The result will be reviewed before it's copied.
     pub review: bool,
-    /// It was to replace the selection, but this window took the focus from
-    /// there, so nothing is replaced.
-    pub replaces: bool,
-    /// The source is selected text (vs. the clipboard).
-    pub selection: bool,
+    /// Where the text comes from.
+    pub source: SourceKind,
+    /// The Replace shortcut asked, but this window took the focus from the
+    /// selection, so nothing is replaced.
+    pub replace: bool,
     /// Over the size threshold (the "Large …" banner). A retry whose
     /// origin changed asks even when it isn't.
     pub large: bool,
@@ -85,10 +86,10 @@ pub fn thousands(n: usize) -> String {
 pub fn banner_text(model: &SizeConfirmModel) -> String {
     format!(
         "Large {} — {} characters",
-        if model.selection {
-            "selection"
-        } else {
-            "clipboard"
+        match model.source {
+            SourceKind::Selection | SourceKind::LastHighlighted => "selection",
+            SourceKind::Clipboard => "clipboard",
+            SourceKind::Screen => "screen text",
         },
         thousands(model.char_count)
     )
@@ -103,14 +104,12 @@ pub fn result_line(review: bool) -> &'static str {
     }
 }
 
-/// Also says what becomes of a selection that was to be replaced: with this
-/// window open, the focus isn't there any more.
 fn result_text(model: &SizeConfirmModel) -> String {
-    let line = match (model.replaces, model.review) {
+    let line = match (model.replace, model.review) {
         (true, false) => "The result is copied to your clipboard",
         (_, review) => result_line(review),
     };
-    if model.replaces {
+    if model.replace {
         format!("The selection stays as it is. {line}")
     } else {
         line.to_string()
@@ -367,15 +366,17 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(banner_text(&m), "Large clipboard — 4,560 characters");
-        m.selection = true;
+        m.source = SourceKind::Selection;
         assert_eq!(banner_text(&m), "Large selection — 4,560 characters");
+        m.source = SourceKind::Screen;
+        assert_eq!(banner_text(&m), "Large screen text — 4,560 characters");
         assert_eq!(result_line(false), "Result is copied to your clipboard");
         assert_eq!(
             result_line(true),
             "You'll review the result before it's copied"
         );
         assert_eq!(result_text(&m), result_line(false));
-        m.replaces = true;
+        m.replace = true;
         assert_eq!(
             result_text(&m),
             "The selection stays as it is. The result is copied to your clipboard"
@@ -396,8 +397,8 @@ mod tests {
             action_label: "Translate to English".into(),
             destination: "api.anthropic.com".into(),
             review: false,
-            replaces: false,
-            selection: false,
+            source: SourceKind::Clipboard,
+            replace: false,
             large: true,
             origin_change: None,
             confirm_id: 0,

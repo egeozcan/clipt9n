@@ -1,0 +1,12 @@
+[]
+Account
+Appearance
+Shortcuts
+Downloads
+Languages
+
+Appearance
+Theme	Follow system
+Text size	Medium
+Show line numbers in every editor window	Off
+Accent colour	Blue

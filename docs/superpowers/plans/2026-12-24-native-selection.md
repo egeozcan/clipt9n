@@ -1,8 +1,8 @@
 # Select and replace without the clipboard
 
-Built together with two siblings. This one lands before `2026-12-24-your-own-actions.md`, whose copy, review and replace
-shortcuts all use the capture and replace paths of this plan (`send_selection`). Highlighted text (`PRIMARY`) from such a
-shortcut opens the picker on that action and sends nothing. Step 5 needs `Translator::run` and `Output` of `2026-12-24-checked-translations.md`; steps 1 to 4 don't.
+Built together with two siblings. `2026-12-24-your-own-actions.md` lands first: its copy, review and replace shortcuts all
+move to the capture and replace paths of this plan, and highlighted text (`PRIMARY`) from such a shortcut opens the picker
+and sends nothing. Step 5 needs `Translator::run` and `Output` of `2026-12-24-checked-translations.md`; steps 1 to 4 don't.
 
 ## 1. Goal
 
@@ -209,8 +209,7 @@ fn send_chord(&self, chord: Chord, expected: Option<&DestinationIdentity>) -> Re
 ```
 
 **Waiting and sending are separate.** `copy_selection_to_clipboard` and `paste_from_clipboard` no longer wait. `desktop_io`
-polls `keys_released()` every 10 ms **before** it looks at anything: at most 1.5 s to read the selection, at most 500 ms
-to check it again. `send_chord` never waits. It checks
+polls `keys_released()` (every 10 ms, at most 500 ms) **before** it looks at anything. `send_chord` never waits. It checks
 identity, then keys, then sends, and gives up with `FocusChanged` or `KeysHeld` (`expected: None`, only possible at the first
 copy, checks the keys alone):
 
@@ -301,7 +300,7 @@ trait DesktopIo {
   written at all (macOS, Windows; on X11 the probe has to go).
 - **No keystroke of ours sets off a shortcut.** Before `Ctrl+C` and `Ctrl+V` all keys must be up on X11, the shortcut's own letter
   too. On Windows only `Ctrl`, `Alt`, `Shift` and the Windows keys: it compares the exact modifiers, and a letter that is still down
-  changes nothing. On macOS nothing is waited for, because a keystroke brings its own modifiers. After 1.5 s (500 ms before a check) nothing is sent. Otherwise `Ctrl+Alt+Shift+C`, a shortcut of another action, would run it and send the text to its provider.
+  changes nothing. On macOS nothing is waited for, because a keystroke brings its own modifiers. After 500 ms nothing is sent. Otherwise `Ctrl+Alt+Shift+C`, a shortcut of another action, would run it and send the text to its provider.
   For a shortcut on the bare keys, or a modifier pressed in the last moment (Windows), `own_keys.rs` marks the time from the
   keystroke to 300 ms after it, and to 300 ms after the end of the capture, check or paste that sent it: on Windows and macOS the
   shortcuts are reported on the main thread, which is busy until then. The hotkey handler in `main.rs` drops what is reported then
@@ -310,9 +309,7 @@ trait DesktopIo {
   and Dvorak on X11, a shortcut on the other key isn't recognised as ours.)
 - `capture_with(open_clipboard, platform, purpose, mode, delay)` is the tree in §5.4. It waits for the keys, then takes the
   identity, and only then asks what the app is and what is selected. The keystroke goes to that identity or to nobody, so an app that gets the
-  focus during the wait is never sent a `Ctrl+C` that was meant for another one. If the wait took more than 500 ms, the
-  identity must also be the one from before it, otherwise nothing is read (`NoSelectedText`): whoever holds the shortcut that
-  long means the window it was pressed in, and may have gone to another one since. Without a focused window (X11, Windows)
+  focus during the wait is never sent a `Ctrl+C` that was meant for another one. Without a focused window (X11, Windows)
   `gestures()` is `Neither`. The clipboard is opened lazily, so a native read never touches it. `mode` is `--selection` (§5.9).
 - `check_selection` waits for the keys first, then compares the identity: no keystroke goes to an app the user moved to.
   `Recheck::Copy` runs the copy route again, so it inherits its restore and foreign-write rules. No second
@@ -430,9 +427,8 @@ check_selection
 - History insertion moves out of `write_result_if_unchanged`'s success path to its callers (`schedule_history_insert`),
   once per delivery.
 - A keystroke that fails with an error is told like `No(Unsafe)`; today it is only logged.
-- The confirmed long selection is an ordinary picker job from then on, so cancel, retry and Review behave as for the
-  picker (`send_selection`, for all shortcuts; `Job.replaces` picks the result line). A clipboard mark is taken before the
-  window opens. If the text is one part, its formatting reaches the clipboard too (§6).
+- The confirmed long selection goes through `submit_job`, so rate limit and cancel behave as for the picker. A clipboard mark
+  is taken before the window opens. If the text is one part, its formatting reaches the clipboard too (§6).
 - `prompt::SourceKind` gains `LastHighlighted`.
 
 ### 5.6 macOS
@@ -720,8 +716,7 @@ its format is kept because the control applies the format at the start of the se
   that don't match; astral characters and line breaks. Asserts at most one write in every case.
 - `desktop_io` order: a fake platform records each call and **changes focus while the keys are awaited** → `TargetChanged`, no
   key sent, for paste and for the copy in `check_selection`; key pressed again after the wait → `TargetChanged`; keys held for
-  the whole wait → `KeysHeld` at capture; held for more than 500 ms and another window has the focus → nothing is read, no key
-  sent, also to a terminal; no sleep between the selection check's answer and the paste.
+  the whole wait → `KeysHeld` at capture; no sleep between the selection check's answer and the paste.
 - `desktop_io` capture: one test per branch of §5.4. Among them: a native read opens no clipboard (the opener panics);
   a protected field sends no key; a terminal sends no `Ctrl+C`; a rich clipboard is saved and restored; an
   unrestorable one refuses; a revision change during the rich snapshot refuses; `PRIMARY` is used only for its two cases and

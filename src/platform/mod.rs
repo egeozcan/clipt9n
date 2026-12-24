@@ -4,6 +4,8 @@
 
 use crate::error::TranslateError;
 
+pub mod front;
+pub mod screen;
 #[allow(dead_code)] // Each system uses its own part.
 pub(crate) mod selection;
 pub use selection::{
@@ -504,16 +506,9 @@ pub trait Platform {
     /// it picks the display there (monitor rectangles don't overlap) and
     /// converts its physical work area with the *window's* scale, not the
     /// display's (`monitors::work_area_containing`).
-    /// `None` where the system names none (Linux); callers then take the
-    /// whole display. macOS reports one global point space for every screen.
+    /// `None` where unsupported (Linux); callers then leave placement
+    /// unchanged. macOS reports one global point space for every screen.
     fn work_area_at(&self, _point: egui::Pos2, _window_scale: f32) -> Option<egui::Rect> {
-        None
-    }
-
-    /// The part of the desktop that panels leave free, in physical pixels
-    /// (`[left, top, right, bottom]`): one for all displays together, as X11
-    /// window managers name it. `None` elsewhere.
-    fn desktop_work_area(&self) -> Option<[i32; 4]> {
         None
     }
 
@@ -567,7 +562,8 @@ pub use linux::LinuxPlatform as ActivePlatform;
 #[cfg(target_os = "linux")]
 mod x11;
 
-pub(crate) mod monitors;
+#[cfg(any(target_os = "windows", test))]
+mod monitors;
 #[cfg(any(target_os = "windows", test))]
 mod windows;
 #[cfg(target_os = "windows")]

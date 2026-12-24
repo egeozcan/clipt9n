@@ -1,0 +1,6 @@
+[]
+Words you will meet in your policy
+Deductible	The part of a claim that you pay yourself before the insurer pays anything.
+Waiting period	The time that must pass after you sign the contract before benefits begin.
+Rider	An optional extra that changes what the basic policy covers, for example travel abroad.
+Lapse	The end of a policy because a premium was not paid within thirty days.

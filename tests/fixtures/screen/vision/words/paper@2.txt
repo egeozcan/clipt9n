@@ -1,0 +1,28 @@
+look Normal en de fr it es pt zh ko ja ru uk th vi ar
+whole
+G 15.974146 13 857.99567 58 Flood waters recede after a week of heavy rain
+whole
+G 35.556038 77 614.62067 108 The river had been rising since the early hours, and by
+whole
+G 653.7845 77.2477 729.31464 105.13761 notice.
+whole
+G 13.1767235 107.926605 617.4181 136 noon the lower meadow was under water. Farmers moved
+whole
+G 678.9612 107.926605 1258.0259 139 In the evening the sky finally cleared. Engineers
+whole
+G 10.379295 144 614.62067 166.4954 their animals to higher ground while volunteers filled
+whole
+G 653.7845 138.6055 1260.8232 172.0734 inspected the dam and found no damage, although one of
+whole
+G 13.176733 174.86238 309.70258 200 sandbags near the old bridge.
+whole
+G 653.7845 166 1157.319 203 the pumps had stopped working during the night.
+whole
+G 41.150867 199.9633 620.2155 233.4312 Nobody expected the rain to last for a whole week. The
+whole
+G 673.3664 202.75229 1258.0259 236.22018 Schools will open again on Monday. Buses follow the
+whole
+G 13.176712 236 617.4181 267 mayor asked residents to avoid the valley road until further
+whole
+G 653.7845 236 1210.4698 267 normal timetable, but the ferry stays closed for repairs.
+unread 0

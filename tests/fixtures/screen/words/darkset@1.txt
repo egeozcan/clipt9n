@@ -1,0 +1,72 @@
+look Normal en de tr ja
+line
+G 14 23 60.5 32 Account
+line
+G 14 51 84 63 Appearance
+line
+G 15 79 68.5 88 Shortcuts
+line
+G 15 107 78 116 Downloads
+line
+G 15 135 78 147 Languages
+line
+G 197 13.5 298 30 Appearance
+line
+G 196.5 44.5 236 54 Theme
+line
+G 196.5 83 219.5 92 Text
+G 224 82.5 246 92 size
+line
+G 197 121 228 130 Show
+G 233 121 252 130 line
+G 257 121 306 130 numbers
+G 311 123 319.5 130 in
+G 324.5 123 355 133 every
+G 360 121 391.5 130 editor
+G 396 121 438.5 130 window
+line
+G 196 159 235.5 168 Accent
+G 240 159 274.5 168 colour
+line
+G 541 45 577 54 Follow
+G 581.5 46.5 621 57 system
+line
+G 577 82.5 621 92 Medium
+line
+G 606 121 621.5 130 Off
+unread 4
+look Local en de tr ja
+line
+G 14 23 61 32 Account
+line
+G 14 51 83.5 63 Appearance
+line
+G 15 78.5 68.5 88 Shortcuts
+line
+G 15 106.5 78 116 Downloads
+line
+G 15 135 78 147 Languages
+line
+G 196.5 13.5 298 30 Appearance
+line
+G 196 44.5 236 54 Theme
+G 541 44.5 577 54 Follow
+G 581 46 621.5 57 system
+line
+G 196 83 220 92 Text
+G 224 82.5 246 92 size
+G 577 82.5 621.5 92 Medium
+line
+G 197 120.5 228.5 130 Show
+G 233 120.5 252 130 line
+G 257 120.5 306 130 numbers
+G 311 120.5 319.5 130 in
+G 324.5 123 355.5 133 every
+G 360 120.5 391.5 130 editor
+G 396 120.5 439 130 window
+G 605.5 120.5 622 130 Off
+line
+G 196 159 236 168 Accent
+G 240 158.5 274.5 168 colour
+G 597 158.5 621.5 168 Blue
+unread 0
