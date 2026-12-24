@@ -249,7 +249,7 @@ pub fn changed_code(source: &str, output: &str) -> bool;              // the cod
 
 | Kind | Recognised | Deliberately not | Must come back |
 |---|---|---|---|
-| Url, Email | `scheme://…`, `www.x.y…`, `name@host.tld` also with `é`, `ö`, `ж`; without what is glued to it (below) | `www.shop` | at least once; case of scheme, host and email and a `/` at the end don't matter |
+| Url, Email | `scheme://…`, `www.x.y…`, `name@host.tld` also with `é`, `ö`, `ж`; without what is glued to it (below) | `www.shop` | at least once, and to its end (`…/12` is not in `…/123`); case of scheme, host and email and a `/` at the end don't matter |
 | InlineCode | `` `…` `` with something only code has (below), or one lowercase word (`` `done` ``) | what a label or a message can be: `` `File > Save as` ``, `` `Yes/No` ``, `` `2 weeks` ``, `` `+ Add item` ``, letters outside ASCII | at least once; a word only if the reply has no new words in backticks instead (`` `erledigt` ``), and not in Fix grammar and Rewrite (`` `teh` ``) |
 | Placeholder | `{{…}}`, `${…}`, `{id}` with `[A-Za-z0-9_.:-]{1,40}`, `{id, plural,` `select,` `selectordinal,`; `%s %d %1$s %.2f %@ %(name)s` | the gap of a flash card (`{{c1::house}}`: text); `{…}` right after a letter; what a form says (`one {day}`); `%` after a digit ("50% der") | same count, in Rewrite once; `%s … %s` equals `%2$s … %1$s` |
 | Tag | with an attribute, or with its closing partner **in the source**, or br, hr, img, p, li, input; `<0>`, `<0/>`; compared by slash and name | `<file>`, `<name>`, `<unintelligible/>`, `a < b` | same count, in Rewrite once |
@@ -287,13 +287,18 @@ come out as they came in, and so do replies that were once changed or got a wron
 
 **What only code has** in backticks: `_ = { } ; \ ^ @`, `://`, `&&`, `||`, `::`, `$x`, `%x`, `#x`, `<x`, `~/`, `->`, `*.x`, a
 bracket right after a word and not before a letter ("file(s)"), a point or colon between letters (not "9 a.m."), an option
-(` -x`, `--all`), a slash at an end or two of them, camelCase in one word, nothing but digits.
+(` -x`, `--all`), a slash at an end or two of them, camelCase in one word, nothing but digits; and a version or a key: `v2`, `F5`,
+`1.2.3`, not `10am`, `5.5`, `24.12.2026`.
+
+**Addresses in code blocks** have to come back too, whatever the label, also from quotes and comments, unless a whole block is lost.
+Of one on example.com, .org or .net only the host counts: `https://example.com/your-page` and `you@example.com` stand for others
+and are rightly translated.
 
 **The same code.** Translators rightly translate comments, messages and labels in a block, so only what can't be text is
 compared, and only in Translate: the other actions may be there to change it. The label must be a programming language of a
 fixed list, with its way to write comments and quotes. YAML, HTML, CSV, Mermaid, Markdown, LaTeX, a log or an unknown label are
 only counted, and so is a block with `</` in it. Left out before comparing: comments, everything in quotes (also over several
-lines, and here-documents), what `echo` says, blank lines, the amount of white space. An apostrophe after a letter opens no text
+lines where the language allows it, and here-documents), what `echo` says, blank lines, the amount of white space. An apostrophe after a letter opens no text
 (except `f'…'`), nor does a mark that is never closed. The label may change (`bash` → `sh`), and the blocks their order. So a
 wrong word in quotes or in a JSON key goes unnoticed: in doubt there is no warning.
 

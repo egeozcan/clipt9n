@@ -440,7 +440,7 @@ fn has_two_labels(text: &str) -> bool {
 /// punctuation, and without the punctuation and the endings of the
 /// sentence around it.
 fn url_length(text: &str) -> usize {
-    const STOPS: &str = "<>|\"“”„«»‘’…–—";
+    const STOPS: &str = "<>|`\"“”„«»‘’…–—";
     const AFTER: &[char] = &['.', ',', ';', ':', '!', '?', '\'', '*', '_'];
     let stop = |c: char| {
         c.is_whitespace()
@@ -833,13 +833,19 @@ pub enum Often {
 /// least once, because a translator may merge or repeat a mention.
 pub fn lost(source: &str, output: &str, often: Often) -> Vec<Lost> {
     let source = unboxed(source);
-    let wanted = spans(&source);
+    let mut wanted = spans(&source);
     let mut lost = Vec::new();
     if wanted.is_empty() {
         return lost;
     }
     let output = unboxed(output);
-    let got = spans(&output);
+    let mut got = spans(&output);
+    let blocks = |spans: &[Span]| spans.iter().filter(|s| s.kind == SpanKind::Fence).count();
+    // A lost block is reported as such.
+    if blocks(&wanted) <= blocks(&got) {
+        wanted.extend(addresses_in_code(&source));
+        got.extend(addresses_in_code(&output));
+    }
     for kind in SINGLE {
         let (source, output) = ((&*source, &*wanted), (&*output, &*got));
         let missing = if matches!(kind, SpanKind::Placeholder | SpanKind::Tag) {
@@ -854,6 +860,41 @@ pub fn lost(source: &str, output: &str, often: Often) -> Vec<Lost> {
         }));
     }
     lost
+}
+
+/// The addresses in code blocks, also those in a comment or in quotes. Of
+/// `https://example.com/your-page`, which only stands for another one, the
+/// path may be translated.
+fn addresses_in_code(text: &str) -> Vec<Span> {
+    let mut all = Vec::new();
+    for block in fences(text) {
+        let mut found = Found::default();
+        urls(block.body, &mut found);
+        found.settle();
+        emails(block.body, &mut found);
+        found.settle();
+        let start = block.body.as_ptr() as usize - text.as_ptr() as usize;
+        for Span { mut range, kind } in found.spans {
+            let address = &block.body[range.clone()];
+            let host = &address[..host_end(address)];
+            let mut examples = ["example.com", "example.org", "example.net"].iter();
+            let stands_for_another = examples.any(|example| {
+                let before = host.strip_suffix(example);
+                before.is_some_and(|before| before.ends_with(['.', '/', '@']))
+            });
+            if stands_for_another {
+                if kind == SpanKind::Email {
+                    continue;
+                }
+                range.end = range.start + host.len();
+            }
+            all.push(Span {
+                range: range.start + start..range.end + start,
+                kind,
+            });
+        }
+    }
+    all
 }
 
 type Side<'a> = (&'a str, &'a [Span]);
@@ -881,13 +922,19 @@ fn missing_mentions<'a>(kind: SpanKind, source: Side<'a>, output: Side<'_>) -> V
         if missing.len() == MAX_LOST || there.contains(&key) || !seen.insert(key) {
             continue;
         }
-        let is_word = kind == SpanKind::InlineCode && !is_surely_code(core(kind, text));
-        if is_word && !is_lowercase_word(core(kind, text)) {
+        let core = core(kind, text);
+        let is_code = is_surely_code(core) || is_version_or_key(core);
+        let is_word = kind == SpanKind::InlineCode && !is_code;
+        if is_word && !is_lowercase_word(core) {
             continue;
         }
-        let core = core(kind, text);
-        let after = output.0[last..].find(core).map(|at| last + at);
-        match after.or_else(|| output.0.find(core)) {
+        let find = |from: usize| {
+            let places = output.0[from..].match_indices(core);
+            let mut places = places.map(|(at, _)| from + at);
+            let anywhere = kind == SpanKind::InlineCode;
+            places.find(|at| anywhere || is_whole(output.0, *at..at + core.len()))
+        };
+        match find(last).or_else(|| find(0)) {
             Some(at) => last = at,
             None if is_word && new > 0 => new -= 1,
             None => missing.push(span),
@@ -896,20 +943,38 @@ fn missing_mentions<'a>(kind: SpanKind, source: Side<'a>, output: Side<'_>) -> V
     missing
 }
 
+/// Whether the address found here is not a part of another one:
+/// `https://a.example/1` is no address in `https://a.example/12`.
+fn is_whole(text: &str, range: Range<usize>) -> bool {
+    let mut after = text[range.end..].chars();
+    let next = match after.next() {
+        Some('.' | '/') => after.next(),
+        next => next,
+    };
+    let before = text[..range.start].chars().next_back();
+    let goes_on = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric());
+    !goes_on(next) && !goes_on(before)
+}
+
 /// Equal for two that mean the same: `HTTPS://A.example/` and
 /// `https://a.example`.
 fn key(kind: SpanKind, text: &str) -> String {
     let core = core(kind, text);
     match kind {
         SpanKind::Url => {
-            let host = core.find("://").map_or(0, |at| at + 3);
-            let path = core[host..].find(['/', '?', '#']);
-            let (host, path) = core.split_at(path.map_or(core.len(), |at| host + at));
+            let (host, path) = core.split_at(host_end(core));
             host.to_lowercase() + path.strip_suffix('/').unwrap_or(path)
         }
         SpanKind::Email => core.to_lowercase(),
         _ => core.to_string(),
     }
+}
+
+/// Where the path of an address begins.
+fn host_end(address: &str) -> usize {
+    let host = address.find("://").map_or(0, |at| at + 3);
+    let path = address[host..].find(['/', '?', '#']);
+    path.map_or(address.len(), |at| host + at)
 }
 
 /// One span for each placeholder or tag that the output has less often.
@@ -999,6 +1064,18 @@ fn is_surely_code(code: &str) -> bool {
         // `src/app/main`, but not `Yes/No/Maybe`
         || one_word && code.matches('/').count() > 1 && !code.starts_with(char::is_uppercase)
         || !code.is_empty() && code.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// `v2`, `F5`, `utf-8`, `1.2.3`, but not `10am`, `5.5`, `24.12.2026`.
+fn is_version_or_key(code: &str) -> bool {
+    let mut parts = code.split('.');
+    let numbers = parts.clone().count() > 2
+        && parts.all(|part| part.len() < 4 && part.starts_with(|c: char| c.is_ascii_digit()));
+    let allowed = |c: char| c.is_ascii_alphanumeric() || c == '.' || c == '-';
+    code.chars().all(allowed)
+        && (numbers
+            || code.starts_with(|c: char| c.is_ascii_alphabetic())
+                && code.contains(|c: char| c.is_ascii_digit()))
 }
 
 /// `cancel`, `npm-test`
@@ -1141,6 +1218,8 @@ fn code_of(block: &str, writing: Writing) -> String {
     let Writing { comment, quotes } = writing;
     // Elsewhere `<<` moves bits.
     let document = if comment == "//" { "<<<" } else { "<<" };
+    // Quotes in a shell and in SQL.
+    let goes_over_lines = matches!(comment, "#" | "--");
     let mut code = String::new();
     // A mark without its partner in the rest has none further on.
     let mut open = OVER_LINES.to_vec();
@@ -1164,6 +1243,7 @@ fn code_of(block: &str, writing: Writing) -> String {
         let skipped = long
             .or_else(|| rest.starts_with(comment).then_some(line.len()))
             .or_else(|| quoted(line, quotes, &code))
+            .or_else(|| quoted(if goes_over_lines { rest } else { "" }, quotes, &code))
             .or_else(|| here_document(rest, document))
             .or_else(|| echoed(line, &code));
         if skipped.is_none() {
@@ -1653,6 +1733,34 @@ mod tests {
                 "The [www.a.example](https://www.a.example) page",
                 vec![],
             ),
+            // It goes on, so it is another one.
+            (
+                "Mail bob@a.example",
+                "An jbob@a.example",
+                vec!["bob@a.example"],
+            ),
+            ("Mail bob@a.co", "An bob@a.com", vec!["bob@a.co"]),
+            (
+                "https://a.example/item/12 and https://b.example",
+                "https://a.example/item/123 und https://b.example.com",
+                vec!["https://a.example/item/12", "https://b.example"],
+            ),
+            (
+                "https://a.example/x and www.b.example",
+                "https://a.example/x/y und www.b.example/.",
+                vec!["https://a.example/x"],
+            ),
+            // Versions and keys, but no times and amounts.
+            (
+                "`v2` `F5` `utf-8` `1.2.3` `mp3`",
+                "`v3` `F6` `utf-9` `1.2.4` `mp3`",
+                vec!["`v2`", "`F5`", "`utf-8`", "`1.2.3`"],
+            ),
+            (
+                "`10am` `5.5` `24.12.2026` `2nd` `2-3`",
+                "`10 Uhr` `5,5` `December 24` `2.` `2–3`",
+                vec![],
+            ),
             // Words in angle brackets.
             ("Open <file> in <path>.", "<Datei> öffnen", vec![]),
             ("So <laugh/> I left", "Also <Lachen/> ging ich", vec![]),
@@ -1676,6 +1784,56 @@ mod tests {
         let once = |source, output| lost(source, output, Often::Once).len();
         assert_eq!(once("{a} and <b>x</b> {a} <b>y</b>", "{a}: <b>x y</b>"), 0);
         assert_eq!(once("{a} and {a}", "a"), 1);
+    }
+
+    #[test]
+    fn addresses_in_code_blocks_are_compared() {
+        for (label, source, output, expected) in [
+            (
+                "js",
+                "fetch(\"https://a.example/x\")",
+                "fetch(\"https://a.example/y\")",
+                vec!["https://a.example/x"],
+            ),
+            (
+                "",
+                "curl https://a.example/x # get it",
+                "curl https://a.example/x # hol es",
+                vec![],
+            ),
+            (
+                "js",
+                "f(`https://a.example/${id}`, `${id}`)",
+                "f(`https://b.example/${id}`, `${id}`)",
+                vec!["https://a.example/${id}"],
+            ),
+            (
+                "yaml",
+                "to: a@b.example",
+                "to: c@b.example",
+                vec!["a@b.example"],
+            ),
+            // They stand for others.
+            (
+                "sh",
+                "curl https://api.example.com/your-page -u you@example.com",
+                "curl https://api.example.com/deine-seite -u du@example.com",
+                vec![],
+            ),
+            (
+                "sh",
+                "curl https://api.example.com/your-page https://myexample.com/x",
+                "curl https://api.example.org/deine-seite https://myexample.com/y",
+                vec!["https://api.example.com", "https://myexample.com/x"],
+            ),
+        ] {
+            let block = |code: &str| format!("Try:\n```{label}\n{code}\n```\n");
+            let (source, output) = (block(source), block(output));
+            assert_eq!(lost_texts(&source, &output), expected, "{output}");
+        }
+        // Without its block it isn't named as well.
+        let source = "```sh\ncurl https://a.example\n```";
+        assert!(lost_fence(source, "") && lost_texts(source, "").is_empty());
     }
 
     #[test]
@@ -1777,6 +1935,16 @@ mod tests {
                 "sh",
                 "echo Hi, don't stop; cat <<EOF\nIt's \"me\nEOF\ncd \"C:\\x\\\" # so",
                 "echo Hallo, weiter; cat <<EOF\nIch \"bin's\nEOF\ncd \"D:\\x\\\" # also",
+            ),
+            (
+                "bash",
+                "git commit -m \"Title\n\nSay \\\"hi\\\"\" && cd x",
+                "git commit -m \"Titel\n\nSag \\\"hallo\\\"\" && cd x",
+            ),
+            (
+                "sql",
+                "INSERT INTO a VALUES ('two\nlines')",
+                "INSERT INTO a VALUES ('zwei\nZeilen')",
             ),
             (
                 "php",
