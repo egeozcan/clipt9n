@@ -19,7 +19,7 @@ pub(super) const FUNCTION: &[&str] = &[
 /// these is a matter of tone, not of terms.
 pub(super) const STOP: &[&str] = &[
     // English
-    "dear|hello|hi|thanks|thank|please|regards|sincerely|best|kind|kindly|could|would|should|shall|might",
+    "little|dear|hello|hi|thanks|thank|please|regards|sincerely|best|kind|kindly|could|would|should|shall|might",
     "must|will|want|need|have|with|from|that|this|these|those|there|their|your|yours|ours|they|them|what",
     "when|where|which|while|until|about|after|before|again|also|just|very|much|many|more|most|some|every",
     "each|other|another|here|however|therefore|because|although|today|tomorrow|yesterday|soon|looking",
@@ -30,7 +30,7 @@ pub(super) const STOP: &[&str] = &[
     "mochte|mochten|haben|habe|hast|sein|wird|werden|dein|deine|deinen|deinem|deiner|euch|eure|ihr|ihre",
     "ihren|ihrem|ihrer|ihnen|unser|unsere|nicht|noch|auch|aber|wenn|weil|dass|damit|dies|diese|dieser",
     "dieses|diesen|hier|dort|heute|morgen|gestern|immer|schon|mehr|alle|alles|jedoch|leider|gerne|gern|bald",
-    "du|dich|dir|mich|mir|wir|uns|ich",
+    "du|dich|dir|mich|mir|wir|uns|ich|heisst",
     // French
     "bonjour|bonsoir|salut|merci|cordialement|veuillez|pouvez|pourriez|pouvons|devez|devrait|voudrais",
     "voudriez|votre|vos|vous|notre|nos|nous|leur|leurs|avec|dans|cette|avez|avons|etre|mais|donc|alors|aussi",
@@ -73,7 +73,7 @@ pub(super) const BREAKS: &[&str] = &[
 pub(super) const OUTSIDE: &[&str] = &[
     "the|a|an|is|are|be|was|were|been|and|or|has|had|s",
     "der|die|das|dem|den|des|ein|eine|einen|einem|einer|eines|ist|sind|war|waren|hat|hatte|hatten|und|oder",
-    "le|la|les|l|un|une|du|de|d|et|ou|est|sont|ete|que|qui|il|elle|ve|bir|da|ki",
+    "le|la|les|l|un|une|du|de|et|ou|est|sont|ete|que|qui|il|elle|ve|bir|da|ki",
     "el|los|las|una|uno|del|y|es|gli|i|lo|e|ed|sono|che|os|as|o|um|uma|het|een|zijn|и|jest|sa",
 ];
 
