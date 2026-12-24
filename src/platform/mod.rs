@@ -557,6 +557,10 @@ pub fn tray_builder_with_icon(
     }
 }
 
+/// The system recolours the tray icon to match its bar (macOS template
+/// images). Elsewhere the icon is shown as it is drawn.
+pub const TRAY_ICON_IS_TINTED: bool = cfg!(target_os = "macos");
+
 /// Replace a live tray icon, keeping macOS template rendering. The
 /// plain setter there draws a non-template icon, which would render the
 /// menu-bar glyph as opaque black after every status change.

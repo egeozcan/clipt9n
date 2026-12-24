@@ -57,9 +57,10 @@ anyhow = "1"
 libc = "0.2"
 
 [target.'cfg(any(target_os = "linux", target_os = "dragonfly", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))'.dependencies]
-# tray-icon 0.28 needs an explicit Linux/BSD tray backend once default
-# features are off; libappindicator matches the GTK3 stack CI installs.
-tray-icon = { version = "0.28", default-features = false, features = ["libappindicator"] }
+# tray-icon needs a Linux/BSD backend once default features are off. `ksni`
+# talks to the desktop over D-Bus from a thread of its own. The other one,
+# libappindicator, needs a running GTK main loop, which eframe doesn't have.
+tray-icon = { version = "0.28", default-features = false, features = ["ksni"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # Already in the tree through arboard and winit.

@@ -14,6 +14,11 @@
 - Fixed (Linux): with an empty clipboard, or a picture or files on it, every
   result from a selection was held with "the clipboard changed", although
   nothing had been copied.
+- Fixed (Linux): the tray icon never appeared. It now does on every desktop
+  that shows StatusNotifierItem icons, such as KDE Plasma, Xfce and Cinnamon;
+  GNOME needs the AppIndicator extension. The app no longer needs GTK.
+- Fixed (Linux, Windows): the "T" of the tray icon was black and disappeared
+  on a dark taskbar.
 - Fixed (macOS, Linux): other users of the same computer could read when, with
   which action and in which languages you translated, from the history
   database. Only you can read the file now. The texts were always encrypted.
