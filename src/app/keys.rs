@@ -97,6 +97,10 @@ pub(crate) struct KeyArming {
     /// A control (button, checkbox, row — not a text field) held focus at
     /// the end of the last pass: Enter/Space activate it.
     control_focused: bool,
+    /// The app's tests render whole frames, which a busy machine can
+    /// stretch past [`REPEAT_GAP`]. Their batches arrive on this clock.
+    #[cfg(test)]
+    test_clock: Option<Instant>,
 }
 
 impl KeyArming {
@@ -181,7 +185,21 @@ impl KeyArming {
     ///    `ClipApp::execute` (Add entry, Reset, Use Keychain …). Text
     ///    fields keep their repeats (held Enter in a multi-line editor).
     pub(crate) fn filter(&mut self, events: &mut Vec<Event>) {
-        self.filter_at(events, Instant::now());
+        #[cfg(not(test))]
+        let now = Instant::now();
+        #[cfg(test)]
+        let now = self.next_test_frame();
+        self.filter_at(events, now);
+    }
+
+    /// 60 frames a second, whatever the machine does.
+    #[cfg(test)]
+    fn next_test_frame(&mut self) -> Instant {
+        let now = self
+            .test_clock
+            .map_or_else(Instant::now, |last| last + Duration::from_millis(16));
+        self.test_clock = Some(now);
+        now
     }
 
     /// [`Self::filter`] with the batch's arrival time.
