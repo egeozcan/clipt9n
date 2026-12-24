@@ -12,6 +12,15 @@ use super::LlmProvider;
 use crate::config::ProviderEndpoint;
 use crate::error::TranslateError;
 
+/// Output cap for a normal request (required by the Messages API). Current
+/// models think by default and those tokens count against it, so it has to
+/// be well above the length of the longest expected translation. Hitting it
+/// is an error ([`TranslateError::IncompleteReply`]), never a short result.
+const MAX_OUTPUT_TOKENS: u32 = 16_000;
+/// Cap for Setup's one-word test request: room for a model that thinks
+/// before it answers, small enough that the test stays cheap.
+const VERIFY_MAX_OUTPUT_TOKENS: u32 = 1_024;
+
 pub struct AnthropicProvider {
     http: Client,
     endpoint: ProviderEndpoint,
@@ -62,6 +71,33 @@ struct AnthropicMessage<'a> {
 #[derive(Deserialize)]
 struct AnthropicResponse {
     content: Vec<AnthropicContent>,
+    #[serde(default)]
+    stop_reason: Option<String>,
+}
+
+impl AnthropicResponse {
+    /// The reply text, or why this response must not be used as a result.
+    /// `stop_reason` is checked before the content: at the output limit
+    /// the text is a well-formed *prefix* of the answer, which nothing
+    /// downstream could tell from a complete one.
+    fn into_text(self, status: u16) -> Result<String, TranslateError> {
+        match self.stop_reason.as_deref() {
+            Some("max_tokens" | "model_context_window_exceeded") => {
+                return Err(TranslateError::IncompleteReply)
+            }
+            Some("refusal") => return Err(TranslateError::Declined),
+            // `end_turn`, `stop_sequence`, absent, or a value added later.
+            _ => {}
+        }
+        let mut blocks = self.content.into_iter().filter(|c| c.kind == "text");
+        let Some(first) = blocks.next() else {
+            return Err(TranslateError::Provider {
+                status,
+                message: "no text content in response".into(),
+            });
+        };
+        Ok(blocks.fold(first.text, |text, block| text + &block.text))
+    }
 }
 
 #[derive(Deserialize)]
@@ -77,13 +113,19 @@ struct AnthropicContent {
 #[async_trait]
 impl LlmProvider for AnthropicProvider {
     async fn complete(&self, system: &str, user: &str) -> Result<String, TranslateError> {
-        self.send(system, user, 4096, &self.backoffs).await
+        self.send(system, user, MAX_OUTPUT_TOKENS, &self.backoffs)
+            .await
     }
 
-    /// One attempt, `max_tokens: 16` (required by the Messages API).
+    /// One attempt with a small cap (required by the Messages API).
     async fn verify_sample(&self) -> Result<String, TranslateError> {
         let reply = self
-            .send(super::VERIFY_SYSTEM, super::VERIFY_PROMPT, 16, &[])
+            .send(
+                super::VERIFY_SYSTEM,
+                super::VERIFY_PROMPT,
+                VERIFY_MAX_OUTPUT_TOKENS,
+                &[],
+            )
             .await?;
         super::non_empty_reply(reply, 200)
     }
@@ -131,15 +173,10 @@ impl AnthropicProvider {
                         let status = resp.status();
                         if status.is_success() {
                             match resp.json::<AnthropicResponse>().await {
-                                Ok(parsed) => {
-                                    match parsed.content.into_iter().find(|c| c.kind == "text") {
-                                        Some(c) => AttemptOutcome::Done(c.text),
-                                        None => AttemptOutcome::Fatal(TranslateError::Provider {
-                                            status: status.as_u16(),
-                                            message: "no text content in response".into(),
-                                        }),
-                                    }
-                                }
+                                Ok(parsed) => match parsed.into_text(status.as_u16()) {
+                                    Ok(text) => AttemptOutcome::Done(text),
+                                    Err(e) => AttemptOutcome::Fatal(e),
+                                },
                                 Err(e) => AttemptOutcome::Fatal(TranslateError::Provider {
                                     status: status.as_u16(),
                                     message: format!("parsing response: {e}"),

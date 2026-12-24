@@ -92,7 +92,12 @@ impl<'a> Translator<'a> {
             TemplateKind::Custom => {
                 TemplateContext::for_custom(instruction.as_deref().unwrap_or(""), &glossary_block)
             }
-        };
+        }
+        .with_source_language(
+            detected_iso3
+                .as_deref()
+                .and_then(crate::glossary::language_name),
+        );
         let system = render(self.templates, kind, &ctx)?;
         let model_output = self.provider.complete(&system, clipboard_text).await?;
         Ok(post_process(&model_output, clipboard_text))
@@ -423,6 +428,39 @@ mod tests {
         let (system, _) = plain.captured();
         assert!(system.contains("Translate the user's text into Deutsch."));
         assert!(!system.contains("formell"));
+    }
+
+    #[tokio::test]
+    async fn source_language_variable_holds_the_detected_language() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("templates")).unwrap();
+        std::fs::write(
+            dir.path().join("templates/translate.j2"),
+            "From {{ source_language }} to {{ target_language }}.{{ glossary_block }}",
+        )
+        .unwrap();
+        let cfg = Config::default();
+        let templates = Templates::load(dir.path(), &cfg.templates).unwrap();
+        let glossary = empty_glossary();
+        let action = Action::Translate {
+            code: "en".into(),
+            label: None,
+        };
+        for (source, expected) in [
+            (
+                "Guten Morgen. Bitte sende mir die Rechnung, sobald sie fertig ist.",
+                "From German to English.",
+            ),
+            // Nothing to detect: the variable says so instead of guessing.
+            ("12345", "From unknown to English."),
+        ] {
+            let provider = CapturingProvider::new("ok");
+            Translator::new(&cfg, &provider, &templates, &glossary)
+                .execute(&action, source)
+                .await
+                .unwrap();
+            assert_eq!(provider.captured().0, expected);
+        }
     }
 
     #[tokio::test]

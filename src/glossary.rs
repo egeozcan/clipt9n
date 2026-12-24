@@ -251,6 +251,12 @@ pub fn detect_source_lang(text: &str) -> Option<String> {
     Some(info.lang().code().to_string())
 }
 
+/// English name of a detected language ("German"), for the
+/// `{{ source_language }}` template variable.
+pub fn language_name(iso3: &str) -> Option<&'static str> {
+    whatlang::Lang::from_code(iso3).map(|lang| lang.eng_name())
+}
+
 /// Map a whatlang ISO 639-3 code to ISO 639-1 (2-letter) for pair-key
 /// formation. Unknown languages return `None` — callers treat that as
 /// "use `*` scope only" at translation time.

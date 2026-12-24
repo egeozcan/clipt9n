@@ -5,7 +5,7 @@
 //! Templates use minijinja syntax: `{{ variable }}`.
 //!
 //! Variables available in all templates:
-//!   - `source_language` — detected via whatlang (M4); always "unknown" in M1
+//!   - `source_language` — detected via whatlang ("German"), or "unknown"
 //!   - `glossary_block`  — pre-rendered glossary directives, or "" if no entries match
 //!
 //! Translate-specific:

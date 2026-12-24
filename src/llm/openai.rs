@@ -71,11 +71,37 @@ struct OpenAiResponse {
 #[derive(Deserialize)]
 struct OpenAiChoice {
     message: OpenAiResponseMessage,
+    #[serde(default)]
+    finish_reason: Option<String>,
+}
+
+impl OpenAiChoice {
+    /// The reply text, or why this choice must not be used as a result.
+    /// `length` means the text is only the start of the answer.
+    fn into_text(self, status: u16) -> Result<String, TranslateError> {
+        match self.finish_reason.as_deref() {
+            Some("length") => return Err(TranslateError::IncompleteReply),
+            Some("content_filter") => return Err(TranslateError::Declined),
+            _ => {}
+        }
+        match (self.message.content, self.message.refusal) {
+            (Some(content), _) => Ok(content),
+            (None, Some(_)) => Err(TranslateError::Declined),
+            (None, None) => Err(TranslateError::Provider {
+                status,
+                message: "no text content in response".into(),
+            }),
+        }
+    }
 }
 
 #[derive(Deserialize)]
 struct OpenAiResponseMessage {
-    content: String,
+    /// `null` when the model declined or produced no text.
+    #[serde(default)]
+    content: Option<String>,
+    #[serde(default)]
+    refusal: Option<String>,
 }
 
 #[async_trait]
@@ -140,7 +166,10 @@ impl OpenAiCompatibleProvider {
                         if status.is_success() {
                             match resp.json::<OpenAiResponse>().await {
                                 Ok(parsed) => match parsed.choices.into_iter().next() {
-                                    Some(c) => AttemptOutcome::Done(c.message.content),
+                                    Some(c) => match c.into_text(status.as_u16()) {
+                                        Ok(text) => AttemptOutcome::Done(text),
+                                        Err(e) => AttemptOutcome::Fatal(e),
+                                    },
                                     None => AttemptOutcome::Fatal(TranslateError::Provider {
                                         status: status.as_u16(),
                                         message: "no choices in response".into(),

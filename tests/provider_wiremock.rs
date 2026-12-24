@@ -313,12 +313,12 @@ async fn openai_gives_up_after_three_5xx_attempts() {
 // ---------------------------------------------------------------------
 
 #[tokio::test]
-async fn anthropic_verify_sample_sends_the_fixed_prompt_with_a_16_token_cap() {
+async fn anthropic_verify_sample_sends_the_fixed_prompt_with_a_small_cap() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/messages"))
         .and(wiremock::matchers::body_partial_json(serde_json::json!({
-            "max_tokens": 16,
+            "max_tokens": 1024,
             "messages": [{"role": "user", "content": clipt9n::llm::VERIFY_PROMPT}]
         })))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
@@ -422,4 +422,118 @@ async fn verify_sample_reports_a_rejected_key_as_401() {
         matches!(err, TranslateError::Provider { status: 401, .. }),
         "{err:?}"
     );
+}
+
+// ---------------------------------------------------------------------------
+// Partial or declined replies are errors, never short results
+// ---------------------------------------------------------------------------
+
+async fn respond_with(body: serde_json::Value, endpoint: &str) -> MockServer {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path(endpoint))
+        .respond_with(ResponseTemplate::new(200).set_body_json(body))
+        // Retrying would only buy the same partial answer again.
+        .expect(1)
+        .mount(&server)
+        .await;
+    server
+}
+
+#[tokio::test]
+async fn anthropic_reply_cut_off_at_the_token_limit_is_not_a_result() {
+    for reason in ["max_tokens", "model_context_window_exceeded"] {
+        let server = respond_with(
+            serde_json::json!({
+                "content": [{"type": "text", "text": "Hallo, We"}],
+                "stop_reason": reason,
+            }),
+            "/messages",
+        )
+        .await;
+        let result = anthropic_provider(&server).complete("sys", "Hello").await;
+        assert!(
+            matches!(result, Err(TranslateError::IncompleteReply)),
+            "{reason}: {result:?}"
+        );
+    }
+}
+
+/// The whole budget can go to thinking, leaving no text at all. That is
+/// still "cut off", not a malformed response.
+#[tokio::test]
+async fn anthropic_cut_off_before_any_text_is_reported_as_cut_off() {
+    let server = respond_with(
+        serde_json::json!({
+            "content": [{"type": "thinking", "thinking": "", "signature": "s"}],
+            "stop_reason": "max_tokens",
+        }),
+        "/messages",
+    )
+    .await;
+    let result = anthropic_provider(&server).complete("sys", "Hello").await;
+    assert!(matches!(result, Err(TranslateError::IncompleteReply)));
+}
+
+#[tokio::test]
+async fn anthropic_refusal_is_declined() {
+    let server = respond_with(
+        serde_json::json!({"content": [], "stop_reason": "refusal"}),
+        "/messages",
+    )
+    .await;
+    let result = anthropic_provider(&server).complete("sys", "Hello").await;
+    assert!(matches!(result, Err(TranslateError::Declined)));
+}
+
+#[tokio::test]
+async fn anthropic_joins_every_text_block() {
+    let server = respond_with(
+        serde_json::json!({
+            "content": [
+                {"type": "thinking", "thinking": "", "signature": "s"},
+                {"type": "text", "text": "Hallo, "},
+                {"type": "text", "text": "Welt."},
+            ],
+            "stop_reason": "end_turn",
+        }),
+        "/messages",
+    )
+    .await;
+    let result = anthropic_provider(&server).complete("sys", "Hello").await;
+    assert_eq!(result.unwrap(), "Hallo, Welt.");
+}
+
+#[tokio::test]
+async fn openai_reply_cut_off_at_the_token_limit_is_not_a_result() {
+    let server = respond_with(
+        serde_json::json!({"choices": [{
+            "message": {"role": "assistant", "content": "Hallo, We"},
+            "finish_reason": "length",
+        }]}),
+        "/chat/completions",
+    )
+    .await;
+    let result = openai_provider(&server).complete("sys", "Hello").await;
+    assert!(matches!(result, Err(TranslateError::IncompleteReply)));
+}
+
+#[tokio::test]
+async fn openai_declined_replies_are_declined() {
+    let filtered = serde_json::json!({"choices": [{
+        "message": {"role": "assistant", "content": "Hal"},
+        "finish_reason": "content_filter",
+    }]});
+    let refused = serde_json::json!({"choices": [{
+        "message": {"role": "assistant", "content": null, "refusal": "I can't help."},
+        "finish_reason": "stop",
+    }]});
+    for body in [filtered, refused] {
+        let server = respond_with(body, "/chat/completions").await;
+        let result = openai_provider(&server).complete("sys", "Hello").await;
+        assert!(
+            matches!(result, Err(TranslateError::Declined)),
+            "{result:?}"
+        );
+    }
 }

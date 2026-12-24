@@ -67,6 +67,15 @@ impl<'a> TemplateContext<'a> {
             glossary_block,
         }
     }
+
+    /// Set `{{ source_language }}` to the detected language's English name.
+    /// `None` (short, mixed or ambiguous text) keeps "unknown".
+    pub fn with_source_language(mut self, detected: Option<&'a str>) -> Self {
+        if let Some(name) = detected {
+            self.source_language = name;
+        }
+        self
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

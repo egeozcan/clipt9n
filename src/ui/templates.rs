@@ -216,7 +216,7 @@ pub fn slot_badge(slot: &TemplateSlot) -> (&'static str, Tone) {
 fn variable_help(name: &str) -> &'static str {
     match name {
         "target_language" => "The language picked in the picker, e.g. “Deutsch”.",
-        "source_language" => "The detected language of the text, when known.",
+        "source_language" => "The detected language of the text, e.g. “German”, or “unknown”.",
         "glossary_block" => {
             "Glossary terms found in the text, as a ready-made instruction block. \
              Empty when none match."

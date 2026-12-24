@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- Fixed: a reply cut off at the model's output limit was treated as complete,
+  so a partial translation could be copied, or pasted over a selection, with
+  no warning. Cut-off and declined replies are now kept as a failed request
+  you can retry. The limit for Anthropic models is also higher (16,000 tokens
+  instead of 4,096, which includes the model's thinking).
+- Fixed: Setup's test request could fail on Claude models that think before
+  they answer, because its limit left no room for the reply.
+- Fixed: `{{ source_language }}` in prompt templates was always `unknown`. It
+  now holds the detected language, for example `German`.
+- README: describes inline replacement, and on which systems it pastes.
+
 ## 0.2.0 - 2026-12-04
 
 - **Redesigned UI.** A new visual system (Inter / JetBrains Mono, light and

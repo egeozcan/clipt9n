@@ -4,7 +4,10 @@ clipt9n is a small clipboard translation app for people who translate and rewrit
 
 Copy some text, press `Cmd+Option+T`, choose what you want, and clipt9n replaces your clipboard with the translated or rewritten result. It lives in the menu bar, keeps a local history, supports glossaries, and works with several AI providers.
 
-You can also select text in another app and press `Cmd+Option+Y` to use that selection as the source text. clipt9n still copies only the result to your clipboard; it does not paste or replace text for you.
+You can also work from a selection in another app:
+
+- `Cmd+Option+Y` opens the picker with the selected text as the source. The result goes to your clipboard; pasting it is up to you.
+- `Cmd+Option+U` (`Super+Alt+U` on Windows and Linux) sends the selection straight to your last-used action and replaces it in place. The automatic paste works on macOS, and only while the same text field still has focus. Everywhere else the result is copied and a notification tells you to paste it.
 
 <p>
   <img src="docs/images/prompt.png" width="520" alt="clipt9n picker, dark theme">
@@ -177,7 +180,7 @@ variables:
 | Variable | Available in | Meaning |
 | --- | --- | --- |
 | `{{ glossary_block }}` | all | Matching glossary terms, or empty |
-| `{{ source_language }}` | all | Detected source language |
+| `{{ source_language }}` | all | Detected source language in English (`German`), or `unknown` for short or mixed text |
 | `{{ target_language }}` | translate | The language you picked |
 | `{{ user_instruction }}` | custom | What you typed in slot 8 |
 
@@ -227,12 +230,16 @@ Tagged GitHub releases are Developer ID signed, notarized by Apple, and stapled,
 ## Install On Linux
 
 The Linux package requires `xdg-open` for opening files and `xdotool` for
-selected-text copy and inline replacement on X11. Install both with your
-distribution package manager before packaging:
+selected-text copy on X11. Install both with your distribution package manager
+before packaging:
 
 ```bash
 scripts/package-linux.sh
 ```
+
+On Linux, inline replacement copies the result and asks you to paste it:
+clipt9n can't yet confirm there that the original text field still has focus,
+so it never pastes blindly.
 
 `xdotool` cannot automate native Wayland applications. On a native Wayland
 session, clipt9n explicitly disables selected-text copy and inline replacement
