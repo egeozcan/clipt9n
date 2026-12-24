@@ -172,8 +172,8 @@ pub fn detected_as(code: &str) -> Option<&'static str> {
     find(code).map(|l| l.detected).filter(|d| !d.is_empty())
 }
 
-/// Both ways to write Chinese are one language here. For an engine that reads
-/// only one of them at a time, that of the user comes first.
+/// Both ways to write Chinese are one language here. The user's comes first,
+/// for the engines that read only one of them at a time or prefer the first.
 pub fn put_users_chinese_first(tags: &mut [String], users: &[String]) {
     let is_traditional = |tag: &String| {
         let has = |names: &[&str]| {

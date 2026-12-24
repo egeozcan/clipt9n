@@ -135,6 +135,14 @@ mod tests {
             ["de-DE", "zh-Hans", "zh-Hant", "yue-Hans", "en-US"]
         );
         assert!(tags_for(&[], &supported).is_empty());
+
+        // As the engine sorts them for a user in Hong Kong.
+        let mut supported = supported;
+        languages::put_users_chinese_first(&mut supported, &strings(&["en-HK", "zh-Hant-HK"]));
+        assert_eq!(
+            tags_for(&strings(&["zh", "de"]), &supported),
+            ["zh-Hant", "zh-Hans", "yue-Hans", "de-DE"]
+        );
     }
 
     #[test]

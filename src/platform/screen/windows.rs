@@ -6,6 +6,7 @@
 use std::cell::Cell;
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Once;
 use std::time::{Duration, Instant};
 
 use windows::core::HSTRING;
@@ -14,6 +15,7 @@ use windows::Graphics::Imaging::{BitmapPixelFormat, SoftwareBitmap};
 use windows::Media::Ocr::OcrEngine;
 use windows::Storage::Streams::DataWriter;
 use windows::System::UserProfile::GlobalizationPreferences;
+use windows::Win32::System::Com::CoIncrementMTAUsage;
 use windows_sys::w;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::*;
@@ -581,6 +583,7 @@ fn log_failure(error: &windows::core::Error) {
 impl<'a> TextEngine<'a> {
     pub fn find(control: &'a ReadControl) -> Result<Self, ScreenTextError> {
         let deadline = Instant::now() + Duration::from_secs(10);
+        keep_com();
         let (supported, max_side) = run_apart(control.cancel_flag(), deadline, || {
             abilities().inspect_err(log_failure).ok()
         })?;
@@ -596,6 +599,19 @@ impl<'a> TextEngine<'a> {
     pub fn end_by(&mut self, deadline: Instant) {
         self.deadline = deadline;
     }
+}
+
+/// The recogniser needs COM's shared apartment. If one of the app's short-lived
+/// threads is the only one that holds it, it closes when that thread ends.
+fn keep_com() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        // SAFETY: no preconditions. Nobody takes it back: it is to last as
+        // long as the app.
+        if let Err(error) = unsafe { CoIncrementMTAUsage() } {
+            log_failure(&error);
+        }
+    });
 }
 
 fn abilities() -> windows::core::Result<(Vec<String>, usize)> {

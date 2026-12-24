@@ -16,7 +16,7 @@ use super::tool::{self, run_tool, ScratchPicture, ToolError};
 use super::vision::{self, Found};
 use crate::error::TranslateError;
 use crate::screen_text::{
-    Engine, Grey, OcrLine, ReadControl, ScreenAccess, ScreenTextError, Stage, System,
+    languages, Engine, Grey, OcrLine, ReadControl, ScreenAccess, ScreenTextError, Stage, System,
 };
 
 pub const SYSTEM: System = System::MacOs;
@@ -65,12 +65,13 @@ pub fn open_language_settings() -> Result<(), TranslateError> {
 
 /// The user's languages, the most wanted first.
 pub fn system_languages() -> Vec<String> {
+    vision::codes_of(&user_tags())
+}
+
+fn user_tags() -> Vec<String> {
     autoreleasepool(|_| {
-        let tags: Vec<String> = NSLocale::preferredLanguages()
-            .iter()
-            .map(|tag| tag.to_string())
-            .collect();
-        vision::codes_of(&tags)
+        let tags = NSLocale::preferredLanguages();
+        tags.iter().map(|tag| tag.to_string()).collect()
     })
 }
 
@@ -141,7 +142,8 @@ pub struct TextEngine<'a> {
 impl<'a> TextEngine<'a> {
     pub fn find(control: &'a ReadControl) -> Result<Self, ScreenTextError> {
         let deadline = Instant::now() + Duration::from_secs(10);
-        let supported = run_apart(control.cancel_flag(), deadline, supported_languages)?;
+        let mut supported = run_apart(control.cancel_flag(), deadline, supported_languages)?;
+        languages::put_users_chinese_first(&mut supported, &user_tags());
         Ok(Self {
             supported,
             control,

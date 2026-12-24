@@ -532,7 +532,7 @@ output)` is a pure function with the cases of §2.4 as its tests. On Linux the c
   clipt9n tries anyway. If that fails, or finds no text while preflight still says no, the second permission text is shown.
 - **Recognise:** `VNRecognizeTextRequest`, accurate, language correction on, automatic language detection on.
   `installed()` is what `supportedRecognitionLanguages` returns on this Mac, never a list in our code: Turkish is missing in
-  older versions. `recognitionLanguages` = all of them in the order of §5.4 step 1: with automatic detection a language
+  older versions. Of the two ways to write Chinese the user's comes first, as on Windows. `recognitionLanguages` = all of them in the order of §5.4 step 1: with automatic detection a language
   that nobody has set must be possible too. `minimumTextHeight` = 8 px / image height: the default
   of 1/32 would drop normal text in a tall area. Everything runs inside one autorelease pool on the worker; a stuck
   call is abandoned at the time limit, not joined.
@@ -552,7 +552,7 @@ output)` is a pure function with the cases of §2.4 as its tests. On Linux the c
   50 ms timer also checks Esc with `GetAsyncKeyState` in case the window did not get focus, and closes it after 2 min.
   Areas under 8×8 px count as a click: the overlay stays. All handles are owned by RAII types and gone before recognition.
 - `Windows.Media.Ocr`, on a thread of `run_apart`, so that Cancel and the time limit work there too. The `windows` crate
-  enters the multithreaded apartment by itself. `installed()` is
+  enters the multithreaded apartment by itself. `CoIncrementMTAUsage` keeps it, because other threads of the app come and go in it. `installed()` is
   `AvailableRecognizerLanguages`; the limit for §5.5 is `MaxImageDimension()`. Windows reports no confidence →
   `Quality::Unknown`, which counts as readable. So on Windows there is no `Some words were hard to read`, and step 6 of §5.4 can't
   recognise a script that isn't installed. The other two lines of §3.2 work there.
