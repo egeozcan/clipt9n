@@ -33,7 +33,7 @@ use crate::clipboard::{ArboardClipboard, Clipboard};
 use crate::config::Config;
 use crate::error::TranslateError;
 use crate::secrets::Secrets;
-use crate::translator::{Action, Translator};
+use crate::translator::{Action, JobParts, Translated, Translator};
 
 /// CLI arguments. At most one of `--translate-to`, `--fix-grammar`,
 /// `--rewrite`, `--custom` and `--action`; without one the GUI starts.
@@ -231,8 +231,9 @@ pub async fn run() -> anyhow::Result<()> {
         let translator = Translator::new(&run_cfg, provider.as_ref(), &templates, &glossary);
         let result = cli_result(&translator, &action, &input).await?;
         if print_result {
-            println!("{result}");
+            println!("{}", result.text);
         }
+        warn_if_damaged(&result);
         return Ok(());
     }
 
@@ -245,43 +246,54 @@ pub async fn run() -> anyhow::Result<()> {
     let translator = Translator::new(&run_cfg, provider.as_ref(), &templates, &glossary);
     let result = cli_result(&translator, &action, &source_text).await?;
 
-    clipboard.write_text(&result)?;
+    clipboard.write_text(&result.text)?;
+    warn_if_damaged(&result);
 
     tracing::info!(
         action = ?action_kind(&action),
         chars_in = source_text.chars().count(),
-        chars_out = result.chars().count(),
+        chars_out = result.text.chars().count(),
         "translation complete"
     );
     Ok(())
 }
 
-/// The result, with a word on stderr if it looks damaged or if parts of a
-/// long text were done in vain. Never what is damaged: that quotes the text.
+/// The result, or a word on stderr if parts of a long text were done in
+/// vain.
 async fn cli_result(
     translator: &Translator<'_>,
     action: &Action,
     text: &str,
-) -> Result<String, TranslateError> {
-    let parts = crate::translator::JobParts::default();
+) -> Result<Translated, TranslateError> {
+    let parts = JobParts::default();
     let result = translator.run(action, text, &parts).await;
-    match &result {
-        Ok(translated) => match translated.findings.len() {
-            0 => {}
-            1 => eprintln!("warning: check the result before you use it (1 possible problem)"),
-            n => eprintln!("warning: check the result before you use it ({n} possible problems)"),
-        },
-        Err(_) => {
-            let progress = parts.progress();
-            if progress.finished > 0 {
-                eprintln!(
-                    "{} of {} parts were done. They are not kept, and the clipboard is unchanged.",
-                    progress.finished, progress.parts
-                );
-            }
-        }
+    let progress = parts.progress();
+    if result.is_err() && progress.finished > 0 {
+        tell(&format!(
+            "{} of {} parts were done. They are not kept, and the clipboard is unchanged.",
+            progress.finished, progress.parts
+        ));
     }
-    result.map(|translated| translated.text)
+    result
+}
+
+/// Not what is damaged: that quotes the text. Called when the result is
+/// where it belongs, whatever becomes of the warning.
+fn warn_if_damaged(result: &Translated) {
+    let problems = match result.findings.len() {
+        0 => return,
+        1 => "1 possible problem".to_string(),
+        n => format!("{n} possible problems"),
+    };
+    tell(&format!(
+        "warning: check the result before you use it ({problems})"
+    ));
+}
+
+/// One line on stderr. `eprintln!` would panic if nobody reads it any more.
+fn tell(line: &str) {
+    use std::io::Write;
+    let _ = writeln!(std::io::stderr(), "{line}");
 }
 
 fn action_kind(a: &Action) -> &'static str {
