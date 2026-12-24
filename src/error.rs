@@ -104,7 +104,7 @@ impl fmt::Display for TranslateError {
             Self::NoSelectedText => "no text is selected".to_string(),
             Self::AppReportsNoSelection => "the app says that nothing is selected; if that is wrong, copy the text yourself".to_string(),
             Self::SelectionUnsupported(why) => why.to_string(),
-            Self::KeysHeld => "the shortcut keys are still pressed; release them and try again".to_string(),
+            Self::KeysHeld => "a key is still pressed; release all keys and try again".to_string(),
         };
         f.write_str(&bounded_sanitized(&raw))
     }
@@ -164,7 +164,7 @@ impl TranslateError {
                     .into()
             }
             Self::SelectionUnsupported(why) => why.trim_end_matches('.').into(),
-            Self::KeysHeld => "the shortcut keys were still pressed".into(),
+            Self::KeysHeld => "a key was still pressed".into(),
         }
     }
 }

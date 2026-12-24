@@ -54,6 +54,7 @@ const KEY_C: u8 = 54;
 const KEY_V: u8 = 55;
 const KEY_Y: u8 = 29;
 const KEY_K: u8 = 45;
+const F9: u8 = 75;
 
 static DESKTOP: Mutex<()> = Mutex::new(());
 
@@ -67,7 +68,7 @@ fn desktop(test: &str) -> Option<MutexGuard<'static, ()>> {
     let guard = DESKTOP.lock().unwrap_or_else(|e| e.into_inner());
     println!("X11: RAN {test}");
     let conn = connect();
-    for code in [CTRL, SHIFT, ALT, KEY_Y] {
+    for code in [CTRL, SHIFT, ALT, KEY_Y, F9] {
         key(&conn, KEY_RELEASE_EVENT, code);
     }
     set_layouts(&conn, "us", "", "", false, 0);
@@ -247,6 +248,30 @@ fn a_selection_is_read_checked_and_replaced() {
 }
 
 #[test]
+fn an_app_that_agrees_to_give_html_but_has_none_is_replaced() {
+    let Some(_desktop) = desktop("an_app_that_agrees_to_give_html_but_has_none_is_replaced") else {
+        return;
+    };
+    let app = App::start("test-app");
+    app.state().agreeable = true;
+    let mut io = system();
+    let snapshot = capture(&mut io, CapturePurpose::Replace).unwrap();
+    assert_eq!(snapshot.html, None);
+    let (target, source) = (&snapshot.target, &snapshot.selected_text);
+    assert_eq!(
+        io.check_selection(target, source, COPY_DELAY).selection,
+        SelectionCheck::Same
+    );
+
+    // It offers something else, and doesn't give it: maybe a picture.
+    app.state().html = Some("");
+    app.state().loses = Some("text/html");
+    let snapshot = capture(&mut io, CapturePurpose::Replace).unwrap();
+    let checked = io.check_selection(&snapshot.target, source, COPY_DELAY);
+    assert_eq!(checked.selection, SelectionCheck::No(NoWrite::Unsafe));
+}
+
+#[test]
 fn a_slow_copy_is_waited_for_and_does_not_take_the_clipboard() {
     let Some(_desktop) = desktop("a_slow_copy_is_waited_for_and_does_not_take_the_clipboard")
     else {
@@ -346,7 +371,7 @@ fn the_line_of_a_caret_is_no_selection() {
         let (target, source) = (&snapshot.target, &snapshot.selected_text);
         assert_eq!(
             io.check_selection(target, source, COPY_DELAY).selection,
-            SelectionCheck::No(NoWrite::Unsafe)
+            SelectionCheck::No(NoWrite::NotAnnounced)
         );
         assert_eq!(
             io.paste_if_target_current(target, source).unwrap(),
@@ -757,6 +782,54 @@ fn a_shortcut_that_is_still_held_is_waited_for() {
     assert_eq!(app.meanings(), ["ctrl+c"]);
 }
 
+#[test]
+fn a_key_that_gets_stuck_is_given_up_on_at_the_second_try() {
+    let Some(_desktop) = desktop("a_key_that_gets_stuck_is_given_up_on_at_the_second_try") else {
+        return;
+    };
+    let app = App::start("test-app");
+    let mut io = system();
+    let keyboard = connect();
+    let mut works = || match capture(&mut io, CapturePurpose::Replace) {
+        Ok(snapshot) => {
+            assert_eq!(snapshot.selected_text, "Guten Morgen");
+            true
+        }
+        Err(TranslateError::KeysHeld) => false,
+        Err(error) => panic!("{error}"),
+    };
+    key(&keyboard, KEY_PRESS_EVENT, F9);
+    assert!(!works(), "the user may just be slow");
+    assert!(works());
+    assert!(clipt9n::platform::current().keys_released());
+    assert!(works());
+
+    // It comes up after all, and counts like any other key again.
+    key(&keyboard, KEY_RELEASE_EVENT, F9);
+    assert!(works());
+    key(&keyboard, KEY_PRESS_EVENT, F9);
+    assert!(!works());
+    key(&keyboard, KEY_RELEASE_EVENT, F9);
+    assert!(works());
+    key(&keyboard, KEY_PRESS_EVENT, F9);
+    assert!(!works(), "it was up in between");
+    key(&keyboard, KEY_RELEASE_EVENT, F9);
+
+    // A modifier would change what Ctrl+C means, stuck or not.
+    key(&keyboard, KEY_PRESS_EVENT, SHIFT);
+    for _ in 0..3 {
+        assert!(!works());
+    }
+    key(&keyboard, KEY_RELEASE_EVENT, SHIFT);
+    assert!(works());
+    app.settle();
+    let meanings = app.meanings();
+    assert!(
+        meanings.iter().all(|key| key == "ctrl+c" || key == "Uffc6"),
+        "{meanings:?}"
+    );
+}
+
 /// The user has a shortcut on K, and others on C and V with some of the same
 /// modifiers. As long as one of those is down, a synthetic `Ctrl+C` would
 /// set off another shortcut, and its action would send the text elsewhere.
@@ -862,32 +935,39 @@ fn a_shortcut_on_the_copy_keys_is_known_as_our_own() {
     let app = App::start("test-app");
     app.own_clipboard(text("mine"));
     let copy = HotKey::new(Some(Modifiers::CONTROL), Code::KeyC);
+    let other = HotKey::new(Some(Modifiers::CONTROL), Code::KeyK);
     let manager = GlobalHotKeyManager::new().unwrap();
-    manager.register(copy).unwrap();
+    manager.register_all(&[copy, other]).unwrap();
     let (events, reported) = std::sync::mpsc::channel();
     GlobalHotKeyEvent::set_event_handler(Some(move |event: GlobalHotKeyEvent| {
         if event.state == HotKeyState::Pressed {
-            let _ = events.send((event.id, may_be_own_keystroke()));
+            let _ = events.send((event.id, may_be_own_keystroke(event.id)));
         }
     }));
     let next = || reported.recv_timeout(Duration::from_secs(10)).unwrap();
 
     // The shortcut takes the keystroke, so the app doesn't get it.
     assert!(capture(&mut system(), CapturePurpose::Replace).is_err());
+    // The user is quick, but not on these keys.
+    let keyboard = connect();
+    let press = |letter: u8| {
+        for (event, code) in [
+            (KEY_PRESS_EVENT, CTRL),
+            (KEY_PRESS_EVENT, letter),
+            (KEY_RELEASE_EVENT, letter),
+            (KEY_RELEASE_EVENT, CTRL),
+        ] {
+            key(&keyboard, event, code);
+        }
+    };
+    press(KEY_K);
     assert_eq!(next(), (copy.id(), true));
+    assert_eq!(next(), (other.id(), false));
     assert_eq!(app.meanings(), [""; 0]);
 
     // The same keys, pressed by the user.
     std::thread::sleep(Duration::from_millis(600));
-    let keyboard = connect();
-    for (event, code) in [
-        (KEY_PRESS_EVENT, CTRL),
-        (KEY_PRESS_EVENT, KEY_C),
-        (KEY_RELEASE_EVENT, KEY_C),
-        (KEY_RELEASE_EVENT, CTRL),
-    ] {
-        key(&keyboard, event, code);
-    }
+    press(KEY_C);
     assert_eq!(next(), (copy.id(), false));
 
     // The next test needs these keys, and the library gives them back some

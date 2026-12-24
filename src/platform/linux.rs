@@ -67,6 +67,10 @@ impl Platform for LinuxPlatform {
         }
     }
 
+    fn held_keys_are_stuck(&self) -> bool {
+        self.has_x11() && x11::held_keys_are_stuck()
+    }
+
     fn keys_released(&self) -> bool {
         !self.has_x11() || x11::keys_released()
     }

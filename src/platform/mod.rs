@@ -312,6 +312,14 @@ pub trait Platform {
         true
     }
 
+    /// Asked after a wait for the keys that was in vain: whether the ones
+    /// that are down are stuck. They are if they have been down since the
+    /// end of an earlier such wait. From then on,
+    /// [`Self::keys_released`] ignores them.
+    fn held_keys_are_stuck(&self) -> bool {
+        false
+    }
+
     /// Send the copy or paste keystroke, but only to `expected` and only
     /// with no other key held. Never waits: waiting between the check and
     /// the keystroke would give the focus time to move. `expected` is

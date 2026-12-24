@@ -104,6 +104,7 @@ or result text.
 | Editor with a built-in terminal (Windows, X11) | `Result copied` | `This app has a built-in terminal, so clipt9n doesn't paste here. Paste the result where you need it.` |
 | The app was asked twice what is selected and didn't answer | `Result copied` | `The app didn't answer, so nothing was replaced. Paste the result where you need it.` |
 | Terminal, or no check possible | `Result copied` | `clipt9n can't safely replace text here. Paste the result where you need it.` |
+| Maybe only the caret's line (X11) | `Result copied` | `clipt9n can't tell whether this text is selected. Select the text again with the mouse or keyboard and repeat, or paste the result yourself.` |
 | Pasted, but the old text is still selected 0.3 s later (the app ignored it, or is slow) | `Check the replaced text` | `The app may not have accepted the paste. If the old text is still there, paste the result yourself.` |
 | Pasted, app can't confirm (browsers, X11). **Once per app and session** | `Result pasted` | `If the text did not change, paste it yourself. The result is on your clipboard.` |
 | Result equals the source | `Nothing to change` | `<action>: the text stays as it is.` |
@@ -117,7 +118,7 @@ instead of `was copied`. Reasons:
   "select the text and try again")
 - `NoSelectedText`: `no text is selected`
 - `AppReportsNoSelection`: `the app says that nothing is selected; if that is wrong, copy the text yourself`
-- `KeysHeld`: `the shortcut keys are still pressed; release them and try again`
+- `KeysHeld`: `a key is still pressed; release all keys and try again`
 - `AccessibilityPermissionDenied` (macOS, asked before anything else): the notification says `Accessibility permission is not granted`,
   the picker also where to turn it on. Without the permission every question to the OS stays unanswered, which would read as
   "no text is selected"
@@ -182,7 +183,7 @@ pub enum Gestures {
     Neither,           // terminals on Windows and X11: Ctrl+C is an interrupt
 }
 /// Why nothing may be written; picks the notification.
-pub enum NoWrite { Unsafe, BuiltInTerminal, Objects, NoAnswer, OneLine }
+pub enum NoWrite { Unsafe, BuiltInTerminal, Objects, NoAnswer, NotAnnounced, OneLine }
 pub enum NativeWrite {
     Replaced,     // read back and found
     NotWritten,   // provably unchanged; a paste may follow
@@ -229,7 +230,8 @@ replacing also needs the selection check".
 
 `AttributedClipboardText` gains `html: CopiedHtml`, read inside the same locked session (Windows).
 `enum CopiedHtml { None, Html(String), Unreadable }`: HTML that is there but can't be read may hold a picture, so it means
-`Never(Unsafe)`, not "plain text".
+`Never(Unsafe)`, not "plain text". Asked for a format that it hasn't offered, Qt says yes and gives nothing. So an unexpected
+answer on a clipboard that offers plain text only (`clipboard_is_plain`) is `None`.
 
 ### 5.2 Verified write (same file, pure, tested on every OS)
 
@@ -300,7 +302,9 @@ trait DesktopIo {
   changes nothing. On macOS nothing is waited for, because a keystroke brings its own modifiers. After 500 ms nothing is sent. Otherwise `Ctrl+Alt+Shift+C`, a shortcut of another action, would run it and send the text to its provider.
   For a shortcut on the bare keys, or a modifier pressed in the last moment (Windows), `own_keys.rs` marks the time from the
   keystroke to 300 ms after it, and to 300 ms after the end of the capture, check or paste that sent it: on Windows and macOS the
-  shortcuts are reported on the main thread, which is busy until then. The hotkey handler in `main.rs` drops what is reported then.
+  shortcuts are reported on the main thread, which is busy until then. The hotkey handler in `main.rs` drops what is reported then
+  for a shortcut on the C or V key. Any other one is the user's. (With two Latin layouts that have C in different places, such as US
+  and Dvorak on X11, a shortcut on the other key isn't recognised as ours.)
 - `capture_with(open_clipboard, platform, purpose, mode, delay)` is the tree in §5.4. It waits for the keys, then takes the
   identity, and only then asks what the app is and what is selected. The keystroke goes to that identity or to nobody, so an app that gets the
   focus during the wait is never sent a `Ctrl+C` that was meant for another one. Without a focused window (X11, Windows)
@@ -359,8 +363,8 @@ Replace, whatever the route: loses_content(text, html) → Never(Objects), unles
   gets `Never(Unsafe)`. A real triple-click selection there costs one manual paste.
 - *Caret line without a break.* CodeMirror 6 (Obsidian, Overleaf) copies that line without its line break and as plain text,
   like a selected part of a line in any text box. What the system says about the selection decides:
-  - X11: apps announce what the user selects as `PRIMARY`. One line without HTML that it doesn't confirm → `Never(Unsafe)`.
-    Text that a page selects by script isn't announced, so it is only copied.
+  - X11: apps announce what the user selects as `PRIMARY`. One line without HTML that it doesn't confirm → `Never(NotAnnounced)`.
+    Text that a page selects by script isn't announced, so it is only copied, and the message says to select it again.
   - The system says that nothing is selected (macOS, UIA): one line without HTML, or a whole line, → `AppReportsNoSelection` for Replace.
     Other copies are used as before, because some apps say so wrongly.
   - Windows browsers are not asked (§5.7), so there the result is inserted at the caret. One undo removes it. The README says so.
@@ -541,7 +545,9 @@ check_selection
   when the connection closes. Inside the grab only this connection is used: a request on any other one would wait for
   the grab.
 - `keys_released`: `QueryKeymap` shows no key down, because the grab of a hotkey ends only when its own key goes up. A key that
-  was already reported down when the app started (a stuck key) is ignored until it comes up once. Modifiers never count as
+  was already reported down when the app started (a stuck key) is ignored until it comes up once. The same goes for
+  a key that was down at the end of one wait and through all of the next one (`held_keys_are_stuck`): the first try says that a key
+  is pressed, the second one works. Modifiers never count as
   stuck: clipt9n may have been started by a shortcut.
 - `Shift`, `Ctrl`, `Alt` or `Super` latched or locked by sticky keys would change the shortcut as if they were held, so
   they count as held (`KeysHeld`). `Caps Lock` and `Num Lock` don't.

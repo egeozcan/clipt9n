@@ -124,6 +124,11 @@ pub struct State {
     pub primary: Formats,
     /// Answer a request for any format with the first one, like `xclip`.
     pub careless: bool,
+    /// Say yes to a request for any format, but give nothing for those that
+    /// aren't there, like Qt.
+    pub agreeable: bool,
+    /// Offer this format, but then don't have it.
+    pub loses: Option<&'static str>,
     /// Answer nothing at all.
     pub silent: bool,
     /// How long an answer takes.
@@ -435,6 +440,7 @@ impl Client {
         let offered = |target: Atom| {
             let found = formats
                 .iter()
+                .filter(|(name, _)| state.loses != Some(name))
                 .find(|(name, _)| atom(&self.conn, name) == target);
             found.or(formats.first().filter(|_| state.careless))
         };
@@ -461,7 +467,7 @@ impl Client {
                     bytes,
                 )
                 .unwrap();
-        } else {
+        } else if !state.agreeable {
             property = NONE;
         }
         let answer = SelectionNotifyEvent {

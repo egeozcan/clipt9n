@@ -59,6 +59,10 @@ pub enum NoWrite {
     Objects,
     /// The app was asked again what is selected, and stayed silent.
     NoAnswer,
+    /// Maybe nothing is selected, and an editor copied the line of the
+    /// caret. The app has not announced this text, as it does when the user
+    /// selects it (X11's `PRIMARY`).
+    NotAnnounced,
     /// The field takes one line. Of a text with several, a paste would put
     /// in the first and drop the others without a word.
     OneLine,

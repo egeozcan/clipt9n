@@ -190,6 +190,7 @@ About 5 minutes. Select the text and press Replace.
 |---|---|---|---|
 | 1 | A Wayland session: copy a file in the file manager, press both shortcuts, paste the file | The message asks for an X11 session, and the file is pasted | [ ] |
 | 2 | Remmina or a virtual machine: select text inside, Replace | `Result copied`, nothing is typed | [ ] |
+| 3 | A Qt app (qBittorrent, KeePassXC): select part of a one-line field, Replace | Replaced | [ ] |
 
 ## Accessibility matrix
 

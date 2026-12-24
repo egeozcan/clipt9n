@@ -113,9 +113,40 @@ pub(super) fn focused() -> Option<Focus> {
 /// One bit per keycode, as in `QueryKeymap`.
 type Keys = [u8; 32];
 
-/// Keys that were down when the app started and have not come up since:
-/// a stuck key must not block every shortcut.
-static STUCK: Mutex<Keys> = Mutex::new([0; 32]);
+/// A stuck key must not block every shortcut.
+static WATCHED: Mutex<Watched> = Mutex::new(Watched {
+    stuck: [0; 32],
+    suspected: [0; 32],
+});
+
+/// Keys that were down at some time and at every look since.
+struct Watched {
+    /// At the start of the app, or during two waits for the keys.
+    stuck: Keys,
+    /// At the end of one such wait. The user may just have been slow.
+    suspected: Keys,
+}
+
+impl Watched {
+    /// Whether a key is down that isn't stuck.
+    fn any_held(&mut self, down: &Keys) -> bool {
+        let mut held = false;
+        for (at, down) in down.iter().enumerate() {
+            self.stuck[at] &= down;
+            self.suspected[at] &= down;
+            held |= down & !self.stuck[at] != 0;
+        }
+        held
+    }
+
+    /// A wait for the keys was in vain. `down` is without the modifiers.
+    fn waited_in_vain(&mut self, down: &Keys) {
+        for (at, down) in down.iter().enumerate() {
+            self.stuck[at] |= self.suspected[at] & down;
+            self.suspected[at] = *down;
+        }
+    }
+}
 
 fn is_down(keys: &Keys, code: u8) -> bool {
     keys[usize::from(code / 8)] >> (code % 8) & 1 == 1
@@ -125,24 +156,38 @@ fn lift(keys: &mut Keys, code: u8) {
     keys[usize::from(code / 8)] &= !(1 << (code % 8));
 }
 
-/// Remember the keys that are down now, at the start of the app. Not the
-/// modifiers: they would change what a synthetic keystroke means.
+/// Remember the keys that are down now, at the start of the app.
 pub(super) fn note_stuck_keys() {
-    let down = || -> Result<Keys, TranslateError> {
-        let (conn, _) = connect()?;
-        let asking = |error: ReplyError| failed("asking for the keys", error);
-        let mut down = keys_down(&conn).map_err(asking)?;
-        let modifiers = conn
-            .get_modifier_mapping()
-            .map_err(ReplyError::from)
-            .and_then(|cookie| cookie.reply())
-            .map_err(asking)?;
-        for code in modifiers.keycodes {
-            lift(&mut down, code);
-        }
-        Ok(down)
+    let down = down_but_modifiers().map(|(_, others)| others);
+    let mut watched = WATCHED.lock().unwrap_or_else(|e| e.into_inner());
+    watched.stuck = down.unwrap_or_default();
+}
+
+pub(super) fn held_keys_are_stuck() -> bool {
+    let Ok((down, others)) = down_but_modifiers() else {
+        return false;
     };
-    *STUCK.lock().unwrap_or_else(|e| e.into_inner()) = down().unwrap_or_default();
+    let mut watched = WATCHED.lock().unwrap_or_else(|e| e.into_inner());
+    watched.waited_in_vain(&others);
+    !watched.any_held(&down)
+}
+
+/// The keys that are down, all of them and without the modifiers. Those
+/// never count as stuck: they would change what a synthetic keystroke means.
+fn down_but_modifiers() -> Result<(Keys, Keys), TranslateError> {
+    let (conn, _) = connect()?;
+    let asking = |error: ReplyError| failed("asking for the keys", error);
+    let down = keys_down(&conn).map_err(asking)?;
+    let modifiers = conn
+        .get_modifier_mapping()
+        .map_err(ReplyError::from)
+        .and_then(|cookie| cookie.reply())
+        .map_err(asking)?;
+    let mut others = down;
+    for code in modifiers.keycodes {
+        lift(&mut others, code);
+    }
+    Ok((down, others))
 }
 
 fn keys_down(conn: &RustConnection) -> Result<Keys, ReplyError> {
@@ -151,13 +196,8 @@ fn keys_down(conn: &RustConnection) -> Result<Keys, ReplyError> {
 
 /// Whether a key is down that isn't stuck.
 fn any_held(down: &Keys) -> bool {
-    let mut stuck = STUCK.lock().unwrap_or_else(|e| e.into_inner());
-    let mut held = false;
-    for (stuck, down) in stuck.iter_mut().zip(down) {
-        *stuck &= down;
-        held |= down & !*stuck != 0;
-    }
-    held
+    let mut watched = WATCHED.lock().unwrap_or_else(|e| e.into_inner());
+    watched.any_held(down)
 }
 
 /// No key at all may be down: as long as the shortcut's own key is, its
@@ -672,15 +712,37 @@ mod tests {
             }
             keys
         };
-        *STUCK.lock().unwrap() = keys(&[30, 200]);
-        assert!(!any_held(&keys(&[])) && !any_held(&keys(&[])));
+        let at_the_start = |codes| Watched {
+            stuck: keys(codes),
+            suspected: keys(&[]),
+        };
+        let mut watched = at_the_start(&[30, 200]);
+        assert!(!watched.any_held(&keys(&[])) && !watched.any_held(&keys(&[])));
 
-        *STUCK.lock().unwrap() = keys(&[30, 200]);
-        assert!(!any_held(&keys(&[30, 200])));
-        assert!(any_held(&keys(&[30, 54])), "another key");
-        assert!(!any_held(&keys(&[30])));
-        assert!(any_held(&keys(&[30, 200])), "200 came up in between");
-        *STUCK.lock().unwrap() = Keys::default();
+        let mut watched = at_the_start(&[30, 200]);
+        assert!(!watched.any_held(&keys(&[30, 200])));
+        assert!(watched.any_held(&keys(&[30, 54])), "another key");
+        assert!(!watched.any_held(&keys(&[30])));
+        assert!(
+            watched.any_held(&keys(&[30, 200])),
+            "200 came up in between"
+        );
+
+        // Later: held at the end of a wait, and through all
+        // of the next one.
+        let mut watched = at_the_start(&[]);
+        watched.waited_in_vain(&keys(&[54]));
+        assert!(watched.any_held(&keys(&[54])), "it may just be slow");
+        watched.waited_in_vain(&keys(&[54, 30]));
+        assert!(!watched.any_held(&keys(&[54])));
+        assert!(watched.any_held(&keys(&[54, 30])), "30 is new");
+        assert!(!watched.any_held(&keys(&[])));
+
+        let mut watched = at_the_start(&[]);
+        watched.waited_in_vain(&keys(&[54]));
+        assert!(!watched.any_held(&keys(&[])), "it came up");
+        watched.waited_in_vain(&keys(&[54]));
+        assert!(watched.any_held(&keys(&[54])));
     }
 
     #[test]
