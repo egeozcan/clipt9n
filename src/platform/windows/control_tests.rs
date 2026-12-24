@@ -1094,3 +1094,51 @@ fn replace_with_keystrokes(host: &Host) {
     assert_eq!(host.text(EDIT), "Hallo,\nGuten Morgen!", "nothing was sent");
     assert_eq!(host.text(ONE_LINE), "");
 }
+
+/// Temporary: how many pastes get lost, in the order of the app?
+#[test]
+fn diag_lost_pastes() {
+    let Ok(delays) = std::env::var("DIAG_DELAYS") else {
+        return;
+    };
+    let host = Host::start();
+    assert!(host.come_forward(EDIT));
+    let mut io = SystemDesktopIo::new(SelectionMode::Copy);
+    host.fill(EDIT, "Hallo,\r\n[Guten Morgen]!");
+    let snapshot = io
+        .capture_selection(CapturePurpose::Replace, Duration::from_millis(300))
+        .unwrap();
+    let (target, source) = (&snapshot.target, &snapshot.selected_text);
+    let (mut rounds, mut other, mut lost) = (0, 0, Vec::new());
+    let end = Instant::now() + Duration::from_secs(150);
+    let delays: Vec<u64> = delays.split(' ').map(|d| d.parse().unwrap()).collect();
+    for delay in delays.iter().cycle() {
+        if Instant::now() > end {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(260));
+        host.fill(EDIT, "Hallo,\r\n[Guten Morgen]!");
+        let check = io.check_selection(target, source, Duration::from_millis(*delay));
+        if check.selection != SelectionCheck::Same || io.write_clipboard("Good morning").is_err() {
+            other += 1;
+            continue;
+        }
+        let written = io.clipboard_revision();
+        host.events.lock().unwrap().clear();
+        let sent = io.paste_if_target_current(target, source, written).unwrap();
+        if sent != PasteDisposition::Sent {
+            other += 1;
+            continue;
+        }
+        rounds += 1;
+        std::thread::sleep(Duration::from_millis(60));
+        if host.text(EDIT) != "Hallo,\nGood morning!" {
+            let events = host.events.lock().unwrap();
+            lost.push((*delay, events.last().map(|(_, event)| event.clone())));
+        }
+    }
+    println!(
+        "DIAG delays {delays:?}: {rounds} rounds, {other} not sent, lost {} {lost:?}",
+        lost.len()
+    );
+}

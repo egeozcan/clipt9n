@@ -563,6 +563,9 @@ impl Platform for WindowsPlatform {
     #[cfg(target_os = "windows")]
     fn clipboard_is_looked_at(&self) -> Option<std::ops::Range<std::time::Duration>> {
         use std::time::Duration;
+        if std::env::var_os("DIAG_NO_ROOM").is_some() {
+            return None;
+        }
         Some(Duration::from_millis(150)..Duration::from_millis(280))
     }
 
