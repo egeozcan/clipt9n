@@ -180,14 +180,31 @@ pub enum ClipboardPrint {
 
 /// Production desktop adapter. Clipboard handles are opened per operation so
 /// app construction remains infallible in headless or pre-login sessions.
-#[derive(Default)]
 pub struct SystemDesktopIo {
     mode: SelectionMode,
+    /// On X11 an app serves what it wrote to the clipboard itself, and with
+    /// the last handle that ends. So one stays open from the first write
+    /// on.
+    kept_open: Option<arboard::Clipboard>,
 }
 
 impl SystemDesktopIo {
     pub fn new(mode: SelectionMode) -> Self {
-        Self { mode }
+        crate::platform::current().note_stuck_keys();
+        Self {
+            mode,
+            kept_open: None,
+        }
+    }
+
+    /// Every operation that may write opens the clipboard with this.
+    fn open(
+        kept_open: &mut Option<arboard::Clipboard>,
+    ) -> Result<ArboardDesktopClipboard, TranslateError> {
+        if kept_open.is_none() {
+            *kept_open = arboard::Clipboard::new().ok();
+        }
+        ArboardDesktopClipboard::new()
     }
 }
 
@@ -198,7 +215,7 @@ impl DesktopIo for SystemDesktopIo {
         copy_delay: Duration,
     ) -> Result<SelectionSnapshot, TranslateError> {
         capture_with(
-            ArboardDesktopClipboard::new,
+            || Self::open(&mut self.kept_open),
             &crate::platform::current(),
             purpose,
             self.mode,
@@ -222,7 +239,7 @@ impl DesktopIo for SystemDesktopIo {
         copy_delay: Duration,
     ) -> SelectionCheck {
         check_selection_with(
-            ArboardDesktopClipboard::new,
+            || Self::open(&mut self.kept_open),
             &crate::platform::current(),
             target,
             source,
@@ -231,7 +248,7 @@ impl DesktopIo for SystemDesktopIo {
     }
 
     fn write_clipboard(&mut self, text: &str) -> Result<(), TranslateError> {
-        ArboardDesktopClipboard::new()?.write_text(text)
+        Self::open(&mut self.kept_open)?.write_text(text)
     }
 
     fn read_clipboard_text(&mut self) -> Result<String, TranslateError> {
@@ -329,18 +346,25 @@ fn print_of(contents: &impl std::hash::Hash) -> ClipboardPrint {
 
 impl DesktopClipboard for ArboardDesktopClipboard {
     fn snapshot(&mut self) -> Result<ClipboardContents, TranslateError> {
-        match self.inner.get_text() {
-            Ok(text) => Ok(ClipboardContents::Text(text)),
-            Err(arboard::Error::ContentNotAvailable) => match self.inner.get_image() {
-                Ok(image) => Ok(ClipboardContents::Image {
-                    width: image.width,
-                    height: image.height,
-                    bytes: image.bytes.into_owned(),
-                }),
-                Err(arboard::Error::ContentNotAvailable) => Ok(ClipboardContents::Empty),
-                Err(error) => Err(clipboard_error("reading image from", error)),
-            },
-            Err(error) => Err(clipboard_error("reading text from", error)),
+        let text = match self.inner.get_text() {
+            Ok(text) => return Ok(ClipboardContents::Text(text)),
+            Err(error) => error,
+        };
+        // Ask for a picture even after an unexpected error: `xclip` answers
+        // a text request with the wrong type while it holds one.
+        match (self.inner.get_image(), text) {
+            (Ok(image), _) => Ok(ClipboardContents::Image {
+                width: image.width,
+                height: image.height,
+                bytes: image.bytes.into_owned(),
+            }),
+            (Err(arboard::Error::ContentNotAvailable), arboard::Error::ContentNotAvailable) => {
+                Ok(ClipboardContents::Empty)
+            }
+            (Err(arboard::Error::ContentNotAvailable), error) => {
+                Err(clipboard_error("reading text from", error))
+            }
+            (Err(error), _) => Err(clipboard_error("reading image from", error)),
         }
     }
 

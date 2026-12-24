@@ -1,0 +1,888 @@
+//! Selecting and replacing against a real X server, with a real second app.
+//!
+//! These tests type, take the focus and use the clipboard, so they run only
+//! with `CLIPT9N_DESKTOP_TESTS=1`, on a display of their own:
+//!
+//! ```text
+//! CLIPT9N_DESKTOP_TESTS=1 xvfb-run -a -s "-screen 0 1280x800x24 -noreset" \
+//!     cargo test --test x11_selection -- --nocapture
+//! ```
+//!
+//! Without `-noreset` the server forgets the keyboard layout whenever its
+//! last client leaves. Each test prints `X11: RAN` or `X11: SKIPPED`.
+#![cfg(target_os = "linux")]
+
+#[path = "x11_selection/app.rs"]
+mod app;
+
+use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, MutexGuard};
+use std::time::Duration;
+
+use app::{until, App, Symbols};
+use clipt9n::desktop_io::{
+    CapturePurpose, DesktopIo, PasteDisposition, SelectionCheck, SelectionSnapshot, SystemDesktopIo,
+};
+use clipt9n::error::TranslateError;
+use clipt9n::platform::{Chord, ChordResult, Platform, SelectionRead};
+use clipt9n::state::SelectionMode;
+use x11rb::connection::{Connection, RequestConnection};
+use x11rb::protocol::xinput::{self, ConnectionExt as _};
+use x11rb::protocol::xkb::{self, ConnectionExt as _};
+use x11rb::protocol::xproto::{
+    ConnectionExt as _, GrabMode, ModMask, KEY_PRESS_EVENT, KEY_RELEASE_EVENT,
+};
+use x11rb::protocol::xtest::ConnectionExt as _;
+use x11rb::rust_connection::RustConnection;
+use x11rb::wrapper::ConnectionExt as _;
+use x11rb::{CURRENT_TIME, NONE};
+
+/// Far more than an app needs to copy, also on a busy machine.
+const COPY_DELAY: Duration = Duration::from_millis(300);
+
+/// Key codes of a PC keyboard.
+const CTRL: u8 = 37;
+const SHIFT: u8 = 50;
+const ALT: u8 = 64;
+const KEY_C: u8 = 54;
+const KEY_V: u8 = 55;
+const KEY_Y: u8 = 29;
+
+static DESKTOP: Mutex<()> = Mutex::new(());
+
+/// One test at a time: there is one keyboard, one focus, one clipboard.
+/// `None` (with the reason printed) unless they may be used.
+fn desktop(test: &str) -> Option<MutexGuard<'static, ()>> {
+    if std::env::var("CLIPT9N_DESKTOP_TESTS").as_deref() != Ok("1") {
+        println!("X11: SKIPPED {test}, CLIPT9N_DESKTOP_TESTS is not 1");
+        return None;
+    }
+    let guard = DESKTOP.lock().unwrap_or_else(|e| e.into_inner());
+    println!("X11: RAN {test}");
+    let conn = connect();
+    for code in [CTRL, SHIFT, ALT, KEY_Y] {
+        key(&conn, KEY_RELEASE_EVENT, code);
+    }
+    set_layouts(&conn, "us", "", "", false, 0);
+    Some(guard)
+}
+
+fn connect() -> RustConnection {
+    let (conn, _) = x11rb::connect(None).expect("an X server");
+    conn.xkb_use_extension(1, 0).unwrap().reply().unwrap();
+    conn
+}
+
+fn key(conn: &RustConnection, event: u8, code: u8) {
+    conn.xtest_fake_input(event, code, CURRENT_TIME, NONE, 0, 0, 0)
+        .unwrap()
+        .check()
+        .unwrap();
+}
+
+/// The first keyboard that isn't the one of synthetic keys.
+fn physical_keyboard(conn: &RustConnection) -> u8 {
+    conn.xinput_xi_query_version(2, 2).unwrap().reply().unwrap();
+    let devices = conn
+        .xinput_xi_query_device(u16::from(xinput::Device::ALL))
+        .unwrap()
+        .reply()
+        .unwrap();
+    let keyboard = devices.infos.iter().find(|device| {
+        device.type_ == xinput::DeviceType::SLAVE_KEYBOARD
+            && !String::from_utf8_lossy(&device.name).contains("XTEST")
+    });
+    u8::try_from(keyboard.expect("a keyboard besides XTEST").deviceid).unwrap()
+}
+
+/// Press and release a harmless key on the physical keyboard. From then on
+/// the server uses that keyboard's keymap.
+fn tap_physical(conn: &RustConnection) {
+    let device = physical_keyboard(conn);
+    let extension = conn
+        .extension_information(xinput::X11_EXTENSION_NAME)
+        .unwrap();
+    let first = extension.expect("the XInput extension").first_event;
+    // DeviceKeyPress and DeviceKeyRelease.
+    for event in [first + 1, first + 2] {
+        conn.xtest_fake_input(event, SHIFT, CURRENT_TIME, NONE, 0, 0, device)
+            .unwrap()
+            .check()
+            .unwrap();
+    }
+}
+
+fn locked_layout(conn: &RustConnection) -> u8 {
+    let state = conn
+        .xkb_get_state(xkb::ID::USE_CORE_KBD.into())
+        .unwrap()
+        .reply()
+        .unwrap();
+    state.locked_group.into()
+}
+
+fn set_layouts(
+    conn: &RustConnection,
+    layouts: &str,
+    variants: &str,
+    options: &str,
+    only_physical: bool,
+    active: u8,
+) {
+    let setxkbmap = |device: Option<u8>, layouts: &str, variants: &str, options: &str| {
+        let mut command = Command::new("setxkbmap");
+        if let Some(device) = device {
+            command.args(["-device", &device.to_string()]);
+        }
+        // The empty option first: it clears the ones before.
+        command.args(["-option", "", "-layout", layouts, "-variant", variants]);
+        if !options.is_empty() {
+            command.args(["-option", options]);
+        }
+        let status = command.status().expect("setxkbmap is installed");
+        assert!(status.success(), "setxkbmap {layouts} {variants} {options}");
+    };
+    setxkbmap(None, "us", "", "");
+    if only_physical {
+        let device = physical_keyboard(conn);
+        setxkbmap(Some(device), layouts, variants, options);
+    } else if (layouts, options) != ("us", "") {
+        setxkbmap(None, layouts, variants, options);
+    }
+    tap_physical(conn);
+    let none = ModMask::from(0u16);
+    conn.xkb_latch_lock_state(
+        xkb::ID::USE_CORE_KBD.into(),
+        none,
+        none,
+        true,
+        xkb::Group::from(active),
+        none,
+        false,
+        0,
+    )
+    .unwrap()
+    .check()
+    .unwrap();
+}
+
+fn system() -> SystemDesktopIo {
+    SystemDesktopIo::new(SelectionMode::Auto)
+}
+
+fn capture(
+    io: &mut SystemDesktopIo,
+    purpose: CapturePurpose,
+) -> Result<SelectionSnapshot, TranslateError> {
+    io.capture_selection(purpose, COPY_DELAY)
+}
+
+/// The clipboard's text, read by an app of its own.
+fn clipboard_text() -> Option<String> {
+    arboard::Clipboard::new().unwrap().get_text().ok()
+}
+
+fn text(content: &str) -> Vec<(&'static str, Vec<u8>)> {
+    vec![("UTF8_STRING", content.as_bytes().to_vec())]
+}
+
+/// Another program still gets its answers.
+fn assert_server_is_free() {
+    let (done, answered) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let conn = connect();
+        conn.sync().unwrap();
+        let _ = done.send(());
+    });
+    answered
+        .recv_timeout(Duration::from_secs(20))
+        .expect("the server is still grabbed");
+}
+
+#[test]
+fn a_selection_is_read_checked_and_replaced() {
+    let Some(_desktop) = desktop("a_selection_is_read_checked_and_replaced") else {
+        return;
+    };
+    let app = App::start("test-app");
+    let other = App::start("other-app");
+    other.own_clipboard(text("mine"));
+    app.focus(0);
+    app.state().html = Some("<b>Guten</b> Morgen");
+    let mut io = system();
+
+    let snapshot = capture(&mut io, CapturePurpose::Replace).unwrap();
+    assert_eq!(snapshot.selected_text, "Guten Morgen");
+    assert_eq!(snapshot.html.as_deref(), Some("<b>Guten</b> Morgen"));
+    assert!(!snapshot.last_highlighted);
+    assert_eq!(clipboard_text().as_deref(), Some("mine"));
+
+    let source = &snapshot.selected_text;
+    let target = &snapshot.target;
+    assert_eq!(
+        io.check_selection(target, source, COPY_DELAY),
+        SelectionCheck::Same
+    );
+    assert_eq!(clipboard_text().as_deref(), Some("mine"));
+    io.write_clipboard("Good morning").unwrap();
+    assert_eq!(
+        io.paste_if_target_current(target, source).unwrap(),
+        PasteDisposition::Pasted
+    );
+    until("the paste arrives", || app.text(0, 0) == "Good morning");
+    assert_eq!(app.meanings(), ["ctrl+c", "ctrl+c", "ctrl+v"]);
+    assert_eq!(
+        clipboard_text().as_deref(),
+        Some("Good morning"),
+        "the result stays there for another app"
+    );
+    assert_server_is_free();
+}
+
+#[test]
+fn a_changed_selection_or_window_is_noticed() {
+    let Some(_desktop) = desktop("a_changed_selection_or_window_is_noticed") else {
+        return;
+    };
+    let app = App::start("test-app");
+    app.own_clipboard(text("mine"));
+    let mut io = system();
+    let snapshot = capture(&mut io, CapturePurpose::Replace).unwrap();
+    let (source, target) = (&snapshot.selected_text, &snapshot.target);
+
+    // Another field of the same window: X11 sees no difference.
+    app.select(0, 1, "something else");
+    assert_eq!(
+        io.check_selection(target, source, COPY_DELAY),
+        SelectionCheck::Different
+    );
+    // Nothing selected.
+    app.state().fields[0][1].selected = 0..0;
+    assert_eq!(
+        io.check_selection(target, source, COPY_DELAY),
+        SelectionCheck::Different
+    );
+    let copies = app.meanings().len();
+
+    // Another window gets no key at all.
+    app.select(1, 0, "Guten Morgen");
+    app.focus(1);
+    assert_eq!(
+        io.check_selection(target, source, COPY_DELAY),
+        SelectionCheck::Different
+    );
+    assert_eq!(
+        io.paste_if_target_current(target, source).unwrap(),
+        PasteDisposition::TargetChanged
+    );
+    app.settle();
+    assert_eq!(app.meanings().len(), copies);
+    assert_eq!(clipboard_text().as_deref(), Some("mine"));
+}
+
+#[test]
+fn old_highlighted_text_never_stands_in_for_a_selection() {
+    let Some(_desktop) = desktop("old_highlighted_text_never_stands_in_for_a_selection") else {
+        return;
+    };
+    let app = App::start("test-app");
+    app.own_primary("highlighted long ago");
+    app.select(0, 0, "");
+    let mut io = system();
+    for purpose in [CapturePurpose::Picker, CapturePurpose::Replace] {
+        assert!(matches!(
+            capture(&mut io, purpose),
+            Err(TranslateError::NoSelectedText)
+        ));
+    }
+    // A copy that works wins.
+    app.select(0, 0, "Guten Morgen");
+    let snapshot = capture(&mut io, CapturePurpose::Picker).unwrap();
+    assert_eq!(snapshot.selected_text, "Guten Morgen");
+    assert!(!snapshot.last_highlighted);
+}
+
+#[test]
+fn a_terminal_gets_no_key_and_offers_only_its_own_highlighted_text() {
+    let Some(_desktop) = desktop("a_terminal_gets_no_key_and_offers_only_its_own_highlighted_text")
+    else {
+        return;
+    };
+    let terminal = App::start("xterm");
+    let other = App::start("other-app");
+    let mut io = system();
+
+    other.own_primary("from the other app");
+    terminal.focus(0);
+    assert!(matches!(
+        capture(&mut io, CapturePurpose::Replace),
+        Err(TranslateError::NoSelectedText)
+    ));
+
+    terminal.own_primary("ls -l");
+    for purpose in [CapturePurpose::Picker, CapturePurpose::Replace] {
+        let snapshot = capture(&mut io, purpose).unwrap();
+        assert_eq!(snapshot.selected_text, "ls -l");
+        assert!(snapshot.last_highlighted);
+    }
+    // A password field's dots are not worth sending.
+    terminal.own_primary("••••••");
+    assert_eq!(
+        clipt9n::platform::current().read_selection(),
+        SelectionRead::Unavailable
+    );
+    terminal.settle();
+    assert_eq!(terminal.meanings(), [""; 0]);
+}
+
+#[test]
+fn an_editor_with_a_terminal_is_copied_from_once_and_never_pasted_into() {
+    let Some(_desktop) =
+        desktop("an_editor_with_a_terminal_is_copied_from_once_and_never_pasted_into")
+    else {
+        return;
+    };
+    let editor = App::start("code");
+    let mut io = system();
+    let snapshot = capture(&mut io, CapturePurpose::Replace).unwrap();
+    assert_eq!(snapshot.selected_text, "Guten Morgen");
+    assert_eq!(
+        io.check_selection(&snapshot.target, &snapshot.selected_text, COPY_DELAY),
+        SelectionCheck::No(clipt9n::platform::NoWrite::BuiltInTerminal)
+    );
+    editor.settle();
+    assert_eq!(editor.meanings(), ["ctrl+c"]);
+}
+
+#[test]
+fn formatted_text_on_the_clipboard_is_put_back() {
+    let Some(_desktop) = desktop("formatted_text_on_the_clipboard_is_put_back") else {
+        return;
+    };
+    let app = App::start("test-app");
+    let browser = App::start("browser");
+    browser.own_clipboard(vec![
+        ("chromium/x-internal-source-rfh-token", vec![1, 2, 3]),
+        ("UTF8_STRING", b"a link".to_vec()),
+        (
+            "text/html",
+            b"<a href='https://x.example'>a link</a>".to_vec(),
+        ),
+    ]);
+    app.focus(0);
+    let mut io = system();
+    let snapshot = capture(&mut io, CapturePurpose::Picker).unwrap();
+    assert_eq!(snapshot.selected_text, "Guten Morgen");
+    let mut clipboard = arboard::Clipboard::new().unwrap();
+    assert_eq!(clipboard.get_text().unwrap(), "a link");
+    assert_eq!(
+        clipboard.get().html().unwrap(),
+        "<a href='https://x.example'>a link</a>"
+    );
+}
+
+#[test]
+fn a_clipboard_that_cannot_be_put_back_is_left_alone() {
+    let Some(_desktop) = desktop("a_clipboard_that_cannot_be_put_back_is_left_alone") else {
+        return;
+    };
+    let app = App::start("test-app");
+    let files = App::start("files");
+    let uri = b"file:///tmp/a.txt".to_vec();
+    files.own_clipboard(vec![
+        ("text/uri-list", uri.clone()),
+        ("UTF8_STRING", uri.clone()),
+    ]);
+    app.focus(0);
+    let mut io = system();
+    assert!(matches!(
+        capture(&mut io, CapturePurpose::Replace),
+        Err(TranslateError::ClipboardNotPlain)
+    ));
+    app.settle();
+    assert_eq!(app.meanings(), [""; 0], "not even copied");
+    // The files are still there: the first app still owns the clipboard.
+    let clipboard = app::atom(&files.conn, "CLIPBOARD");
+    let owner = files.conn.get_selection_owner(clipboard).unwrap();
+    assert_eq!(owner.reply().unwrap().owner, files.windows[0]);
+
+    // What was highlighted is good enough for the picker, which shows it.
+    app.own_primary("Guten Morgen");
+    let snapshot = capture(&mut io, CapturePurpose::Picker).unwrap();
+    assert_eq!(snapshot.selected_text, "Guten Morgen");
+    assert!(snapshot.last_highlighted);
+}
+
+#[test]
+fn a_picture_comes_back_pixel_for_pixel() {
+    let Some(_desktop) = desktop("a_picture_comes_back_pixel_for_pixel") else {
+        return;
+    };
+    // PNG bytes, made by the clipboard library itself.
+    let (width, height) = (31, 17);
+    let bytes: Vec<u8> = (0..width * height * 4)
+        .map(|n| if n % 4 == 3 { 255 } else { (n * 7 % 251) as u8 })
+        .collect();
+    let picture = arboard::ImageData {
+        width,
+        height,
+        bytes: bytes.clone().into(),
+    };
+    let app = App::start("test-app");
+    let screenshot = App::start("screenshot");
+    let mut maker = arboard::Clipboard::new().unwrap();
+    maker.set_image(picture).unwrap();
+    let png = read_clipboard(&screenshot, "image/png");
+    // A tool that answers every request with the picture.
+    screenshot.state().careless = true;
+    screenshot.own_clipboard(vec![("image/png", png)]);
+    assert!(maker.get_text().is_err(), "fixture: not text");
+
+    app.focus(0);
+    let mut io = system();
+    let snapshot = capture(&mut io, CapturePurpose::Replace).unwrap();
+    assert_eq!(snapshot.selected_text, "Guten Morgen");
+    let back = arboard::Clipboard::new().unwrap().get_image().unwrap();
+    assert_eq!((back.width, back.height), (width, height));
+    assert_eq!(back.bytes.as_ref(), bytes);
+}
+
+/// Read one format of the clipboard, past the clipboard library.
+fn read_clipboard(app: &App, format: &str) -> Vec<u8> {
+    let conn = connect();
+    let root = conn.setup().roots[0].root;
+    let property = app::atom(&conn, "TEST_READ");
+    let window = conn.generate_id().unwrap();
+    conn.create_window(
+        0,
+        window,
+        root,
+        0,
+        0,
+        1,
+        1,
+        0,
+        x11rb::protocol::xproto::WindowClass::INPUT_ONLY,
+        0,
+        &Default::default(),
+    )
+    .unwrap();
+    conn.convert_selection(
+        window,
+        app::atom(&app.conn, "CLIPBOARD"),
+        app::atom(&conn, format),
+        property,
+        CURRENT_TIME,
+    )
+    .unwrap();
+    conn.flush().unwrap();
+    let mut bytes = Vec::new();
+    until("the clipboard's owner answers", || {
+        let reply = conn
+            .get_property(false, window, property, NONE, 0, 1 << 20)
+            .unwrap()
+            .reply()
+            .unwrap();
+        bytes = reply.value;
+        !bytes.is_empty()
+    });
+    bytes
+}
+
+#[test]
+fn an_owner_that_never_answers_blocks_nothing_for_long() {
+    let Some(_desktop) = desktop("an_owner_that_never_answers_blocks_nothing_for_long") else {
+        return;
+    };
+    let app = App::start("test-app");
+    app.state().silent = true;
+    app.own_clipboard(text("mine"));
+    assert_eq!(clipt9n::platform::current().clipboard_is_plain(), None);
+}
+
+/// A shortcut like clipt9n's own: Ctrl+Shift+Y, grabbed while it is down.
+fn grab_shortcut(conn: &RustConnection) {
+    let root = conn.setup().roots[0].root;
+    conn.grab_key(
+        false,
+        root,
+        ModMask::CONTROL | ModMask::SHIFT,
+        KEY_Y,
+        GrabMode::ASYNC,
+        GrabMode::ASYNC,
+    )
+    .unwrap()
+    .check()
+    .unwrap();
+}
+
+#[test]
+fn a_shortcut_that_is_still_held_is_waited_for() {
+    let Some(_desktop) = desktop("a_shortcut_that_is_still_held_is_waited_for") else {
+        return;
+    };
+    let app = App::start("test-app");
+    app.own_clipboard(text("mine"));
+    let mut io = system();
+    let keyboard = connect();
+    grab_shortcut(&keyboard);
+    for code in [CTRL, SHIFT, KEY_Y] {
+        key(&keyboard, KEY_PRESS_EVENT, code);
+    }
+    assert!(!clipt9n::platform::current().keys_released());
+
+    // Held on: no keystroke, no change.
+    assert!(matches!(
+        capture(&mut io, CapturePurpose::Replace),
+        Err(TranslateError::KeysHeld)
+    ));
+    assert_eq!(clipboard_text().as_deref(), Some("mine"));
+
+    // Let go while the capture waits.
+    let letting_go = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(100));
+        for code in [KEY_Y, SHIFT, CTRL] {
+            key(&keyboard, KEY_RELEASE_EVENT, code);
+        }
+    });
+    let snapshot = capture(&mut io, CapturePurpose::Replace).unwrap();
+    letting_go.join().unwrap();
+    assert_eq!(snapshot.selected_text, "Guten Morgen");
+    app.settle();
+    assert_eq!(app.meanings(), ["ctrl+c"]);
+}
+
+#[test]
+fn a_window_switch_while_alt_is_held_sends_no_key_anywhere() {
+    let Some(_desktop) = desktop("a_window_switch_while_alt_is_held_sends_no_key_anywhere") else {
+        return;
+    };
+    let app = App::start("test-app");
+    let mut io = system();
+    let snapshot = capture(&mut io, CapturePurpose::Replace).unwrap();
+    app.select(1, 0, "Guten Morgen");
+    app.settle();
+    app.state().pressed.clear();
+
+    // Alt+Tab: the other window gets the focus as Alt goes up.
+    let keyboard = connect();
+    key(&keyboard, KEY_PRESS_EVENT, ALT);
+    let check = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            std::thread::sleep(Duration::from_millis(100));
+            app.focus(1);
+            key(&keyboard, KEY_RELEASE_EVENT, ALT);
+        });
+        io.check_selection(&snapshot.target, &snapshot.selected_text, COPY_DELAY)
+    });
+    assert_eq!(check, SelectionCheck::Different);
+    assert_eq!(
+        io.paste_if_target_current(&snapshot.target, &snapshot.selected_text)
+            .unwrap(),
+        PasteDisposition::TargetChanged
+    );
+
+    // Alt goes down again after the check: the paste doesn't wait for it.
+    app.focus(0);
+    key(&keyboard, KEY_PRESS_EVENT, ALT);
+    assert_eq!(
+        io.paste_if_target_current(&snapshot.target, &snapshot.selected_text)
+            .unwrap(),
+        PasteDisposition::TargetChanged
+    );
+    key(&keyboard, KEY_RELEASE_EVENT, ALT);
+    app.settle();
+    assert_eq!(app.meanings(), [""; 0]);
+}
+
+#[test]
+fn every_keystroke_reaches_the_window_that_was_checked() {
+    let Some(_desktop) = desktop("every_keystroke_reaches_the_window_that_was_checked") else {
+        return;
+    };
+    let app = App::start("test-app");
+    let platform = clipt9n::platform::current();
+    let target = platform.active_destination_identity().unwrap();
+    let stop = AtomicBool::new(false);
+    let mut sent = 0;
+    let mut refused = 0;
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let mut window = 1;
+            while !stop.load(Ordering::Relaxed) {
+                app.try_focus(window);
+                window = 1 - window;
+                std::thread::sleep(Duration::from_micros(700));
+            }
+        });
+        while sent < 200 {
+            match platform.send_chord(Chord::Paste, Some(&target)).unwrap() {
+                ChordResult::Sent => sent += 1,
+                ChordResult::FocusChanged => refused += 1,
+                ChordResult::KeysHeld => panic!("no key is held"),
+            }
+        }
+        stop.store(true, Ordering::Relaxed);
+    });
+    println!("X11: {sent} pastes sent, {refused} refused");
+    assert!(refused > 0, "the focus moved");
+    until("every paste arrives", || app.state().pressed.len() >= sent);
+    app.settle();
+    let state = app.state();
+    assert_eq!(state.pressed.len(), sent);
+    let astray = state.pressed.iter().filter(|p| p.window != 0).count();
+    assert_eq!(
+        astray, 0,
+        "{astray} of {sent} pastes reached the other window"
+    );
+}
+
+struct Layouts {
+    layouts: &'static str,
+    variants: &'static str,
+    options: &'static str,
+    /// Set as `xorg.conf.d` does, not as `setxkbmap` at login does.
+    only_physical: bool,
+    active: u8,
+    /// What keys 54 and 55 type, to be sure that the layout is in use.
+    here: [u32; 2],
+    /// The keys expected for copy and paste.
+    keys: [u8; 2],
+    /// What the app reads. Without the letter on any layout, that is the
+    /// letter at its usual position.
+    meanings: [&'static str; 2],
+}
+
+#[test]
+fn the_right_keys_are_pressed_in_every_layout() {
+    let Some(_desktop) = desktop("the_right_keys_are_pressed_in_every_layout") else {
+        return;
+    };
+    const C: u32 = 'c' as u32;
+    const V: u32 = 'v' as u32;
+    const LATIN: [&str; 2] = ["ctrl+c", "ctrl+v"];
+    let usual = Layouts {
+        layouts: "us",
+        variants: "",
+        options: "",
+        only_physical: false,
+        active: 0,
+        here: [C, V],
+        keys: [KEY_C, KEY_V],
+        meanings: LATIN,
+    };
+    let rows = [
+        Layouts {
+            layouts: "us,tr",
+            variants: ",f",
+            ..usual
+        },
+        Layouts {
+            layouts: "us,tr",
+            variants: ",f",
+            active: 1,
+            here: [V, C],
+            keys: [55, 54],
+            ..usual
+        },
+        Layouts {
+            layouts: "de,de",
+            variants: ",neo",
+            ..usual
+        },
+        Layouts {
+            layouts: "de,de",
+            variants: ",neo",
+            active: 1,
+            here: [0xe4, 'p' as u32],
+            keys: [27, 25],
+            ..usual
+        },
+        Layouts {
+            layouts: "us,us",
+            variants: ",dvorak",
+            ..usual
+        },
+        Layouts {
+            layouts: "us,us",
+            variants: ",dvorak",
+            active: 1,
+            here: ['j' as u32, 'k' as u32],
+            keys: [31, 60],
+            ..usual
+        },
+        Layouts {
+            layouts: "us,ru",
+            variants: ",",
+            ..usual
+        },
+        // Russian types "es" and "em" there.
+        Layouts {
+            layouts: "us,ru",
+            variants: ",",
+            active: 1,
+            here: [0x6d3, 0x6cd],
+            ..usual
+        },
+        Layouts {
+            layouts: "us,ru",
+            variants: "dvorak,",
+            here: ['j' as u32, 'k' as u32],
+            keys: [31, 60],
+            ..usual
+        },
+        Layouts {
+            layouts: "us,ru",
+            variants: "dvorak,",
+            active: 1,
+            here: [0x6d3, 0x6cd],
+            keys: [31, 60],
+            ..usual
+        },
+        Layouts {
+            layouts: "ru",
+            here: [0x6d3, 0x6cd],
+            meanings: ["ctrl+U6d3", "ctrl+U6cd"],
+            ..usual
+        },
+        Layouts {
+            options: "ctrl:swapcaps",
+            ..usual
+        },
+        // The keyboard of synthetic keys still has the us layout.
+        Layouts {
+            layouts: "tr",
+            variants: "f",
+            only_physical: true,
+            here: [V, C],
+            ..usual
+        },
+        Layouts {
+            options: "ctrl:swapcaps",
+            only_physical: true,
+            ..usual
+        },
+    ];
+    let conn = connect();
+    let platform = clipt9n::platform::current();
+    for row in &rows {
+        let name = format!(
+            "{} ({}) {}, layout {}{}",
+            row.layouts,
+            row.variants,
+            row.options,
+            row.active,
+            if row.only_physical {
+                ", physical keyboard only"
+            } else {
+                ""
+            }
+        );
+        for (nth, chord) in [Chord::Copy, Chord::Paste].into_iter().enumerate() {
+            set_layouts(
+                &conn,
+                row.layouts,
+                row.variants,
+                row.options,
+                row.only_physical,
+                row.active,
+            );
+            let app = App::start("test-app");
+            app.own_clipboard(text("pasted"));
+            assert_eq!(locked_layout(&conn), row.active, "{name}: not active");
+            let symbols = Symbols::read(&conn);
+            let active = usize::from(row.active);
+            let here = [KEY_C, KEY_V].map(|code| symbols.unshifted(code, active));
+            assert_eq!(here, row.here, "{name}: this layout is not in use");
+            let swapped = row.options == "ctrl:swapcaps";
+            assert_eq!(symbols.unshifted(CTRL, active) == 0xffe5, swapped, "{name}");
+
+            let target = platform.active_destination_identity().unwrap();
+            assert_eq!(
+                platform.send_chord(chord, Some(&target)).unwrap(),
+                ChordResult::Sent,
+                "{name}"
+            );
+            until("the key arrives", || !app.state().pressed.is_empty());
+            app.settle();
+            let pressed = app.state().pressed.clone();
+            assert_eq!(pressed.len(), 1, "{name}: {pressed:?}");
+            assert_eq!(pressed[0].meaning, row.meanings[nth], "{name}");
+            assert_eq!(pressed[0].code, row.keys[nth], "{name}");
+            assert_eq!(locked_layout(&conn), row.active, "{name}: layout changed");
+            assert_server_is_free();
+        }
+        println!("X11: layout ok: {name}");
+    }
+    set_layouts(&conn, "us", "", "", false, 0);
+}
+
+#[test]
+fn a_keyboard_without_ctrl_gets_no_key_and_frees_the_server() {
+    let Some(_desktop) = desktop("a_keyboard_without_ctrl_gets_no_key_and_frees_the_server") else {
+        return;
+    };
+    let conn = connect();
+    set_layouts(&conn, "us,ru", ",", "", false, 1);
+    let app = App::start("test-app");
+    app.own_clipboard(text("mine"));
+    // Take the symbol from the left Ctrl key.
+    let per_key = conn
+        .get_keyboard_mapping(CTRL, 1)
+        .unwrap()
+        .reply()
+        .unwrap()
+        .keysyms_per_keycode;
+    let nothing = vec![NONE; usize::from(per_key)];
+    conn.change_keyboard_mapping(1, CTRL, per_key, &nothing)
+        .unwrap()
+        .check()
+        .unwrap();
+    let mut io = system();
+    let error = capture(&mut io, CapturePurpose::Replace).unwrap_err();
+    assert!(error.to_string().contains("no Ctrl key"), "{error}");
+    assert_server_is_free();
+    app.settle();
+    assert_eq!(app.meanings(), [""; 0]);
+    assert_eq!(app.text(0, 0), "Guten Morgen", "nothing typed over it");
+    assert_eq!(clipboard_text().as_deref(), Some("mine"));
+    set_layouts(&conn, "us", "", "", false, 0);
+}
+
+#[test]
+fn a_latched_modifier_counts_as_held() {
+    let Some(_desktop) = desktop("a_latched_modifier_counts_as_held") else {
+        return;
+    };
+    let app = App::start("test-app");
+    let conn = connect();
+    let lock = |mods: ModMask| {
+        let every = ModMask::from(0xffu16);
+        let none = ModMask::from(0u16);
+        conn.xkb_latch_lock_state(
+            xkb::ID::USE_CORE_KBD.into(),
+            every,
+            mods,
+            false,
+            xkb::Group::M1,
+            none,
+            false,
+            0,
+        )
+        .unwrap()
+        .check()
+        .unwrap();
+    };
+    let platform = clipt9n::platform::current();
+    lock(ModMask::SHIFT);
+    let sent = platform.send_chord(Chord::Copy, None);
+    assert_eq!(sent.unwrap(), ChordResult::KeysHeld);
+    // Caps Lock and Num Lock are none of its business.
+    lock(ModMask::LOCK | ModMask::M2);
+    let sent = platform.send_chord(Chord::Copy, None);
+    lock(ModMask::from(0u16));
+    assert_eq!(sent.unwrap(), ChordResult::Sent);
+    until("the key arrives", || !app.state().pressed.is_empty());
+    assert_eq!(app.meanings(), ["ctrl+c"]);
+}

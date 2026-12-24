@@ -193,6 +193,7 @@ fn write_selection(&self, at: &DestinationIdentity, expected: &str, replacement:
 fn snapshot_rich_clipboard(&self) -> Option<(RichClipboard, Option<i64>)>;          // None; with its revision
 fn restore_rich_clipboard(&self, saved: &RichClipboard) -> Result<(), TranslateError>;
 fn keys_released(&self) -> bool;                                                    // true
+fn note_stuck_keys(&self);                                                          // nothing; X11, once at start (§5.8)
 fn send_chord(&self, chord: Chord, expected: Option<&DestinationIdentity>) -> Result<ChordResult, TranslateError>;
 ```
 
@@ -211,7 +212,7 @@ copy, checks the keys alone):
 After the capture, `KeysHeld` counts as "changed" (`Different`, `TargetChanged`): with Alt down, a window switch is under way.
 
 `DestinationIdentityInner` gains
-`Windows { foreground: isize, focus: isize, process: u32, element: Option<Vec<i32>> }` and `X11 { focus: u32 }`. `element` is
+`Windows { foreground: isize, focus: isize, process: u32, element: Option<Vec<i32>> }` and `X11 { window, client }`. `element` is
 the UIA runtime id. It is `None` for browser engines and for `Edit`/`RichEdit`, where the window handle already names
 the field. X11 focus `None` or `PointerRoot` gives no identity. `fn app_key(&self) -> u64` (process; on X11 the client's
 resource base) serves the once-per-app hint. The trait doc changes from "exact element" to "as exact as the OS can tell;
@@ -325,7 +326,7 @@ clipt9n can't see that the user has clicked from the editor into the terminal pa
 running command. The list is matched by exe name or `WM_CLASS`, ignoring case: Code, Code - Insiders, VSCodium, Cursor, Windsurf, Positron,
 Trae, Zed, `jetbrains-*` and the JetBrains exes (idea64, pycharm64, webstorm64, phpstorm64, rubymine64, clion64, goland64,
 rider64, rustrover64, datagrip64, studio64, fleet, jetbrains_client64), devenv, eclipse, pulsar, kate, kdevelop, dolphin,
-geany, gnome-builder, emacs, gvim. macOS needs no such list: `Cmd+C` is not an interrupt.
+geany, gnome-builder, emacs, gvim, Kiro, Antigravity, Neovide. macOS needs no such list: `Cmd+C` is not an interrupt.
 
 ### 5.5 Replace decision tree (`replace_selection_inline`, `finish_inline`)
 
@@ -448,21 +449,30 @@ check_selection
   when the connection closes. Inside the grab only this connection is used: a request on any other one would wait for
   the grab.
 - `keys_released`: `QueryKeymap` shows no key down, because the grab of a hotkey ends only when its own key goes up. A key that
-  was already reported down when the app started (a stuck key) is ignored.
+  was already reported down when the app started (a stuck key) is ignored until it comes up once. Modifiers never count as
+  stuck: clipt9n may have been started by a shortcut.
+- `Shift`, `Ctrl`, `Alt` or `Super` latched or locked by sticky keys would change the shortcut as if they were held, so
+  they count as held (`KeysHeld`). `Caps Lock` and `Num Lock` don't.
 - Identity: the focused X window. Fields inside it look the same to X11, so the copy check (§3 c) is what tells
   them apart, and `Recheck::Copy` is always used.
 - `PRIMARY`: only for the two cases in §5.4, only if its owner belongs to the focused window's client, read with `arboard`,
   never `focused`. Text made only of `●`, `•` or `*` is ignored.
 - `clipboard_is_plain` asks for `TARGETS` and never requests anything that is not listed. Only text → plain. `image/png`,
-  no plain text → picture, as today. Text with HTML → rich. Files and anything unknown → `Some(false)` and no snapshot, so
+  no plain text → picture, as today, also with HTML beside it (browsers add the address of a copied picture that way).
+  Text with HTML → rich. Files and anything unknown → `Some(false)` and no snapshot, so
   refused. No answer → `None`, today's path.
 - **A readable picture is a snapshot, whatever a text request says.** `ArboardDesktopClipboard::snapshot()` asks for text
   first and turns `xclip`'s wrong-type answer into an error, so a `maim | xclip` screenshot blocks capture today. It now goes
   on to the picture after *any* text error and fails only if that fails too, the order `clipboard_print()` already uses.
 - `snapshot_rich_clipboard`: text + `text/html`, restored with `arboard`'s `set_html`. `chromium/*`, `text/_moz_html*` and
-  `text/x-moz-url-priv` may be present and are dropped (§1); today the HTML is lost as well. Copied files are now refused
+  `text/x-moz-url-priv` may be present and are dropped (§1), and so are GTK's own two text formats
+  (`GTK_TEXT_BUFFER_CONTENTS`, `application/x-gtk-text-buffer-rich-text`): every copy from a GTK text view offers them, also
+  of plain text, and refusing them would make clipt9n useless after each. Today the HTML is lost as well. Copied files are now refused
   instead of silently turned into text.
-- Terminals by `WM_CLASS` (about 25 names, incl. xterm, gnome-terminal-server, konsole, kitty, alacritty, foot, hyper, tabby) →
+- **clipt9n keeps one clipboard handle open.** On X11 a copied text lives in the program that copied it. Without a clipboard
+  manager a result, or a clipboard that was put back, would be gone as soon as the last handle is dropped.
+- Terminals by `WM_CLASS` (about 25 names, incl. xterm, gnome-terminal-server, konsole, kitty, alacritty, foot, hyper, tabby;
+  and any name that contains `terminal` or ends in `term`) →
   `Neither`; editors with a terminal → `CopyOnly(BuiltInTerminal)`; a missing `WM_CLASS` → `CopyOnly(Unsafe)`.
 
 ### 5.9 Escape hatch and logs
@@ -628,7 +638,7 @@ its format is kept because the control applies the format at the start of the se
 - **X11 layouts** (`tests/x11_selection.rs`). For each row, copy, then paste. The client resolves each key with the
   layout in the event, as an app does, and must see `Ctrl+c` / `Ctrl+v`. Afterwards the active layout must be the one
   from before, and the server must be free: a second connection gets an answer. The same after an injected error inside
-  the grab.
+  the grab (a unit test in `x11.rs`, which has the guard).
 
   | Layouts | Active | Key found |
   |---|---|---|

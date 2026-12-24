@@ -89,3 +89,35 @@ jobs:
           toolchain: 1.97.1
       - name: cargo test
         run: cargo test --locked --all-features
+
+  test-linux:
+    name: test (Linux, X11)
+    runs-on: ubuntu-24.04
+    needs: fmt-and-clippy
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: 1.97.1
+      - name: install Linux desktop prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libayatana-appindicator3-dev libxdo-dev \
+            xvfb xauth x11-xkb-utils
+      - name: cargo test on an X server of its own
+        shell: bash # with pipefail, unlike the default
+        env:
+          CLIPT9N_DESKTOP_TESTS: "1"
+        # Without -noreset the server forgets the keyboard layout whenever its
+        # last client leaves.
+        run: |
+          xvfb-run -a -s "-screen 0 1280x800x24 -noreset" \
+            cargo test --locked --all-features -- --nocapture 2>&1 | tee test.log
+      - name: no desktop test was skipped
+        run: |
+          grep -o "X11: \(RAN\|SKIPPED\).*" test.log
+          if grep -q "X11: SKIPPED" test.log; then exit 1; fi
+          ran=$(grep -c "X11: RAN" test.log)
+          expected=$(grep -c "^#\[test\]" tests/x11_selection.rs)
+          echo "$ran ran, at least $expected expected"
+          test "$ran" -ge "$expected"

@@ -24,6 +24,8 @@ pub struct DestinationIdentity(DestinationIdentityInner);
 enum DestinationIdentityInner {
     #[cfg(target_os = "macos")]
     MacOs(macos::MacOsDestinationIdentity),
+    #[cfg(target_os = "linux")]
+    X11(x11::Focus),
     #[cfg(test)]
     Test {
         process_id: i32,
@@ -35,6 +37,20 @@ impl DestinationIdentity {
     #[cfg(target_os = "macos")]
     fn from_macos(identity: macos::MacOsDestinationIdentity) -> Self {
         Self(DestinationIdentityInner::MacOs(identity))
+    }
+
+    #[cfg(target_os = "linux")]
+    fn from_x11(focus: x11::Focus) -> Self {
+        Self(DestinationIdentityInner::X11(focus))
+    }
+
+    #[cfg(target_os = "linux")]
+    fn x11(&self) -> Option<&x11::Focus> {
+        match &self.0 {
+            DestinationIdentityInner::X11(focus) => Some(focus),
+            #[cfg(test)]
+            DestinationIdentityInner::Test { .. } => None,
+        }
     }
 
     #[cfg(test)]
@@ -51,6 +67,8 @@ impl DestinationIdentity {
         match self.0 {
             #[cfg(target_os = "macos")]
             DestinationIdentityInner::MacOs(ref identity) => identity.app_key(),
+            #[cfg(target_os = "linux")]
+            DestinationIdentityInner::X11(ref focus) => focus.app_key(),
             #[cfg(test)]
             DestinationIdentityInner::Test { process_id, .. } => process_id as u64,
         }
@@ -158,7 +176,7 @@ pub trait Platform {
 
     /// Whether copy/paste gesture automation is available in this desktop
     /// session. Native Wayland is explicitly unsupported until a portal or
-    /// compositor adapter replaces the X11-only xdotool path.
+    /// compositor adapter joins the X11-only path.
     fn selection_automation(&self) -> SelectionAutomation {
         SelectionAutomation::Supported
     }
@@ -201,6 +219,10 @@ pub trait Platform {
             "restoring formatted clipboard content is not implemented on this platform".into(),
         ))
     }
+
+    /// Called once at the start: a key that is down now and stays down is
+    /// stuck, and [`Self::keys_released`] ignores it.
+    fn note_stuck_keys(&self) {}
 
     /// Whether no key is down that would change what a synthetic keystroke
     /// means (or, on X11, keep it from arriving).
@@ -400,6 +422,8 @@ pub use macos::MacOsPlatform as ActivePlatform;
 mod linux;
 #[cfg(target_os = "linux")]
 pub use linux::LinuxPlatform as ActivePlatform;
+#[cfg(target_os = "linux")]
+mod x11;
 
 #[cfg(any(target_os = "windows", test))]
 mod monitors;

@@ -181,9 +181,129 @@ pub(crate) fn utf16_len(text: &str) -> usize {
     text.encode_utf16().count()
 }
 
+/// Terminals, by exe name on Windows and `WM_CLASS` on X11. `Ctrl+C` is an
+/// interrupt in all of them.
+const TERMINALS: &[&str] = &[
+    "alacritty",
+    "blackbox",
+    "cmd",
+    "conemu",
+    "conemu64",
+    "conhost",
+    "console",
+    "contour",
+    "foot",
+    "footclient",
+    "ghostty",
+    "guake",
+    "hyper",
+    "kgx",
+    "kitty",
+    "konsole",
+    "mintty",
+    "openconsole",
+    "powershell",
+    "ptyxis",
+    "putty",
+    "pwsh",
+    "rio",
+    "rxvt",
+    "sakura",
+    "st",
+    "st-256color",
+    "tabby",
+    "terminator",
+    "terminology",
+    "termite",
+    "tilda",
+    "tilix",
+    "urxvt",
+    "warp",
+    "wezterm-gui",
+    "yakuake",
+];
+
+/// Editors with a built-in terminal. The OS names only their window, so a
+/// second `Ctrl+C` might interrupt a command in a terminal pane that the
+/// user has moved to.
+const EDITORS_WITH_TERMINAL: &[&str] = &[
+    "antigravity",
+    "builder",
+    "clion64",
+    "code",
+    "code - insiders",
+    "code - oss",
+    "code-insiders",
+    "code-oss",
+    "codium",
+    "cursor",
+    "datagrip64",
+    "devenv",
+    "dolphin",
+    "eclipse",
+    "emacs",
+    "fleet",
+    "geany",
+    "gnome-builder",
+    "goland64",
+    "gvim",
+    "idea64",
+    "jetbrains_client64",
+    "kate",
+    "kdevelop",
+    "kiro",
+    "neovide",
+    "phpstorm64",
+    "positron",
+    "pulsar",
+    "pycharm64",
+    "rider64",
+    "rubymine64",
+    "rustrover64",
+    "studio64",
+    "trae",
+    "vscodium",
+    "webstorm64",
+    "windsurf",
+    "zed",
+];
+
+/// Ignoring case, and with or without a prefix like `org.kde.`.
+fn is_listed(app: &str, names: &[&str]) -> bool {
+    let own_name = app.rsplit('.').next().unwrap_or(app);
+    names
+        .iter()
+        .any(|name| name.eq_ignore_ascii_case(app) || name.eq_ignore_ascii_case(own_name))
+}
+
+pub(crate) fn is_terminal(app: &str) -> bool {
+    let lower = app.to_ascii_lowercase();
+    // gnome-terminal-server, WindowsTerminal; xterm, cool-retro-term.
+    lower.contains("terminal") || lower.ends_with("term") || is_listed(app, TERMINALS)
+}
+
+pub(crate) fn is_editor_with_terminal(app: &str) -> bool {
+    app.to_ascii_lowercase().starts_with("jetbrains-") || is_listed(app, EDITORS_WITH_TERMINAL)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn apps_are_known_by_name_whatever_the_case_or_prefix() {
+        for app in ["XTerm", "WindowsTerminal", "org.gnome.Ptyxis", "Hyper"] {
+            assert!(is_terminal(app), "{app}");
+            assert!(!is_editor_with_terminal(app), "{app}");
+        }
+        for app in ["Code", "VSCodium", "jetbrains-pycharm", "org.kde.kate"] {
+            assert!(is_editor_with_terminal(app), "{app}");
+            assert!(!is_terminal(app), "{app}");
+        }
+        for app in ["chrome", "slack", "WINWORD", "codeblocks", "firefox", ""] {
+            assert!(!is_terminal(app) && !is_editor_with_terminal(app), "{app}");
+        }
+    }
     use std::cell::{Cell, RefCell};
 
     #[derive(Clone, Copy, PartialEq)]
