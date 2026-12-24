@@ -266,6 +266,11 @@ fn fences(text: &str) -> Vec<Fence<'_>> {
     fences
 }
 
+/// Whether the place is in a fenced block.
+pub(crate) fn is_in_block(text: &str, at: usize) -> bool {
+    fences(text).iter().any(|block| block.range.contains(&at))
+}
+
 /// Info strings of fences that hold prose.
 const PROSE: [&str; 8] = [
     "text",

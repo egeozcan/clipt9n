@@ -11,7 +11,9 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use super::job::{is_quiet, is_quiet_term, JobParts, Phase, Progress, Translated};
-use super::{post_process, shows_nothing, strip_unopened_thinking, Action, Translator};
+use super::{
+    is_likelier_answer, post_process, shows_nothing, strip_unopened_thinking, Action, Translator,
+};
 use crate::checks::{self, check, Checked, Finding, Issue, Level, Scope};
 use crate::error::TranslateError;
 use crate::llm::templates::render;
@@ -30,6 +32,9 @@ const MORE_REPEATS: usize = 6;
 const LONGEST_WAIT: Duration = Duration::from_secs(120);
 /// The most context sent along from the part before, on each side.
 const MAX_CONTEXT: usize = 500;
+
+/// Around the thoughts of a model.
+const THOUGHTS: [&str; 2] = ["<think>", "</think>"];
 
 /// Pauses of a job with several parts.
 #[derive(Debug, Clone, Copy)]
@@ -424,49 +429,93 @@ impl Attempt {
     /// the first one stays, whose damage the user is told about: nothing
     /// reports a sentence that only the second one has lost.
     fn improves(&self, first: &Self, piece: &Piece<'_>) -> bool {
-        self.rank(piece) < first.rank(piece)
-            && (first.has_little_to_lose(self) || self.holds_as_much_as(first, piece))
+        self.rank(piece) < first.rank(piece) && self.holds_as_much_as(first, piece)
     }
 
-    /// Whether the length of this attempt says nothing about how long the
-    /// other one should be.
-    fn has_little_to_lose(&self, other: &Self) -> bool {
-        let has = |attempt: &Self, issues: &[Issue]| {
-            let mut findings = attempt.checked.findings.iter();
-            findings.any(|finding| issues.contains(&finding.issue))
-        };
-        let gaps = [Issue::Missing, Issue::Short];
-        has(self, &[Issue::Refusal, Issue::NotTranslated, Issue::Long])
-            || has(self, &gaps) && !has(other, &gaps)
-    }
-
+    /// Whether nothing of the first attempt is gone, apart from what had to
+    /// change.
     fn holds_as_much_as(&self, first: &Self, piece: &Piece<'_>) -> bool {
-        let first = first.without_markers();
-        let units = |text| checks::units_like(piece.source, text).len();
+        let findings = &first.checked.findings;
+        let has = |issue: Issue| findings.iter().any(|finding| finding.issue == issue);
+        let has_thoughts = THOUGHTS
+            .iter()
+            .any(|mark| has(Issue::Marker(mark.to_string())));
+        // All of it had to.
+        if has(Issue::Refusal) || has(Issue::Long) && !has_thoughts {
+            return true;
+        }
+        let units = |text| checks::units_like(piece.source, text);
         // A wrong name can be longer than the right one, and a missing one
         // has its own finding, if any are compared.
         let size = |text: &str| match piece.scope.level {
             Level::Custom => checks::size(text),
             _ => checks::size(&spans::without_names(text)),
         };
-        size(&self.text) >= 0.9 * size(first)
-            && units(&self.text) >= units(first)
-            && sentences(&self.text) >= sentences(first)
+        let as_long =
+            |new: &str, old: &str| size(new) >= 0.9 * size(old) && sentences(new) >= sentences(old);
+        let (source, old, new) = (units(piece.source), units(&first.text), units(&self.text));
+        // The findings name paragraphs of the source, if there are as many.
+        let named = if source.len() == old.len() {
+            &source
+        } else {
+            &old
+        };
+        let had_to_change = |unit: &&str| {
+            let name = Some(checks::first_words(unit));
+            let mut findings = findings.iter();
+            findings
+                .any(|f| matches!(f.issue, Issue::NotTranslated | Issue::Short) && f.near == name)
+        };
+        let changed: Vec<bool> = named.iter().map(had_to_change).collect();
+        if changed.contains(&true) {
+            let sizes = |wanted: bool| -> f64 {
+                let units = named.iter().zip(&changed).filter(|(_, c)| **c == wanted);
+                units.map(|(unit, _)| checks::size(unit)).sum()
+            };
+            if sizes(true) > sizes(false) {
+                return true;
+            }
+            if new.len() == old.len() {
+                let others = |units: &[&str]| {
+                    let units = units.iter().zip(&changed).filter(|(_, changed)| !**changed);
+                    units.map(|(unit, _)| *unit).collect::<Vec<_>>().join("\n")
+                };
+                return as_long(&others(&new), &others(&old));
+            }
+        }
+        let answer = first.without_markers(piece);
+        as_long(&self.text, answer) && new.len() >= units(answer).len()
     }
 
     /// The answer in a text with pieces of the model's chat format: what
     /// comes after its thoughts and before its own end mark. Empty if the
     /// thoughts have no end.
-    fn without_markers(&self) -> &str {
-        const THOUGHTS: [&str; 2] = ["<think>", "</think>"];
+    fn without_markers<'a>(&'a self, piece: &Piece<'a>) -> &'a str {
         let markers = self.checked.findings.iter().filter_map(|f| match &f.issue {
             Issue::Marker(marker) => Some(marker.as_str()),
             _ => None,
         });
         let markers: Vec<&str> = markers.collect();
         let mut rest = self.text.as_str();
-        if markers.iter().any(|marker| THOUGHTS.contains(marker)) {
-            rest = rest.rsplit_once(THOUGHTS[1]).map_or("", |(_, rest)| rest);
+        if markers.contains(&THOUGHTS[1]) {
+            let any_length = matches!(piece.scope.level, Level::OwnTemplate | Level::Custom);
+            let parts = rest.split(THOUGHTS[1]).map(str::trim);
+            let answer = parts
+                .filter(|part| !part.is_empty())
+                .reduce(|before, after| {
+                    if is_likelier_answer(before, after, piece.source, any_length) {
+                        before
+                    } else {
+                        after
+                    }
+                });
+            rest = answer.unwrap_or("");
+            // There are still thoughts in it.
+            if !any_length && 2.0 * checks::size(rest) > 3.0 * checks::size(piece.source) {
+                return piece.source;
+            }
+        } else if markers.contains(&THOUGHTS[0]) {
+            rest = rest.split(THOUGHTS[0]).next().unwrap_or("");
         }
         loop {
             let places = markers

@@ -464,10 +464,12 @@ result but not in the source; not `</s>` with an `<s>`, which is struck-through 
 has one.
 
 **Thoughts without their first mark.** The templates of QwQ and the R1 distills write `<think>` themselves, so with llama.cpp the
-reply has only `</think>`. Everything up to the first one goes if all of this holds: neither the source nor the prompt (with an own
-template or instruction) contains `think>`; no `<think>` stands before it; it ends a line, begins one, or is the start of the
-reply; what follows isn't empty and, except with an own template or Custom, has at least a third of the source's length. Otherwise
-the reply stays as it is, with the finding.
+reply has only `</think>`. Everything up to the first one goes if it can only be that mark (neither the source nor the prompt,
+with an own template or instruction, contains `think>`; no `<think>` stands before it; it ends a line, begins one, or is the start
+of the reply; it is in no code block) and if the answer is what follows: at least half as long as the source, and nearer to its
+length than what stands before, if that has two thirds of it. With an own template or Custom, whose length nobody knows,
+everything stays only if what follows is less than a quarter of what stands before and that doesn't read like thoughts ("Okay, …",
+"the user" in ten languages). Otherwise the reply stays as it is, with the finding: too much text is seen, missing text isn't.
 
 **Code fence, label.** With a built-in template (never Custom, whose instruction may ask for one) `ask` also strips a code fence around the
 whole reply when the source has none, or when the source's own blocks are inside it.
@@ -610,10 +612,12 @@ that is there. An own template's missing spans are reported but not asked for ag
 **In doubt the first reply stays**, with its visible warning, because nothing reports a sentence that only the second one lost.
 For every action the second one, besides being better, must be at least 0.9 times as long as the first (placeholders and tags
 don't count: a wrong name can be longer than the right one), with no fewer paragraphs or lines (counted as in 3.4) and no fewer
-sentences (ends as in 3.2). Of a first reply with markers only the answer counts: the first piece between them that isn't empty,
-after its thoughts. The length says nothing, so the order above alone decides, if the first reply has Refusal, Not translated or
-Long, or has Missing or Short and the second has neither. Not seen: a clause gone from within a sentence; a sentence in scripts
-that don't mark its end (Thai), if it is under a tenth of the part.
+sentences (ends as in 3.2). Paragraphs that had to change (Not translated, Short) are left out of this if both replies have as
+many paragraphs, and it isn't asked at all if they are the larger part of the text or the finding is about all of it (Refusal,
+Long). Of a first reply with markers only the answer counts: between several `</think>` the piece that is the answer by the rule
+of 3.4, or the source as the measure if thoughts must still be in it; then the first piece between other markers that isn't empty.
+Not seen: a clause gone from within a sentence; a sentence in scripts that don't mark its end (Thai), if it is under a tenth of
+the part; what the second reply lost in a paragraph that had to change.
 
 **At most N + 6 repeats.** N is the number of parts this run sends. One count, `Repeats`, goes with every request, so that the
 reasons don't multiply: without it a server that breaks off twice before each reply costs up to 9 requests per part. It covers what

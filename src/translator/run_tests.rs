@@ -1047,6 +1047,101 @@ async fn a_second_reply_is_compared_with_the_answer_in_the_first() {
     }
 }
 
+/// Wherever the model has put the marks of its thoughts.
+#[tokio::test]
+async fn the_answer_is_found_between_thoughts() {
+    let setup = Setup::default();
+    let source = TOUR.join(" ");
+    let answer = TOUR_DE.join(" ");
+    let is_marker = |issue: &Issue| matches!(issue, Issue::Marker(_));
+    let thoughts = ["They want German."; 80].join(" ");
+    for first in [
+        format!("{answer}\n</think>"),
+        format!("{answer}\n</think>\n\nIch hoffe, das hilft."),
+        format!("{answer}\n<think>\n{thoughts}"),
+        format!("{thoughts}\n</think>\n{answer}\n</think>"),
+        format!("{thoughts} {answer}\n</think>"),
+        // Too little to be an answer.
+        format!("{thoughts}\n</think>\nWir starten um neun."),
+    ] {
+        let second = |less: usize| Text(TOUR_DE[..7 - less].join(" "));
+        for less in [1, 2] {
+            let provider = Scripted::new([Text(first.clone()), second(less)]);
+            let result = setup.run(&provider, &source).await.unwrap();
+            assert_eq!(provider.sent().len(), 2, "{first}");
+            // A reply that begins with thoughts loses those.
+            assert!(first.ends_with(&result.text), "{first} | {}", result.text);
+            assert!(issues(&result).iter().any(is_marker), "{first}");
+        }
+        let provider = Scripted::new([Text(first.clone()), second(0)]);
+        let result = setup.run(&provider, &source).await.unwrap();
+        assert_eq!(result, answer.clone().into(), "{first}");
+    }
+    let action = Action::Custom {
+        instruction: "Into German".into(),
+    };
+    let first = format!("Okay, {answer}\n</think>");
+    let provider = Scripted::new([Text(first.clone()), Text(TOUR_DE[..6].join(" "))]);
+    let parts = JobParts::default();
+    let result = setup.run_with(&provider, &action, &source, &parts);
+    assert_eq!(result.await.unwrap().text, first);
+}
+
+/// A gap that is reported must not become one that isn't.
+#[tokio::test]
+async fn paragraphs_without_a_finding_are_compared() {
+    let setup = Setup::default();
+    let paragraphs = |tour: [&str; 7]| {
+        let mut backwards = tour;
+        backwards.reverse();
+        [tour.join(" "), backwards.join(" "), tour[5..].join(" ")]
+    };
+    let (source, [a, b, c]) = (paragraphs(TOUR), paragraphs(TOUR_DE));
+    let (less_of_a, less_of_c) = (TOUR_DE[..6].join(" "), TOUR_DE[5].to_string());
+    let cut = TOUR_DE[6].to_string();
+    let text = |parts: &[&String]| {
+        let parts: Vec<&str> = parts.iter().map(|part| part.as_str()).collect();
+        parts.join("\n\n")
+    };
+    let all = text(&[&a, &b, &c]);
+    for (first, second, taken) in [
+        // The one in the middle stayed as it was.
+        (text(&[&a, &source[1], &c]), all.clone(), true),
+        (
+            text(&[&a, &source[1], &c]),
+            text(&[&a, &b, &less_of_c]),
+            false,
+        ),
+        (
+            text(&[&a, &source[1], &c]),
+            text(&[&less_of_a, &b, &c]),
+            false,
+        ),
+        // Or is cut short.
+        (text(&[&a, &cut, &c]), all.clone(), true),
+        (text(&[&a, &cut, &c]), text(&[&less_of_a, &b, &c]), false),
+        // Or the last one is gone.
+        (text(&[&a, &b]), all.clone(), true),
+        (
+            text(&[&a, &b]),
+            text(&[&TOUR_DE[..3].join(" "), &b, &c]),
+            false,
+        ),
+        // Most of it stayed as it was.
+        (
+            text(&[&source[0], &source[1], &c]),
+            text(&[&a, &b, &less_of_c]),
+            true,
+        ),
+    ] {
+        let provider = Scripted::new([Text(first.clone()), Text(second.clone())]);
+        let result = setup.run(&provider, &source.join("\n\n")).await.unwrap();
+        assert_eq!(provider.sent().len(), 2, "{first}");
+        assert_eq!(result.text, if taken { &second } else { &first }.as_str());
+        assert_eq!(result.findings.is_empty(), taken, "{first} | {second}");
+    }
+}
+
 /// Then its length says nothing about how long a good one is.
 #[tokio::test]
 async fn a_first_reply_without_an_answer_gives_way_to_a_shorter_one() {

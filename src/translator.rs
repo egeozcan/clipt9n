@@ -18,6 +18,7 @@ use crate::error::TranslateError;
 use crate::glossary::Glossary;
 use crate::llm::templates::{TemplateContext, TemplateKind, Templates};
 use crate::llm::LlmProvider;
+use crate::spans;
 
 mod job;
 mod run;
@@ -195,8 +196,9 @@ fn strip_thinking<'a>(text: &'a str, source: &str) -> &'a str {
 
 /// The answer in a reply that has only the end of the thoughts: some models
 /// get `<think>` from the server's template. Nothing is cut if the mark can
-/// belong to the text, or if too little would be left. `any_length`: an own
-/// prompt can ask for a summary.
+/// belong to the text, if too little would be left, or if the answer can be
+/// what stands before it: too much text is seen, missing text isn't.
+/// `any_length`: an own prompt can ask for a summary.
 fn strip_unopened_thinking<'a>(
     text: &'a str,
     source: &str,
@@ -214,13 +216,53 @@ fn strip_unopened_thinking<'a>(
     let on_its_own = before.is_empty() || before.ends_with('\n') || after.starts_with(['\r', '\n']);
     let mentioned = |text: &str| text.contains("think>");
     let answer = answer.trim();
-    let enough = any_length || 3.0 * checks::size(answer) >= checks::size(source);
-    let thoughts = on_its_own && !mentioned(source) && !mentioned(prompt) && !mentioned(thoughts);
-    if thoughts && enough && !answer.is_empty() {
+    let enough = any_length || 2.0 * checks::size(answer) >= checks::size(source);
+    let is_mark = on_its_own && !mentioned(source) && !mentioned(prompt) && !mentioned(thoughts);
+    if is_mark
+        && enough
+        && !answer.is_empty()
+        && !spans::is_in_block(text, thoughts.len())
+        && !is_likelier_answer(thoughts.trim(), answer, source, any_length)
+    {
         answer
     } else {
         text
     }
+}
+
+/// Whether the text before `</think>` is the answer rather than the one
+/// `after` it: its length is nearer to that of the source. Where any length
+/// can be right, it is much longer and doesn't read like thoughts.
+fn is_likelier_answer(before: &str, after: &str, source: &str, any_length: bool) -> bool {
+    let size = checks::size;
+    if any_length {
+        return size(before) > 4.0 * size(after) && !reads_like_thoughts(before, source);
+    }
+    let distance = |text| (size(text) / size(source)).ln().abs();
+    3.0 * size(before) >= 2.0 * size(source) && distance(before) < distance(after)
+}
+
+/// Models begin their thoughts like this, or speak of "the user" in them.
+fn reads_like_thoughts(text: &str, source: &str) -> bool {
+    const BEGINNINGS: [&str; 4] = ["okay", "alright", "hmm", "嗯"];
+    const USER: [&str; 11] = [
+        "the user",
+        "der nutzer",
+        "der benutzer",
+        "kullanıcı",
+        "l'utilisateur",
+        "el usuario",
+        "o usuário",
+        "пользовател",
+        "用户",
+        "ユーザー",
+        "사용자",
+    ];
+    let (text, source) = (text.to_lowercase(), source.to_lowercase());
+    BEGINNINGS.iter().any(|word| text.starts_with(word))
+        || USER
+            .iter()
+            .any(|word| text.contains(word) && !source.contains(word))
 }
 
 const QUOTE_PAIRS: &[(char, char)] = &[
@@ -500,6 +542,56 @@ mod tests {
         assert_eq!(own("Think in <think> marks."), reply);
         let empty = strip_unopened_thinking("Hm.\n</think>\n", long, "", true);
         assert_eq!(empty, "Hm.\n</think>\n");
+    }
+
+    /// Then everything stays, with a warning.
+    #[test]
+    fn the_answer_can_be_before_the_end_of_the_thoughts() {
+        let source = "Hello, and thank you all for coming.";
+        let answer = "Hallo, und danke, dass ihr alle da seid.";
+        let english = "They want German. ".repeat(5);
+        let more = source.repeat(3);
+        let is_cut = |before: &str, after: &str, any_length: bool| {
+            let reply = format!("{before}\n</think>\n\n{after}");
+            let rest = strip_unopened_thinking(&reply, source, "", any_length);
+            assert!(rest == reply || rest == after);
+            rest == after
+        };
+        for (before, after, cut) in [
+            (answer, "Ich hoffe, das hilft dir.", false),
+            (
+                answer,
+                "I hope that this is what you need, my friend.",
+                false,
+            ),
+            (answer, more.as_str(), false),
+            ("They greet.", answer, true),
+            ("They greet.", "Hallo und danke.", false),
+            (english.trim_end(), answer, true),
+            // In a block of code.
+            (
+                "They greet.\n```\na",
+                "Hallo, und danke an euch alle.\n```",
+                false,
+            ),
+        ] {
+            assert_eq!(is_cut(before, after, false), cut, "{before} | {after}");
+        }
+        // An own prompt can want any length.
+        for (before, after, cut) in [
+            (answer, "Done.", false),
+            (answer, "Hallo, danke.", true),
+            ("Okay, so this is a greeting.", "Hi!", true),
+            ("它是一个问候，用户想要一个德语的版本。", "Hi!", true),
+            ("Hello to all of you, thank you.", "Hi!", false),
+        ] {
+            assert_eq!(is_cut(before, after, true), cut, "{before} | {after}");
+        }
+        // The text itself is about a user.
+        let reply = "Der Benutzer fehlt in der Tabelle.\n</think>\n\nDone.";
+        let own = |source| strip_unopened_thinking(reply, source, "", true);
+        assert_eq!(own("Der Benutzer fehlt."), reply);
+        assert_eq!(own("He is not there."), "Done.");
     }
 
     #[test]
