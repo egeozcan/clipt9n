@@ -10,6 +10,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use super::examples::examples_for;
 use super::held::{ClipboardMark, HeldKind, HeldWork, Job, ProblemCause, Request};
 use super::providers::ProviderCache;
 use super::pure;
@@ -74,9 +75,13 @@ impl super::ClipApp {
         ctx: &egui::Context,
         run: &Prepared,
         request: Request,
+        examples: Vec<i64>,
     ) {
         let review = std::mem::take(&mut self.pending_preview);
-        let job = self.job_for_current_source(run, request, review);
+        let job = Job {
+            examples,
+            ..self.job_for_current_source(run, request, review)
+        };
         self.submit_job(ctx, job, None, None);
     }
 
@@ -200,6 +205,8 @@ impl super::ClipApp {
         self.record_use(&job);
         let job = Job {
             maker: Some(self.maker_of(&job)),
+            // Never more than what was said before.
+            examples: self.examples_of(&job),
             ..job
         };
         self.dispatch_gen = pure::next_gen(self.dispatch_gen);
@@ -257,6 +264,7 @@ impl super::ClipApp {
         let templates = self.templates.clone();
         let glossary = self.glossary.clone();
         let quiet = self.quiet_terms.clone();
+        let memory = self.memory.get().map(|(memory, _)| Arc::clone(memory));
         let tx = self.result_tx.clone();
         let ctx_for_repaint = ctx.clone();
         let job_for_panic = job.clone();
@@ -273,8 +281,14 @@ impl super::ClipApp {
                     // running worker uses the snapshot it captured here; the
                     // next dispatch sees the new entries.
                     let g_snapshot = crate::glossary::Glossary::read_shared(&glossary).clone();
-                    Translator::new(&job.cfg, provider.as_ref(), &templates, &g_snapshot)
-                        .with_quiet_terms(quiet)
+                    let examples = examples_for(&job, memory, provider.as_ref(), &g_snapshot);
+                    let mut translator =
+                        Translator::new(&job.cfg, provider.as_ref(), &templates, &g_snapshot)
+                            .with_quiet_terms(quiet);
+                    if let Some(examples) = &examples {
+                        translator = translator.with_examples(examples);
+                    }
+                    translator
                         .run(
                             &job.action,
                             &job.source_text,

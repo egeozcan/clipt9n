@@ -27,6 +27,7 @@ mod run;
 mod run_tests;
 
 pub use job::{JobParts, PartCount, Phase, Progress, QuietTerms, Translated};
+pub use run::pieces_of;
 
 /// What the user wants to do with their clipboard text.
 #[derive(Debug, Clone)]

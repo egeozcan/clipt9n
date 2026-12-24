@@ -3,6 +3,7 @@
 //!
 //! Built on first use and only in the worker: reading a key can block or
 //! make the system ask the user, and nothing else may read one.
+//! [`ProviderCache::in_use`] never does.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -32,6 +33,14 @@ struct Built {
     /// before that isn't stored after it.
     round: u64,
     providers: HashMap<Key, Arc<dyn LlmProvider>>,
+}
+
+fn key_of(cfg: &Config) -> Key {
+    (
+        cfg.connection_id(),
+        cfg.provider.model.clone(),
+        cfg.provider.timeout_seconds,
+    )
 }
 
 impl Default for ProviderCache {
@@ -65,11 +74,7 @@ impl ProviderCache {
         cfg: &Config,
         cfg_path: &Path,
     ) -> Result<Arc<dyn LlmProvider>, TranslateError> {
-        let key = (
-            cfg.connection_id(),
-            cfg.provider.model.clone(),
-            cfg.provider.timeout_seconds,
-        );
+        let key = key_of(cfg);
         let round = {
             let built = self.lock();
             if let Some(provider) = built.providers.get(&key) {
@@ -87,6 +92,11 @@ impl ProviderCache {
             built.providers.insert(key, Arc::clone(&provider));
         }
         Ok(provider)
+    }
+
+    /// The provider for `cfg`'s connection if it was built already.
+    pub(super) fn in_use(&self, cfg: &Config) -> Option<Arc<dyn LlmProvider>> {
+        self.lock().providers.get(&key_of(cfg)).cloned()
     }
 
     /// Keys or connections were saved: read everything again.

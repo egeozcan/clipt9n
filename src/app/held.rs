@@ -19,12 +19,14 @@ use crate::desktop_io::ClipboardPrint;
 use crate::error::TranslateError;
 use crate::llm::templates::Templates;
 use crate::markup::Template;
+use crate::memory::send::Sent;
 use crate::platform::Platform;
 use crate::translator::{Action, JobParts, PartCount, Translated};
 use crate::ui::held::{
     HeldItemView, HeldListModel, HeldListOutcome, ProblemModel, ProblemOutcome, ProblemPrimary,
     QuitModel, QuitOutcome,
 };
+use crate::ui::memory::earlier_corrections;
 use crate::ui::prompt::SourceKind;
 use crate::ui::result::{BEFORE_REPLACEMENT, COPY_FAILED};
 
@@ -90,6 +92,11 @@ pub(super) struct Job {
     pub(super) saved: Option<Saved>,
     /// It translates the source of a result again.
     pub(super) again: bool,
+    /// Corrections in the memory that go along as examples, as the user was
+    /// told. Only their ids: they can be deleted while the job waits.
+    pub(super) examples: Vec<i64>,
+    /// Those that did. Every copy of the job shares it.
+    pub(super) sent: Arc<Sent>,
     /// The formatting of a selection that was to be replaced, if the source
     /// has any that can come back.
     pub(super) markup: Option<Arc<Template>>,
@@ -144,6 +151,8 @@ impl Job {
             maker: None,
             saved: None,
             again: false,
+            examples: Vec::new(),
+            sent: Arc::default(),
             markup: None,
             misses_formatting: false,
         }
@@ -682,6 +691,20 @@ impl super::ClipApp {
             .config_for_retry(&job.action_id, &job.action_label, &job.cfg, &self.cfg)
     }
 
+    /// ", with 2 earlier corrections": what goes along if `job` is sent with
+    /// `cfg` now. Empty if nothing does.
+    fn along(&self, job: &Job, cfg: Arc<Config>) -> String {
+        if job.examples.is_empty() {
+            return String::new();
+        }
+        let mut job = job.clone();
+        job.route_over(cfg);
+        match self.examples_of(&job).len() {
+            0 => String::new(),
+            n => format!(", with {}", earlier_corrections(n)),
+        }
+    }
+
     /// "6 of 12 parts are": those of a held job that don't have to be sent
     /// again; `None` if everything is sent. A part counts as long as the
     /// model would be told the same about it, so with a changed glossary or
@@ -1112,11 +1135,13 @@ impl super::ClipApp {
                                 .then(|| self.parts_kept(item.id, &item.job, &cfg))
                                 .flatten();
                             let origin = origin_of(&cfg);
+                            let along = is_problem.then(|| self.along(&item.job, cfg));
+                            let along = along.unwrap_or_default();
                             match kept {
                                 Some(kept) => {
-                                    format!("Retry sends the rest to {origin} ({kept} done)")
+                                    format!("Retry sends the rest to {origin}{along} ({kept} done)")
                                 }
-                                None => format!("sends to {origin}"),
+                                None => format!("sends to {origin}{along}"),
                             }
                         }
                         Err(_) => "can't be sent right now".into(),
@@ -1360,8 +1385,9 @@ impl super::ClipApp {
                     super::prompt::retry_origin_change(&now_job, Some(item)).map(|(was, now)| {
                         format!("This request originally went to {was}; a retry sends it to {now}.")
                     });
+                let along = self.along(&item.job, Arc::clone(&now_job.cfg));
                 let line = format!(
-                    "Retry {} — sends to {}",
+                    "Retry {} — sends to {}{along}",
                     item.job.action_label, now_job.origin
                 );
                 (line, change)

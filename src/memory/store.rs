@@ -56,6 +56,8 @@ pub(super) struct Loaded {
     pub store: Store,
     pub entries: Rows,
     pub dismissed: Vec<Dismissed>,
+    /// Whether corrections may go along as examples.
+    pub sends: bool,
     /// Higher than every id the file ever had.
     pub next_id: i64,
 }
@@ -72,6 +74,8 @@ pub(super) enum Opened {
 #[derive(Default)]
 struct Plain {
     remember: bool,
+    /// Corrections may go along as examples.
+    send: bool,
     /// `None` when nothing was ever stored, or everything was deleted.
     id: Option<String>,
     /// Ids of keys that couldn't be deleted yet.
@@ -205,8 +209,10 @@ impl Store {
                 |row| row.get(0),
             )
             .map_err(damaged)?;
+        let plain = Plain::read_rows(&store.conn).map_err(damaged)?;
         Ok(Loaded {
             dismissed: store.dismissed(),
+            sends: plain.send,
             store,
             entries,
             next_id,
@@ -293,6 +299,16 @@ impl Store {
         }
     }
 
+    /// Whether corrections may go along as examples from now on.
+    pub fn set_sends(&mut self, on: bool) -> Result<(), MemoryError> {
+        let write = |tx: &Transaction<'_>| set(tx, "send", if on { "1" } else { "0" });
+        if on {
+            in_transaction(&mut self.conn, write)
+        } else {
+            delete(&mut self.conn, write)
+        }
+    }
+
     /// Keep what is stored, but don't open the file at the next start.
     pub fn turn_off(mut self) -> Result<usize, MemoryError> {
         switch(&mut self.conn, false)?;
@@ -359,9 +375,13 @@ impl Store {
 fn wipe(conn: &mut Connection, on: bool) -> Result<(), MemoryError> {
     let write = |tx: &Transaction<'_>| {
         let plain = Plain::read_rows(tx)?;
+        let send = plain.send;
         let old = plain.old_ids.into_iter().chain(plain.id);
         tx.execute_batch("DELETE FROM entries; DELETE FROM sealed; DELETE FROM plain;")?;
         remember_old_keys(tx, old.collect())?;
+        if on && send {
+            set(tx, "send", "1")?;
+        }
         set(tx, "remember", if on { "1" } else { "0" })
     };
     delete(conn, write)?;
@@ -390,8 +410,13 @@ fn give_key(
     Ok(())
 }
 
+/// Either way nothing is sent: whoever turns the memory on is told so, and
+/// has to turn that on, too.
 fn switch(conn: &mut Connection, on: bool) -> Result<(), MemoryError> {
-    delete(conn, |tx| set(tx, "remember", if on { "1" } else { "0" }))
+    delete(conn, |tx| {
+        set(tx, "send", "0")?;
+        set(tx, "remember", if on { "1" } else { "0" })
+    })
 }
 
 /// A key that no file has.
@@ -461,6 +486,7 @@ impl Plain {
             let value: String = row.get(1)?;
             match row.get::<_, String>(0)?.as_str() {
                 "remember" => plain.remember = value == "1",
+                "send" => plain.send = value == "1",
                 "id" => plain.id = Some(value),
                 "old_id" => plain.old_ids = value.split(' ').map(String::from).collect(),
                 _ => {}

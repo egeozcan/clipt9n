@@ -240,7 +240,7 @@ pub(super) fn divide(ctx: &Context, model: &ResultModel, width: f32, height: f32
     }
     // Without the place beside the source, it is needed more.
     let least = match source_row {
-        None if !editing && !model.memory.line(false).is_suggestion() => CARD_MIN,
+        None if !editing && !model.memory.line(false).can_be_left_out() => CARD_MIN,
         _ => CARD_EDITED + source_wanted,
     };
     if fixed.memory > 0.0 && is_last && left - fixed.memory >= least {
@@ -695,6 +695,14 @@ mod tests {
     #[test]
     fn what_can_wait_takes_no_place_from_anything_else() {
         let [tick, .., suggested] = memory_rows();
+        let sent = Says::SentWith {
+            count: 2,
+            can_show: true,
+        };
+        let sent = MemoryRow {
+            says: Some(sent),
+            ..tick.clone()
+        };
         let secret = MemoryRow {
             says: Some(Says::Secret),
             ..MemoryRow::default()
@@ -717,12 +725,15 @@ mod tests {
                     let not_remembered = "Not remembered: may contain a password or key";
                     let says = view.query_by_label(not_remembered).is_some();
                     let add = view.query_by_label("Add to glossary…").is_some();
-                    (rows(&view, size), memory_seen(&view.ctx), says, add)
+                    let show = view.query_by_label("Show").is_some();
+                    (rows(&view, size), memory_seen(&view.ctx), says, add || show)
                 };
                 let (nothing, ..) = with(&MemoryRow::default());
                 let (ticked, tick_seen, ..) = with(&tick);
                 let (now, seen, _, add) = with(&suggested);
                 let (kept_out, _, says, _) = with(&secret);
+                // As high as a suggestion, and it can be left out as well.
+                assert_eq!(with(&sent), (now, seen, false, add), "{size}");
                 let case = format!("{size}, {found} findings");
                 for rows in [ticked, now, kept_out] {
                     assert_eq!(rows.tools, nothing.tools, "{case}");

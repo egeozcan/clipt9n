@@ -10,7 +10,9 @@ use std::time::Duration;
 
 use zeroize::Zeroizing;
 
-use super::examples::{corrected, sentence, NOW};
+use super::choose::{Job, PER_JOB};
+use super::examples::{boats, corrected, sentence, BOAT, FERRY, NOW, OTHER_BOAT, OTHER_FERRY};
+use super::send::{Examples, Sent};
 use super::store::{connect_within, Opened as File, Store};
 use super::*;
 use crate::glossary::Glossary;
@@ -509,7 +511,7 @@ fn a_translation_against_a_term_of_today_is_not_offered() {
     let whole = memory.entries().last().unwrap().0;
     assert_eq!(
         memory.find(text, &rows[..1], &Glossary::empty()),
-        [Some(Found::Saved(whole))]
+        [Some(whole)]
     );
     memory.delete(whole);
     assert!(memory.get(whole).is_none());
@@ -689,6 +691,264 @@ fn nothing_comes_back_after_deleting() {
     memory.remember(contract(), false, NOW, deletions);
     assert_eq!(memory.len(), contract().len());
     assert_eq!(memory.deletions(), deletions, "storing isn't deleting");
+}
+
+// ---------------------------------------------------------------------
+// Examples
+// ---------------------------------------------------------------------
+
+/// What `memory` finds for the parts of a text that goes to `to`.
+fn found_for(memory: &Memory, parts: &[&str], to: &Recipient) -> Vec<i64> {
+    let settings = GlossaryConfig::default();
+    let job = Job {
+        row: Row {
+            code: "en",
+            label: "English",
+            template: "built-in",
+            to,
+            glossary: &settings,
+        },
+        lang: Some("de"),
+        glossary: &Glossary::empty(),
+    };
+    let found = memory.examples(parts, &[job], || true).remove(0);
+    let may_have = memory.may_have_examples(&job.row);
+    assert!(may_have || found.is_empty(), "the picker wouldn't look");
+    found
+}
+
+fn examples_of<'a>(
+    memory: &Arc<Memory>,
+    ids: &[i64],
+    to: &Recipient,
+    terms: &'a Glossary,
+) -> Examples<'a> {
+    Examples {
+        memory: Arc::clone(memory),
+        ids: ids.to_vec(),
+        lang: Some("de".into()),
+        code: "en".into(),
+        label: "English".into(),
+        template: "built-in".into(),
+        glossary: GlossaryConfig::default(),
+        terms,
+        to: to.clone(),
+        address: "api.example.com".into(),
+        sent: Arc::new(Sent::default()),
+    }
+}
+
+fn sources_of(examples: &[Example]) -> Vec<&str> {
+    examples.iter().map(|e| e.source.as_str()).collect()
+}
+
+#[test]
+fn examples_are_off_until_the_user_turns_them_on() {
+    let folder = Folder::with(boats());
+    let to = &boats()[0].made_by;
+    let (memory, _) = folder.opened();
+    assert!(!memory.sends());
+    assert!(found_for(&memory, &[OTHER_BOAT], to).is_empty());
+    let ids: Vec<i64> = memory.entries().iter().map(|(id, _)| *id).collect();
+    assert!(memory.may_send(&ids, to).is_empty());
+    memory.set_sends(true);
+    assert_eq!(found_for(&memory, &[OTHER_BOAT], to).len(), 1);
+    assert_eq!(memory.may_send(&ids, to).len(), 2);
+    close(&memory);
+
+    let (memory, _) = folder.opened();
+    assert!(memory.sends(), "after a restart");
+    memory.delete_all();
+    assert!(memory.sends(), "the switch is still on");
+    close(&memory);
+
+    let (memory, _) = folder.opened();
+    assert!(memory.sends());
+    memory.set_sends(false);
+    assert!(!memory.sends());
+    close(&memory);
+    let (memory, _) = folder.opened();
+    assert!(!memory.sends());
+
+    // Turning the memory off and on is no yes to this.
+    memory.set_sends(true);
+    memory.turn_off();
+    assert!(!memory.sends());
+    memory.set_sends(true);
+    assert!(!memory.sends(), "it is closed");
+    close(&memory);
+    let (memory, _) = folder.turn_on();
+    assert!(!memory.sends());
+    close(&memory);
+}
+
+/// Also if the file can't be written: it counts at once, and the memory stops.
+#[test]
+fn turning_examples_off_never_fails_quietly() {
+    let folder = Folder::with(boats());
+    let (memory, _) = folder.opened();
+    memory.set_sends(true);
+    close(&memory);
+    folder.sql(
+        "CREATE TRIGGER full BEFORE INSERT ON plain BEGIN SELECT RAISE(ABORT, 'full'); END;
+         CREATE TRIGGER full2 BEFORE UPDATE ON plain BEGIN SELECT RAISE(ABORT, 'full'); END",
+    );
+    let (memory, events) = folder.opened();
+    memory.set_sends(false);
+    assert!(!memory.sends());
+    let failed = events.recv_timeout(LONG).unwrap();
+    assert!(matches!(failed, Event::Failed(_)), "{failed:?}");
+    assert!(memory.close(LONG));
+}
+
+#[test]
+fn examples_go_only_to_who_made_them() {
+    let folder = Folder::with(boats());
+    let to = boats()[0].made_by.clone();
+    let (memory, _) = folder.opened();
+    memory.set_sends(true);
+    let ids: Vec<i64> = memory.entries().iter().map(|(id, _)| *id).collect();
+    let other_key = Recipient {
+        key_mark: KeyMark::Known([8; 16]),
+        ..to.clone()
+    };
+    let unknown = Recipient {
+        key_mark: KeyMark::Unknown,
+        ..to.clone()
+    };
+    let mut elsewhere = to.clone();
+    elsewhere.connection.base_url = "http://localhost:1234".into();
+    for other in [&other_key, &unknown, &elsewhere] {
+        assert!(found_for(&memory, &[OTHER_BOAT], other).is_empty());
+        assert!(memory.may_send(&ids, other).is_empty());
+    }
+
+    // An unknown key is not even the same as itself.
+    let mut entry = boats().remove(0);
+    entry.made_by = unknown.clone();
+    memory.delete_all();
+    memory.remember(vec![entry], false, NOW, memory.deletions());
+    let id = memory.entries()[0].0;
+    assert!(found_for(&memory, &[OTHER_BOAT], &unknown).is_empty());
+    assert!(memory.may_send(&[id], &unknown).is_empty());
+    assert!(memory.may_send(&[id], &to).is_empty());
+    close(&memory);
+}
+
+#[test]
+fn a_search_for_examples_follows_what_is_stored() {
+    let folder = Folder::with(Vec::new());
+    let to = &boats()[0].made_by;
+    let (memory, _) = folder.opened();
+    memory.set_sends(true);
+    let texts = [OTHER_BOAT, OTHER_FERRY];
+    assert!(found_for(&memory, &texts, to).is_empty());
+    memory.remember(boats(), false, NOW, memory.deletions());
+    let found = found_for(&memory, &texts, to);
+    assert_eq!(found.len(), 2);
+    let source = |id: &i64| memory.get(*id).unwrap().source.clone();
+    assert_eq!(found.iter().map(source).collect::<Vec<_>>(), [BOAT, FERRY]);
+
+    let deleted = memory.delete(found[0]);
+    assert_eq!(found_for(&memory, &texts, to), [found[1]]);
+    memory.restore(deleted);
+    assert_eq!(found_for(&memory, &texts, to), found);
+
+    let settings = GlossaryConfig::default();
+    let row = Row {
+        code: "en",
+        label: "English",
+        template: "built-in",
+        to,
+        glossary: &settings,
+    };
+    let job = Job {
+        row,
+        lang: Some("de"),
+        glossary: &Glossary::empty(),
+    };
+    let stopped = memory.examples(&texts, &[job, job], || false);
+    assert_eq!(stopped, [Vec::<i64>::new(), Vec::new()], "nobody waits");
+    let other_label = Row {
+        label: "English (formal)",
+        ..row
+    };
+    assert!(memory.may_have_examples(&row));
+    assert!(!memory.may_have_examples(&other_label));
+    close(&memory);
+}
+
+#[test]
+fn what_goes_along_is_counted_and_was_announced() {
+    let folder = Folder::with(boats());
+    let to = &boats()[0].made_by;
+    let (memory, _) = folder.opened();
+    let memory = Arc::new(memory);
+    memory.set_sends(true);
+    let both = found_for(&memory, &[OTHER_BOAT, OTHER_FERRY], to);
+    let (boat, ferry) = (both[0], both[1]);
+    let terms = Glossary::empty();
+    let part = format!("{OTHER_BOAT} {OTHER_FERRY}");
+
+    let examples = examples_of(&memory, &both, to, &terms);
+    let mut sent = examples.for_part(&part, 0, PER_JOB);
+    sent.sort_by(|a, b| a.source.cmp(&b.source));
+    assert_eq!(sources_of(&sent), [BOAT, FERRY]);
+    assert_eq!(sent[0].target, "The boat is in Kiel marina.");
+    assert_eq!(examples.for_part(&part, 0, 1).len(), 1, "no more than that");
+    let first = memory.get(boat).unwrap();
+    assert_eq!(first.sent_to.as_deref(), Some("api.example.com"));
+    assert!(first.sent >= 1 && first.sent_at.is_some() && first.used > NOW);
+    let mut ids = both.clone();
+    ids.sort_unstable();
+    assert_eq!(examples.sent.ids(), ids);
+
+    // Only what the user was told about.
+    let examples = examples_of(&memory, &[ferry], to, &terms);
+    assert_eq!(sources_of(&examples.for_part(&part, 0, PER_JOB)), [FERRY]);
+    assert!(examples.for_part(OTHER_BOAT, 0, PER_JOB).is_empty());
+    assert_eq!(examples.sent.ids(), [ferry]);
+
+    // Not with a term of today that says something else.
+    let entry = "[[entry]]\nsource = \"Kai\"\ntarget = \"dock\"\nlanguages = [\"de->en\"]";
+    let today = Glossary::load_str(entry).unwrap();
+    let examples = examples_of(&memory, &both, to, &today);
+    assert_eq!(sources_of(&examples.for_part(&part, 0, PER_JOB)), [BOAT]);
+    let times = memory.get(boat).unwrap().sent;
+    close(&memory);
+    let (memory, _) = folder.opened();
+    assert_eq!(memory.get(boat).unwrap().sent, times, "it is in the file");
+    close(&memory);
+}
+
+/// While a job runs, between two of its parts.
+#[test]
+fn what_is_deleted_or_turned_off_goes_along_no_more() {
+    type Change = fn(&Memory, i64);
+    let ways: [(&str, Change); 5] = [
+        ("the entry", |memory, id| drop(memory.delete(id))),
+        ("all", |memory, _| memory.delete_all()),
+        ("the switch", |memory, _| memory.set_sends(false)),
+        ("the memory", |memory, _| memory.turn_off()),
+        ("quit", |memory, _| close(memory)),
+    ];
+    for (case, change) in ways {
+        let folder = Folder::with(boats());
+        let to = &boats()[0].made_by;
+        let memory = Arc::new(folder.opened().0);
+        memory.set_sends(true);
+        let ids = found_for(&memory, &[OTHER_BOAT], to);
+        let terms = Glossary::empty();
+        let examples = examples_of(&memory, &ids, to, &terms);
+        assert_eq!(examples.for_part(OTHER_BOAT, 0, PER_JOB).len(), 1, "{case}");
+        change(&memory, ids[0]);
+        assert!(
+            examples.for_part(OTHER_BOAT, 0, PER_JOB).is_empty(),
+            "{case}"
+        );
+        assert!(found_for(&memory, &[OTHER_BOAT], to).is_empty(), "{case}");
+        close(&memory);
+    }
 }
 
 /// The user made the same correction in three texts.

@@ -49,6 +49,8 @@ pub(super) fn job(source: &str, review: bool) -> Job {
         maker: None,
         saved: None,
         again: false,
+        examples: Vec::new(),
+        sent: Arc::default(),
         markup: None,
         misses_formatting: false,
     }

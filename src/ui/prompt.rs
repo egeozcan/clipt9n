@@ -31,6 +31,7 @@ use egui::{
 use crate::actions::PickerRow;
 use crate::config::Config;
 use crate::screen_text::{ScreenAction, ScreenProblem};
+use crate::ui::memory::earlier_corrections;
 use crate::ui::screen_text::{self, CardRows};
 use crate::ui::theme::{self, size, space, text, Palette, RADIUS_CARD, RADIUS_CONTROL};
 use crate::ui::widgets::{self, Icon, Kind, Tone};
@@ -81,9 +82,11 @@ pub struct PromptModel {
     /// (pair-agnostic preview; the translator applies pair scoping).
     pub glossary_hits: Vec<GlossaryHit>,
     /// Entries of the memory that the marks on the rows stand for.
-    pub saved: Vec<i64>,
+    pub marked: Vec<i64>,
     /// Whether they are used for this text. `None`: there are none.
     pub earlier: Option<bool>,
+    /// More of them may be found.
+    pub is_looking: bool,
     /// Clipboard or selected text.
     pub source_kind: SourceKind,
     /// "Review before copying" — remembered for the session, default off.
@@ -141,6 +144,16 @@ impl PromptModel {
     /// There is a text to send, and it is what the picker shows.
     pub fn is_armed(&self) -> bool {
         !self.clipboard_text.is_empty() && self.screen_problem.is_none()
+    }
+
+    /// Whether corrections go along with any row.
+    pub fn has_examples(&self) -> bool {
+        self.actions.iter().any(|row| !row.examples.is_empty())
+    }
+
+    /// Whether a row uses something from the memory.
+    fn has_marks(&self) -> bool {
+        self.has_examples() || self.actions.iter().any(|row| row.saved)
     }
 }
 
@@ -302,6 +315,8 @@ struct List<'a> {
     runs: Vec<(bool, Range<usize>)>,
     /// The search field and the line below it.
     searchable: bool,
+    /// Where a row sends that has no destination of its own.
+    origin: String,
 }
 
 impl<'a> List<'a> {
@@ -322,6 +337,7 @@ impl<'a> List<'a> {
             rows,
             runs,
             searchable: searchable(model),
+            origin: destination(cfg).origin,
         }
     }
 
@@ -1385,7 +1401,13 @@ fn earlier_line(ui: &mut Ui, model: &PromptModel, height: f32, out: &mut Option<
         if tick.changed() {
             *out = Some(PromptOutcome::UseEarlier(on));
         }
-        if on {
+        if on && !model.has_marks() {
+            if !model.is_looking {
+                let p = theme::palette(ui);
+                let none = text::small("None for this text").color(p.ink_3);
+                ui.add(egui::Label::new(none).selectable(false));
+            }
+        } else if on {
             let show = widgets::button(ui, Kind::Ghost, "Show", None);
             show.widget_info(|| {
                 WidgetInfo::labeled(egui::Role::Button, true, "Show earlier translations")
@@ -1748,6 +1770,7 @@ fn line_below(
             place: Place::Repeated,
             cap: Cap::None,
             action: &list.rows[usize::from(n) - 1],
+            origin: &list.origin,
             is_last: true,
             height: plan.row,
         };
@@ -1822,6 +1845,7 @@ fn slot_list(
                     _ => Cap::None,
                 },
                 action: &list.rows[i],
+                origin: &list.origin,
                 is_last: model.last_slot == Some(n),
                 height: plan.row,
             };
@@ -1902,25 +1926,45 @@ struct SlotRow<'a> {
     place: Place,
     cap: Cap,
     action: &'a PickerRow,
+    /// Where it sends without a destination of its own.
+    origin: &'a str,
     is_last: bool,
     height: f32,
 }
 
 /// What a screen reader calls a row. A standard one is just its name.
-fn row_name(row: &PickerRow) -> String {
+/// `origin`: where it sends without a destination of its own.
+fn row_name(row: &PickerRow, origin: &str) -> String {
     if row.blocked.is_some() {
         return format!("{}, not available", row.name);
     }
     let mut name = row.name.clone();
     if row.saved {
         name.push_str(", uses your saved translation, sends nothing");
-    } else if let Some(destination) = &row.destination {
-        name.push_str(&format!(", sends to {}", destination.label));
+    } else {
+        let along = earlier_corrections(row.examples.len());
+        let has_examples = !row.examples.is_empty();
+        match &row.destination {
+            Some(to) if has_examples => {
+                name.push_str(&format!(", sends to {}, with {along}", to.label));
+            }
+            Some(to) => name.push_str(&format!(", sends to {}", to.label)),
+            None if has_examples => name.push_str(&format!(", also sends {along} to {origin}")),
+            None => {}
+        }
     }
     if row.review {
         name.push_str(", opens Review");
     }
     name
+}
+
+/// "+2 examples"
+fn examples_mark(count: usize) -> String {
+    match count {
+        1 => "+1 example".to_owned(),
+        n => format!("+{n} examples"),
+    }
 }
 
 /// Which of a row's marks fit beside its name in `avail`.
@@ -2110,7 +2154,7 @@ fn slot_row(
         right -= 14.0 + space::S;
     }
     // Never left out: that it sends nothing, or where it sends if that is
-    // somewhere else, and that it can't run. The name gives way, down to half
+    // somewhere else, what goes along, and that it can't run. The name gives way, down to half
     // of the row.
     let pinned = match (blocked, &action.destination) {
         (None, _) if action.saved => Some(ui.painter().layout_no_wrap(
@@ -2130,7 +2174,18 @@ fn slot_row(
         }
         (None, None) => None,
     };
-    let pinned_w = pinned.as_ref().map_or(0.0, |g| g.size().x + gap);
+    let examples = (blocked.is_none() && !action.saved && !action.examples.is_empty()).then(|| {
+        ui.painter().layout_no_wrap(
+            examples_mark(action.examples.len()),
+            FontId::proportional(size::SMALL),
+            p.accent_text,
+        )
+    });
+    let pinned_w: f32 = [&pinned, &examples]
+        .into_iter()
+        .flatten()
+        .map(|g| g.size().x + gap)
+        .sum();
 
     let pill_font = theme::strong_font(ui.ctx(), size::CAPTION);
     let pill = |shown: bool, label: &str, color: Color32| {
@@ -2168,6 +2223,9 @@ fn slot_row(
     if let Some(g) = pinned {
         // The galley has its own color.
         right = place(ui, right, g, p.ink_2);
+    }
+    if let Some(g) = examples {
+        right = place(ui, right, g, p.accent_text);
     }
     // On the focused row (already accent_soft) the pill doubles the tint so
     // it still reads as a pill.
@@ -2209,7 +2267,7 @@ fn slot_row(
             .truncate(),
     );
 
-    let mut name = row_name(action);
+    let mut name = row_name(action, row.origin);
     if repeated {
         name.push_str(", last used");
     }
@@ -2236,10 +2294,20 @@ fn slot_row(
                 action.name
             ));
         }
-        (None, Some(destination)) => {
-            resp.on_hover_text(format!("{}\nSends to {}", action.name, destination.address));
+        (None, destination) => {
+            let mut about = Vec::new();
+            if let Some(destination) = destination {
+                about.push(format!("Sends to {}", destination.address));
+            }
+            if !action.examples.is_empty() {
+                let along = earlier_corrections(action.examples.len());
+                let to = destination.as_ref().map_or(row.origin, |to| &to.label);
+                about.push(format!("Also sends {along} to {to}, as examples"));
+            }
+            if !about.is_empty() {
+                resp.on_hover_text(format!("{}\n{}", action.name, about.join("\n")));
+            }
         }
-        (None, None) => {}
     }
     clicked
 }

@@ -10,6 +10,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use clipt9n::config::Config;
@@ -18,12 +19,15 @@ use clipt9n::glossary::Glossary;
 use clipt9n::llm::factory::{build_provider, connection_key};
 use clipt9n::llm::templates::Templates;
 use clipt9n::llm::{ChatReply, ChatRequest, Learned, LlmProvider, OnEvent};
+use clipt9n::memory::choose::Job;
 use clipt9n::memory::opposite::may_differ;
+use clipt9n::memory::send::Examples;
 use clipt9n::memory::similar::Index;
 use clipt9n::memory::suspect::is_suspicious;
-use clipt9n::memory::{Example, ExampleSource};
+use clipt9n::memory::{Entry, Example, KeyMark, KeyStore, Kind, Memory, Recipient, Row};
 use clipt9n::translator::{Action, JobParts, Translator};
 use tokio::task::JoinSet;
+use zeroize::Zeroizing;
 
 // ===================================================================
 // The sentences
@@ -217,7 +221,7 @@ impl Service {
     async fn translate(
         &self,
         pair: &Pair,
-        example: Option<&One>,
+        with_example: bool,
     ) -> Result<(String, Vec<String>), TranslateError> {
         let watched = Watched {
             service: self.provider.as_ref(),
@@ -225,8 +229,10 @@ impl Service {
         };
         let mut translator =
             Translator::new(&self.config, &watched, &self.templates, &self.glossary);
-        if let Some(example) = example {
-            translator = translator.with_examples(example);
+        let stored = with_example.then(|| Stored::new(pair, &watched));
+        let examples = stored.as_ref().map(|stored| stored.examples(pair, self));
+        if let Some(examples) = &examples {
+            translator = translator.with_examples(examples);
         }
         let action = Action::Translate {
             code: pair.to.clone(),
@@ -234,13 +240,15 @@ impl Service {
         };
         let parts = JobParts::default();
         let result = translator.run(&action, &pair.text, None, &parts).await?;
+        if let Some(examples) = &examples {
+            assert_eq!(examples.sent.ids(), examples.ids, "{}", pair.text);
+        }
         Ok((result.text, watched.replies.into_inner().unwrap()))
     }
 
     async fn ask(&self, pair: &Pair) -> Result<Answer, TranslateError> {
-        let (plain, _) = self.translate(pair, None).await?;
-        let one = One(pair.example.clone());
-        let (shown, replies) = self.translate(pair, Some(&one)).await?;
+        let (plain, _) = self.translate(pair, false).await?;
+        let (shown, replies) = self.translate(pair, true).await?;
         Ok(Answer {
             right_without: pair.judge.is_right(&plain),
             right_with: pair.judge.is_right(&shown),
@@ -255,14 +263,115 @@ impl Service {
     }
 }
 
-/// The one example of a pair.
-struct One(Example);
+/// A translation memory that has the example of a pair and nothing else, in a
+/// folder of its own. What goes along comes from there, as in the app.
+struct Stored {
+    memory: Arc<Memory>,
+    maker: Recipient,
+    _folder: tempfile::TempDir,
+}
 
-impl ExampleSource for One {
-    fn for_part(&self, _: &str, _: usize) -> Vec<Example> {
-        vec![self.0.clone()]
+/// Instead of the system's keychain, which has the user's own key.
+#[derive(Default)]
+struct Keys(Mutex<BTreeMap<String, Vec<u8>>>);
+
+impl KeyStore for Keys {
+    fn read(&self, id: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
+        let key = self.0.lock().unwrap().get(id).cloned();
+        Ok(key.map(Zeroizing::new))
+    }
+
+    fn write(&self, id: &str, key: &[u8]) -> Result<(), String> {
+        self.0.lock().unwrap().insert(id.into(), key.into());
+        Ok(())
+    }
+
+    fn delete(&self, id: &str) -> Result<(), String> {
+        self.0.lock().unwrap().remove(id);
+        Ok(())
     }
 }
+
+impl Stored {
+    fn new(pair: &Pair, service: &dyn LlmProvider) -> Self {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("memory.db");
+        let keys = Arc::new(Keys::default());
+        let now = 1_700_000_000;
+        let memory = Memory::turn_on(&path, keys, now, Box::new(|_| {})).unwrap();
+        let maker = Recipient {
+            connection: Config::default().connection_id(),
+            key_mark: service.key_mark(&memory),
+        };
+        let entry = Entry {
+            kind: Kind::Sentence,
+            corrected: true,
+            source: pair.example.source.clone(),
+            target: pair.example.target.clone(),
+            lang: Some(pair.from.clone()),
+            code: pair.to.clone(),
+            label: pair.language().into(),
+            template: TEMPLATE.into(),
+            made_by: maker.clone(),
+            // Which words were changed counts only for the glossary.
+            replaced: vec![("before".into(), "after".into())],
+            from: None,
+            created: now,
+            used: now,
+            sent: 0,
+            sent_to: None,
+            sent_at: None,
+        };
+        memory.remember(vec![entry], false, now, memory.deletions());
+        memory.set_sends(true);
+        Self {
+            memory: Arc::new(memory),
+            maker,
+            _folder: folder,
+        }
+    }
+
+    /// What the picker finds for the text of `pair`.
+    fn examples<'a>(&self, pair: &Pair, service: &'a Service) -> Examples<'a> {
+        let settings = &service.config.glossary;
+        let job = Job {
+            row: Row {
+                code: &pair.to,
+                label: pair.language(),
+                template: TEMPLATE,
+                to: &self.maker,
+                glossary: settings,
+            },
+            lang: Some(&pair.from),
+            glossary: &service.glossary,
+        };
+        let found = self.memory.examples(&[&pair.text], &[job], || true);
+        let ids = found.into_iter().next().unwrap();
+        assert_eq!(ids.len(), 1, "no example: {}", pair.text);
+        Examples {
+            memory: Arc::clone(&self.memory),
+            ids,
+            lang: Some(pair.from.clone()),
+            code: pair.to.clone(),
+            label: pair.language().into(),
+            template: TEMPLATE.into(),
+            glossary: settings.clone(),
+            terms: &service.glossary,
+            to: self.maker.clone(),
+            address: "the service".into(),
+            sent: Arc::default(),
+        }
+    }
+}
+
+impl Drop for Stored {
+    fn drop(&mut self) {
+        // The folder can go only when the file is closed.
+        self.memory.close(Duration::from_secs(30));
+    }
+}
+
+const TEMPLATE: &str = "built-in";
 
 /// Remembers what the service replied before clipt9n looked at it.
 struct Watched<'a> {
@@ -288,6 +397,10 @@ impl LlmProvider for Watched<'_> {
 
     fn learned(&self) -> Option<&Learned> {
         self.service.learned()
+    }
+
+    fn key_mark(&self, memory: &Memory) -> KeyMark {
+        self.service.key_mark(memory)
     }
 }
 
@@ -757,6 +870,10 @@ impl LlmProvider for Pretends {
             },
         };
         Ok(reply.into())
+    }
+
+    fn key_mark(&self, memory: &Memory) -> KeyMark {
+        memory.mark("made up")
     }
 }
 
