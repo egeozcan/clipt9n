@@ -193,9 +193,11 @@ impl super::ClipApp {
                         // The result of a long text is only copied, as after
                         // the picker.
                         let long = pure::requires_size_confirm(&snapshot.selected_text, &self.cfg);
+                        let (markup, misses_formatting) = snapshot.formatting();
                         let job = Job {
                             replaces: true,
-                            markup: snapshot.formatting(),
+                            markup,
+                            misses_formatting,
                             review: long && self.prompt_model.review,
                             ..Job::new(run, request, snapshot.selected_text, mark)
                         };

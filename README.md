@@ -136,7 +136,7 @@ The most common cases in which clipt9n copies the result instead of replacing th
 Good to know:
 
 - In web pages and in apps built like them, such as Gmail and Slack, a replaced text keeps bold and italic words, links, lists and headings. The text is sent with small numbered marks around such words, and never with the address behind a link.
-- If the formatting is too complex, the result is pasted as plain text. The same happens, with a notification, if the model loses the marks or puts another address into the words of a link. Undo brings the old text back with its formatting.
+- If the formatting is too complex, the result is pasted as plain text. A notification says so if links, lists, headings or emphasized words are lost with it, but not for colors, fonts and code. The same happens, always with a notification, if the model loses the marks or puts another address into the words of a link. Undo brings the old text back with its formatting.
 - In Word, Pages, Notes, TextEdit and similar apps, mixed formatting is usually lost: the whole result looks like the start of the selection.
 - Password fields are not read.
 - If the clipboard holds something clipt9n can't put back, such as files or an entry from a password manager, clipt9n leaves it alone and tells you. In apps where the selection has to be copied, copy the text yourself then and press `Cmd+Option+T`.

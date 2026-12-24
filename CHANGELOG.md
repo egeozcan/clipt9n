@@ -58,8 +58,8 @@
 - **Formatting is kept.** In web pages and in apps built like them, such as
   Gmail and Slack, a replaced text keeps bold and italic words, links, lists
   and headings. If the formatting is too complex or the model loses it, the
-  result is pasted as plain text as before. The address behind a link is not
-  sent.
+  result is pasted as plain text as before, and a notification says so. The
+  address behind a link is not sent.
 - Fixed: copy, cut and paste in clipt9n's own text fields didn't reach the
   system clipboard, so an API key, an instruction or a template couldn't be
   pasted, and no part of a result copied. An API key can be pasted but not

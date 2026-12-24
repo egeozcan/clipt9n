@@ -5,7 +5,7 @@ mod color;
 mod links;
 mod template;
 
-pub use template::{parse, Template};
+pub use template::{parse, says_something, Template};
 
 /// Whether replacing this selection with text would delete something that
 /// isn't text: a picture, a table, a form control.

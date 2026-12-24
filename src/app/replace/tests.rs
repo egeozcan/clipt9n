@@ -719,6 +719,12 @@ fn a_copied_result_says_if_the_formatting_is_lost() {
     // Nothing to lose
     job.markup = None;
     assert_eq!(job.copied_label(None), "Translate to English");
+    // Too complex from the start
+    job.misses_formatting = true;
+    assert_eq!(
+        job.copied_label(None),
+        "Translate to English — formatting not kept"
+    );
 }
 
 // --------------------------------------------------------------------
@@ -778,6 +784,31 @@ fn a_selection_over_the_threshold_asks_first_and_is_then_copied() {
     f.app.handle_translation_done(outcome, &ctx());
     assert_eq!(f.clipboard().as_deref(), Some("Hello"));
     assert!(f.calls().is_empty(), "the selection is left alone");
+}
+
+#[test]
+fn a_selection_knows_if_its_formatting_will_be_missed() {
+    // An unknown element, so none of it can be kept.
+    for (html, is_missed) in [
+        ("<p>Hallo <b>Anna</b></p><details></details>", true),
+        (
+            "<p style=\"color:red\">Hallo Anna</p><details></details>",
+            false,
+        ),
+        ("<p>Hallo <b>Anna</b></p>", false),
+    ] {
+        let mut f = fixture();
+        f.set(|d| {
+            d.selection = Some("Hallo Anna".into());
+            d.selection_html = Some(html.into());
+        });
+        replace(&mut f);
+        let AppState::TranslatingInline { job, .. } = &f.app.app_state else {
+            panic!("{}", f.app.app_state.label());
+        };
+        assert_eq!(job.misses_formatting, is_missed, "{html}");
+        assert_eq!(job.markup.is_some(), !html.contains("details"), "{html}");
+    }
 }
 
 #[test]

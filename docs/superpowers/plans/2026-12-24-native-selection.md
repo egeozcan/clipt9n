@@ -646,6 +646,7 @@ impl Template {
     pub fn merge(&self, reply: &str) -> Option<(String, String)>; // html, plain
     pub fn plain(&self, reply: &str) -> String;                // tags removed
 }
+pub fn says_something(html: &str) -> bool;                     // `parse` gave up: will the user miss anything?
 pub fn loses_content(text: &str, html: Option<&str>) -> bool;  // §5.4
 ```
 
@@ -712,12 +713,14 @@ pub struct Translated { pub text: String, pub findings: Vec<Finding>, pub html: 
   really wrote is still protected. Nothing changes a reply after the check, so text and HTML always match.
 - *No second request for formatting.* A lost tag is not an `Issue`; it costs the formatting, not tokens. A second attempt
   happens only for the reasons in checked translations, with the tagged text again.
-- `Job` gains `markup: Option<Arc<Template>>`, set by Replace and by actions with `output = "replace"`. `source_text`, History and what Review shows stay plain.
+- `Job` gains `markup: Option<Arc<Template>>` and `misses_formatting: bool`, set by Replace and by actions with `output = "replace"`. `source_text`, History and what Review shows stay plain.
   `HeldKind::Result` gains `html`; Copy in Review and in held work puts both flavours on the clipboard, as does a result that couldn't be pasted.
   **Copy last replaced text** copies text only. The picker and its Custom… send and copy plain text.
 - *Lost formatting is told* if `markup` was there and the result has no HTML: `Replaced without formatting` in place of silence, one more sentence
-  (`Its formatting could not be kept.`) after a copy, and `… — formatting not kept` when a held or a long result is copied. A selection that `parse` gives up on
-  is pasted as text without a word, as before; the README lists the cases.
+  (`Its formatting could not be kept.`) after a copy, and `… — formatting not kept` when a held or a long result is copied. The same
+  is said of a selection that `parse` gives up on from the start, but only if `says_something(html)`: it has a link, a list, a heading, or
+  bold, italic, underlined or struck words outside of code. Colors, fonts, sizes and the look of code are dropped without a word. Known gap: what
+  follows an unknown element isn't looked at, so formatting that begins only there is lost silently (2 of about 2,200 real selections).
 
 **Not promised:** mixed bold or links in native apps on macOS and Windows. They hand over RTF or attributed text,
 accessibility writes accept only plain strings, and pasting invented HTML into Word or TextEdit changes the font. That would be

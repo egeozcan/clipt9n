@@ -31,6 +31,7 @@ const MAX_DEPTH: usize = 60;
 const MAX_PARTS: usize = 200;
 
 /// `Debug` shows counts, never text.
+#[derive(Default)]
 pub struct Template {
     elements: Vec<Element>,
     items: Vec<Item>,
@@ -104,6 +105,31 @@ pub fn parse(html: &str, plain: &str) -> Option<Template> {
     let mut reader = Reader::default();
     reader.read(html)?;
     reader.finish(plain)
+}
+
+/// Whether HTML that `parse` gives up on has a format that says something: a
+/// link, a list, a heading, or emphasized words, but not those that an editor
+/// emphasizes in code. What follows an unknown element isn't looked at.
+pub fn says_something(html: &str) -> bool {
+    const PARTS: &[&str] = &["h1", "h2", "h3", "h4", "h5", "h6", "li", "dt", "dd"];
+    let mut reader = Reader::default();
+    // Word and the apps of macOS put their styles in front of the text.
+    let _ = reader.read(html.find("<body").map_or(html, |at| &html[at..]));
+    reader.end_line();
+    let template = Template {
+        elements: reader.elements,
+        ..Template::default()
+    };
+    let says = |(place, text): &(Place, String)| {
+        let look = template.look(*place);
+        let is_emphasized = look.bold || look.italic || look.underline || look.strike;
+        let mut parts = around(&template.elements, *place).map(|element| element.name);
+        let is_code = look.code || parts.clone().any(|name| name == "pre");
+        let is_part = parts.any(|name| PARTS.contains(&name));
+        letters(text) > 0 && (look.link.is_some() || is_part || is_emphasized && !is_code)
+    };
+    let mut items = reader.items.iter();
+    items.any(|item| matches!(item, Raw::Line(pieces) if pieces.iter().any(says)))
 }
 
 struct NumberedTag {
@@ -1152,6 +1178,50 @@ impl Words {
 mod tests {
     use super::*;
     use crate::markup::color::contrast;
+
+    /// Every one of these is given up.
+    #[test]
+    fn what_says_something_is_missed() {
+        for html in [
+            "<p>Siehe <a href=\"https://x.example/\">hier</a></p><q>x</q>",
+            "<p>Siehe <a href=\"https://x.example/\"><code>hier</code></a></p><q>x</q>",
+            "<ul><li>Eins</li></ul><q>x</q>",
+            "<h2>Titel</h2><q>x</q>",
+            "<h2 style=\"font-weight:400\">Titel</h2><q>x</q>",
+            "Bitte <b>heute</b> <q>x</q>",
+            "Bitte <span style=\"font-weight:700\">heute</span> <q>x</q>",
+            "Bitte <i>heute</i> <q>x</q>",
+            "Bitte <u>heute</u> <q>x</q>",
+            "Bitte <s>heute</s> <q>x</q>",
+            // Nothing after the last word
+            "Bitte <b>heute<q>",
+            // Word on Windows and on macOS, other apps there
+            "<p class=MsoNormal>Bitte <b>heute</b><o:p></o:p></p>",
+            "<html xmlns:o=\"urn:x\"><head><link rel=File-List href=\"x\"><style><!-- p {} --></style>\
+             </head><body lang=DE><!--StartFragment--><p class=MsoNormal>Bitte <b>heute</b><o:p>\
+             </o:p></p><!--EndFragment--></body></html>",
+            "<html><head><title></title><style>p.p1 {margin: 0px}</style></head><body>\
+             <p class=\"p1\">Bitte <b>heute</b></p></body></html>",
+        ] {
+            assert!(says_something(html), "{html}");
+        }
+        for html in [
+            "",
+            "Bitte heute <q>x</q>",
+            "<p style=\"color:red;font-family:Arial;font-size:30px\">Bitte</p><q>x</q>",
+            "<a name=\"x\">Bitte</a> <a href=\"javascript:x()\">heute</a> <q>x</q>",
+            // Google Docs, and others that take it back
+            "<b style=\"font-weight:normal\">Bitte</b><q>x</q>",
+            "<b>, </b>Bitte <i> </i>heute <q>x</q>",
+            // Colored code
+            "<pre><span style=\"color:#00f\"><b>fn</b></span> <i>x</i></pre><q>x</q>",
+            "<div style=\"font-family:Consolas,monospace;white-space:pre\">\
+             <span style=\"color:#00f;font-weight:bold\">fn</span> <u>x</u></div><q>x</q>",
+            "Der Befehl <code><b>ls</b></code> <q>x</q>",
+        ] {
+            assert!(!says_something(html), "{html}");
+        }
+    }
 
     /// Copied in Chrome from editable pages with the markup of the usual
     /// editors, with the plain text that came with it.
@@ -2695,6 +2765,7 @@ mod tests {
                 (0..len).map(|_| random.pick(PIECES)).collect::<String>()
             };
             let (html, plain, reply) = (text(8), text(8), text(12));
+            says_something(&html);
             let shown = html
                 .split('<')
                 .map(|part| part.split_once('>').map_or(part, |p| p.1));

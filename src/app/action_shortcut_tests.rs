@@ -232,6 +232,23 @@ fn a_reply_without_the_tags_is_pasted_as_text() {
     assert_eq!(f.pastes(), 1);
 }
 
+#[test]
+fn only_a_replacement_misses_the_formatting_that_cant_be_kept() {
+    for (output, is_missed) in [("output = \"replace\"\n", true), ("", false)] {
+        let (mut f, _) = app(&mail(output), "");
+        let html = "<p>Guten <b>Tag</b></p><details></details>";
+        f.desktop.lock().unwrap().selection_html = Some(html.into());
+        f.press_shortcut();
+        let (AppState::TranslatingInline { job, .. } | AppState::Translating { job, .. }) =
+            &f.app.app_state
+        else {
+            panic!("{}", f.app.app_state.label());
+        };
+        assert!(job.markup.is_none());
+        assert_eq!(job.misses_formatting, is_missed, "{output}");
+    }
+}
+
 /// The rules for a safe replacement are those of the Replace shortcut.
 #[test]
 fn an_action_replaces_as_safely_as_the_replace_shortcut() {

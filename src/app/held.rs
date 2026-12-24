@@ -84,6 +84,8 @@ pub(super) struct Job {
     /// The formatting of a selection that was to be replaced, if the source
     /// has any that can come back.
     pub(super) markup: Option<Arc<Template>>,
+    /// It has some that can't, and that the user will miss.
+    pub(super) misses_formatting: bool,
 }
 
 /// What a job sends, and what the windows call it.
@@ -131,13 +133,14 @@ impl Job {
             replaces: false,
             parts: Arc::default(),
             markup: None,
+            misses_formatting: false,
         }
     }
 
     /// Whether the selection had formatting that its result, with `html`,
     /// is without.
     pub(super) fn has_lost_formatting(&self, html: Option<&str>) -> bool {
-        self.markup.is_some() && html.is_none()
+        (self.markup.is_some() || self.misses_formatting) && html.is_none()
     }
 
     /// What was copied, for the notification.

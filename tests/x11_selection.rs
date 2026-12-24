@@ -320,7 +320,7 @@ fn a_formatted_result_is_there_for_every_app() {
     app.state().html = Some("<b>Guten</b> Morgen");
     let mut io = system();
     let snapshot = capture(&mut io, CapturePurpose::Replace).unwrap();
-    let formatting = snapshot.formatting().expect("it is simple");
+    let formatting = snapshot.formatting().0.expect("it is simple");
     assert_eq!(formatting.tagged(), "<1>Guten</1> Morgen");
     let (html, plain) = formatting.merge("<1>Good</1> morning").unwrap();
     io.write_clipboard_html(&plain, &html).unwrap();

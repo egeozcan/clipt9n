@@ -137,14 +137,20 @@ pub struct SelectionSnapshot {
 }
 
 impl SelectionSnapshot {
-    /// The formatting of the text, if there is any that can be kept.
-    pub fn formatting(&self) -> Option<Arc<Template>> {
-        let formatting = crate::markup::parse(self.html.as_deref()?, &self.selected_text);
+    /// The formatting of the text, if there is any that can be kept, and
+    /// whether the user will miss the one that can't.
+    pub fn formatting(&self) -> (Option<Arc<Template>>, bool) {
+        let Some(html) = self.html.as_deref() else {
+            return (None, false);
+        };
+        let formatting = crate::markup::parse(html, &self.selected_text);
+        let is_missed = formatting.is_none() && crate::markup::says_something(html);
         tracing::info!(
             formatted = formatting.is_some(),
+            is_missed,
             "the selection came with HTML"
         );
-        formatting.map(Arc::new)
+        (formatting.map(Arc::new), is_missed)
     }
 }
 
