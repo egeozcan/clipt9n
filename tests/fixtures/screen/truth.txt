@@ -310,6 +310,13 @@ Ajouter un document
 The Miller's Daughter
 She left before dawn and took the lantern with her. If you find it on the old road, you will know which way she went.
 Reward: 40 silver, a sharp knife
+=== grams
+Oat flakes	6.1 g
+Butter	2.4 g
+Sugar, brown	22 g
+Raisins	11 g
+Honey	3.6 g
+Sea salt	0.3 g
 === grid
 Garden
 Plan your beds, note when you sowed and get a reminder to water the plants.

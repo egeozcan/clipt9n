@@ -3,10 +3,13 @@
 //! Pure pixel work in time linear in the picture, on every system the same.
 //! *Points* are the units of the user interface: `scale` pixels each.
 
-use super::{layout, OcrLine, OcrWord, Rect};
+use super::{layout, numbers, OcrLine, OcrWord, Rect};
 
 /// Border around the text, in pixels. Text that touches the edge isn't read.
 const BORDER: usize = 12;
+/// A table on a screen has fewer. This only keeps absurd pictures from taking
+/// quadratic time.
+const MOST_ROWS: usize = 300;
 /// Below this many pixels per point the picture is doubled.
 const DOUBLE_BELOW: f32 = 1.5;
 /// Largest picture that doubling may produce.
@@ -253,7 +256,7 @@ fn left_out(line: &OcrWord, shapes: &[Rect]) -> usize {
     }
 }
 
-fn shapes_in(area: Rect, shapes: &[Rect]) -> impl Iterator<Item = &Rect> {
+pub(super) fn shapes_in(area: Rect, shapes: &[Rect]) -> impl Iterator<Item = &Rect> {
     let Rect { l, t, r, b } = area;
     shapes.iter().filter(move |s| {
         let (x, y) = ((s.l + s.r) / 2.0, (s.t + s.b) / 2.0);
@@ -269,6 +272,9 @@ pub struct Contrast {
     w: usize,
     h: usize,
     distance: Vec<u16>,
+    /// The connected shapes that stand out from it, in pixels of the original
+    /// picture.
+    shapes: Vec<Rect>,
     area: Area,
     scale: f32,
 }
@@ -282,6 +288,7 @@ impl Contrast {
         Self {
             w: padded.w,
             h: padded.h,
+            shapes: shapes(&distance, padded.w, padded.h),
             distance,
             area: grey.area(),
             scale,
@@ -322,8 +329,9 @@ impl Contrast {
             .map(|w| w.rect.grown(2.0))
             .collect();
         let (mut free, covered): (Vec<Rect>, Vec<Rect>) = self
-            .shapes()
-            .into_iter()
+            .shapes
+            .iter()
+            .copied()
             .filter(|s| {
                 let (w, h) = (s.r - s.l, s.b - s.t);
                 h > 0.35 * em && h < 1.3 * em && w > 0.08 * em && w < 1.6 * em
@@ -355,7 +363,7 @@ impl Contrast {
                 if shape.l - last.r >= 0.6 * em {
                     break;
                 }
-                let overlap = shape.b.min(last.b) - shape.t.max(last.t);
+                let overlap = shape.shared_height(&last);
                 let lower = (shape.b - shape.t).min(last.b - last.t);
                 if !used[next] && overlap > 0.4 * lower {
                     used[next] = true;
@@ -370,104 +378,139 @@ impl Contrast {
                 short.extend((row > 1).then_some(last));
             }
         }
-        letters + lone_digits(&short, &covered, lines, em)
+        letters + self.lone_digits(&short, &covered, lines, em)
     }
 
-    /// Boxes of the connected shapes that stand out from their background, in
-    /// pixels of the original picture.
-    fn shapes(&self) -> Vec<Rect> {
-        let Contrast { w, h, .. } = *self;
-        let px = &self.distance;
-        let mut seen = vec![false; px.len()];
-        let mut stack = Vec::new();
-        let mut out = Vec::new();
-        for start in 0..px.len() {
-            if seen[start] || px[start] <= LETTER_CONTRAST {
-                continue;
-            }
-            seen[start] = true;
-            stack.push(start);
-            let (mut x0, mut x1, mut y0, mut y1) = (w, 0, h, 0);
-            while let Some(at) = stack.pop() {
-                let (x, y) = (at % w, at / w);
-                x0 = x0.min(x);
-                x1 = x1.max(x);
-                y0 = y0.min(y);
-                y1 = y1.max(y);
-                for ny in y.saturating_sub(1)..=(y + 1).min(h - 1) {
-                    for nx in x.saturating_sub(1)..=(x + 1).min(w - 1) {
-                        let next = ny * w + nx;
-                        if !seen[next] && px[next] > LETTER_CONTRAST {
-                            seen[next] = true;
-                            stack.push(next);
-                        }
-                    }
+    /// Numbers that look different from what was read.
+    pub fn misread_numbers(&self, lines: &[OcrLine]) -> usize {
+        numbers::misread(lines, &self.shapes)
+    }
+
+    /// How many of `shapes` can be the single digits of a table or a short word: as
+    /// high and wide as a digit, on the baseline of a word but not close behind it,
+    /// where a chat has its ticks for messages that were read. Fewer than four are
+    /// more often the parts of an icon, but one below or above a number is missing
+    /// from its column, which is as bad as a missing word. So is one below what the
+    /// engine makes of digits it can't read, or below another of them.
+    fn lone_digits(&self, shapes: &[Rect], covered: &[Rect], lines: &[OcrLine], em: f32) -> usize {
+        let words = || lines.iter().flat_map(|line| line.words.iter());
+        let baselines: Vec<f32> = lines
+            .iter()
+            .flat_map(|line| line.words.iter().map(|word| (line.whole, word)))
+            .filter_map(|(whole, word)| {
+                if !whole {
+                    return Some(layout::baseline(word) as f32);
                 }
-            }
-            let at = |v: usize| v as f32 - BORDER as f32;
-            out.push(Rect {
-                l: at(x0),
-                t: at(y0),
-                r: at(x1 + 1),
-                b: at(y1 + 1),
-            });
+                // The box of a whole line doesn't tell, but its letters do.
+                let mut ends: Vec<f32> = shapes_in(word.rect, covered).map(|s| s.b).collect();
+                ends.sort_by(f32::total_cmp);
+                ends.get(ends.len() / 2).copied()
+            })
+            .collect();
+        let follows_a_word = |s: &Rect| {
+            words().any(|word| {
+                let word = &word.rect;
+                word.shared_height(s) > 0.5 * (s.b - s.t) && word.r < s.r && s.l - word.r < 0.6 * em
+            })
+        };
+        let can_be = |s: &&Rect| {
+            let (w, h) = (s.r - s.l, s.b - s.t);
+            h > 0.5 * em
+                && h < 0.85 * em
+                && w < 0.75 * em
+                && baselines.iter().any(|base| (s.b - base).abs() < 0.12 * em)
+                && !follows_a_word(s)
+        };
+        let shapes: Vec<Rect> = shapes.iter().filter(can_be).copied().collect();
+        if shapes.len() > MOST_ROWS {
+            return shapes.len();
         }
-        out
+        // The icons behind the rows of a list are the same picture each time. A
+        // column of digits can be too, but digits are higher than wide.
+        let is_repeated = |s: &Rect| {
+            let mut others = shapes.iter().filter(|other| other.shares_column(s));
+            others.next().is_some_and(|first| {
+                self.look_alike(s, first) && others.all(|other| self.look_alike(s, other))
+            })
+        };
+        let is_icon = |s: &Rect| s.r - s.l > 0.9 * (s.b - s.t) && is_repeated(s);
+        let digits: Vec<&Rect> = shapes.iter().filter(|s| !is_icon(s)).collect();
+        if digits.len() >= 4 {
+            return digits.len();
+        }
+        let is_number = |word: &&OcrWord| {
+            word.text.contains(|c: char| c.is_ascii_digit())
+                && !word.text.contains(char::is_alphabetic)
+        };
+        let numbers = words().filter(is_number).map(|word| word.rect);
+        let missed = digits.iter().map(|s| **s);
+        let missed = missed.filter(|s| layout::is_cell(s, lines, em) && !is_repeated(s));
+        let column: Vec<Rect> = numbers
+            .chain(layout::garbled_cells(lines, em))
+            .chain(missed)
+            .collect();
+        let in_column = |s: &&&Rect| column.iter().any(|other| other.shares_column(s));
+        4 * digits.iter().filter(in_column).count()
+    }
+
+    /// The same picture in two places.
+    fn look_alike(&self, a: &Rect, b: &Rect) -> bool {
+        let at = |v: f32| (v + BORDER as f32) as usize;
+        let (w, h) = (at(a.r) - at(a.l), at(a.b) - at(a.t));
+        if w.abs_diff(at(b.r) - at(b.l)) > 1 || h.abs_diff(at(b.b) - at(b.t)) > 1 {
+            return false;
+        }
+        let (mut differ, mut all) = (0u64, 1u64);
+        for y in 0..h.min(at(b.b) - at(b.t)) {
+            for x in 0..w.min(at(b.r) - at(b.l)) {
+                let px = |r: &Rect| self.distance[(at(r.t) + y) * self.w + at(r.l) + x];
+                let (one, other) = (px(a), px(b));
+                differ += u64::from(one.abs_diff(other));
+                all += u64::from(one.max(other));
+            }
+        }
+        5 * differ < all
     }
 }
 
-/// How many of `shapes` can be the single digits of a table or a short word: as
-/// high and wide as a digit, on the baseline of a word but not close behind it,
-/// where a chat has its ticks for messages that were read. Fewer than four are
-/// more often the parts of an icon, but one below or above a number is missing
-/// from its column, which is as bad as a missing word.
-fn lone_digits(shapes: &[Rect], covered: &[Rect], lines: &[OcrLine], em: f32) -> usize {
-    let words = || lines.iter().flat_map(|line| line.words.iter());
-    let baselines: Vec<f32> = lines
-        .iter()
-        .flat_map(|line| line.words.iter().map(|word| (line.whole, word)))
-        .filter_map(|(whole, word)| {
-            if !whole {
-                return Some(layout::baseline(word) as f32);
+/// Boxes of the connected shapes that stand out from their background, in
+/// pixels of the picture without its border.
+fn shapes(px: &[u16], w: usize, h: usize) -> Vec<Rect> {
+    let mut seen = vec![false; px.len()];
+    let mut stack = Vec::new();
+    let mut out = Vec::new();
+    for start in 0..px.len() {
+        if seen[start] || px[start] <= LETTER_CONTRAST {
+            continue;
+        }
+        seen[start] = true;
+        stack.push(start);
+        let (mut x0, mut x1, mut y0, mut y1) = (w, 0, h, 0);
+        while let Some(at) = stack.pop() {
+            let (x, y) = (at % w, at / w);
+            x0 = x0.min(x);
+            x1 = x1.max(x);
+            y0 = y0.min(y);
+            y1 = y1.max(y);
+            for ny in y.saturating_sub(1)..=(y + 1).min(h - 1) {
+                for nx in x.saturating_sub(1)..=(x + 1).min(w - 1) {
+                    let next = ny * w + nx;
+                    if !seen[next] && px[next] > LETTER_CONTRAST {
+                        seen[next] = true;
+                        stack.push(next);
+                    }
+                }
             }
-            // The box of a whole line doesn't tell, but its letters do.
-            let mut ends: Vec<f32> = shapes_in(word.rect, covered).map(|s| s.b).collect();
-            ends.sort_by(f32::total_cmp);
-            ends.get(ends.len() / 2).copied()
-        })
-        .collect();
-    let follows_a_word = |s: &Rect| {
-        words().any(|word| {
-            let (word, height) = (word.rect, s.b - s.t);
-            word.b.min(s.b) - word.t.max(s.t) > 0.5 * height
-                && word.r < s.r
-                && s.l - word.r < 0.6 * em
-        })
-    };
-    let can_be = |s: &&Rect| {
-        let (w, h) = (s.r - s.l, s.b - s.t);
-        h > 0.5 * em
-            && h < 0.85 * em
-            && w < 0.75 * em
-            && baselines.iter().any(|base| (s.b - base).abs() < 0.12 * em)
-            && !follows_a_word(s)
-    };
-    let digits: Vec<&Rect> = shapes.iter().filter(can_be).collect();
-    let is_number = |word: &&OcrWord| {
-        word.text.contains(|c: char| c.is_ascii_digit()) && !word.text.contains(char::is_alphabetic)
-    };
-    let numbers: Vec<Rect> = words().filter(is_number).map(|word| word.rect).collect();
-    let in_column = |s: &&&Rect| {
-        numbers.iter().any(|n| {
-            let below_or_above = s.t > n.b || s.b < n.t;
-            below_or_above && s.r.min(n.r) - s.l.max(n.l) > 0.5 * (s.r - s.l)
-        })
-    };
-    if digits.len() >= 4 {
-        digits.len()
-    } else {
-        4 * digits.iter().filter(in_column).count()
+        }
+        let at = |v: usize| v as f32 - BORDER as f32;
+        out.push(Rect {
+            l: at(x0),
+            t: at(y0),
+            r: at(x1 + 1),
+            b: at(y1 + 1),
+        });
     }
+    out
 }
 
 /// The picture with its outermost pixels repeated around it.

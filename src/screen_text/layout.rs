@@ -129,6 +129,38 @@ pub fn runs_downwards(lines: &[OcrLine]) -> bool {
     of_columns >= 3 && of_columns >= others
 }
 
+/// Whether the row of `rect` has a word before it. Without one it can be the
+/// icon at the start of a line.
+pub fn is_cell(rect: &Rect, lines: &[OcrLine], em: f32) -> bool {
+    lines.iter().flat_map(|l| &l.words).any(|word| {
+        let word = &word.rect;
+        let lower = (rect.b - rect.t).min(word.b - word.t);
+        word.shared_height(rect) > 0.5 * lower && word.r + em < rect.l
+    })
+}
+
+/// Short words in the cells of a table that the engine isn't sure of: what it
+/// makes of single digits.
+pub fn garbled_cells(lines: &[OcrLine], em: f32) -> Vec<Rect> {
+    let words = lines.iter().flat_map(|l| &l.words);
+    words
+        .filter(|w| matches!(w.quality, Quality::Doubtful | Quality::Bad))
+        .filter(|w| has_content(w) && w.text.chars().count() <= 3)
+        .map(|w| w.rect)
+        .filter(|rect| is_cell(rect, lines, em))
+        .collect()
+}
+
+/// Whether two of them stand below each other.
+pub fn has_garbled_column(lines: &[OcrLine]) -> bool {
+    let Some(em) = font_size(lines) else {
+        return false;
+    };
+    let cells = garbled_cells(lines, em as f32);
+    let mut pairs = cells.iter().zip(1..);
+    pairs.any(|(a, next)| cells[next..].iter().any(|b| a.shares_column(b)))
+}
+
 /// A word with a letter or a digit.
 pub fn has_content(word: &OcrWord) -> bool {
     word.text.chars().any(char::is_alphanumeric)

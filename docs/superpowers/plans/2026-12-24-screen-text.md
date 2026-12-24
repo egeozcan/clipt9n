@@ -249,7 +249,7 @@ One line in warning colour may appear under the preview:
 |---|---|
 | Linux, Windows: the text has 40 letters or more (10 for a language of the user), its language was detected, and the list of installed languages was checked and lacks it | `German isn't installed for text recognition, so some letters may be wrong.` |
 | macOS: the same, with the list Vision reports | `This macOS version can't read Turkish. Words may be wrong or missing.` Nothing is added to it. |
-| else: ≥ 10 % of the characters are doubtful, or one word in eight (at least two) has a capital inside or letters of two scripts, as when an engine doesn't know the script (`macOS`, `userID` and `GmbH` don't count); on Windows without Chinese also: 20 or more Japanese characters with under a fifth hiragana or katakana words, which is Korean or Chinese read as Japanese | `Some words were hard to read. Check them before you send.` |
+| else: ≥ 10 % of the characters are doubtful, or one word in eight (at least two) has a capital inside or letters of two scripts, as when an engine doesn't know the script (`macOS`, `userID` and `GmbH` don't count); two short doubtful words stand below each other in a table; a number looks different from what was read (§5.5); on Windows without Chinese also: 20 or more Japanese characters with under a fifth hiragana or katakana words, which is Korean or Chinese read as Japanese | `Some words were hard to read. Check them before you send.` |
 | after all looks, letters are still uncovered | `Some text may be missing.` (alone, or after one of the lines above) |
 
 ### 3.3 When it doesn't work
@@ -323,6 +323,7 @@ src/screen_text/mod.rs         types, ScreenReader and Engine traits, messages (
 src/screen_text/system.rs      SystemScreenReader: one reading, from the wait before dragging to the text
 src/screen_text/read.rs        which looks to take (§5.4), pure apart from the Engine it is given
 src/screen_text/picture.rs     crop, border, scale, invert, inside a frame, local background, unread letters (pure)
+src/screen_text/numbers.rs     numbers that look different from what was read (pure)
 src/screen_text/layout.rs      words with boxes → text (pure)
 src/screen_text/languages.rs   codes, names, ranking, install commands (pure)
 src/platform/screen/mod.rs     the only cfg switch
@@ -512,7 +513,21 @@ On macOS steps 2 and 3 only lead to the note: Vision gets every language at once
   levels, with a height of 0.35–1.3 and a width of 0.08–1.6 of the font size (13 points if nothing was read); minus those
   that a word's box covers; counted only in rows of 4 or more (gaps under 0.6 font sizes, overlapping heights). Shorter rows
   count if there are four shapes as high as a digit on the baseline of a word, or one of them stands above or below a number:
-  Tesseract and Vision leave out the single digits of a table. Those close behind a word don't count: the ticks of a chat. Lists with an icon in front of every line may get the note for nothing.
+  Tesseract and Vision leave out the single digits of a table. "A number" is also a short word the engine doesn't trust, and
+  another such shape that isn't the same picture: Tesseract makes "yo" and "wo" of digits, and nothing of others. Those close
+  behind a word don't count: the ticks of a chat. The same picture in every row, as wide as it is high, is an icon. Other
+  icons in every row get the note for nothing, because "1" in every row of a cart looks no different from them: leaving out
+  every repeated shape lost such a column without a note in 98 of 144 tables, and saved 3 notes in 84 lists.
+- `misread_numbers(words) -> usize` (`numbers.rs`): Tesseract reads "6.1 g" as "6.19" and is sure of it. A wrong number that
+  looks right is worse than a missing one, so the shapes in the box of a number are compared with its text. It was misread
+  - if the last digit starts lower than the others and ends lower: it was a "g". Or if it reaches out on both sides: "円". Not in
+    fonts whose digits hang down, which show it in the digits before the last one;
+  - if more dots stand between its digits than signs in its text: "8:15" read as "815", "6,1" as "6/1".
+
+  A shape that another word covers doesn't count, because the box of a number reaches into the character behind it ("3月"). The
+  text stays as it is: it is not put right, only the note is added. In 12 tables with grams 29 of 72 numbers were wrong without
+  a note, now none; prices with a comma or a point, dates and running text get no false note from this
+  rule. A lone "65" in a font whose digits hang down can get one.
 
 Each takes time linear in the pixels and no dependency. `image` 0.25 (PNG only) decodes what the macOS and Linux tools deliver and
 encodes for Vision; it is already compiled in through `eframe` and `arboard` and becomes a direct dependency.
@@ -739,12 +754,12 @@ There is no language setting, threshold, tool path or engine option: each would 
     second Korean page → `ko_mail`.
 
   25 more pages come from the review of the result, which looked for weak points: icon lists, columns with generous lines,
-  tables with empty first cells or single digits, schedules, a log, hyphens in an address. Two more hold `|` as a separator
-  and as a shell pipe.
+  tables with empty first cells or single digits, schedules, a log, hyphens in an address. Three more hold what a later review
+  found: `|` as a separator and as a shell pipe, and a table with grams.
 
   In the repo: the HTML, Tesseract's word boxes for every look at 1x and 2x (one line per word, about 290 KB in all) and the
-  expected text, checked by eye, each in one file with a heading per picture. How many letters were missed is recorded too, so
-  a change to `picture.rs` shows only after recording again. The replay fails if another look is asked for than the recorded one. Known mistakes stay
+  expected text, checked by eye, each in one file with a heading per picture. How many letters were missed and how many
+  numbers misread is recorded too, so a change to `picture.rs` or `numbers.rs` shows only after recording again. The replay fails if another look is asked for than the recorded one. Known mistakes stay
   in the expected files, so a change is seen. Whether it is one for the better stands in `scores.txt`: the share of the page's
   words (`truth.txt`) that is found, and in order. `vision`, `windows` and `windows-ja` hold the same for some pages, as macOS 15 and Windows
   Server 2025 read them. The test fails if either drops, and if under 95 % come without a note and

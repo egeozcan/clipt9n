@@ -7346,6 +7346,69 @@ G 312 231 327 247 a
 G 337 224 414 252 sharp
 G 424 224 493 247 knife
 unread 0
+=== grams@1
+look Normal en de tr ja
+line
+G 8.5 9 30.5 19.5 Oat
+G 35 8.5 70.5 19.5 flakes
+line
+G 9 38 45 48.5 Butter
+line
+G 9 67 47 80 Sugar,
+G 53 66.5 90 77.5 brown
+line
+G 9 95.5 53.5 106.5 Raisins
+line
+G 9 125 48 138 Honey
+line
+G 9 154 33 164.5 Sea
+G 37 154 58.5 164.5 salt
+line
+G 277 9 296 19.5 6.1
+G 300.5 11 307 22 9
+line
+G 277 38 307 51 2.49
+line
+G 281 67 307 80 22g
+line
+G 283 96 307 109 lig
+line
+G 277.5 125 307 138 3.6g
+line
+G 277 154 307 167 0.39
+unread 0
+misread numbers 2
+=== grams@2
+look Normal en de tr ja
+line
+G 17 17 61 37 Oat
+G 69 17 141 37 flakes
+line
+G 18 76 90 95 Butter
+line
+G 18 133 95 159 Sugar,
+G 107 133 179 153 brown
+line
+G 18 191 107 211 Raisins
+line
+G 18 250 97 275 Honey
+line
+G 18 307 66 327 Sea
+G 75 307 117 327 salt
+line
+G 555 17 614 43 6.1g
+line
+G 555 75 614 101 249g
+line
+G 563 133 614 159 22g
+line
+G 566 192 614 217 11g
+line
+G 555 249 614 275 3.6g
+line
+G 555 307 614 333 0.3g
+unread 0
+misread numbers 1
 === grid@1
 look Normal en de tr ja
 line

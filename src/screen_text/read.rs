@@ -58,6 +58,9 @@ pub(super) trait Eyes {
 
     /// Letters standing in rows that none of the lines covers.
     fn unread(&mut self, lines: &[OcrLine]) -> usize;
+
+    /// Numbers that look different from what was read.
+    fn misread_numbers(&mut self, lines: &[OcrLine]) -> usize;
 }
 
 pub(super) struct PictureAndEngine<'a> {
@@ -106,6 +109,10 @@ impl Eyes for PictureAndEngine<'_> {
 
     fn unread(&mut self, lines: &[OcrLine]) -> usize {
         self.contrast().unread(lines)
+    }
+
+    fn misread_numbers(&mut self, lines: &[OcrLine]) -> usize {
+        self.contrast().misread_numbers(lines)
     }
 }
 
@@ -362,6 +369,8 @@ impl Reading<'_> {
         let doubtful = self.doubtful
             || read.is_doubtful()
             || is_garbled(&self.lines)
+            || layout::has_garbled_column(&self.lines)
+            || self.eyes.misread_numbers(&self.lines) > 0
             || layout::runs_downwards(&self.lines)
             || !self.abilities.tells_quality && !knows("zh") && is_hardly_japanese(&text);
         Ok(ScreenText {

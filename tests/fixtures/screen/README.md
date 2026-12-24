@@ -1,17 +1,17 @@
 # Pages for reading text from the screen
 
-`pages/` holds 96 small pages: dialogs, chats, tables, articles, menus, settings and the like, in English, German,
+`pages/` holds 97 small pages: dialogs, chats, tables, articles, menus, settings and the like, in English, German,
 Turkish, Japanese and a few languages that the recording computer can't read. 25 of them were made to be hard: lists
 with an icon in front of every line, columns with generous lines, tables with empty cells or single digits, schedules, a
-log. Two hold a `|` between words and in a shell command. All were written by hand for clipt9n by Claude in December
-2026. All text is invented and nothing was copied from a source. They have the licence of the repository. A page names
-its font and contains none: Liberation, DejaVu, Inter, Carlito, Caladea, JetBrains Mono, Nimbus Sans, C059 and Noto Sans
-CJK.
+log. Three hold signs and numbers that were once misread: `|` between words, a shell pipe, grams. All were written by
+hand for clipt9n by Claude in December 2026. All text is invented and nothing was copied from a source. They have the
+licence of the repository. A page names its font and contains none: Liberation, DejaVu, Inter, Carlito, Caladea,
+JetBrains Mono, Nimbus Sans, C059 and Noto Sans CJK.
 
 | Folder | What |
 |---|---|
 | `pages/` | the pages |
-| `words.txt` | what Tesseract 5.3.4 (`eng`, `deu`, `tur`, `jpn`) answered to every look at their pictures, at 1x and 2x: quality (`G`ood, `D`oubtful, `B`ad), left, top, right, bottom, word; and how many letters no word covered (`unread`) |
+| `words.txt` | what Tesseract 5.3.4 (`eng`, `deu`, `tur`, `jpn`) answered to every look at their pictures, at 1x and 2x: quality (`G`ood, `D`oubtful, `B`ad), left, top, right, bottom, word; how many letters no word covered (`unread`), and how many numbers look different from what was read |
 | `text.txt` | what clipt9n makes of it: the notes in brackets, then the text. Checked by eye. Mistakes that are known stay in this file, so that every change is seen |
 | `truth.txt` | what stands on every page, in the order in which it is read |
 | `scores.txt` | how much of that is in `text.txt`, and how much in the right order, in percent. After a `#` stands why text is lost or out of order without a note. A page may not get worse |
@@ -24,6 +24,6 @@ In the text files every picture has a heading, `=== page@scale`. The tests in `s
 layout alone, `CLIPT9N_UPDATE_SCREEN_TEXTS=1 cargo test --lib page_tests` writes every `text.txt` and `scores.txt`. Read
 the difference before you commit it.
 
-What the pixels say is recorded as well: `unread` in `words.txt` is the answer of `picture.rs`. After a change to it the
-tests still see the old answers until the script has recorded new ones. What macOS and Windows answered can't be recorded
-here, so there these numbers stay as they were.
+What the pixels say is recorded as well: `unread` and `misread numbers` in `words.txt` are the answers of `picture.rs` and
+`numbers.rs`. After a change to one of them the tests still see the old answers until the script has recorded new ones. What
+macOS and Windows answered can't be recorded here, so there these numbers stay as they were.

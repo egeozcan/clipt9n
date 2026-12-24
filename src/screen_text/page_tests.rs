@@ -152,6 +152,11 @@ impl Eyes for Recorded<'_> {
         let row = self.rows.next().and_then(|r| r.strip_prefix("unread "));
         row.expect(self.page).parse().unwrap()
     }
+
+    fn misread_numbers(&mut self, _lines: &[OcrLine]) -> usize {
+        let row = self.rows.next_if(|r| r.starts_with("misread numbers "));
+        row.map_or(0, |r| r[16..].parse().unwrap())
+    }
 }
 
 /// `G 12.5 14 60 25.5 Word`
@@ -388,7 +393,7 @@ fn every_page_is_recorded_at_both_scales() {
         .map(|path| path.file_stem().unwrap().to_string_lossy().into_owned())
         .collect();
     pages.sort();
-    assert_eq!(pages.len(), 96);
+    assert_eq!(pages.len(), 97);
     let mut described: Vec<String> = truth().into_keys().collect();
     described.sort();
     assert_eq!(described, pages);
@@ -451,6 +456,14 @@ impl Eyes for Recorder<'_> {
         let letters = self.eyes.unread(lines);
         writeln!(self.out, "unread {letters}").unwrap();
         letters
+    }
+
+    fn misread_numbers(&mut self, lines: &[OcrLine]) -> usize {
+        let numbers = self.eyes.misread_numbers(lines);
+        if numbers > 0 {
+            writeln!(self.out, "misread numbers {numbers}").unwrap();
+        }
+        numbers
     }
 }
 

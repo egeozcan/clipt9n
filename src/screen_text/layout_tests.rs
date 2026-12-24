@@ -736,6 +736,43 @@ fn an_i_that_was_read_as_a_line_is_an_i() {
     assert_eq!(read(command, 0.81), command);
 }
 
+/// The single digits of a table, as Tesseract reads them.
+#[test]
+fn doubtful_scraps_below_each_other_are_a_garbled_column() {
+    let garbled = |rows: [(&str, &str, f32); 3], quality| {
+        let mut lines = Vec::new();
+        for (y, (name, cell, x)) in rows.iter().enumerate() {
+            let mut row = line(name, 0.0, 30.0 * y as f32);
+            let mut cell = line(cell, *x, 30.0 * y as f32);
+            cell.words[0].quality = quality;
+            row.words.extend(cell.words);
+            lines.push(row);
+        }
+        has_garbled_column(&lines)
+    };
+    let track = [
+        ("Oldport", "yo", 300.0),
+        ("Lakeview", "wo", 302.0),
+        ("Airport", "a", 304.0),
+    ];
+    assert!(garbled(track, Quality::Bad));
+    assert!(garbled(track, Quality::Doubtful));
+    assert!(!garbled(track, Quality::Good));
+    let elsewhere = [track[0], ("Lakeview", "wo", 400.0), ("Airport", "a", 500.0)];
+    assert!(!garbled(elsewhere, Quality::Bad), "no column");
+    let words = track.map(|(name, _, x)| (name, "platform", x));
+    assert!(
+        !garbled(words, Quality::Bad),
+        "whole words have their own note"
+    );
+
+    let mut icons = page("a Oldport\nwo Lakeview\na Airport");
+    for row in &mut icons {
+        row.words[0].quality = Quality::Bad;
+    }
+    assert!(!has_garbled_column(&icons), "icons before the rows");
+}
+
 #[test]
 fn icons_below_each_other_dont_join_the_rows() {
     let rows = "

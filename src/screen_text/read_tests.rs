@@ -54,6 +54,7 @@ type Answer = Result<Option<Vec<OcrLine>>, ScreenTextError>;
 struct Script {
     answers: VecDeque<Answer>,
     unread: VecDeque<usize>,
+    misread_numbers: usize,
     asked: Vec<String>,
 }
 
@@ -65,6 +66,10 @@ impl Eyes for Script {
 
     fn unread(&mut self, _lines: &[OcrLine]) -> usize {
         self.unread.pop_front().unwrap_or(0)
+    }
+
+    fn misread_numbers(&mut self, _lines: &[OcrLine]) -> usize {
+        self.misread_numbers
     }
 }
 
@@ -84,6 +89,7 @@ struct Case {
     preferred: &'static str,
     at_once: usize,
     tells_quality: bool,
+    misread_numbers: usize,
     /// The time is over before the look with this number.
     time_for: usize,
 }
@@ -93,6 +99,7 @@ const CASE: Case = Case {
     preferred: "",
     at_once: 4,
     tells_quality: true,
+    misread_numbers: 0,
     time_for: usize::MAX,
 };
 
@@ -105,6 +112,7 @@ impl Case {
         let mut script = Script {
             answers: answers.into(),
             unread: unread.iter().copied().collect(),
+            misread_numbers: self.misread_numbers,
             asked: Vec::new(),
         };
         let looks = Cell::new(0);
@@ -164,6 +172,24 @@ fn letters_of_no_language_are_doubtful() {
     assert!(!doubtful("Das Wort Книга heißt Buch, βιβλίο auch"));
     assert!(!doubtful("Lindenhof GmbH und Seeblick GmbH"));
     assert!(!doubtful("For macOS, iOS and tvOS, enter your userID"));
+}
+
+#[test]
+fn one_number_that_looks_wrong_is_worth_a_note() {
+    let doubtful = |misread_numbers| {
+        let case = Case {
+            misread_numbers,
+            ..CASE
+        };
+        let outcome = case.run(vec![good(ENGLISH)], &[]);
+        let ScreenText {
+            doubtful, missing, ..
+        } = *outcome.text();
+        assert!(!missing);
+        doubtful
+    };
+    assert!(!doubtful(0));
+    assert!(doubtful(1));
 }
 
 #[test]

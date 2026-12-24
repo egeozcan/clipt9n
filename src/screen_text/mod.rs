@@ -11,6 +11,7 @@
 
 pub mod languages;
 pub mod layout;
+mod numbers;
 #[cfg(test)]
 pub(crate) mod page_tests;
 pub mod picture;
@@ -37,6 +38,22 @@ pub struct Rect {
 impl Rect {
     fn overlaps(&self, other: &Rect) -> bool {
         self.r.min(other.r) > self.l.max(other.l) && self.b.min(other.b) > self.t.max(other.t)
+    }
+
+    /// How much of their width two boxes share. Below zero: the gap between them.
+    fn shared_width(&self, other: &Rect) -> f32 {
+        self.r.min(other.r) - self.l.max(other.l)
+    }
+
+    /// How much of their height two boxes share. Below zero: the gap between them.
+    fn shared_height(&self, other: &Rect) -> f32 {
+        self.b.min(other.b) - self.t.max(other.t)
+    }
+
+    /// Whether one stands below the other in a column.
+    fn shares_column(&self, other: &Rect) -> bool {
+        let narrower = (self.r - self.l).min(other.r - other.l);
+        self.shared_height(other) <= 0.0 && self.shared_width(other) > 0.5 * narrower
     }
 
     fn grown(&self, by: f32) -> Rect {

@@ -177,6 +177,13 @@ fn letters_in_a_row_are_missed_until_a_word_covers_them() {
     );
 }
 
+/// Shapes as high and wide as digits, no two alike.
+fn digits(grey: &mut Grey, x: usize, y: usize, which: usize) {
+    fill(grey, area(x, y, 6, 2), 0);
+    fill(grey, area(x + which % 3 * 2, y, 2, 10), 0);
+    fill(grey, area(x, y + 3 + which % 4, 6, 2), 0);
+}
+
 /// Tesseract and Vision leave out single digits, as they stand in a table.
 #[test]
 fn single_digits_beside_a_word_are_missed() {
@@ -184,7 +191,7 @@ fn single_digits_beside_a_word_are_missed() {
         let page = drawn(300, 200, 255, |g| {
             for row in 0..n {
                 letters(g, 20, 20 + 30 * row, 6, 0);
-                letters(g, x, 20 + 30 * row + below, 1, 0);
+                digits(g, x, 20 + 30 * row + below, row);
             }
         });
         let lines: Vec<OcrLine> = (0..n).map(line).collect();
@@ -193,7 +200,8 @@ fn single_digits_beside_a_word_are_missed() {
     let word = |row| read_word(area(20, 20 + 30 * row, 51, 10));
     let digits = |n, x, below| digits_beside(word, n, x, below);
     assert_eq!(digits(4, 200, 0), 4);
-    assert_eq!(digits(3, 200, 0), 0, "more often parts of an icon");
+    assert_eq!(digits(3, 200, 0), 12, "below each other");
+    assert_eq!(digits(1, 200, 0), 0, "more often part of an icon");
     assert_eq!(digits(4, 200, 8), 0, "on no baseline");
     assert_eq!(digits(4, 77, 0), 0, "a tick behind the time of a message");
 
@@ -205,6 +213,50 @@ fn single_digits_beside_a_word_are_missed() {
     };
     assert_eq!(digits_beside(whole_line, 4, 200, 0), 4);
     assert_eq!(digits_beside(whole_line, 4, 200, 8), 0);
+}
+
+/// A list has the same icon in every row, but so has a table with one of
+/// everything.
+#[test]
+fn the_same_shape_in_every_row_is_a_digit_unless_it_is_too_wide() {
+    let missed = |rows: usize, wide: usize| {
+        let page = drawn(300, 200, 255, |g| {
+            for row in 0..rows {
+                letters(g, 20, 20 + 30 * row, 6, 0);
+                fill(g, area(200, 20 + 30 * row, wide, 2), 0);
+                fill(g, area(200 + wide / 2, 20 + 30 * row, 2, 10), 0);
+            }
+        });
+        let word = |row| read_word(area(20, 20 + 30 * row, 51, 10));
+        let lines: Vec<OcrLine> = (0..rows).map(word).collect();
+        Contrast::new(&page, 1.0).unread(&lines)
+    };
+    assert_eq!(missed(5, 6), 5);
+    assert_eq!(missed(5, 10), 0);
+    assert_eq!(missed(3, 6), 0, "too few to tell");
+}
+
+/// Garbage in the column of a table covers some of its digits.
+#[test]
+fn a_digit_below_what_the_engine_did_not_believe_is_missed() {
+    let missed = |quality: Quality, text: &str| {
+        let page = drawn(300, 100, 255, |g| {
+            letters(g, 20, 20, 6, 0);
+            digits(g, 200, 20, 1);
+            letters(g, 20, 50, 6, 0);
+        });
+        let mut scrap = read_word(area(196, 50, 14, 10));
+        scrap.words[0].text = text.into();
+        scrap.words[0].quality = quality;
+        let words = [area(20, 20, 51, 10), area(20, 50, 51, 10)];
+        let mut lines = words.map(read_word).to_vec();
+        lines.push(scrap);
+        Contrast::new(&page, 1.0).unread(&lines)
+    };
+    assert_eq!(missed(Quality::Bad, "yo"), 4);
+    assert_eq!(missed(Quality::Doubtful, "yo"), 4);
+    assert_eq!(missed(Quality::Good, "yo"), 0);
+    assert_eq!(missed(Quality::Bad, "—"), 0, "a line is no digit");
 }
 
 #[test]

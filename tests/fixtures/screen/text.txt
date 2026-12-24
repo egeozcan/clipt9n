@@ -801,6 +801,22 @@ Reward: 40 silver, a sharp knife
 The Miller's Daughter
 She left before dawn and took the lantern with her. If you find it on the old road, you will know which way she went.
 Reward: 40 silver, a sharp knife
+=== grams@1
+[doubtful]
+Oat flakes	6.1 9
+Butter	2.49
+Sugar, brown	22g
+Raisins	lig
+Honey	3.6g
+Sea salt	0.39
+=== grams@2
+[doubtful]
+Oat flakes	6.1g
+Butter	249g
+Sugar, brown	22g
+Raisins	11g
+Honey	3.6g
+Sea salt	0.3g
 === grid@1
 []
 Garden
@@ -967,7 +983,7 @@ Dill 語	日本語
 === ko_mail@2
 [unreadable]
 === league@1
-[missing]
+[doubtful, missing]
 Team	Pts
 Port Rovers	19
 Hillside	E のの a a
