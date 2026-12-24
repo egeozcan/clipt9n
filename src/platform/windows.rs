@@ -232,6 +232,13 @@ fn gestures_at(focus: focus::Focus) -> Gestures {
     )
 }
 
+/// Edge's web view, the process of an app's own that copies for it. If the
+/// app draws the view itself, as those made with WinUI do, no window of
+/// that process has the focus.
+fn is_web_view(program: &str) -> bool {
+    program.eq_ignore_ascii_case("msedgewebview2")
+}
+
 /// How the selection of a control is read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ControlKind {
@@ -490,6 +497,17 @@ impl Platform for WindowsPlatform {
     }
 
     #[cfg(target_os = "windows")]
+    fn takes_one_line(&self, at: &super::DestinationIdentity) -> bool {
+        at.windows()
+            .is_some_and(|at| match control_kind(&at.focus.control_class()) {
+                ControlKind::Edit(breaks) => {
+                    edit::EditControl::new(at.focus.control, breaks).takes_one_line()
+                }
+                ControlKind::Browser | ControlKind::Other => false,
+            })
+    }
+
+    #[cfg(target_os = "windows")]
     fn gestures(&self) -> Gestures {
         // Without a focus, whichever window gets the keys can't be checked.
         focus::Focus::now().map_or(Gestures::Neither, gestures_at)
@@ -603,6 +621,13 @@ impl Platform for WindowsPlatform {
             return Vec::new();
         };
         focus.processes().into_iter().flatten().collect()
+    }
+
+    #[cfg(target_os = "windows")]
+    fn copies_for(&self, process: u32, targets: &[u32]) -> bool {
+        targets.contains(&process)
+            || (focus::program_name(process).is_some_and(|program| is_web_view(&program))
+                && focus::parent(process).is_some_and(|parent| targets.contains(&parent)))
     }
 
     fn clipboard_owner_process(&self) -> Option<u32> {

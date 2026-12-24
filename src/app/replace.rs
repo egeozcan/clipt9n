@@ -9,6 +9,7 @@ use crate::desktop_io::{
     same_text, Checked, DesktopTarget, PasteDisposition, SelectionCheck, SelectionSnapshot,
 };
 use crate::notify::Replacement;
+use crate::platform::selection::with_lf;
 use crate::platform::{NativeWrite, NoWrite};
 use crate::translator::Action;
 use crate::ui::result::CLIPBOARD_CHANGED;
@@ -23,13 +24,13 @@ impl super::ClipApp {
         text: String,
         target: &DesktopTarget,
     ) -> Replacement {
-        let in_place = with_outer_space(&text, &job.source_text);
-        if same_text(&in_place, &job.source_text) {
+        if same_text(text.trim(), job.source_text.trim()) {
             self.schedule_history_insert(&job, &text);
             return Replacement::NothingToChange {
                 action: job.action_label,
             };
         }
+        let in_place = as_in(&job.source_text, &text, target.is_formatted());
         let refused = match self
             .desktop_io
             .write_selection(target, &job.source_text, &in_place)
@@ -191,14 +192,26 @@ impl super::ClipApp {
     }
 }
 
-/// `text` with the white space that `source` has around it. A provider's
-/// reply comes without: in place of a whole line it would be joined with
-/// the next one.
-fn with_outer_space(text: &str, source: &str) -> String {
+/// `text` with the white space that `source` has around it, and with its
+/// kind of line breaks. A provider's reply comes without that space: in
+/// place of a whole line it would be joined with the next one.
+fn as_in(source: &str, text: &str, formatted: bool) -> String {
+    let has_crlf = source.contains("\r\n");
+    let source = with_lf(source);
     let after_start = source.trim_start();
     let start = &source[..source.len() - after_start.len()];
-    let end = &after_start[after_start.trim_end().len()..];
-    format!("{start}{}{end}", text.trim())
+    let mut end = &after_start[after_start.trim_end().len()..];
+    if formatted {
+        // A paragraph is copied with an empty line after it, which would
+        // come back as an empty paragraph.
+        end = end.find('\n').map_or(end, |at| &end[..=at]);
+    }
+    let text = format!("{start}{}{end}", with_lf(text.trim()));
+    if has_crlf {
+        text.replace('\n', "\r\n")
+    } else {
+        text
+    }
 }
 
 #[cfg(test)]

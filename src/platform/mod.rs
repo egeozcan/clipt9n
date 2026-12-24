@@ -268,6 +268,13 @@ pub trait Platform {
         Gestures::CopyAndPaste
     }
 
+    /// Whether the control `at` would drop everything after the first line
+    /// of a text, as far as the OS knows. Also of one that is pasted.
+    fn takes_one_line(&self, at: &DestinationIdentity) -> bool {
+        let _ = at;
+        false
+    }
+
     /// Replace the selected text of the control `at` through the OS, if it
     /// still is `expected`. Never writes more than once.
     fn write_selection(
@@ -416,6 +423,12 @@ pub trait Platform {
     /// Captured before the copy.
     fn copy_target_processes(&self) -> Vec<u32> {
         Vec::new()
+    }
+
+    /// Whether what `process` wrote to the clipboard is the answer to a copy
+    /// sent to `targets`.
+    fn copies_for(&self, process: u32, targets: &[u32]) -> bool {
+        targets.contains(&process)
     }
 
     /// Process that owns the clipboard now. Windows: `GetClipboardOwner`

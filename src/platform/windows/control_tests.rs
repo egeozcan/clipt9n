@@ -192,8 +192,13 @@ pub(super) struct Host {
 
 impl Host {
     pub(super) fn start() -> Self {
+        Self::start_as(&std::env::current_exe().unwrap())
+    }
+
+    /// `program` is this one, maybe under another name.
+    fn start_as(program: &std::path::Path) -> Self {
         let desktop = desktop();
-        let mut child = Command::new(std::env::current_exe().unwrap())
+        let mut child = Command::new(program)
             .args(["--ignored", "--exact", "--nocapture"])
             .arg("platform::windows::control_tests::control_host")
             .env(HOST_VARIABLE, "1")
@@ -452,6 +457,10 @@ fn protected_and_read_only_controls_stay_as_they_are() {
         NativeWrite::Refused(NoWrite::OneLine)
     );
     assert_eq!(host.text(ONE_LINE), "one line only");
+    for at in 0..host.controls.len() {
+        let one_line = [ONE_LINE, PASSWORD].contains(&at);
+        assert_eq!(host.control(at).takes_one_line(), one_line, "{at}");
+    }
     assert_eq!(
         host.control(ONE_LINE).replace("line", "row"),
         NativeWrite::Replaced
@@ -714,6 +723,23 @@ fn rich(formats: &[(&str, &[u8])]) -> RichClipboard {
         .iter()
         .map(|(name, bytes)| (name.to_string(), bytes.to_vec()));
     RichClipboard(owned.collect())
+}
+
+#[test]
+fn a_web_view_copies_for_the_app_that_started_it() {
+    let copies = |host: &Host, target: u32| WindowsPlatform.copies_for(host.child.id(), &[target]);
+    let ours = std::process::id();
+    let host = Host::start();
+    assert!(copies(&host, host.child.id()));
+    assert!(!copies(&host, ours), "any other program is on its own");
+    drop(host);
+
+    let folder = tempfile::tempdir().unwrap();
+    let program = folder.path().join("msedgewebview2.exe");
+    std::fs::copy(std::env::current_exe().unwrap(), &program).unwrap();
+    let host = Host::start_as(&program);
+    assert!(copies(&host, ours));
+    assert!(!copies(&host, 4), "it was started by another app");
 }
 
 /// Put it on the clipboard.
