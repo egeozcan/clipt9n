@@ -130,7 +130,13 @@ pub fn spoken(diff: &Diff<'_>) -> String {
             Change::Same(text) => text.trim().to_string(),
             Change::Replaced { old, new: "" } => format!("removed {}", named(old)),
             Change::Replaced { old: "", new } => format!("added {}", named(new)),
-            Change::Replaced { old, new } => format!("{} replaced with {}", named(old), named(new)),
+            Change::Replaced { old, new } => {
+                let (was, is) = (named(old), named(new));
+                // "sie" and "Sie" sound the same.
+                let only_case = old.to_lowercase() == new.to_lowercase();
+                let how = if only_case { ", other capitals" } else { "" };
+                format!("{was} replaced with {is}{how}")
+            }
         };
         if part.is_empty() {
             continue;
@@ -143,38 +149,60 @@ pub fn spoken(diff: &Diff<'_>) -> String {
     out
 }
 
-/// Changed text in quotes. What a reader would pass over gets a name.
+/// Changed words in quotes. Signs alone, which a reader would pass over, get
+/// their names.
 fn named(text: &str) -> String {
     let mut parts: Vec<String> = Vec::new();
     for (i, line) in text.split('\n').enumerate() {
         if i > 0 {
             parts.push("line break".into());
         }
-        let line = line.trim();
-        let mark = match line {
-            "" => continue,
-            "," => "comma",
-            "." => "full stop",
-            ":" => "colon",
-            ";" => "semicolon",
-            "?" => "question mark",
-            "!" => "exclamation mark",
-            "-" => "hyphen",
-            "–" | "—" => "dash",
-            "'" | "’" => "apostrophe",
-            "\"" | "“" | "”" | "„" => "quotation mark",
-            "(" | ")" => "bracket",
-            _ => {
-                parts.push(format!("“{line}”"));
+        if line.contains(char::is_alphanumeric) {
+            parts.push(format!("“{}”", line.trim()));
+            continue;
+        }
+        let mut chars = line.chars().peekable();
+        while let Some(c) = chars.next() {
+            let mut count = 1;
+            if let Some(name) = name(c) {
+                while chars.next_if_eq(&c).is_some() {
+                    count += 1;
+                }
+                parts.push(match count {
+                    1 => name.into(),
+                    _ => format!("{name} {count} times"),
+                });
                 continue;
             }
-        };
-        parts.push(mark.into());
-    }
-    if parts.is_empty() {
-        return "space".into();
+            let mut others = String::from(c);
+            while let Some(other) = chars.next_if(|c| name(*c).is_none()) {
+                others.push(other);
+            }
+            parts.push(format!("“{others}”"));
+        }
     }
     parts.join(" ")
+}
+
+fn name(c: char) -> Option<&'static str> {
+    Some(match c {
+        ',' => "comma",
+        '.' => "full stop",
+        ':' => "colon",
+        ';' => "semicolon",
+        '?' => "question mark",
+        '!' => "exclamation mark",
+        '-' => "hyphen",
+        '–' => "dash",
+        '—' => "long dash",
+        '\'' => "straight apostrophe",
+        '’' | '‘' => "curly apostrophe",
+        '"' => "straight quotation mark",
+        '“' | '”' | '„' => "curly quotation mark",
+        '(' | ')' => "bracket",
+        c if c.is_whitespace() => "space",
+        _ => return None,
+    })
 }
 
 // ===================================================================
@@ -308,9 +336,35 @@ fn unchanged(a: &[u32], b: &[u32], line_break: Option<u32>) -> Vec<Run> {
     out
 }
 
-/// What stays in a block of any size. From where two texts have less in
-/// common than what differs, the rest is one replacement.
+/// What stays in a block of any size.
 fn compare(a: &[u32], b: &[u32]) -> Vec<Run> {
+    let (same_start, same_end) = same_ends(a, b);
+    let (a_end, b_end) = (a.len() - same_end, b.len() - same_end);
+    let mut out = Vec::new();
+    push(&mut out, 0, 0, same_start);
+    for run in compare_step_by_step(&a[same_start..a_end], &b[same_start..b_end]) {
+        push(
+            &mut out,
+            run.old + same_start,
+            run.new + same_start,
+            run.len,
+        );
+    }
+    push(&mut out, a_end, b_end, same_end);
+    out
+}
+
+/// How many tokens are the same at the start and, of the others, at the end.
+fn same_ends(a: &[u32], b: &[u32]) -> (usize, usize) {
+    // Of "a a" → "a a a", the last one is new.
+    let start = a.iter().zip(b).take_while(|(x, y)| x == y).count();
+    let rest = a[start..].iter().rev().zip(b[start..].iter().rev());
+    (start, rest.take_while(|(x, y)| x == y).count())
+}
+
+/// From where two texts have less in common than what differs, the rest is
+/// one replacement.
+fn compare_step_by_step(a: &[u32], b: &[u32]) -> Vec<Run> {
     let mut out = Vec::new();
     let (mut old_at, mut new_at) = (0, 0);
     loop {
@@ -367,14 +421,7 @@ struct Edit {
 /// Turn `a` into `b` with the fewest removed and added tokens (Myers, "An
 /// O(ND) Difference Algorithm", 1986), or as far as `max_edits` get.
 fn shortest_edit(a: &[u32], b: &[u32], max_edits: usize) -> Edit {
-    // Of "a a" → "a a a", the last one is new.
-    let same_start = a.iter().zip(b).take_while(|(x, y)| x == y).count();
-    let same_end = a[same_start..]
-        .iter()
-        .rev()
-        .zip(b[same_start..].iter().rev())
-        .take_while(|(x, y)| x == y)
-        .count();
+    let (_, same_end) = same_ends(a, b);
     let (a, b) = (&a[..a.len() - same_end], &b[..b.len() - same_end]);
 
     // reached[d][i]: how far into `a` d edits get on the diagonal
@@ -744,6 +791,24 @@ mod tests {
             "one added line break “new” two"
         );
         assert_eq!(say("same", "same"), "same");
+        assert_eq!(
+            say("Wie geht es ihnen", "Wie geht es Ihnen"),
+            "Wie geht es “ihnen” replaced with “Ihnen”, other capitals"
+        );
+        assert_eq!(
+            say("\"Yes\"", "“Yes”"),
+            "straight quotation mark replaced with curly quotation mark Yes \
+             straight quotation mark replaced with curly quotation mark"
+        );
+        assert_eq!(say("Really ?", "Really?"), "Really removed space ?");
+        assert_eq!(
+            say("Really ?", "Really!"),
+            "Really space question mark replaced with exclamation mark"
+        );
+        assert_eq!(
+            say("Wait...", "Wait…"),
+            "Wait full stop 3 times replaced with “…”"
+        );
     }
 
     /// 100,000 characters: a few changes are found, and a different text
@@ -786,5 +851,14 @@ mod tests {
         let corrected = diff(&old, &new);
         assert_eq!(joined(&corrected), (old.clone(), new.clone()));
         assert_eq!(corrected.count, 40 * 60 + 1);
+
+        // Another start than looked for at once, and then the same.
+        let old = "one two ".repeat(1_000) + &paragraph.repeat(10);
+        let new = "three four ".repeat(1_000) + &paragraph.repeat(10);
+        let (old, new) = (old.replace('\n', " "), new.replace('\n', " "));
+        let start = diff(&old, &new);
+        assert_eq!(joined(&start), (old.clone(), new.clone()));
+        assert_eq!(start.count, 1);
+        assert!(start.share < 0.5, "{}", start.share);
     }
 }
