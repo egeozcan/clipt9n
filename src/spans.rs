@@ -272,16 +272,14 @@ pub(crate) fn is_in_block(text: &str, at: usize) -> bool {
 }
 
 /// Info strings of fences that hold prose.
-const PROSE: [&str; 8] = [
-    "text",
-    "txt",
-    "plain",
-    "plaintext",
-    "markdown",
-    "md",
-    "email",
-    "mail",
-];
+const PROSE: [&str; 4] = ["markdown", "md", "email", "mail"];
+
+/// Info strings that say nothing: often the output of a program, which is
+/// rightly left as it is.
+const ANYTHING: [&str; 4] = ["text", "txt", "plain", "plaintext"];
+
+/// How programs begin a message. People begin theirs with a capital.
+const REPORTS: [&str; 6] = ["error:", "warning:", "fatal:", "hint:", "note:", "usage:"];
 
 impl Fence<'_> {
     /// `rust` in `rust,ignore`
@@ -304,8 +302,9 @@ impl Fence<'_> {
     /// Whether it is left out where words and numbers are compared. Any
     /// other fence is prose in a box, which is checked like ordinary text.
     fn holds_code(&self) -> bool {
-        if !self.info.is_empty() {
-            return !PROSE.contains(&self.label().as_str());
+        let label = self.label();
+        if !self.info.is_empty() && !ANYTHING.contains(&label.as_str()) {
+            return !PROSE.contains(&label.as_str());
         }
         let lines = line_ranges(self.body);
         let lines = lines
@@ -327,6 +326,7 @@ fn looks_like_a_code_line(line: &str) -> bool {
     if indent >= 2
         || trimmed.starts_with(['#', '$'])
         || trimmed.starts_with("//")
+        || REPORTS.iter().any(|word| trimmed.starts_with(word))
         || line.contains(['{', '}', '<', '>', '=', ';', '$', '\\', '|', '`'])
         || ["()", "::", "--"].iter().any(|sign| line.contains(sign))
     {
@@ -877,20 +877,18 @@ pub enum Often {
     Once,
 }
 
-/// [`spans`], and every `@name`.
-fn with_handles(text: &str) -> Vec<Span> {
-    let mut found = Found {
-        spans: spans(text),
-        fresh: Vec::new(),
-    };
-    handles(text, &mut found);
-    found.settle();
-    found.spans
-}
-
 /// What `output` lacks of `source`. Addresses and code have to be there at
 /// least once, because a translator may merge or repeat a mention.
 pub fn lost(source: &str, output: &str, often: Often) -> Vec<Lost> {
+    let with_handles = |text: &str| {
+        let mut found = Found {
+            spans: spans(text),
+            fresh: Vec::new(),
+        };
+        handles(text, &mut found);
+        found.settle();
+        found.spans
+    };
     let source = unboxed(source);
     let mut wanted = with_handles(&source);
     let mut lost = Vec::new();
@@ -919,39 +917,6 @@ pub fn lost(source: &str, output: &str, often: Often) -> Vec<Lost> {
         }));
     }
     lost
-}
-
-/// How often `text` has what [`lost`] named, as a whole.
-pub(crate) fn count(text: &str, span: &str) -> usize {
-    let spans = with_handles(span);
-    let [first] = spans.as_slice() else {
-        return 0;
-    };
-    let (kind, wanted) = (first.kind, &span[first.range.clone()]);
-    let text = unboxed(text);
-    let found = with_handles(&text);
-    let mut texts = of_kind(kind, (&text, &found)).map(|(_, text)| text);
-    match kind {
-        SpanKind::Fence => 0,
-        SpanKind::Placeholder | SpanKind::Tag => {
-            let wanted = Syntax::of((first, wanted)).key();
-            let all = of_kind(kind, (&text, &found)).map(Syntax::of);
-            all.filter(|syntax| syntax.key() == wanted).count()
-        }
-        SpanKind::Handle => usize::from(texts.any(|text| {
-            let text = text.to_lowercase();
-            let rest = text.strip_prefix(&wanted.to_lowercase());
-            rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
-        })),
-        // Code can have lost its marks.
-        SpanKind::InlineCode | SpanKind::Url | SpanKind::Email => {
-            let core = core(kind, wanted);
-            let mut places = text.match_indices(core);
-            let is_there = texts.any(|text| key(kind, text) == key(kind, wanted))
-                || places.any(|(at, _)| is_whole(&text, at..at + core.len()));
-            usize::from(is_there)
-        }
-    }
 }
 
 /// The addresses in code blocks, also those in a comment or in quotes. Of
@@ -1205,17 +1170,7 @@ struct Syntax<'a> {
     name: Range<usize>,
 }
 
-impl<'a> Syntax<'a> {
-    fn of((span, text): (&'a Span, &'a str)) -> Self {
-        let name = if span.kind == SpanKind::Tag {
-            let start = 1 + usize::from(text.starts_with("</"));
-            start..start + name_length(&text[start..])
-        } else {
-            0..text.len()
-        };
-        Self { span, text, name }
-    }
-
+impl Syntax<'_> {
     fn name(&self) -> &str {
         &self.text[self.name.clone()]
     }
@@ -1251,8 +1206,12 @@ const LONE_TAGS: [&str; 6] = ["br", "hr", "img", "p", "li", "input"];
 /// The placeholders or tags of a text. A bare `<word>` is a tag only with
 /// its closing partner in this text or in the `other`.
 fn syntax<'a>(kind: SpanKind, side: Side<'a>, other: Option<Side<'_>>) -> Vec<Syntax<'a>> {
-    let all = of_kind(kind, side).map(Syntax::of);
     if kind == SpanKind::Placeholder {
+        let all = of_kind(kind, side).map(|(span, text)| Syntax {
+            span,
+            text,
+            name: 0..text.len(),
+        });
         return all.collect();
     }
     let closed = |side: Side<'_>| {
@@ -1262,7 +1221,12 @@ fn syntax<'a>(kind: SpanKind, side: Side<'a>, other: Option<Side<'_>>) -> Vec<Sy
     };
     let mut names = closed(side);
     names.extend(other.map(closed).unwrap_or_default());
-    all.filter(|tag| {
+    let tags = of_kind(kind, side).map(|(span, text)| {
+        let start = 1 + usize::from(text.starts_with("</"));
+        let name = start..start + name_length(&text[start..]);
+        Syntax { span, text, name }
+    });
+    tags.filter(|tag| {
         // `<laugh/>` can be a word, `<0/>` can't.
         let name = tag.name().to_lowercase();
         tag.text.contains('=')
@@ -1442,27 +1406,6 @@ mod tests {
     fn lost_texts(source: &str, output: &str) -> Vec<String> {
         let lost = lost(source, output, Often::AsBefore);
         lost.into_iter().map(|l| l.text).collect()
-    }
-
-    #[test]
-    fn a_span_is_counted_as_a_whole() {
-        for (span, text, times) in [
-            ("https://a.example/1", "Siehe https://a.example/1.", 1),
-            ("https://a.example/1", "Siehe HTTPS://A.example/1/", 1),
-            ("https://a.example/1", "Siehe https://a.example/12", 0),
-            ("anna@a.example", "An hanna@a.example", 0),
-            ("anna@a.example", "An Anna@a.example", 1),
-            ("`npm test`", "mit npm test", 1),
-            ("`test`", "mit `tests`", 0),
-            ("{name}", "{name} und {names}, {name}", 2),
-            ("%1$s", "%s und %d", 1),
-            ("<b>", "<b>fett</b>", 1),
-            ("</b>", "<b>fett", 0),
-            ("@anna_b", "@Anna_B-Konto, @anna_bc", 1),
-            ("@anna_b", "@anna_bc", 0),
-        ] {
-            assert_eq!(count(text, span), times, "{span}: {text}");
-        }
     }
 
     #[test]
@@ -1785,6 +1728,17 @@ mod tests {
                 "Dear customer,\nyour order has shipped.\nKind regards",
             ),
             (false, "text", "Please water the plants on Monday."),
+            (
+                false,
+                "text",
+                "Note: the office is closed.\nSee you on Monday.",
+            ),
+            (true, "text", "error: the plugin isn't installed"),
+            (
+                true,
+                "Text",
+                "error: x@2.1.0 is not installed\nhint: run \"weave enable x --version 2.1.0\"",
+            ),
             (
                 false,
                 "markdown",

@@ -184,22 +184,9 @@ fn review(findings: &[Finding], banner: Option<&str>) -> ResultModel {
         source_char_count: 2_600,
         source_text: "Guten Morgen. Bitte sende mir die Rechnung. ".repeat(60),
         banner: banner.map(String::from),
-        can_close_banner: false,
-        check: CheckView::new(findings, false),
+        check: CheckView::new(findings),
         item_id: 1,
         original: false,
-        tools: None,
-    }
-}
-
-/// The same with the buttons that work on the result.
-fn review_with_tools(findings: &[Finding], banner: Option<&str>) -> ResultModel {
-    ResultModel {
-        tools: Some(ui::result::Tools {
-            refine: ui::result::Refine::To("api.anthropic.com".into()),
-            ..Default::default()
-        }),
-        ..review(findings, banner)
     }
 }
 
@@ -208,38 +195,32 @@ fn copy_stays_within_reach_under_the_longest_warning() {
     for width in WIDTHS {
         for banner in [None, Some(COPY_FAILED)] {
             for open in [false, true] {
-                for review in [review, review_with_tools] {
-                    let size = vec2(width, 380.0);
-                    let model = review(&findings(), banner);
-                    let tools = model.tools.is_some();
-                    let mut harness = window(size, move |ui| {
-                        let _ = ui::result::draw(ui, &mut model.clone());
-                    });
-                    if open {
-                        harness.get_by_label("Source").click();
-                        harness.run_steps(3);
-                    }
-                    let what = format!(
-                        "{width} pt, banner {}, open {open}, tools {tools}",
-                        banner.is_some()
-                    );
-                    let warning = harness.get_by_label_contains("Check this before you use it:");
-                    let node = warning.accesskit_node();
-                    assert_eq!((node.role(), node.live()), (Role::Status, Live::Polite));
-                    let heard = node.label().unwrap();
-                    for issue in findings().iter().map(|finding| finding.issue.line()) {
-                        assert!(heard.contains(&issue), "{what}: {issue} isn't read out");
-                    }
-                    assert!(
-                        body(&harness, size).contains_rect(warning.rect()),
-                        "{what}: {:?}",
-                        warning.rect()
-                    );
-                    assert!(ui::result::copy_enabled(&harness.ctx), "{what}");
-                    let reached = focusable(&mut harness);
-                    for label in ["Source", "Discard", "Later", "Copy"] {
-                        assert!(reached.iter().any(|l| l == label), "{what}: {reached:?}");
-                    }
+                let size = vec2(width, 380.0);
+                let model = review(&findings(), banner);
+                let mut harness = window(size, move |ui| {
+                    let _ = ui::result::draw(ui, &model);
+                });
+                if open {
+                    harness.get_by_label("Source").click();
+                    harness.run_steps(3);
+                }
+                let what = format!("{width} pt, banner {}, open {open}", banner.is_some());
+                let warning = harness.get_by_label_contains("Check this before you use it:");
+                let node = warning.accesskit_node();
+                assert_eq!((node.role(), node.live()), (Role::Status, Live::Polite));
+                let heard = node.label().unwrap();
+                for issue in findings().iter().map(|finding| finding.issue.line()) {
+                    assert!(heard.contains(&issue), "{what}: {issue} isn't read out");
+                }
+                assert!(
+                    body(&harness, size).contains_rect(warning.rect()),
+                    "{what}: {:?}",
+                    warning.rect()
+                );
+                assert!(ui::result::copy_enabled(&harness.ctx), "{what}");
+                let reached = focusable(&mut harness);
+                for label in ["Source", "Discard", "Later", "Copy"] {
+                    assert!(reached.iter().any(|l| l == label), "{what}: {reached:?}");
                 }
             }
         }
@@ -252,7 +233,7 @@ fn a_result_without_findings_is_shown_as_ever() {
     plain.result_text = "Good morning.".into();
     assert_eq!(plain.check, None);
     let harness = window(vec2(520.0, 380.0), move |ui| {
-        let _ = ui::result::draw(ui, &mut plain.clone());
+        let _ = ui::result::draw(ui, &plain);
     });
     assert!(harness.query_by_role(Role::Status).is_none());
     for word in ["Check", "check"] {
@@ -310,39 +291,33 @@ fn copy_is_within_reach_in_a_small_window() {
             (numbers(20), Some(COPY_FAILED)),
             (Vec::new(), Some(COPY_FAILED)),
         ] {
-            for review in [review, review_with_tools] {
-                let model = review(&found, banner);
-                let what = format!(
-                    "{size}, {} findings, {banner:?}, tools {}",
-                    found.len(),
-                    model.tools.is_some()
-                );
-                let mut harness = window(size, move |ui| {
-                    let _ = ui::result::draw(ui, &mut model.clone());
-                });
-                let copy = |harness: &Harness<'_>, state: &str| {
-                    assert!(ui::result::copy_enabled(&harness.ctx), "{what}, {state}");
-                    let warning = harness.query_by_label_contains("Check this before you use it:");
-                    if let Some(warning) = warning {
-                        let inside = body(harness, size).contains_rect(warning.rect());
-                        assert!(inside, "{what}, {state}: {:?}", warning.rect());
-                    }
-                };
-                copy(&harness, "as opened");
-                // Under both banners there is no room for Source.
-                let source = harness.query_by_label("Source").is_some();
-                assert_eq!(source, banner.is_none() || found.is_empty(), "{what}");
-                if source {
-                    harness.get_by_label("Source").click();
-                    harness.run_steps(3);
-                    copy(&harness, "Source open");
+            let what = format!("{size}, {} findings, {banner:?}", found.len());
+            let model = review(&found, banner);
+            let mut harness = window(size, move |ui| {
+                let _ = ui::result::draw(ui, &model);
+            });
+            let copy = |harness: &Harness<'_>, state: &str| {
+                assert!(ui::result::copy_enabled(&harness.ctx), "{what}, {state}");
+                let warning = harness.query_by_label_contains("Check this before you use it:");
+                if let Some(warning) = warning {
+                    let inside = body(harness, size).contains_rect(warning.rect());
+                    assert!(inside, "{what}, {state}: {:?}", warning.rect());
                 }
-                if found.len() > 1 {
-                    harness.get_by_label_contains("Show all").click();
-                    harness.run_steps(3);
-                    copy(&harness, "all shown");
-                    harness.get_by_label("Show less");
-                }
+            };
+            copy(&harness, "as opened");
+            // Under both banners there is no room for Source.
+            let source = harness.query_by_label("Source").is_some();
+            assert_eq!(source, banner.is_none() || found.is_empty(), "{what}");
+            if source {
+                harness.get_by_label("Source").click();
+                harness.run_steps(3);
+                copy(&harness, "Source open");
+            }
+            if found.len() > 1 {
+                harness.get_by_label_contains("Show all").click();
+                harness.run_steps(3);
+                copy(&harness, "all shown");
+                harness.get_by_label("Show less");
             }
         }
     }
@@ -357,7 +332,7 @@ fn every_finding_can_be_read() {
             let size = vec2(width, 380.0);
             let model = review(&numbers(count), None);
             let mut harness = window(size, move |ui| {
-                let _ = ui::result::draw(ui, &mut model.clone());
+                let _ = ui::result::draw(ui, &model);
             });
             let all = format!("Show all {count}");
             let button = harness.get_by_label(&all);
@@ -440,7 +415,7 @@ fn a_list_that_scrolls_can_have_the_focus() {
         for height in [380, 400, 440] {
             let model = review(&findings, None);
             let mut harness = window(vec2(width as f32, height as f32), move |ui| {
-                let _ = ui::result::draw(ui, &mut model.clone());
+                let _ = ui::result::draw(ui, &model);
             });
             harness.get_by_label("Show all 5").click();
             harness.run_steps(3);

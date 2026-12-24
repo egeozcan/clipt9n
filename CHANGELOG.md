@@ -43,19 +43,6 @@
   that file, so going back to it is safe.
 - New: `clipt9n --action <name>` runs one of your actions from the command
   line.
-- **More in Review.** The review window marks what Fix grammar and Rewrite
-  changed (`C`), lets you edit the result before you copy it (`E`), and can
-  make it shorter (`S`) or more formal (`F`). `B` switches between the last two
-  versions; the arrow button goes back to all others, until you copy or discard
-  the result. Shorter and More formal are requests of their own: they send the
-  text on screen, and the window shows where as long as you can press them.
-- A warning about a missing number, link or glossary term leaves the review
-  window when you have put it back into its line. Warnings that clipt9n can't
-  check again stay until you copy or discard the result.
-- The text in the review window can be scrolled with the arrow keys, `Page Up`,
-  `Page Down`, `Home` and `End`.
-- The review window is as high as its content needs, so a notice no longer
-  takes its room from the result.
 - Settings now keeps your `config.toml` as `config.toml.bak` before a save
   that would drop comments. Until now they were lost without a copy.
 - **Replace a selection on Windows and Linux.** The result now takes the place
@@ -114,8 +101,6 @@
   longer with the names of the Mac keys. Config files stay as they are.
 - Fixed (Linux): on a small screen the picker and the other windows could be
   partly outside it.
-- Fixed (Linux): with some window managers, such as Openbox, a window
-  disappeared when you wanted to move it by its header.
 - Fixed: a menu in Settings stayed open when an item was chosen with the
   keyboard, and Esc in an open menu closed the whole window.
 - Fixed (Linux, Windows): the "T" of the tray icon was black and disappeared
