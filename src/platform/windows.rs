@@ -552,6 +552,24 @@ impl Platform for WindowsPlatform {
     }
 
     #[cfg(target_os = "windows")]
+    fn clipboard_comes_free(&self) -> bool {
+        clipboard::Open::soon().is_some()
+    }
+
+    /// The service of the clipboard history opens it 200 to 220 ms after a
+    /// change, for about half a millisecond, even if the history isn't
+    /// turned on. The room is for the time that the app needs to copy and to
+    /// paste.
+    #[cfg(target_os = "windows")]
+    fn clipboard_is_looked_at(&self) -> Option<std::ops::Range<std::time::Duration>> {
+        use std::time::Duration;
+        if std::env::var_os("DIAG_NO_ROOM").is_some() {
+            return None;
+        }
+        Some(Duration::from_millis(150)..Duration::from_millis(280))
+    }
+
+    #[cfg(target_os = "windows")]
     fn snapshot_rich_clipboard(&self) -> Option<(super::RichClipboard, Option<i64>)> {
         clipboard::snapshot().map(|(saved, revision)| (saved, Some(revision)))
     }

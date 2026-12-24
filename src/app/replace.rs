@@ -76,22 +76,29 @@ impl super::ClipApp {
         if let Err(reason) = self.write_result_if_unchanged(&job.clipboard_mark, to_copy) {
             return self.hold_replacement(job, text, reason);
         }
-        self.schedule_history_insert(&job, &text);
-        match check.selection {
-            SelectionCheck::Same => {}
-            SelectionCheck::No(why) => return Replacement::NotHere(why),
+        let not_pasted = match check.selection {
+            SelectionCheck::Same => None,
+            SelectionCheck::No(why) => Some(Replacement::NotHere(why)),
             SelectionCheck::Different | SelectionCheck::ClipboardChanged => {
-                return Replacement::Changed;
+                Some(Replacement::Changed)
             }
+        };
+        if let Some(outcome) = not_pasted {
+            self.schedule_history_insert(&job, &text);
+            return outcome;
         }
         let written = self.capture_clipboard_mark();
-        let pasted = self
-            .desktop_io
-            .paste_if_target_current(target, &job.source_text);
+        let pasted =
+            self.desktop_io
+                .paste_if_target_current(target, &job.source_text, written.revision);
+        if matches!(pasted, Ok(PasteDisposition::ClipboardChanged)) {
+            return self.hold_replacement(job, text, CLIPBOARD_CHANGED);
+        }
+        self.schedule_history_insert(&job, &text);
         let sent = matches!(
             pasted,
             Ok(PasteDisposition::Confirmed
-                | PasteDisposition::Pasted
+                | PasteDisposition::Sent
                 | PasteDisposition::NotAccepted)
         );
         if !sent && in_place != text {
@@ -102,21 +109,24 @@ impl super::ClipApp {
         match pasted {
             Ok(PasteDisposition::Confirmed) => {
                 self.last_replaced = Some(job.source_text);
-                Replacement::Pasted { hint: false }
+                Replacement::Pasted
             }
-            Ok(PasteDisposition::Pasted) => {
+            Ok(PasteDisposition::Sent) => {
                 self.last_replaced = Some(job.source_text);
                 let hint = target
                     .app_key()
                     .is_none_or(|app| self.paste_hinted.insert(app));
-                Replacement::Pasted { hint }
+                Replacement::PasteSent { hint }
             }
             Ok(PasteDisposition::NotAccepted) => {
                 // It may still arrive.
                 self.last_replaced = Some(job.source_text);
                 Replacement::NotAccepted
             }
-            Ok(PasteDisposition::TargetChanged) => Replacement::Changed,
+            Ok(PasteDisposition::ClipboardInUse) => Replacement::ClipboardInUse,
+            Ok(PasteDisposition::TargetChanged | PasteDisposition::ClipboardChanged) => {
+                Replacement::Changed
+            }
             Ok(PasteDisposition::Unsupported) => Replacement::NotHere(NoWrite::Unsafe),
             Err(error) => {
                 tracing::error!(%error, "paste keystroke failed");

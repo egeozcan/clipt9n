@@ -28,7 +28,10 @@ jobs:
           N: ${{ matrix.n }}
         run: |
           exe=$(ls target/debug/deps/clipt9n-*.exe | head -1)
-          DIAG_WATCH=10 "$exe" --nocapture diag_when_a_paste || true
-          tasklist //svc //fo csv | grep -i "cbdh\|clipbrd\|rdp" || true
-          reg query 'HKLM\SOFTWARE\Policies\Microsoft\Windows\System' || true
-          reg query 'HKCU\Software\Microsoft\Clipboard' || true
+          near="185 188 191 194 197 200 203 206 209 212 215 218"
+          DIAG_NO_ROOM=1 DIAG_DELAYS="$near" "$exe" --nocapture diag_lost || true
+          DIAG_DELAYS="$near" "$exe" --nocapture diag_lost || true
+          DIAG_DELAYS="80" "$exe" --nocapture diag_lost || true
+          failed=0
+          for i in $(seq 1 25); do "$exe" --nocapture a_selection_is_replaced_in_place > out.txt 2>&1 || { failed=$((failed+1)); cat out.txt; }; grep "RAN\|SKIPPED\|attempt [23]" out.txt || true; done
+          echo "DIAG test runs: 25, failed: $failed"
