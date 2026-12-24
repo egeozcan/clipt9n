@@ -15,6 +15,11 @@ pub const SYSTEM: System = System::Linux;
 
 /// How long the user may take to choose an area.
 const CHOOSING: Duration = Duration::from_secs(120);
+/// GNOME Screenshot hands the request over to a window of its own that is open
+/// already, and ends at once. Nobody has cancelled anything by then.
+const NOBODY_CHOSE: Duration = Duration::from_millis(600);
+/// Nothing is on the screen while Tesseract says which languages it has.
+const LISTING: Duration = Duration::from_secs(4);
 
 pub fn access() -> ScreenAccess {
     ScreenAccess::Allowed
@@ -86,6 +91,18 @@ impl Tool {
     fn needs_file(self) -> bool {
         matches!(self, Tool::Spectacle | Tool::GnomeScreenshot)
     }
+
+    /// Those that make it write an area the user chooses into the file named
+    /// next.
+    fn options(self) -> &'static [&'static str] {
+        match self {
+            // The first one: a process of its own. Otherwise a window that is
+            // open already gets the request, and the picture never comes.
+            Tool::Spectacle => &["-i", "-b", "-n", "-r", "-o"],
+            Tool::GnomeScreenshot => &["-a", "-f"],
+            Tool::Maim | Tool::SlurpAndGrim => &[],
+        }
+    }
 }
 
 /// The tools that work in this session, the best one first.
@@ -140,9 +157,11 @@ fn find_tool() -> Result<Tool, ScreenTextError> {
     })
 }
 
-/// What a finished tool means. `picture` is what it delivered.
+/// What a tool means that finished `after` it was started. `picture` is what
+/// it delivered.
 fn classify(
     tool: Tool,
+    after: Duration,
     success: bool,
     picture: &[u8],
     stderr: &str,
@@ -153,7 +172,9 @@ fn classify(
         // Exit with 0 and write no file.
         Tool::Spectacle | Tool::GnomeScreenshot => success && picture.is_empty(),
     };
-    if cancelled {
+    if cancelled && tool == Tool::GnomeScreenshot && after < NOBODY_CHOSE {
+        Err(ScreenTextError::ToolIsOpen)
+    } else if cancelled {
         Err(ScreenTextError::Cancelled)
     } else if !success || picture.is_empty() {
         Err(ScreenTextError::Failed(Stage::Capture))
@@ -184,7 +205,8 @@ impl Capture {
         control: &ReadControl,
     ) -> Result<(Grey, f32), ScreenTextError> {
         sweep();
-        let deadline = Instant::now() + CHOOSING;
+        let started = Instant::now();
+        let deadline = started + CHOOSING;
         let run = |command: &mut Command| {
             run_tool(command, None, control.cancel_flag(), deadline).map_err(|error| match error {
                 // Nobody has chosen anything for two minutes.
@@ -192,42 +214,46 @@ impl Capture {
                 ToolError::Missing | ToolError::Failed => ScreenTextError::Failed(Stage::Capture),
             })
         };
+        let judge = |ended: &Output, picture: &[u8]| {
+            let success = ended.status.success();
+            classify(self.0, started.elapsed(), success, picture, &ended.stderr)
+        };
+        let whole = |ended: Output| {
+            ended
+                .whole()
+                .map_err(|_| ScreenTextError::Failed(Stage::Capture))
+        };
         let picture = match self.0 {
             Tool::Maim => {
-                let Output {
-                    status,
-                    stdout,
-                    stderr,
-                } = run(Command::new("maim").args(["-s", "-u", "-f", "png"]))?;
-                classify(self.0, status.success(), &stdout, &stderr)?;
-                stdout
+                let taken = run(Command::new("maim").args(["-s", "-u", "-f", "png"]))?;
+                judge(&taken, &taken.stdout)?;
+                whole(taken)?
             }
             Tool::SlurpAndGrim => {
                 let chosen = run(&mut Command::new("slurp"))?;
-                classify(
-                    self.0,
-                    chosen.status.success(),
-                    &chosen.stdout,
-                    &chosen.stderr,
-                )?;
-                let area = String::from_utf8_lossy(&chosen.stdout).trim().to_string();
-                let taken = run(Command::new("grim").args(["-g", &area, "-"]))?;
-                classify(self.0, taken.status.success(), &taken.stdout, &taken.stderr)?;
-                taken.stdout
+                judge(&chosen, &chosen.stdout)?;
+                let chosen = whole(chosen)?;
+                let area = String::from_utf8_lossy(&chosen);
+                let taken = run(Command::new("grim").args(["-g", area.trim(), "-"]))?;
+                judge(&taken, &taken.stdout)?;
+                whole(taken)?
             }
             Tool::Spectacle | Tool::GnomeScreenshot => {
                 let failed = |_| ScreenTextError::Failed(Stage::Capture);
                 let folder = runtime_folder().ok_or(ScreenTextError::Failed(Stage::Capture))?;
-                let scratch = ScratchPicture::new(&folder).map_err(failed)?;
-                let mut command = Command::new(self.0.programs()[0]);
-                if self.0 == Tool::Spectacle {
-                    command.args(["-b", "-n", "-r", "-o"]);
-                } else {
-                    command.args(["-a", "-f"]);
+                let into_file = |options: &[&str]| {
+                    let scratch = ScratchPicture::new(&folder).map_err(failed)?;
+                    let mut command = Command::new(self.0.programs()[0]);
+                    let ended = run(command.args(options).arg(scratch.path()))?;
+                    let picture = scratch.take().map_err(failed)?.unwrap_or_default();
+                    Ok::<_, ScreenTextError>((ended, picture))
+                };
+                let (mut ended, mut picture) = into_file(self.0.options())?;
+                if self.0 == Tool::Spectacle && !ended.status.success() && picture.is_empty() {
+                    // An older one, which doesn't know the first option.
+                    (ended, picture) = into_file(&self.0.options()[1..])?;
                 }
-                let ended = run(command.arg(scratch.path()))?;
-                let picture = scratch.take().map_err(failed)?.unwrap_or_default();
-                classify(self.0, ended.status.success(), &picture, &ended.stderr)?;
+                judge(&ended, &picture)?;
                 picture
             }
         };
@@ -265,7 +291,7 @@ fn recognise_command(languages: &str) -> Command {
 impl<'a> TextEngine<'a> {
     pub fn find(control: &'a ReadControl) -> Result<Self, ScreenTextError> {
         let missing = || ScreenTextError::NoTextEngine(languages::install_tesseract(&os_release()));
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + LISTING;
         let mut command = tesseract();
         let listed = run_tool(
             command.arg("--list-langs"),
@@ -275,7 +301,12 @@ impl<'a> TextEngine<'a> {
         );
         let listed = match listed {
             // Old versions write the list to the other stream.
-            Ok(output) => String::from_utf8_lossy(&output.stdout).into_owned() + &output.stderr,
+            Ok(output) => {
+                let messages = output.stderr.clone();
+                let list = output.whole();
+                let list = list.map_err(|_| ScreenTextError::Failed(Stage::Recognise))?;
+                String::from_utf8_lossy(&list).into_owned() + &messages
+            }
             Err(ToolError::Missing) => return Err(missing()),
             Err(ToolError::Cancelled) => return Err(ScreenTextError::Cancelled),
             Err(ToolError::TimedOut | ToolError::Failed) => {
@@ -283,7 +314,8 @@ impl<'a> TextEngine<'a> {
             }
         };
         if languages::from_tesseract(&listed).is_empty() {
-            return Err(missing());
+            let install = languages::install_language(&system_languages(), &os_release());
+            return Err(ScreenTextError::NoTextLanguage(install));
         }
         Ok(Self {
             listed,
@@ -330,7 +362,9 @@ impl Engine for TextEngine<'_> {
             tracing::warn!(status = %output.status, "tesseract failed");
             return Err(ScreenTextError::Failed(Stage::Recognise));
         }
-        Ok(parse_tsv(&String::from_utf8_lossy(&output.stdout)))
+        let table = output.whole();
+        let table = table.map_err(|_| ScreenTextError::Failed(Stage::Recognise))?;
+        Ok(parse_tsv(&String::from_utf8_lossy(&table)))
     }
 }
 
@@ -484,12 +518,24 @@ mod tests {
             (Tool::GnomeScreenshot, true, b"", "", cancelled),
             (Tool::GnomeScreenshot, false, b"", "", failed),
         ] {
+            let after = Duration::from_secs(2);
             assert_eq!(
-                classify(tool, success, picture, stderr),
+                classify(tool, after, success, picture, stderr),
                 expected,
                 "{tool:?} {success} {stderr}"
             );
         }
+        // Nobody has seen the selection yet, let alone cancelled it.
+        let at_once = Duration::from_millis(400);
+        let ended = |tool, picture| classify(tool, at_once, true, picture, "");
+        assert_eq!(
+            ended(Tool::GnomeScreenshot, b""),
+            Err(ScreenTextError::ToolIsOpen)
+        );
+        assert_eq!(ended(Tool::GnomeScreenshot, picture), Ok(()));
+        // Never handed over: it runs as a process of its own.
+        assert_eq!(ended(Tool::Spectacle, b""), Err(ScreenTextError::Cancelled));
+        assert_eq!(Tool::Spectacle.options()[0], "-i");
     }
 
     #[test]

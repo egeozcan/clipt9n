@@ -115,6 +115,41 @@ fn a_helper_that_keeps_the_pipe_open_is_not_waited_for() {
     let output = run("echo picture; sleep 30 &", None).unwrap();
     assert_eq!(output.stdout, b"picture\n");
     assert!(start.elapsed() < Duration::from_secs(25));
+    // There may have been more to come.
+    assert!(matches!(output.whole(), Err(ToolError::Failed)));
+}
+
+#[test]
+fn output_that_comes_late_is_all_there() {
+    // The program has ended, and half of its words are still on their way.
+    let script = "echo one; (for i in 1 2 3 4 5 6; do sleep 0.3; echo $i; done) & exit 0";
+    let output = run(script, None).unwrap();
+    assert_eq!(output.whole().unwrap(), b"one\n1\n2\n3\n4\n5\n6\n");
+}
+
+/// Not only when `run_tool` is left: a killed app can't clean up.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_program_ends_with_the_one_who_waits_for_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = dir.path().join("id");
+    let mut command = writes_its_id_and_waits(&id);
+    let waits = std::thread::spawn(move || {
+        super::tool::end_with_us(&mut command);
+        let mut child = command.spawn().unwrap();
+        while std::fs::read_to_string(&id).map_or(true, |id| !id.ends_with('\n')) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // The thread ends without a word to the program.
+        (id, child.try_wait().unwrap().is_none(), child)
+    });
+    let (_, was_running, mut child) = waits.join().unwrap();
+    assert!(was_running);
+    let start = Instant::now();
+    while child.try_wait().unwrap().is_none() {
+        assert!(start.elapsed() < LONG, "it still runs");
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 #[test]

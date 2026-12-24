@@ -139,7 +139,7 @@ complete. The price: a stray `ı` between two buttons in two dialogs, `Don'tsave
 - **Padding.** A tightly cropped "OK" reads as nothing; with a 12 px border in the background colour it reads.
 - **Page mode.** `--psm 3` returns nothing on photos; modes 6 and 11 invent text there. Only 3 is used.
 - **Capture tools.** `maim -s -u -f png` writes to a pipe, exit 1 on Esc. `gnome-screenshot -a -f FILE` can't use a pipe and
-  exits 0 without a file on Esc. `spectacle -b -n -r -o FILE` also exits 0, and a helper it starts can keep a pipe open
+  exits 0 without a file on Esc. `spectacle -i -b -n -r -o FILE` also exits 0, and a helper it starts can keep a pipe open
   for minutes.
 
 Not run, from documentation and field reports: everything on macOS and Windows, `slurp`/`grim`, and
@@ -189,13 +189,15 @@ text, for a message (§3.3) and for the progress window:
   lines` count follows. The tiny layout gains one preview line for screen text.
 - **It stays open when you click elsewhere**, for example to compare it with the original window. It then no longer floats
   above other apps. Esc closes it, edited or not, as in the Custom editor. The size question of a screen text behaves the
-  same.
+  same, and so does the list of held work opened from its picker.
+- **Cancel or Esc in the size question and while translating lead back to the picker with the text**, edited or not. A copied
+  text is still on the clipboard then; this one exists nowhere else.
 - **As long as you haven't edited it, it never gets in the way of the other shortcuts.** In this picker a digit sends, so an old text must not appear where
   you expect a new one:
 
   | You use | Text not edited | Text edited |
   |---|---|---|
-  | Picker shortcut, tray › Translate clipboard | Clipboard unchanged since the text was read (or it can't be told): the screen text comes back. Clipboard changed: the normal picker opens with the new clipboard. | comes to the front |
+  | Picker shortcut, tray › Translate clipboard | Clipboard unchanged since the text was read (or it can't be told): the screen text comes back. Clipboard changed: the normal picker opens with the new clipboard. A clipboard without any text (a password manager has emptied it) doesn't count. | comes to the front |
   | Selection, Replace and action shortcuts | They work as if no window were open. | comes to the front, nothing is captured or sent |
   | History, Settings and other windows | They take its place, as with every picker today. | comes to the front |
 
@@ -209,7 +211,8 @@ text, for a message (§3.3) and for the progress window:
   Hint line: `Esc  keep and go back`. There is no letter key for it: letters start the search when there are more than nine
   actions, and a held letter would type into the text. If nothing is left of the text, the empty picker opens.
 - While the text is edited, the picker doesn't show the way to held work (`Held (2)`): it doesn't lead back, and the edits
-  would be gone. The next picker has it again.
+  would be gone. The next picker has it again. The warning about words that were hard to read goes with the first edit.
+- Quit (tray) and Alt+F4 don't close an edited text. The window then says so: `Your edited text is still open. Esc closes it.`
 - After an edit, **Translate from screen…** brings the picker to the front instead of starting a new selection. Without an
   edit the old text is replaced only when the new reading has succeeded.
 - Choosing the area needs a pointer. Everything before and after it works from the keyboard, and every new button,
@@ -337,7 +340,7 @@ pub struct ReadControl { cancelled: Arc<AtomicBool>, captured: Box<dyn Fn() + Se
 
 pub struct ScreenText { pub text: String, pub doubtful: bool, pub missing: bool, pub not_installed: Option<String> }
 pub enum ScreenTextError {
-    Cancelled, NoAccess, NoCaptureTool(Install), NoTextEngine(Install), NoLanguages,
+    Cancelled, NoAccess, NoCaptureTool(Install), NoTextEngine(Install), NoTextLanguage(Install), NoLanguages,
     NothingFound { looked_for: Vec<String> }, Unreadable { installed: Vec<String> }, TimedOut, Failed(Stage),
 }
 pub struct Install { pub what: String, pub command: Option<String> } // command for the known distributions
@@ -477,9 +480,11 @@ encodes for Vision; it is already compiled in through `eframe` and `arboard` and
 
 Starts the child with piped output, reads stdout and stderr on threads (limits: 64 MB, 64 KB), polls `try_wait` every
 15 ms, and kills the child on cancel or timeout (selection 2 min, recognition what is left of the 60 s). After the child
-exits it waits at most 200 ms for the readers and then uses what arrived. Without that limit, a helper process holding the
-pipe open blocks the read (§2.4). It returns exit status, stdout and stderr; `classify(tool, status, output)` is a pure
-function with the cases of §2.4 as its tests.
+exits it waits for the readers: 200 ms if nothing has arrived, else 2 s after the last byte. Without that limit, a helper
+process holding the pipe open blocks the read (§2.4). Where stdout is the picture, the area or the text, an end that never came is
+a failure, so that nothing is lost without a word. It returns exit status, stdout and stderr; `classify(tool, after, status,
+output)` is a pure function with the cases of §2.4 as its tests. On Linux the child ends with the app, also if that is killed
+(`PR_SET_PDEATHSIG`): `maim` keeps the pointer for itself as long as it runs.
 
 ### 5.7 The three systems
 
@@ -487,11 +492,14 @@ function with the cases of §2.4 as its tests.
 
 - Tool choice (pure: session type, desktop, what is on `PATH`): X11 → `maim`, `spectacle`, `gnome-screenshot`. Wayland →
   KDE: `spectacle`; GNOME: `gnome-screenshot`; otherwise `slurp` then `grim -g … -`. The first installed one is used; if
-  none, the message names the first of its row.
+  none, the message names the first of its row. `spectacle` gets `-i` (a process of its own): without it, a window of it that is
+  open already takes the request, and the picture never comes. An older one that doesn't know the option is started again without.
+  `gnome-screenshot` has no such option; if it ends within 600 ms without a file, the message says to close the open window.
 - `tesseract stdin stdout -l <codes> --psm 3 -c tessedit_create_tsv=1` (some language folders lack the config file `tsv`),
   picture as PGM on stdin, **`OMP_THREAD_LIMIT=1`** in the child's
   environment (§2.1). Confidence < 50 → `Bad`, < 70 → `Doubtful`.
-- `installed()` is `--list-langs` without `osd`, `*_vert` and `script/*`: they are not languages.
+- `installed()` is `--list-langs` without `osd`, `*_vert` and `script/*`: they are not languages. It gets 4 s, because nothing is
+  on the screen meanwhile. If no language is left, the message names the package of the user's language.
 
 **macOS**
 

@@ -350,6 +350,25 @@ pub fn install_tesseract(os_release: &str) -> Install {
     })
 }
 
+/// The language of the user, if Tesseract can read it, else English.
+pub fn install_language(wanted: &[String], os_release: &str) -> Install {
+    let names = wanted.iter().find_map(|code| find(code));
+    let names = names.map_or(&["eng"][..], |language| language.tesseract);
+    let what = "a language for Tesseract";
+    if family(os_release) == Some(Family::Suse) {
+        // The packages have other names in every version.
+        return install(what, "", |_| String::new());
+    }
+    install(what, os_release, |family| {
+        let package = |name: &&str| match family {
+            Family::Debian | Family::Suse => format!("tesseract-ocr-{}", name.replace('_', "-")),
+            Family::Fedora => format!("tesseract-langpack-{name}"),
+            Family::Arch => format!("tesseract-data-{name}"),
+        };
+        names.iter().map(package).collect::<Vec<_>>().join(" ")
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -500,5 +519,19 @@ mod tests {
             assert_eq!(install.what, "slurp and grim");
             assert_eq!(install.command, None);
         }
+        let language = |wanted, os| install_language(&codes(wanted), os).command;
+        assert_eq!(
+            language("zh en", ubuntu).unwrap(),
+            "sudo apt install tesseract-ocr-chi-sim tesseract-ocr-chi-tra"
+        );
+        assert_eq!(
+            language("de", fedora).unwrap(),
+            "sudo dnf install tesseract-langpack-deu"
+        );
+        assert_eq!(
+            language("", manjaro).unwrap(),
+            "sudo pacman -S tesseract-data-eng"
+        );
+        assert_eq!(language("de", suse), None);
     }
 }

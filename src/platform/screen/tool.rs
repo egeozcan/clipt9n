@@ -15,9 +15,11 @@ use std::time::{Duration, Instant};
 const MOST_OUTPUT: usize = 64 * 1024 * 1024;
 const MOST_MESSAGES: usize = 64 * 1024;
 const POLL: Duration = Duration::from_millis(15);
-/// How long the output may still arrive after the program has ended. A helper
-/// it started can hold the pipe open for minutes.
+/// How long to wait for (more) output after the program has ended. A helper
+/// it started can hold the pipe open for minutes. Only programs that write
+/// files are known to do that, and those say nothing.
 const LATE_OUTPUT: Duration = Duration::from_millis(200);
+const MORE_OUTPUT: Duration = Duration::from_secs(2);
 
 pub(super) struct Output {
     pub status: ExitStatus,
@@ -26,6 +28,20 @@ pub(super) struct Output {
     pub stdout: Vec<u8>,
     /// Only to be matched, never logged: it can contain paths and text.
     pub stderr: String,
+    /// Whether the output came to its end.
+    ended: bool,
+}
+
+impl Output {
+    /// All that the program wrote, or an error if some of it may be missing.
+    #[cfg_attr(all(target_os = "macos", not(test)), expect(dead_code))]
+    pub fn whole(self) -> Result<Vec<u8>, ToolError> {
+        if self.ended {
+            return Ok(self.stdout);
+        }
+        tracing::warn!("the output of a screen tool didn't end with it");
+        Err(ToolError::Failed)
+    }
 }
 
 #[derive(Debug)]
@@ -55,6 +71,7 @@ pub(super) fn run_tool(
     } else {
         Stdio::null()
     };
+    end_with_us(command);
     let child = command
         .stdin(stdin)
         .stdout(Stdio::piped())
@@ -88,8 +105,24 @@ pub(super) fn run_tool(
         }
         std::thread::sleep(POLL);
     };
-    // Nothing is ever sent: this returns when both readers have hung up.
-    let _ = readers.recv_timeout(LATE_OUTPUT);
+    let so_far = || {
+        let len = |b: &Mutex<Vec<u8>>| b.lock().unwrap_or_else(PoisonError::into_inner).len();
+        len(&stdout)
+    };
+    let mut seen = so_far();
+    let ended = loop {
+        let wait = if seen == 0 { LATE_OUTPUT } else { MORE_OUTPUT };
+        let wait = wait.min(deadline.saturating_duration_since(Instant::now()));
+        // Nothing is ever sent: this returns when both readers have hung up.
+        if readers.recv_timeout(wait) == Err(mpsc::RecvTimeoutError::Disconnected) {
+            break true;
+        }
+        let now = so_far();
+        if now == seen || cancelled.load(Ordering::Acquire) {
+            break false;
+        }
+        seen = now;
+    };
     let take = |buffer: &Mutex<Vec<u8>>| {
         std::mem::take(&mut *buffer.lock().unwrap_or_else(PoisonError::into_inner))
     };
@@ -97,8 +130,29 @@ pub(super) fn run_tool(
         status,
         stdout: take(&stdout),
         stderr: String::from_utf8_lossy(&take(&stderr)).into_owned(),
+        ended,
     })
 }
+
+/// If clipt9n is killed, nobody else ends the program, and one that lets the
+/// user drag keeps the pointer for itself.
+#[cfg(target_os = "linux")]
+pub(super) fn end_with_us(command: &mut Command) {
+    use std::os::unix::process::CommandExt;
+    // It is the thread that counts, not the process. This one waits for the
+    // program to end.
+    // SAFETY: runs in the child between fork and exec. `prctl` is a plain
+    // system call that takes no memory and no lock.
+    unsafe {
+        command.pre_exec(|| {
+            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
+            Ok(())
+        });
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn end_with_us(_: &mut Command) {}
 
 /// Ends the program on every way out.
 struct Running(Child);

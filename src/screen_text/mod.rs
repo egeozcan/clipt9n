@@ -190,6 +190,8 @@ pub enum ScreenTextError {
     NoAccess,
     NoCaptureTool(Install),
     NoTextEngine(Install),
+    /// Tesseract is there, but no language for it.
+    NoTextLanguage(Install),
     NoLanguages,
     NothingFound {
         looked_for: Vec<String>,
@@ -198,6 +200,8 @@ pub enum ScreenTextError {
         installed: Vec<String>,
     },
     TimedOut,
+    /// The window of the screenshot tool was open already.
+    ToolIsOpen,
     Failed(Stage),
 }
 
@@ -312,6 +316,9 @@ impl ScreenProblem {
             ),
             ScreenTextError::NoCaptureTool(tool) => install("A screenshot tool is missing", tool),
             ScreenTextError::NoTextEngine(tool) => install("Text recognition is missing", tool),
+            ScreenTextError::NoTextLanguage(language) => {
+                install("Text recognition has no language", language)
+            }
             ScreenTextError::NoLanguages => problem(
                 "Windows can't read text yet",
                 "Add a language with optical character recognition in Windows language \
@@ -344,6 +351,11 @@ impl ScreenProblem {
             ScreenTextError::TimedOut => {
                 problem("Reading took too long", "Try a smaller area.", None)
             }
+            ScreenTextError::ToolIsOpen => problem(
+                "The screen couldn't be read",
+                "Close the open screenshot window, then try again.",
+                None,
+            ),
             ScreenTextError::Failed(stage) => {
                 let what = match stage {
                     Stage::Capture => "screenshot tool",
@@ -483,6 +495,18 @@ mod tests {
         assert_eq!(shown.title, "Text recognition is missing");
         assert_eq!(shown.body, "Install maim, then try again.");
         assert_eq!(labels(&shown), ["Try again"]);
+        let language = Install {
+            what: "a language for Tesseract".into(),
+            command: Some("sudo apt install tesseract-ocr-eng".into()),
+        };
+        let shown = problem(ScreenTextError::NoTextLanguage(language), System::Linux);
+        assert_eq!(shown.title, "Text recognition has no language");
+        assert_eq!(
+            shown.body,
+            "Install a language for Tesseract, then try again: \
+             sudo apt install tesseract-ocr-eng"
+        );
+        assert_eq!(labels(&shown), ["Copy command", "Try again"]);
     }
 
     #[test]
@@ -494,6 +518,11 @@ mod tests {
         assert_eq!(
             (late.title, late.body.as_str()),
             ("Reading took too long", "Try a smaller area.")
+        );
+        let open = problem(ScreenTextError::ToolIsOpen, System::Linux);
+        assert_eq!(
+            open.body,
+            "Close the open screenshot window, then try again."
         );
         for (stage, what) in [
             (Stage::Capture, "The screenshot tool"),

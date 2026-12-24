@@ -74,8 +74,10 @@ fn problems() -> Vec<ScreenTextError> {
         },
         ScreenTextError::NoAccess,
         ScreenTextError::NoCaptureTool(install.clone()),
-        ScreenTextError::NoTextEngine(install),
+        ScreenTextError::NoTextEngine(install.clone()),
+        ScreenTextError::NoTextLanguage(install),
         ScreenTextError::NoLanguages,
+        ScreenTextError::ToolIsOpen,
         ScreenTextError::TimedOut,
         ScreenTextError::Failed(Stage::Recognise),
     ]
