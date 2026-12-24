@@ -140,8 +140,8 @@ pub(super) fn keep_height(ctx: &Context, model: &ResultModel, rows: Rows) {
 }
 
 /// Divide the body's `height`. If it is not enough, the Source block gets
-/// smaller first, then the warning, then the tools go. If there is no room
-/// for the Source row either, the tools get its place as long as they fit.
+/// smaller first, then the warning, then the tools go. Where only the tools
+/// or the closed Source row fit, the tools get the place: they do more.
 /// Without room for the warnings and the result, Copy would be off, so in
 /// the end the notice has one line only.
 pub(super) fn divide(ctx: &Context, model: &ResultModel, width: f32, height: f32) -> Rows {
@@ -159,29 +159,36 @@ pub(super) fn divide(ctx: &Context, model: &ResultModel, width: f32, height: f32
     let short_notice = left - notice < check + CARD_MIN;
     left -= if short_notice { line } else { notice };
 
+    let width = width - 2.0 * space::L;
+    let fits = |height| left - height >= check + CARD_MIN;
+    // Next to the Source row, which has room for the address, and without it.
+    let tools = model.tools.as_ref().zip(fixed.tools);
+    let tools = tools.map(|(tools, [all, local])| {
+        let alone = match tools.needs_room_for_note(ctx, width) {
+            true => (Shown::Local, local),
+            false => (Shown::All, all),
+        };
+        [(Shown::All, all), alone]
+    });
     let source_row = fixed
         .source_row
         // With room for a line of the source, or its button would go when
         // it is pressed.
-        .filter(|row| left >= check + CARD_MIN + row + space::S + SOURCE_BLOCK_MIN);
+        .filter(|row| fits(row + space::S + SOURCE_BLOCK_MIN))
+        .filter(|row| {
+            tools.is_none_or(|[(_, beside), (_, alone)]| fits(row + beside) || !fits(alone))
+        });
     let open = source_row.is_some() && source_open(ctx);
     left -= source_row.unwrap_or(0.0) + if open { space::S } else { 0.0 };
     let source_wanted = if open { SOURCE_BLOCK_WANTED } else { 0.0 };
 
-    let width = width - 2.0 * space::L;
-    let mut tools = Shown::None;
-    if let (Some(model), Some([all, local])) = (&model.tools, fixed.tools) {
-        // Behind the buttons or in the Source row.
-        let has_address = source_row.is_some() || !model.needs_room_for_note(ctx, width);
-        let (shown, tools_height) = match has_address {
-            true => (Shown::All, all),
-            false => (Shown::Local, local),
-        };
-        if left - tools_height >= check + CARD_MIN + source_wanted {
-            tools = shown;
-            left -= tools_height;
-        }
-    }
+    let tools = tools.map(|[beside, alone]| match source_row {
+        Some(_) => beside,
+        None => alone,
+    });
+    let tools = tools.filter(|(_, height)| left - height >= check + CARD_MIN + source_wanted);
+    let (tools, tools_height) = tools.unwrap_or_default();
+    left -= tools_height;
 
     let editing = model.tools.as_ref().is_some_and(|t| t.editing.is_some());
     let card = if editing {
@@ -780,6 +787,36 @@ mod tests {
             resize(&mut view, vec2(480.0, 520.0));
             assert!(!rows(&view, vec2(480.0, 520.0)).short_notice, "{case}");
             assert!(view.get_by_label(long).rect().height() > notice.height() - 0.5);
+        }
+    }
+
+    /// A window that gets higher takes no button away, not even for the
+    /// Source row.
+    #[test]
+    fn more_height_never_costs_the_tools() {
+        for (width, found) in [416.0, 464.0, 520.0]
+            .map(|w| [(w, 0), (w, 1), (w, 3)])
+            .concat()
+        {
+            let mut few = model(None);
+            let tools = few.tools.as_mut().unwrap();
+            (tools.previous, tools.next, tools.changes) = (None, None, None);
+            for model in [model(None), few] {
+                let model = ResultModel {
+                    check: CheckView::new(&findings(found), false),
+                    ..model
+                };
+                let mut view = view(model, vec2(width, 420.0));
+                let mut had = false;
+                for height in (240..=520).step_by(4) {
+                    let size = vec2(width, height as f32);
+                    resize(&mut view, size);
+                    let has = rows(&view, size).tools != Shown::None;
+                    assert!(has || !had, "{width}×{height}, {found} findings");
+                    had = has;
+                }
+                assert!(had);
+            }
         }
     }
 
