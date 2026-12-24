@@ -1,6 +1,0 @@
-[]
-Nächste Abfahrten
-06:12	Hamburg Hbf	Regionalzug nach Lübeck	Gleis 7a
-06:25	Berlin Gesundbrunnen	Schnellzug über Wittenberge	Gleis 14
-06:41	Kiel	Fällt heute aus	Gleis 5
-07:03	Köln Messe/Deutz	Umleitung über Münster, etwa 40 Minuten später	Gleis 11

@@ -327,7 +327,7 @@ pub fn draw(ui: &mut egui::Ui, model: &mut GlossaryModel) -> Option<GlossaryOutc
     // no window shortcut runs behind it.
     let modal = model.has_modal();
     let conflict_modal = model.conflict.as_ref().is_some_and(|c| c.confirm_reload);
-    if esc && !conflict_modal && !ctx.any_popup_open() {
+    if esc && !conflict_modal && !egui::Popup::is_any_open(ctx) {
         if model.confirm_discard {
             model.confirm_discard = false;
         } else if dirty {

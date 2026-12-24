@@ -1,8 +1,0 @@
-<body style="margin:0;background:#1e1e1e;font-family:'DejaVu Sans Mono',monospace;font-size:13px;line-height:19px;color:#d4d4d4;width:680px"><pre style="margin:10px"><span style="color:#858585"> 41</span>  <span style="color:#6a9955">// Wait until the queue is empty before closing the file,</span>
-<span style="color:#858585"> 42</span>  <span style="color:#6a9955">// otherwise the last entries would be lost.</span>
-<span style="color:#858585"> 43</span>  <span style="color:#569cd6">async function</span> <span style="color:#dcdcaa">flushAndClose</span>(queue, file) {
-<span style="color:#858585"> 44</span>    <span style="color:#c586c0">while</span> (queue.length > <span style="color:#b5cea8">0</span>) {
-<span style="color:#858585"> 45</span>      <span style="color:#c586c0">await</span> <span style="color:#dcdcaa">sleep</span>(<span style="color:#b5cea8">50</span>);
-<span style="color:#858585"> 46</span>    }
-<span style="color:#858585"> 47</span>    <span style="color:#c586c0">if</span> (!file.closed) file.<span style="color:#dcdcaa">close</span>(<span style="color:#ce9178">"done"</span>);
-<span style="color:#858585"> 48</span>  }</pre></body>

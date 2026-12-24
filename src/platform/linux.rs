@@ -89,9 +89,7 @@ mod tests {
     use super::*;
 
     /// With tray-icon's GTK backend this panics ("GTK has not been
-    /// initialized"), and the app runs without a tray icon. This module's
-    /// tests also run on other systems, where a tray icon is something else.
-    #[cfg(target_os = "linux")]
+    /// initialized"), and the app runs without a tray icon.
     #[test]
     fn the_tray_icon_needs_no_running_gui_toolkit() {
         let tray = crate::tray::TrayHandle::build(Default::default(), &egui::Context::default());

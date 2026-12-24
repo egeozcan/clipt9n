@@ -1,6 +1,7 @@
 //! Display geometry for work-area fitting, kept pure and cross-platform
 //! so the mixed-DPI math is tested on every host (the Windows backend
-//! only enumerates the monitors).
+//! only enumerates the monitors; on Linux `app::window` gets them from the
+//! window).
 
 /// One display: monitor and work rectangles in **physical** pixels
 /// (virtual-screen coordinates, `[left, top, right, bottom]`).
@@ -8,6 +9,23 @@
 pub(crate) struct MonitorRects {
     pub(crate) monitor: [i32; 4],
     pub(crate) work: [i32; 4],
+}
+
+impl MonitorRects {
+    /// A display whose panels nobody names: all of it counts as usable.
+    pub(crate) fn whole(position: (i32, i32), size: (u32, u32)) -> Self {
+        let end = |start: i32, length: u32| start.saturating_add_unsigned(length);
+        let monitor = [
+            position.0,
+            position.1,
+            end(position.0, size.0),
+            end(position.1, size.1),
+        ];
+        Self {
+            monitor,
+            work: monitor,
+        }
+    }
 }
 
 /// The work area of the monitor under `point`, in the **window's**
@@ -81,6 +99,17 @@ mod tests {
         let fallback = work_area_containing(&monitors, egui::pos2(-50.0, -50.0), 1.5).unwrap();
         assert_eq!(fallback, primary);
         assert!(work_area_containing(&[], egui::pos2(0.0, 0.0), 1.0).is_none());
+    }
+
+    #[test]
+    fn a_display_without_a_named_work_area_counts_as_a_whole() {
+        let monitors = [
+            MonitorRects::whole((0, 0), (1366, 768)),
+            MonitorRects::whole((1366, -200), (1920, 1080)),
+        ];
+        let second = work_area_containing(&monitors, egui::pos2(2000.0, 0.0), 1.0).unwrap();
+        assert_eq!(second.min, egui::pos2(1366.0, -200.0));
+        assert_eq!(second.max, egui::pos2(3286.0, 880.0));
     }
 
     /// 1920px 100% primary, 150% display from physical x=1920. A window

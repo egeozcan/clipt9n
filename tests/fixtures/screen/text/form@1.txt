@@ -1,7 +1,0 @@
-[]
-Create account
-Full name	[Ada Lovelace
-E-mail address	|ada@example.com
-Password	TU
-Country of residence	| United Kingdom
-The password must contain at least one special character. Create account

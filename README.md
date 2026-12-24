@@ -20,6 +20,7 @@ You can also work from a selection in another app:
 - Fix grammar without changing the meaning.
 - Rewrite text for clarity.
 - Run a custom instruction, such as "make this more formal" or "summarize in one sentence".
+- Add your own actions: another language or style, or an instruction you use often, each with its own shortcut and provider if you like.
 - Keep terminology consistent with a local glossary.
 - Reopen previous results from encrypted local history.
 - Use the menu bar when you do not want to use the keyboard shortcut.
@@ -27,12 +28,12 @@ You can also work from a selection in another app:
 ## How It Works
 
 1. Copy text from any app.
-2. Press `Cmd+Option+T`.
+2. Press `Cmd+Option+T` (`Ctrl+Alt+T` on Windows and Linux).
 3. Pick one of the numbered actions: press its number, or move with the arrow keys and press Enter.
 4. The result is copied back to your clipboard.
 5. Paste it wherever you need it.
 
-All eight actions are always visible. By default, slots `1`–`5` translate (English, Deutsch, Deutsch formal, Türkçe, Türkçe formal), slot `6` fixes grammar, slot `7` rewrites for clarity, and slot `8` opens an editor for a custom instruction. The picker also shows where your text will be sent (for example `Sends to api.anthropic.com`) before you choose.
+clipt9n comes with eight actions, and you can [change the list](#your-own-actions). By default, `1`–`5` translate (English, Deutsch, Deutsch formal, Türkçe, Türkçe formal), `6` fixes grammar, `7` rewrites for clarity, and `8` opens an editor for a custom instruction. The picker also shows where your text will be sent (for example `Sends to api.anthropic.com`) before you choose.
 
 Tick **Review before copying**, or hold `Shift` while you pick, to see the result before it reaches your clipboard. The review window offers **Copy**, **Later** and **Discard**.
 
@@ -45,6 +46,62 @@ While clipt9n is working, it shows an in-progress view with a cancel button. Can
 <img src="docs/images/translating.png" width="520" alt="clipt9n translating view">
 
 When the request finishes, clipt9n shows a metadata-only completion notification and copies the result to your clipboard.
+
+## Your Own Actions
+
+**Settings › Actions** holds the list the picker shows, in its order. The first nine actions run with one digit.
+
+- **Add action** makes a translation into any language ("German, informal" works too), an instruction of your own, or one of five ready-made ones such as **Shorten** or **Reply politely**.
+- Move an action with its buttons or `Alt+↑/↓`, duplicate it or delete it. **Undo** brings deleted ones back until you save, and **Restore standard actions** adds the missing ones of the eight.
+- With more than nine actions the picker gets a search field: type a few letters and press Enter. A digit runs the match with that number.
+
+**Result.** Each action copies its result, opens it in Review, or replaces the selection. Replacing needs a shortcut, because only then is the selection still where it was; from the picker such an action copies.
+
+**Shortcut.** An action's own shortcut runs it on the selected text without the picker, right after you save. If the text is long, clipt9n asks first. If nothing is selected, nothing is sent: the clipboard is not used instead. If another app already has the keys, Settings says so and the action still works in the picker.
+
+**Another provider or model.** An action can use another model, or another provider with a connection and a key of its own. The picker marks such actions with the address they send to. An action that can't reach its provider never falls back to your main one: it says what is missing. The `Cmd+Option+U` shortcut always uses your main provider and model.
+
+### The file
+
+Your list is in `actions.toml`, next to `config.toml`. clipt9n creates it when you change the list for the first time. You can also edit it by hand; it is read again the next time you open the picker or use a shortcut.
+
+```toml
+# The whole list, in order. A standard action that isn't here isn't in the picker.
+[[action]]
+id = "slot_2"             # language and code are in config.toml, [languages.slot_2]
+
+[[action]]
+id = "fix_grammar"        # also: rewrite, custom
+provider = "openai"
+model = "gpt-6-luna"
+
+[[action]]
+id = "kundenmail-de"
+name = "Kundenmail DE"
+does = "translate"        # translate, fix_grammar, rewrite, instruction or ask
+language = "German, friendly, formal address"
+code = "de"               # for the glossary and history
+output = "replace"        # copy, review or replace (not with ask)
+hotkey = { modifier = "cmd", option = true, shift = true, key = "K" }
+
+[[action]]
+id = "bullet-points"
+name = "Bullet points"
+does = "instruction"
+instruction = "Summarize the text in at most five bullet points, in its language."
+glossary = true           # add matching glossary terms
+
+[[connection]]            # for actions with provider = "openai"
+type = "openai"
+[connection.api_key]
+source = "keychain"       # keychain, file, or env with env_var
+```
+
+Keys are never in this file. An action with a mistake is switched off and keeps its place, so the digits of the others stay the same. If the whole file can't be read, clipt9n uses the last version that worked and says so in the picker.
+
+Saving in Settings rewrites the file. If that would drop comments, the old one is kept as `actions.toml.bak`; the same goes for `config.toml`.
+
+**Going back to 0.2.0** is safe: it ignores `actions.toml` and shows its eight actions with the languages in `config.toml`. Your list is there again after the next update.
 
 ## First Launch
 
@@ -144,6 +201,10 @@ custom — are good defaults, but you can replace any of them if you want
 different rules, a different tone, or extra instructions for your own
 work.
 
+A template is the text around every action of its kind; an
+[action](#your-own-actions) says which language or which instruction. Your
+own instructions use the custom template.
+
 ### Editing in the app
 
 Choose **Edit prompt templates…** from the menu bar, or launch
@@ -182,7 +243,7 @@ variables:
 | `{{ glossary_block }}` | all | Matching glossary terms, or empty |
 | `{{ source_language }}` | all | Detected source language in English (`German`), or `unknown` for short or mixed text |
 | `{{ target_language }}` | translate | The language you picked |
-| `{{ user_instruction }}` | custom | What you typed in slot 8 |
+| `{{ user_instruction }}` | custom | What you typed after choosing **Custom…**, or the instruction of your own action |
 
 A file that is missing means "use the built-in", so you only need the
 templates you actually changed.
@@ -251,7 +312,9 @@ so it never pastes blindly.
 session, clipt9n explicitly disables selected-text copy and inline replacement
 with an actionable error; clipboard-only translation remains available. Log in
 to an X11 session to use those automation shortcuts until a portal or
-compositor adapter is implemented.
+compositor adapter is implemented. The shortcuts of your own actions don't
+work there either; add one in your desktop's keyboard settings that runs
+`clipt9n --action <name>`, which works on the clipboard.
 
 ## Command Line Use
 
@@ -262,18 +325,21 @@ clipt9n --translate-to=de
 clipt9n --fix-grammar
 clipt9n --rewrite
 clipt9n --custom "make this more diplomatic"
+clipt9n --action "Kundenmail DE"
 ```
+
+`--action` runs one of [your actions](#your-own-actions) by name or id, with its own provider and key. The result is always copied. The other options always use your main provider, whatever is in your list.
 
 ## Configuration
 
 Pick **Settings…** from the menu bar to edit the configuration in a window:
-provider and model, the API key and where it is stored, the five language
-slots, all four hotkeys, and the prompt/glossary/history behavior.
+provider and model, the API key and where it is stored, your actions and
+their languages, all four hotkeys, and the prompt/glossary/history behavior.
 
 Saving applies immediately — the provider is rebuilt in place, so a new
 key or model takes effect on the next translation. Two changes need a
-relaunch and say so in the window: hotkey edits (registered once at
-startup) and turning history on. Turning history off stops recording at once.
+relaunch and say so in the window: edits on the Hotkeys page (registered
+once at startup) and turning history on. Shortcuts of actions work at once. Turning history off stops recording at once.
 
 **Appearance.** clipt9n follows your system's light or dark appearance by
 default; choose **Settings › Appearance › Theme** (`[ui] theme = "system" |
@@ -284,7 +350,7 @@ windows you can move, resize and close (macOS and Windows; on Linux they keep
 the borderless style with a Close button). Closing a window with unsaved
 changes asks first.
 
-If `config.toml`, the glossary or a template file is changed on disk while
+If `config.toml`, `actions.toml`, the glossary or a template file is changed on disk while
 its editor is open, clipt9n will not overwrite it silently: it shows the
 conflict and lets you reload, overwrite or copy your version.
 
@@ -399,4 +465,4 @@ To remove local data as well, delete the config folder:
 rm -rf "$HOME/Library/Application Support/clipboard-translator"
 ```
 
-This removes settings, glossary files, history, and locally stored keys.
+This removes settings, your actions, glossary files, history, and locally stored keys.

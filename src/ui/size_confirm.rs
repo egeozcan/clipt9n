@@ -8,7 +8,6 @@
 use egui::text::{LayoutJob, TextFormat, TextWrapping};
 use egui::{pos2, vec2, Align, FontId, Layout, Rect, Sense, Stroke, StrokeKind, UiBuilder};
 
-use crate::ui::prompt::SourceKind;
 use crate::ui::theme::{self, size, space, text, RADIUS_CARD};
 use crate::ui::widgets::{self, Icon, Kind, Tone};
 
@@ -28,8 +27,10 @@ pub struct SizeConfirmModel {
     pub destination: String,
     /// The result will be reviewed before it's copied.
     pub review: bool,
-    /// Where the text comes from.
-    pub source: SourceKind,
+    /// The action was asked to replace the selection.
+    pub replaces: bool,
+    /// The source is selected text (vs. the clipboard).
+    pub selection: bool,
     /// Over the size threshold (the "Large …" banner). A retry whose
     /// origin changed asks even when it isn't.
     pub large: bool,
@@ -83,10 +84,10 @@ pub fn thousands(n: usize) -> String {
 pub fn banner_text(model: &SizeConfirmModel) -> String {
     format!(
         "Large {} — {} characters",
-        match model.source {
-            SourceKind::Selection => "selection",
-            SourceKind::Clipboard => "clipboard",
-            SourceKind::Screen => "screen text",
+        if model.selection {
+            "selection"
+        } else {
+            "clipboard"
         },
         thousands(model.char_count)
     )
@@ -100,6 +101,10 @@ pub fn result_line(review: bool) -> &'static str {
         "Result is copied to your clipboard"
     }
 }
+
+/// The same for a selection that was to be replaced: with this window
+/// open, the focus isn't there any more.
+const NOT_REPLACED: &str = "The selection stays as it is. The result is copied to your clipboard";
 
 /// What the last frame of confirmation `confirm_id` measured.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -269,16 +274,18 @@ fn body(ui: &mut egui::Ui, model: &SizeConfirmModel) -> bool {
         // The window size and Send both follow this; settle next frame.
         ui.ctx().request_repaint();
     }
+    let result = if model.replaces && !model.review {
+        NOT_REPLACED
+    } else {
+        result_line(model.review)
+    };
     ui.scope_builder(
         UiBuilder::new()
             .max_rect(line.shrink2(vec2(space::L, 0.0)))
             .layout(Layout::right_to_left(Align::Center)),
         |ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
-            ui.add(
-                egui::Label::new(text::small(result_line(model.review)).color(p.ink_3))
-                    .selectable(false),
-            );
+            ui.add(egui::Label::new(text::small(result).color(p.ink_3)).selectable(false));
             widgets::icon(
                 ui,
                 if model.review { Icon::Eye } else { Icon::Copy },
@@ -352,10 +359,8 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(banner_text(&m), "Large clipboard — 4,560 characters");
-        m.source = SourceKind::Selection;
+        m.selection = true;
         assert_eq!(banner_text(&m), "Large selection — 4,560 characters");
-        m.source = SourceKind::Screen;
-        assert_eq!(banner_text(&m), "Large screen text — 4,560 characters");
         assert_eq!(result_line(false), "Result is copied to your clipboard");
         assert_eq!(
             result_line(true),
@@ -372,7 +377,8 @@ mod tests {
             action_label: "Translate to English".into(),
             destination: "api.anthropic.com".into(),
             review: false,
-            source: SourceKind::Clipboard,
+            replaces: false,
+            selection: false,
             large: true,
             origin_change: None,
             confirm_id: 0,

@@ -14,7 +14,6 @@ use crate::desktop_io::ClipboardPrint;
 use crate::error::TranslateError;
 use crate::translator::Action;
 use crate::ui::held::{HeldListOutcome, ProblemOutcome};
-use crate::ui::prompt::SourceKind;
 use crate::ui::result::{ResultOutcome, CLIPBOARD_CHANGED, COPY_FAILED};
 use crate::ui::size_confirm::SizeConfirmOutcome;
 
@@ -41,7 +40,21 @@ pub(super) fn job(source: &str, review: bool) -> Job {
         origin: default_origin(),
         connection: crate::config::Config::default().connection_id(),
         held_id: None,
+        action_id: "slot_1".into(),
+        cfg: Arc::default(),
+        remember: true,
+        replaces: false,
     }
+}
+
+/// What Send in the Custom editor builds.
+fn custom_job(app: &ClipApp, action: Action) -> Job {
+    let request = super::held::Request {
+        action,
+        action_label: "Custom prompt".into(),
+        overlay_label: "…".into(),
+    };
+    app.job_for_current_source(&app.standard_run(8).unwrap(), request, false)
 }
 
 /// Where the default config sends requests (the job fixture's origin).
@@ -52,7 +65,7 @@ fn default_origin() -> String {
         .origin_full()
 }
 
-pub(super) fn new_app() -> (tempfile::TempDir, ClipApp, Arc<Mutex<FakeDesktop>>) {
+fn new_app() -> (tempfile::TempDir, ClipApp, Arc<Mutex<FakeDesktop>>) {
     let dir = tempfile::tempdir().unwrap();
     let glossary_path = dir.path().join("glossary.toml");
     std::fs::write(&glossary_path, "").unwrap();
@@ -111,7 +124,7 @@ fn blur(app: &mut ClipApp) {
     focus(app, false);
 }
 
-pub(super) fn held_kinds(app: &ClipApp) -> Vec<&'static str> {
+fn held_kinds(app: &ClipApp) -> Vec<&'static str> {
     app.held
         .iter()
         .map(|h| match &h.kind {
@@ -181,7 +194,7 @@ fn a_custom_send_never_becomes_the_inline_target() {
     let custom = Action::Custom {
         instruction: "shout".into(),
     };
-    let job = app.job_for_current_source(8, custom, "Custom prompt".into(), "…".into(), false);
+    let job = custom_job(&app, custom);
     app.submit_job(&ctx(), job, None, None);
     assert!(matches!(app.app_state, AppState::Translating { .. }));
     assert_eq!(app.state.last_slot, Some(2));
@@ -260,7 +273,7 @@ fn blur_on_review_result_holds_it_as_later() {
 
 #[test]
 fn blur_state_table() {
-    let blur_action = |state: &AppState| super::held::blur_action(state, SourceKind::Clipboard);
+    use super::held::blur_action;
     let custom = crate::ui::custom_prompt::CustomPromptModel::default();
     let confirm = |custom_draft| AppState::ConfirmingSize {
         job: job("x", false),
@@ -341,7 +354,7 @@ fn cancel_on_a_size_confirm_from_custom_returns_to_the_draft() {
     let action = Action::Custom {
         instruction: "be brief".into(),
     };
-    let job = app.job_for_current_source(8, action, "Custom prompt".into(), "…".into(), false);
+    let job = custom_job(&app, action);
     app.submit_job(&ctx(), job, Some(draft), None);
     assert!(matches!(
         app.app_state,
@@ -1061,6 +1074,7 @@ fn after_an_inline_401_the_next_hotkey_works() {
     app.app_state = AppState::TranslatingInline {
         gen: GEN,
         action_label: "Translate to English".into(),
+        provider_model: String::new(),
         started_at: std::time::Instant::now(),
         target: target.clone(),
         visible: false,
@@ -1101,6 +1115,7 @@ fn inline_success_writes_and_pastes() {
     app.app_state = AppState::TranslatingInline {
         gen: GEN,
         action_label: "Translate to English".into(),
+        provider_model: String::new(),
         started_at: std::time::Instant::now(),
         target: target.clone(),
         visible: false,
@@ -1763,7 +1778,7 @@ pub(super) fn frame_focus(
 }
 
 /// Tab (one press per frame) until the control labelled `label` has focus.
-pub(super) fn tab_to(app: &mut ClipApp, ctx: &egui::Context, label: &str) {
+fn tab_to(app: &mut ClipApp, ctx: &egui::Context, label: &str) {
     let tab = |pressed| key_event(egui::Key::Tab, pressed, egui::Modifiers::NONE);
     for _ in 0..30 {
         if frame_focus(app, ctx, vec![tab(true), tab(false)]).as_deref() == Some(label) {
@@ -1884,7 +1899,8 @@ fn the_hide_dialog_names_the_registered_shortcut() {
     let AppState::ConfirmingTrayHide { model } = &app.app_state else {
         panic!("{}", app.app_state.label());
     };
-    assert_eq!(model.hotkey_display.as_deref(), Some("Cmd+Option+K"));
+    let registered = crate::config::hotkey_combo_display("cmd", true, false, "K");
+    assert_eq!(model.hotkey_display, Some(registered));
 
     app.prompt_hotkey_id = None;
     app.selection_hotkey_id = Some(2);
@@ -1963,7 +1979,7 @@ fn holding_space_on_a_glossary_trash_button_deletes_only_that_row() {
 }
 
 /// One frame in which the native close button (⌘W / title bar) is hit.
-pub(super) fn native_close(app: &mut ClipApp, ctx: &egui::Context) {
+fn native_close(app: &mut ClipApp, ctx: &egui::Context) {
     let mut input = egui::RawInput::default();
     input.viewports.insert(
         egui::ViewportId::ROOT,

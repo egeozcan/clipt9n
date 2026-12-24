@@ -8,9 +8,9 @@ use std::sync::{mpsc, Arc, Mutex, RwLock};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use global_hotkey::{GlobalHotKeyEvent, HotKeyState};
 
 use super::AppState;
-use crate::screen_text::{ReadControl, ReadRequest, ScreenAccess, ScreenReader, ScreenText};
 
 struct NoopProvider;
 
@@ -73,6 +73,11 @@ pub(super) struct FakeDesktop {
     /// The clipboard *before* the copy holds delayed-rendered text: the
     /// first read of it renders it and advances the revision once.
     pub(super) initial_delayed_render: bool,
+    /// How often the app pressed the copy keys.
+    pub(super) captures: usize,
+    /// The shortcut the system sees when the app next presses its copy or
+    /// paste keys, while the user still holds modifiers.
+    pub(super) fires: Option<(crossbeam_channel::Sender<GlobalHotKeyEvent>, u32)>,
 }
 
 impl Default for FakeDesktop {
@@ -97,6 +102,8 @@ impl Default for FakeDesktop {
             torn_read: false,
             delayed_render: false,
             initial_delayed_render: false,
+            captures: 0,
+            fires: None,
         }
     }
 }
@@ -106,6 +113,15 @@ impl FakeDesktop {
     pub(super) fn external_copy(&mut self, text: &str) {
         self.text = Some(text.to_string());
         self.revision = self.revision.map(|r| r + 1);
+    }
+
+    /// The app pressed keys itself.
+    fn own_keys(&mut self) {
+        if let Some((system, id)) = self.fires.take() {
+            for state in [HotKeyState::Pressed, HotKeyState::Released] {
+                system.send(GlobalHotKeyEvent { id, state }).unwrap();
+            }
+        }
     }
 
     /// A late copy by the copied-from app lands now.
@@ -178,6 +194,8 @@ impl crate::desktop_io::DesktopClipboard for FakeCapture {
 impl crate::platform::Platform for FakeCapture {
     fn copy_selection_to_clipboard(&self) -> Result<(), crate::error::TranslateError> {
         let mut d = self.0.lock().unwrap();
+        d.captures += 1;
+        d.own_keys();
         if d.late_selection {
             d.pending_selection = d.selection.clone();
         } else if let Some(selection) = d.selection.clone() {
@@ -303,69 +321,9 @@ impl crate::desktop_io::DesktopIo for FakeDesktopIo {
         let mut d = self.0.lock().unwrap();
         if d.disposition == crate::desktop_io::PasteDisposition::Pasted {
             d.pastes += 1;
+            d.own_keys();
         }
         Ok(d.disposition)
-    }
-}
-
-/// What a [`FakeReader`] answers, and what it was asked.
-#[derive(Default)]
-pub(super) struct FakeScreen {
-    /// macOS without the permission.
-    pub(super) no_access: bool,
-    /// Outcomes of the next readings. Without one, the user is still choosing
-    /// the area until the reading is cancelled.
-    pub(super) results:
-        std::collections::VecDeque<Result<ScreenText, crate::screen_text::ScreenTextError>>,
-    pub(super) requests: Vec<ReadRequest>,
-    /// Readings that were cancelled while the user was choosing.
-    pub(super) stopped: usize,
-    pub(super) asked_for_access: usize,
-    pub(super) opened_languages: usize,
-}
-
-#[derive(Clone, Default)]
-pub(super) struct FakeReader(pub(super) Arc<Mutex<FakeScreen>>);
-
-impl ScreenReader for FakeReader {
-    fn access(&self) -> ScreenAccess {
-        if self.0.lock().unwrap().no_access {
-            ScreenAccess::Missing
-        } else {
-            ScreenAccess::Allowed
-        }
-    }
-
-    fn request_access(&self) {
-        self.0.lock().unwrap().asked_for_access += 1;
-    }
-
-    fn open_language_settings(&self) -> Result<(), crate::error::TranslateError> {
-        self.0.lock().unwrap().opened_languages += 1;
-        Ok(())
-    }
-
-    fn read(
-        &self,
-        request: &ReadRequest,
-        control: &ReadControl,
-    ) -> Result<ScreenText, crate::screen_text::ScreenTextError> {
-        let next = {
-            let mut fake = self.0.lock().unwrap();
-            fake.requests.push(request.clone());
-            fake.results.pop_front()
-        };
-        if let Some(result) = next {
-            if result != Err(crate::screen_text::ScreenTextError::Cancelled) {
-                control.captured();
-            }
-            return result;
-        }
-        while !control.is_cancelled() {
-            std::thread::sleep(Duration::from_millis(1));
-        }
-        self.0.lock().unwrap().stopped += 1;
-        Err(crate::screen_text::ScreenTextError::Cancelled)
     }
 }
 
@@ -399,6 +357,10 @@ pub(super) fn test_app(glossary_path: PathBuf) -> super::ClipApp {
         state_path,
         state: crate::state::State::default(),
         provider: Some(Arc::new(NoopProvider)),
+        actions: crate::actions::Actions::standard(),
+        actions_stamp: None,
+        actions_problem: None,
+        providers: Default::default(),
         templates: Arc::new(crate::llm::templates::Templates::built_in()),
         job_abort: None,
         glossary: Arc::new(RwLock::new(crate::glossary::Glossary::empty())),
@@ -406,6 +368,8 @@ pub(super) fn test_app(glossary_path: PathBuf) -> super::ClipApp {
         glossary_malformed: std::sync::atomic::AtomicBool::new(true),
         runtime,
         hotkey_rx,
+        hotkey_backlog: Default::default(),
+        own_keys_at: None,
         result_tx,
         result_rx,
         // Never the real clipboard in tests.
@@ -414,8 +378,7 @@ pub(super) fn test_app(glossary_path: PathBuf) -> super::ClipApp {
         history: None,
         history_disabled: Arc::new(std::sync::atomic::AtomicBool::new(true)),
         startup_hotkeys: crate::config::HotkeyConfig::default(),
-        // Never the real screen in tests.
-        screen: super::screen::ScreenState::new(Arc::new(FakeReader::default())),
+        action_hotkeys: Default::default(),
         history_warned: std::sync::atomic::AtomicBool::new(false),
         secrets: Box::new(crate::secrets::EnvSecrets::new("CLIPT9N_TEST_KEY")),
         tray: None,
@@ -434,6 +397,7 @@ pub(super) fn test_app(glossary_path: PathBuf) -> super::ClipApp {
         has_been_focused: false,
         initial_focus_pending: false,
         picker_focus: None,
+        picker_search: Default::default(),
         dispatch_gen: 0,
         last_translation_at: None,
         size_confirm_seq: 0,
@@ -445,6 +409,8 @@ pub(super) fn test_app(glossary_path: PathBuf) -> super::ClipApp {
         last_sent_visible: None,
         last_sent_on_top: Some(true),
         last_sent_size: None,
+        displays: Vec::new(),
+        settling: None,
         last_chrome: None,
         frame_insets: None,
         fullscreen_exit_at: None,

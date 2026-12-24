@@ -15,7 +15,7 @@ fn main() -> anyhow::Result<()> {
     init_tracing();
     let cli = Cli::parse();
 
-    if cli.action_or_none().is_some() {
+    if cli.is_cli() {
         // CLI mode (M1 behavior): one-shot translation, then exit.
         let rt = tokio::runtime::Runtime::new()?;
         rt.block_on(clipt9n::run())?;
@@ -337,6 +337,7 @@ fn main() -> anyhow::Result<()> {
                 accessibility_revoked,
                 hotkey_in_use,
             );
+            app.attach_hotkeys(Box::new(manager));
             app.install_glossary_reload(glossary_reload_tx);
             if glossary_malformed_at_startup {
                 app.set_glossary_malformed(true);
@@ -405,7 +406,6 @@ fn main() -> anyhow::Result<()> {
     )
     .map_err(|e| anyhow::anyhow!("eframe: {e}"))?;
 
-    drop(manager);
     Ok(())
 }
 
@@ -476,6 +476,7 @@ mod tests {
             fix_grammar: false,
             rewrite: false,
             custom: None,
+            action_name: None,
             show_tray: false,
             config_path: Some(cfg_path.clone()),
             settings: false,
