@@ -148,6 +148,7 @@ What the automated tests can't cover: input methods, screen readers and real key
 | macOS, Windows, Linux | Use a Dvorak or Turkish F layout, then a Russian or Greek one | The letters on the buttons work: by what the key writes, or where the Latin letter is | [ ] |
 | macOS, Windows, Linux | Open Review, disconnect the network and press `S` | The window grows for the notice, stays on the screen and doesn't jump; the text is unchanged | [ ] |
 | macOS | Edit a result, then press `Cmd+S`, `Cmd+E` and `Cmd+F` with the editor closed | Nothing happens | [ ] |
+| macOS (VoiceOver), Windows (NVDA) | Open a result with two warnings and solve one of them in the editor | After a pause the other one is read out; the cursor stays where it was | [ ] |
 
 ## Long text and warnings matrix
 

@@ -633,9 +633,7 @@ pub(super) fn result_summary(damaged: bool) -> &'static str {
 pub(super) fn notification_body(item: &HeldWork, banner: Option<&str>) -> String {
     let label = &item.job.action_label;
     match &item.kind {
-        HeldKind::Result { findings, .. } if !findings.is_empty() => {
-            crate::notify::check_body(label)
-        }
+        HeldKind::Result { .. } if item.is_damaged() => crate::notify::check_body(label),
         HeldKind::Problem { cause, .. } => {
             let kept = item.job.finished_parts();
             let kept = kept.map(|parts| format!("{parts} kept in Held work"));

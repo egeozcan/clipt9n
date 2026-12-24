@@ -89,7 +89,8 @@ For Fix grammar, Rewrite and Custom (against the source) and after a refinement 
 | Undo | Text undo in the editor, and `Previous version`. **The version it leaves is kept and offered beside it: `Your edits  B`** (`Newer text  B` after a refinement). B always goes to the version that was left, so B twice changes nothing; the icon goes further back, so every version stays reachable. **The order is the one in which they were last on screen** when the newest was made: Fix grammar → `S` → `B` → edit → `B` shows the text that was edited, and only then the short one. |
 | Edit or refinement of an older version | Becomes the newest version. Each opening of the editor in which something is typed makes one. None is dropped before Copy or Discard. |
 | Another text appears after a key | A short live text for screen readers: `Fix grammar, 4 changes`, `Shorter`, `Your edit`. |
-| Flagged result, edited | The checks run again 400 ms after the last key. Solved problems leave the banner; none are added. |
+| Flagged result, edited | The checks run again 400 ms after the last key, and at once when the editor closes, the text is copied or the window is left. Solved problems leave the banner; none are added; what can't be judged any more stays. Each version has its own warnings, so `B` brings them back, and held work says `Check result` for the version last shown. |
+| Flagged result, refined | The reply is compared with the text on screen, not with the source: a shorter text may lack numbers. What was wrong with that text and still is stays in the banner, because the source still has it. New ones: only leftovers of the chat format and an unknown end. |
 | Formatted result (native-selection), edited or refined | Copies plain text; the Source row says `Copies without formatting`. |
 | `Shorter`, `More formal` | The usual progress window, one request, then Review with the new version. Cancel: Review as it was. |
 | Refinement failed | Review as it was, banner `Couldn't change the text: the connection to api.anthropic.com failed. Your text is unchanged.` It goes with the next edit, version or refinement, or with its button. |
@@ -113,10 +114,10 @@ Copy and Enter work only while everything in the body fits (`copy_enabled`, `ui/
 - **Wanted height** when Review opens = the fixed rows + the measured banner (`widgets::banner_height`) + tools + memory line
   + Source block if open + **160 pt for the text**, at least 420 pt, at most the work area. The window grows when a banner
   appears and never shrinks while open. Opening Source later takes 92 pt of the 160; more than the 48 pt minimum is left.
-- It replaces `REVIEW_SIZE` and the `CHECKED_REVIEW_SIZE` of checked-translations, **which must not add it again** if it
-  comes later.
-- **If the screen is too small,** rows give way in this order: Source block from 84 to 40 pt, tools row, memory line.
-  What remains is today's layout, with the text instead of Changes, as nothing could switch back. By font widths the tools
+- It replaces `REVIEW_SIZE`.
+- **If the screen is too small,** rows give way in this order: Source block from 84 to 40 pt, the check banner down to one line,
+  tools row, memory line. What remains is today's layout, where the Source row can go, too; then the tools get its place if
+  they fit. It is shown with the text instead of Changes, as nothing could switch back. By font widths the tools
   row fits one line at 520 pt, also with `Your edits  B` (about 480 of 488 pt), but only with borderless buttons and the
   letters as plain text, not key caps. Narrower, it wraps; its measured height counts.
 
@@ -129,7 +130,7 @@ Worst case: Source open, a memory line, and a check banner whose long German ter
 | same, 125 % text and 125 % system scaling | 440 | 52 | tools; Source at 40 | on | **off** |
 
 **The test:** for every height from 200 to 760 pt, widths 416 and 520, no banner / copy failed / check / both, Source open or
-closed, from Part B on also with a memory line: *if Copy is on in today's layout, it is on in the new one*. As arithmetic it holds in
+closed, the list of findings open, from Part B on also with a memory line: *if Copy is on in today's layout, it is on in the new one*. As arithmetic it holds in
 all 17,920 cases; A5 runs it on the real layout, for every eighth height.
 
 ## 3. Part B: what the user sees
@@ -408,7 +409,9 @@ pub fn spoken(diff: &Diff<'_>) -> String;    // without the heading, which the v
 pub struct Draft { pub newer: Vec<Version>, pub shown: usize, left: Option<usize>, pub changes: bool, pub editing: bool,
                    session: EditorSession }
 // `newer` only grows, except that an edit that was taken back leaves no version; 0 = the first result. Part B adds `remember: Option<bool>`: None = no tick was shown
-pub struct Version { pub text: String, pub made_from: usize, pub refined: bool }    // A6 adds findings and html
+pub struct Version { pub text: String, pub made_from: usize, pub refined: Option<String>, findings: Option<Vec<Finding>> }
+// findings: None = those of `made_from`. With native-selection also html.
+// src/app/recheck.rs: which findings about a text are still true after a change by the user or by the service
 // Draft also has `failure: Option<String>`: why the last refinement didn't work.
 // A refinement carries its item in `retry_of` of AppState::Translating and ConfirmingSize; its kind tells the two apart.
 
@@ -551,7 +554,7 @@ Each step compiles, lints and passes on its own. *Checked* = types needed from c
 | A3 | `Changes` | **none** |
 | A4 | Refinements as Custom jobs, `retry_of`, size question, glossary terms | **none** |
 | A5 | `wanted_height`, giving way, the height test | **none**; `ResultModel.check` is one more banner text |
-| A6 | Checks after edits; `Version` keeps findings and, with native-selection, `html` | `Finding`, `Issue`, `Scope`, `check()`, `Output.findings` |
+| A6 | Checks after edits and refinements; `Version` keeps findings and, once native-selection has it, `html` | `Finding`, `Issue`, `Scope`, `check()`, `Translated.findings` |
 | A7 | README, CHANGELOG, TESTING.md. **Release** | none |
 
 **Part B**

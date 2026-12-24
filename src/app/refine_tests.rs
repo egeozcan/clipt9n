@@ -640,6 +640,18 @@ fn only_a_notice_that_still_holds_stays() {
     assert!(review.labels().iter().any(|label| label == COPY_FAILED));
 }
 
+/// What was finished of a long text says nothing about this request: its
+/// progress window would begin at the end.
+#[test]
+fn a_refinement_counts_its_own_parts() {
+    let mut review = Review::of("Hello");
+    let first = std::sync::Arc::clone(&review.item().job.parts);
+    review.letter('s');
+    assert!(!std::sync::Arc::ptr_eq(&first, &request(&review.app).parts));
+    review.answer(Ok("Hi"));
+    assert!(std::sync::Arc::ptr_eq(&first, &review.item().job.parts));
+}
+
 /// A held Problem is retried as before: it never becomes a version.
 #[test]
 fn a_retried_problem_is_no_refinement() {

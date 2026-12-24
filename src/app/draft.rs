@@ -6,7 +6,9 @@
 //! is what the user saw before.
 
 use std::borrow::Cow;
+use std::time::Instant;
 
+use crate::checks::Finding;
 use crate::diff;
 use crate::translator::Action;
 use crate::ui::widgets::EditorSession;
@@ -35,6 +37,9 @@ pub(super) struct Draft {
     pub(super) editing: bool,
     /// The user changed it since then: the shown version is this edit.
     typed: bool,
+    /// When the newest version, which the user has changed, is to be
+    /// compared with its source again.
+    pub(super) check_at: Option<Instant>,
     /// Why the service couldn't change the text, until the user goes on.
     pub(super) failure: Option<String>,
     session: EditorSession,
@@ -49,6 +54,9 @@ pub(super) struct Version {
     pub(super) refined: Option<String>,
     /// What was changed is marked while it is on screen.
     marks: bool,
+    /// What looks damaged in it. `None`: the same as in the version it was
+    /// made from.
+    findings: Option<Vec<Finding>>,
     /// [`Draft::order`] before it was made.
     order_before: Vec<usize>,
 }
@@ -104,7 +112,7 @@ impl Draft {
         }
     }
 
-    fn version<'a>(&'a self, version: usize, first: &'a str) -> &'a str {
+    pub(super) fn version<'a>(&'a self, version: usize, first: &'a str) -> &'a str {
         version
             .checked_sub(1)
             .and_then(|at| self.newer.get(at))
@@ -116,21 +124,54 @@ impl Draft {
         self.version(self.shown, first)
     }
 
-    /// The user changed the shown text to `text`.
-    pub(super) fn edit(&mut self, first: &str, text: &str) {
+    /// What looks damaged in the shown text; `first` is what does in the
+    /// first result.
+    pub(super) fn findings<'a>(&'a self, first: &'a [Finding]) -> &'a [Finding] {
+        self.findings_of(self.shown, first)
+    }
+
+    pub(super) fn findings_of<'a>(
+        &'a self,
+        mut version: usize,
+        first: &'a [Finding],
+    ) -> &'a [Finding] {
+        while let Some(newer) = version.checked_sub(1).and_then(|at| self.newer.get(at)) {
+            if let Some(findings) = &newer.findings {
+                return findings;
+            }
+            version = newer.made_from;
+        }
+        first
+    }
+
+    pub(super) fn set_findings(&mut self, version: usize, findings: Vec<Finding>) {
+        if let Some(newer) = version.checked_sub(1).and_then(|at| self.newer.get_mut(at)) {
+            newer.findings = Some(findings);
+        }
+    }
+
+    /// The user changed the shown text to `text`. Returns whether they did.
+    pub(super) fn edit(&mut self, first: &str, text: &str) -> bool {
         let now = self.text(first);
         if now == text || editable(now) == text {
-            return;
+            return false;
         }
         if self.typed {
             self.newer[self.shown - 1].text = text.into();
         } else {
-            self.push(text.into(), None, self.changes());
+            self.push(text.into(), None, self.changes(), None);
             self.typed = true;
         }
+        true
     }
 
-    fn push(&mut self, text: String, refined: Option<String>, marks: bool) {
+    fn push(
+        &mut self,
+        text: String,
+        refined: Option<String>,
+        marks: bool,
+        findings: Option<Vec<Finding>>,
+    ) {
         let made_from = self.shown;
         self.visit(made_from);
         self.shown = self.newer.len() + 1;
@@ -140,6 +181,7 @@ impl Draft {
             made_from,
             refined,
             marks,
+            findings,
             order_before: std::mem::replace(&mut self.order, self.visits.clone()),
         });
         self.left = None;
@@ -152,8 +194,9 @@ impl Draft {
 
     /// The service changed the shown text to `text`, asked for `refinement`.
     /// The text is new to the user: it is there to be read, without marks.
-    pub(super) fn refined(&mut self, text: String, refinement: &str) {
-        self.push(text, Some(refinement.into()), false);
+    /// `findings` is what looks damaged in it.
+    pub(super) fn refined(&mut self, text: String, refinement: &str, findings: Vec<Finding>) {
+        self.push(text, Some(refinement.into()), false, Some(findings));
         self.typed = false;
     }
 
@@ -167,6 +210,7 @@ impl Draft {
         if editable(self.version(edit.made_from, first)) == edit.text {
             self.visits.retain(|version| *version != self.shown);
             self.shown = edit.made_from;
+            self.check_at = None;
             if let Some(edit) = self.newer.pop() {
                 self.order = edit.order_before;
             }
@@ -322,7 +366,7 @@ mod tests {
         };
         draft.edit(FIRST, "edited");
         assert_eq!(with(&draft), "a source");
-        draft.refined("shorter".into(), "Shorter");
+        draft.refined("shorter".into(), "Shorter", Vec::new());
         assert_eq!(with(&draft), "edited");
         draft.edit(FIRST, "shorter, edited");
         assert_eq!(with(&draft), "edited");
@@ -362,7 +406,7 @@ mod tests {
     #[test]
     fn editing_an_older_version_loses_none() {
         let mut draft = edited(&["second"]);
-        draft.refined("third, refined".into(), "Shorter");
+        draft.refined("third, refined".into(), "Shorter", Vec::new());
         let field = draft.field_id();
         draft.show(1);
         assert_ne!(draft.field_id(), field);
@@ -387,7 +431,7 @@ mod tests {
     #[test]
     fn a_refined_text_is_not_overwritten_by_an_edit() {
         let mut draft = Draft::default();
-        draft.refined("shorter".into(), "Shorter");
+        draft.refined("shorter".into(), "Shorter", Vec::new());
         draft.edit(FIRST, "shorter still");
         assert_eq!(texts(&draft), ["shorter", "shorter still"]);
         assert_eq!(draft.newer[1].made_from, 1);
@@ -410,7 +454,7 @@ mod tests {
         switch(&mut draft);
         assert_eq!(draft.shown, 0, "there is only one");
         for text in ["a", "b", "c"] {
-            draft.refined(text.into(), "Shorter");
+            draft.refined(text.into(), "Shorter", Vec::new());
         }
         for start in (0..=3).rev() {
             // By the buttons, one at a time.
@@ -446,7 +490,7 @@ mod tests {
     #[test]
     fn versions_are_in_the_order_the_user_saw_them() {
         let mut draft = Draft::default();
-        draft.refined("short".into(), "Shorter");
+        draft.refined("short".into(), "Shorter", Vec::new());
         assert_eq!(back(&draft), ["short", FIRST]);
         switch(&mut draft);
         assert_eq!(draft.text(FIRST), FIRST);
@@ -464,7 +508,7 @@ mod tests {
         draft.show(0);
         draft.show(2);
         draft.show(1);
-        draft.refined("formal".into(), "More formal");
+        draft.refined("formal".into(), "More formal", Vec::new());
         assert_eq!(back(&draft), ["formal", "short", "edited", FIRST]);
     }
 
@@ -484,7 +528,7 @@ mod tests {
             let mut finished: Vec<String> = Vec::new();
             for step in 0..30 {
                 match below(6) {
-                    0 => draft.refined(format!("refined {step}"), "Shorter"),
+                    0 => draft.refined(format!("refined {step}"), "Shorter", Vec::new()),
                     // Typed and, sometimes, taken back.
                     1 | 2 => {
                         let before = draft.text(FIRST).to_string();
@@ -538,7 +582,7 @@ mod tests {
     #[test]
     fn an_edit_that_was_taken_back_leaves_the_order() {
         let mut draft = Draft::default();
-        draft.refined("short".into(), "Shorter");
+        draft.refined("short".into(), "Shorter", Vec::new());
         draft.show(0);
         draft.edit(FIRST, "x");
         draft.edit(FIRST, FIRST);
@@ -554,7 +598,7 @@ mod tests {
     fn each_version_remembers_its_marks_and_has_a_name() {
         let mut draft = Draft::new(&Action::FixGrammar, "I has it", "I have it");
         assert!(draft.changes() && draft.label().is_none());
-        draft.refined("Have it".into(), "Shorter");
+        draft.refined("Have it".into(), "Shorter", Vec::new());
         assert!(!draft.changes(), "it is there to be read");
         assert_eq!(draft.label(), Some("Shorter"));
         draft.show(0);
@@ -584,8 +628,8 @@ mod tests {
     #[test]
     fn each_version_has_a_field_of_its_own() {
         let mut draft = edited(&["a"]);
-        draft.refined("b".into(), "Shorter");
-        draft.refined("c".into(), "Shorter");
+        draft.refined("b".into(), "Shorter", Vec::new());
+        draft.refined("c".into(), "Shorter", Vec::new());
         let ids: std::collections::HashSet<_> = (0..=3)
             .map(|version| {
                 draft.show(version);

@@ -30,6 +30,7 @@ mod long_text_tests;
 mod prompt;
 mod providers;
 mod pure;
+mod recheck;
 #[cfg(test)]
 mod refine_tests;
 mod replace;

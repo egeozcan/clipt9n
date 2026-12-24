@@ -1431,4 +1431,76 @@ fn render_review() {
             );
         }
     }
+
+    // Beside a warning, in a window that has the height it asks for, a
+    // narrow one, and the smallest.
+    let number = |n: &str| Finding {
+        issue: Issue::Number(n.into()),
+        near: Some("The laptop costs 1,234.56 euros in the…".into()),
+    };
+    let term = Finding {
+        issue: Issue::Term {
+            source: "invoice".into(),
+            target: "Rechnung".into(),
+        },
+        near: Some("Please send the invoice to…".into()),
+    };
+    let translated = |findings: &[Finding], tools: Tools| ResultModel {
+        result_text: "Der Laptop kostet 1.243,56 Euro in dem Laden an der Ecke. Bitte schicke \
+                      die Quittung an uns."
+            .into(),
+        source_text: "The laptop costs 1,234.56 euros in the shop on the corner. Please send the \
+                      invoice to us."
+            .into(),
+        source_char_count: 88,
+        action_label: "Translate to Deutsch".into(),
+        check: ui::check::CheckView::new(findings),
+        ..with(tools)
+    };
+    let edited = Tools {
+        shown: Some("Your edit".into()),
+        editing: Some(field),
+        previous: Some(0),
+        refine: refine(),
+        ..Default::default()
+    };
+    let refined = Tools {
+        shown: Some("Shorter".into()),
+        previous: Some(0),
+        refine: refine(),
+        ..Default::default()
+    };
+    let all = [number("1,234.56"), number("77"), number("88"), term.clone()];
+    for (name, model) in [
+        (
+            "47_check",
+            translated(
+                &all[..1],
+                Tools {
+                    refine: refine(),
+                    ..Default::default()
+                },
+            ),
+        ),
+        ("48_check_refined", translated(&all, refined.clone())),
+        ("49_check_editor", translated(&[term], edited)),
+        (
+            "50_check_and_notice",
+            ResultModel {
+                banner: Some(ui::result::COPY_FAILED.into()),
+                ..translated(&all, refined)
+            },
+        ),
+    ] {
+        for (kind, size) in [
+            ("", Vec2::new(520.0, 480.0)),
+            ("_416", Vec2::new(416.0, 480.0)),
+            ("_small", Vec2::new(480.0, 300.0)),
+        ] {
+            let model = model.clone();
+            shoot_themed(&format!("{name}{kind}"), size, move |ui| {
+                let _ = ui::result::draw(ui, &mut model.clone());
+            });
+        }
+    }
 }

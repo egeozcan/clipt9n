@@ -293,8 +293,9 @@ pub(super) enum HeldKind {
         reason: Option<String>,
         /// What the user made of `text`.
         draft: Draft,
-        /// What looks damaged in it. The user sees that before the text goes
-        /// anywhere, and `reason` doesn't replace it.
+        /// What looks damaged in `text`; the versions in `draft` have their
+        /// own. The user sees that before the text goes anywhere, and
+        /// `reason` doesn't replace it.
         findings: Vec<Finding>,
     },
     /// A failed request with its original source.
@@ -344,7 +345,7 @@ impl HeldWork {
 
     /// A result that looks damaged.
     pub(super) fn is_damaged(&self) -> bool {
-        matches!(&self.kind, HeldKind::Result { findings, .. } if !findings.is_empty())
+        !self.findings().is_empty()
     }
 
     /// The text that Review shows and Copy copies; a Problem has none.
@@ -359,13 +360,6 @@ impl HeldWork {
     /// Whether its text is open for editing.
     pub(super) fn is_edited_now(&self) -> bool {
         matches!(&self.kind, HeldKind::Result { draft, .. } if draft.editing)
-    }
-
-    /// The user changed the text on screen to `now`.
-    pub(super) fn edit(&mut self, now: &str) {
-        if let HeldKind::Result { text, draft, .. } = &mut self.kind {
-            draft.edit(text, now);
-        }
     }
 
     pub(super) fn can_retry(&self) -> bool {
@@ -653,6 +647,7 @@ impl super::ClipApp {
     /// Put an item into held work, keeping id order (oldest first). An
     /// item with the same id is replaced — that's a retry's outcome.
     pub(super) fn hold(&mut self, mut item: HeldWork) {
+        self.finish_check(&mut item);
         if let HeldKind::Result { text, draft, .. } = &mut item.kind {
             draft.close_editor(text);
         }
@@ -1171,6 +1166,7 @@ impl super::ClipApp {
     /// is no result), hide. Failure: the Review window with the copy-failed
     /// banner (Copy stays enabled) — B7.
     pub(super) fn copy_result(&mut self, ctx: &egui::Context, mut item: HeldWork) {
+        self.finish_check(&mut item);
         let Some(text) = item.text() else {
             return;
         };
@@ -1220,10 +1216,7 @@ impl super::ClipApp {
     /// A result was used although it only lacked glossary terms: the user
     /// doesn't want these here, so they are no reason to warn again.
     fn accept_terms(&mut self, item: &HeldWork) {
-        let HeldKind::Result { findings, .. } = &item.kind else {
-            return;
-        };
-        let terms = findings.iter().map(|finding| match &finding.issue {
+        let terms = item.findings().iter().map(|finding| match &finding.issue {
             Issue::Term { source, target } => Some((source.clone(), target.clone())),
             _ => None,
         });

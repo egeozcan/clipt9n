@@ -6,6 +6,7 @@ use egui::{Event, Key};
 
 use super::draft::editable;
 use super::held::{with_reason, HeldKind, HeldWork, Job, ProblemCause};
+use super::translation::result_summary;
 use super::AppState;
 use crate::actions;
 use crate::config::{Config, GlossaryConfig};
@@ -80,10 +81,7 @@ fn result_model(
         source_text: item.job.source_text.clone(),
         can_close_banner: failure.is_some(),
         banner: failure.or(banner),
-        check: match &item.kind {
-            HeldKind::Result { findings, .. } => CheckView::new(findings),
-            _ => None,
-        },
+        check: CheckView::new(item.findings()),
         item_id: item.id,
         tools,
     })
@@ -219,13 +217,10 @@ impl super::ClipApp {
         }
         // Another copy of the app may have saved another address.
         self.refresh_actions();
-        let AppState::ShowingResult { item, .. } = &mut self.app_state else {
+        self.change_draft(ctx, |draft, first| draft.close_editor(first));
+        let AppState::ShowingResult { item, .. } = &self.app_state else {
             return;
         };
-        if let HeldKind::Result { text, draft, .. } = &mut item.kind {
-            draft.close_editor(text);
-            draft.failure = None;
-        }
         let item = item.clone();
         let Ok(cfg) = self.refine_config(&item) else {
             return;
@@ -261,18 +256,23 @@ impl super::ClipApp {
         result: Result<Translated, TranslateError>,
         visible: bool,
     ) {
+        let result = result.map(|Translated { text, findings }| {
+            let findings = self.findings_after_refining(&item, &text, findings);
+            (text, findings)
+        });
         let HeldKind::Result { draft, reason, .. } = &mut item.kind else {
             return;
         };
         match result {
-            Ok(result) => {
-                tracing::info!("result changed");
-                draft.refined(result.text, &job.action_label);
+            Ok((text, findings)) => {
+                let damaged = !findings.is_empty();
+                tracing::info!(damaged, "result changed");
+                draft.refined(text, &job.action_label, findings);
                 // Nobody tried to copy the new text.
                 reason.take_if(|why| why == COPY_FAILED);
                 // The user agreed to send it there: not asked again.
                 (item.job.origin, item.job.connection) = (job.origin, job.connection);
-                self.present_or_hold(ctx, item, None, visible, "Result ready");
+                self.present_or_hold(ctx, item, None, visible, result_summary(damaged));
             }
             Err(e) => {
                 tracing::error!(category = %e.category(), "changing the result failed");
@@ -330,6 +330,9 @@ impl super::ClipApp {
             Err(why) => Refine::Off(why),
         };
         let now = self.key_arming.now();
+        if item.check_due(now).is_some_and(|left| left.is_zero()) {
+            self.finish_check(&mut item);
+        }
         let waits = self.key_arming.typing.held_back(now);
         if let Some(left) = waits {
             ctx.request_repaint_after(left);
@@ -342,7 +345,10 @@ impl super::ClipApp {
         let early = early_key(ctx, editing);
         let click = result::draw(ui, &mut model);
         // Before the outcome: what was typed in the same pass belongs to it.
-        item.edit(&model.result_text);
+        item.edit(&model.result_text, now);
+        if let Some(left) = item.check_due(now) {
+            ctx.request_repaint_after(left);
+        }
 
         // Copy only once the result is actually visible. Enter copies only
         // when nothing with the focus owns it: a button, or the editor.
@@ -411,12 +417,18 @@ impl super::ClipApp {
         ctx: &egui::Context,
         change: impl FnOnce(&mut super::draft::Draft, &str),
     ) {
-        if let AppState::ShowingResult { item, .. } = &mut self.app_state {
-            if let HeldKind::Result { text, draft, .. } = &mut item.kind {
-                draft.failure = None;
-                change(draft, text);
+        let state = std::mem::replace(&mut self.app_state, AppState::Idle);
+        self.app_state = match state {
+            AppState::ShowingResult { mut item, banner } => {
+                self.finish_check(&mut item);
+                if let HeldKind::Result { text, draft, .. } = &mut item.kind {
+                    draft.failure = None;
+                    change(draft, text);
+                }
+                AppState::ShowingResult { item, banner }
             }
-        }
+            other => other,
+        };
         ctx.request_repaint();
     }
 }

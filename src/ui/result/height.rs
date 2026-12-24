@@ -86,8 +86,9 @@ fn fixed(ctx: &Context, model: &ResultModel, width: f32) -> Fixed {
 }
 
 /// Divide the body's `height`. If it is not enough, the Source block gets
-/// smaller first, then the warning, then the tools go, and last the Source
-/// row: without room for the warnings and the result, Copy would be off.
+/// smaller first, then the warning, then the tools go. If there is no room
+/// for the Source row either, the tools get its place as long as they fit.
+/// Without room for the warnings and the result, Copy would be off.
 pub(super) fn divide(ctx: &Context, model: &ResultModel, width: f32, height: f32) -> Rows {
     let fixed = fixed(ctx, model, width);
     let mut left = height - fixed.around;
