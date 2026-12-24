@@ -217,6 +217,15 @@ pub trait ScreenReader: Send + Sync {
 
     fn open_language_settings(&self) -> Result<(), TranslateError>;
 
+    /// Which window is in front, only good for comparing. `None` if unknown.
+    fn front_window(&self) -> Option<u64>;
+
+    /// Whether our own window gets the focus when it is shown next.
+    fn wants_focus(&self, wants: bool);
+
+    /// `false` as long as a key is known to be down.
+    fn keys_released(&self) -> bool;
+
     /// Let the user choose an area and read it. Blocks until the text is there.
     fn read(
         &self,

@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use egui::{Key, ViewportCommand};
+use egui::Key;
 
 use crate::translator::Action;
 use crate::ui::{custom_prompt as prompt_custom, prompt, result, size_confirm, translating};
@@ -218,6 +218,12 @@ impl super::ClipApp {
     }
 
     pub(super) fn show_window_with_current_prompt_text(&mut self, ctx: &egui::Context) {
+        self.prepare_picker();
+        self.bring_to_front(ctx);
+    }
+
+    /// A new picker session for the text in the model, not visible yet.
+    pub(super) fn prepare_picker(&mut self) {
         self.pending_preview = false;
         self.prompt_model.empty_hint = Some(self.empty_hint());
         self.prompt_model.last_slot = self.state.last_slot;
@@ -245,15 +251,12 @@ impl super::ClipApp {
             .collect();
         drop(g); // release the read lock before mutating other state.
 
-        pure::reset_focus_loss_latch(&mut self.has_been_focused);
         self.initial_focus_pending = true;
         // A new picker session: focus starts on the last-used slot.
         self.picker_focus = None;
         // State before visibility: `set_window_visible` sizes the window
         // for the state it is about to show.
         self.app_state = AppState::Showing;
-        self.set_window_visible(ctx, true);
-        ctx.send_viewport_cmd(ViewportCommand::Focus);
     }
 
     pub(super) fn update_showing(&mut self, ui: &mut egui::Ui) {

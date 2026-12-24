@@ -63,6 +63,12 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 # libappindicator, needs a running GTK main loop, which eframe doesn't have.
 tray-icon = { version = "0.28", default-features = false, features = ["ksni"] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# Both already in the tree through winit and arboard. To show our window
+# without taking the focus from the window the user is in.
+raw-window-handle = "0.6"
+x11rb = "0.13"
+
 [target.'cfg(target_os = "macos")'.dependencies]
 # Typed bindings for the text recogniser: a wrong selector or argument type
 # doesn't compile, where a call through objc_msgSend would crash.
@@ -81,7 +87,7 @@ tempfile = "3"
 egui_kittest = { version = "0.38", features = ["wgpu", "snapshot"] }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
-# Already in the tree through arboard and winit. Lets a test drag and press keys.
+# Lets a test drag and press keys.
 x11rb = { version = "0.13", features = ["xtest"] }
 
 [features]

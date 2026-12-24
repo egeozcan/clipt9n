@@ -454,14 +454,18 @@ impl super::ClipApp {
     }
 
     /// Drop always-on-top while an unfocused Custom editor is up; restore
-    /// it everywhere else. Sends only on change (see `last_sent_visible`
+    /// it everywhere else. A window that opened without the focus stays on
+    /// top until it had it, or it could be behind the one in use. Sends only on change (see `last_sent_visible`
     /// for why per-frame viewport commands are a CPU trap).
     fn sync_window_level(&mut self, ctx: &egui::Context, focused: bool) {
         // Editor windows sit at the normal level on every platform
         // (`app/window.rs`), with or without native chrome.
         let editor = super::window::EditorKind::of(&self.app_state).is_some();
         let source = self.prompt_model.blur_kind();
-        let on_top = !editor && (focused || !floats_only_when_focused(&self.app_state, source));
+        let on_top = !editor
+            && (focused
+                || !self.has_been_focused
+                || !floats_only_when_focused(&self.app_state, source));
         if self.last_sent_on_top == Some(on_top) {
             return;
         }

@@ -9,6 +9,10 @@
 //! the way when the user asks for a new one. As long as it hasn't been edited it
 //! *rests*, and the other shortcuts pass it by.
 //!
+//! A reading takes its time, and the user may have gone on elsewhere when it
+//! ends. Then the window opens without taking the focus, and what is still
+//! typed for another app does nothing in it ([`KeyRest`]).
+//!
 //! [`ClipApp::translate_from_screen`]: super::ClipApp::translate_from_screen
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -19,6 +23,7 @@ use std::time::{Duration, Instant};
 use egui::ViewportCommand;
 
 use super::held::ClipboardMark;
+use super::keys::KeyRest;
 use super::{pure, AppState};
 use crate::platform::screen::SYSTEM;
 use crate::screen_text::{
@@ -73,6 +78,11 @@ pub(super) struct ScreenState {
     /// macOS was asked for access in this run. Its answer can stay "no" until
     /// the app is opened again, so from then on clipt9n just tries.
     access_asked: bool,
+    /// What was in front when the reading was asked for and at the end of the
+    /// drag, as far as the system tells.
+    fronts: Vec<u64>,
+    /// The system was told not to give our window the focus.
+    without_focus: bool,
 }
 
 impl ScreenState {
@@ -85,6 +95,16 @@ impl ScreenState {
             gen: 0,
             worker: None,
             access_asked: false,
+            fronts: Vec::new(),
+            without_focus: false,
+        }
+    }
+
+    /// Whether our window gets the focus when it is shown next.
+    pub(super) fn wants_focus(&mut self, wants: bool) {
+        if self.without_focus == wants {
+            self.without_focus = !wants;
+            self.reader.wants_focus(wants);
         }
     }
 
@@ -161,8 +181,13 @@ impl super::ClipApp {
         let reader = Arc::clone(&self.screen.reader);
         let back_to_picker = !from_idle && !self.prompt_model.clipboard_text.is_empty();
         if !self.screen.access_asked && reader.access() == ScreenAccess::Missing {
-            self.show_screen_problem(ctx, &ScreenTextError::NoAccess, back_to_picker);
+            self.set_screen_problem(&ScreenTextError::NoAccess, back_to_picker);
+            self.show_window_with_current_prompt_text(ctx);
             return;
+        }
+        self.screen.fronts.clear();
+        if !ours {
+            self.screen.fronts.extend(reader.front_window());
         }
 
         let was_visible = self.last_sent_visible == Some(true);
@@ -263,6 +288,8 @@ impl super::ClipApp {
             match step {
                 ReadStep::Captured => {
                     let mark = self.capture_clipboard_mark();
+                    let front = self.screen.reader.front_window();
+                    self.screen.fronts.extend(front);
                     if let AppState::ReadingScreen { phase, .. } = &mut self.app_state {
                         *phase = ReadPhase::Reading { since: now, mark };
                     }
@@ -272,10 +299,9 @@ impl super::ClipApp {
         }
         let AppState::ReadingScreen {
             phase: ReadPhase::Reading { since, .. },
-            visible: visible @ false,
-            had_focus,
+            visible: false,
             ..
-        } = &mut self.app_state
+        } = &self.app_state
         else {
             return;
         };
@@ -284,10 +310,52 @@ impl super::ClipApp {
             ctx.request_repaint_after(PROGRESS_AFTER - waited);
             return;
         }
-        *visible = true;
-        // The window takes the focus, so it has to give it back.
-        *had_focus = true;
-        self.bring_to_front(ctx);
+        let moved_on = self.user_moved_on(ctx);
+        if let AppState::ReadingScreen {
+            visible, had_focus, ..
+        } = &mut self.app_state
+        {
+            *visible = true;
+            // Whoever cancels in the window has the focus there, so it has to
+            // be given back.
+            *had_focus = true;
+        }
+        self.appear(ctx, moved_on);
+    }
+
+    /// Whether the user has gone on elsewhere since the end of the drag: left
+    /// the progress window, or another window is in front. `false` if the
+    /// system doesn't tell.
+    fn user_moved_on(&self, ctx: &egui::Context) -> bool {
+        if matches!(
+            self.app_state,
+            AppState::ReadingScreen { visible: true, .. }
+        ) {
+            if ctx.input(|i| i.focused) {
+                return false;
+            }
+            if self.has_been_focused {
+                return true;
+            }
+        }
+        let before = &self.screen.fronts;
+        let front = self.screen.reader.front_window();
+        front.is_some_and(|front| !before.is_empty() && !before.contains(&front))
+    }
+
+    /// Show the window because a reading goes on or has ended, not because
+    /// the user asks for it now.
+    fn appear(&mut self, ctx: &egui::Context, moved_on: bool) {
+        if moved_on {
+            // Closing it leads back to where the user is now.
+            self.capture_previous_app();
+            pure::reset_focus_loss_latch(&mut self.has_been_focused);
+            self.screen.wants_focus(false);
+            self.set_window_visible(ctx, true);
+        } else {
+            self.bring_to_front(ctx);
+        }
+        self.key_rest = Some(KeyRest::default());
     }
 
     fn finish_screen_read(
@@ -301,6 +369,7 @@ impl super::ClipApp {
         let AppState::ReadingScreen { back_to_picker, .. } = self.app_state else {
             return;
         };
+        let moved_on = self.user_moved_on(ctx);
         let (took, mark) = match phase {
             ReadPhase::Reading { since, mark } => (now.saturating_duration_since(since), mark),
             ReadPhase::Selecting => (Duration::ZERO, self.capture_clipboard_mark()),
@@ -322,11 +391,16 @@ impl super::ClipApp {
                 self.prompt_model.source_kind = SourceKind::Screen;
                 self.prompt_model.clipboard_text = read.text;
                 self.source_mark = mark;
-                self.show_window_with_current_prompt_text(ctx);
+                self.prepare_picker();
+                self.appear(ctx, moved_on);
             }
             Err(ScreenTextError::Cancelled) => {
                 tracing::info!("nothing chosen on the screen");
                 self.leave_screen_read(ctx);
+                if matches!(self.app_state, AppState::Showing) {
+                    // The key that ended the selection can still be down.
+                    self.key_rest = Some(KeyRest::default());
+                }
             }
             Err(error) => {
                 // Without access macOS may hand out a picture of the empty
@@ -341,7 +415,9 @@ impl super::ClipApp {
                     error
                 };
                 tracing::info!(?error, "no text read from the screen");
-                self.show_screen_problem(ctx, &error, back_to_picker);
+                self.set_screen_problem(&error, back_to_picker);
+                self.prepare_picker();
+                self.appear(ctx, moved_on);
             }
         }
     }
@@ -413,12 +489,7 @@ impl super::ClipApp {
     // The picker with a screen text or a problem
     // ------------------------------------------------------------------
 
-    fn show_screen_problem(
-        &mut self,
-        ctx: &egui::Context,
-        error: &ScreenTextError,
-        keep_text: bool,
-    ) {
+    fn set_screen_problem(&mut self, error: &ScreenTextError, keep_text: bool) {
         if !keep_text {
             self.prompt_model.forget_screen();
             self.prompt_model.clipboard_text.clear();
@@ -427,7 +498,6 @@ impl super::ClipApp {
         self.prompt_model.clipboard_offer = false;
         self.prompt_model.screen_problem =
             ScreenProblem::new(error, SYSTEM, self.screen.access_asked);
-        self.show_window_with_current_prompt_text(ctx);
     }
 
     /// The picker as it was, with the keyboard in it.
@@ -539,7 +609,9 @@ impl super::ClipApp {
         self.last_sent_visible == Some(true) && ctx.input(|i| i.focused)
     }
 
+    /// Show the window and give it the keyboard, at once.
     pub(super) fn bring_to_front(&mut self, ctx: &egui::Context) {
+        self.key_rest = None;
         pure::reset_focus_loss_latch(&mut self.has_been_focused);
         self.set_window_visible(ctx, true);
         ctx.send_viewport_cmd(ViewportCommand::Focus);
@@ -591,6 +663,10 @@ impl super::ClipApp {
             let mark = self.source_mark.clone();
             if text && !self.clipboard_changed(&mark) {
                 self.prompt_model.screen_problem = None;
+                if !ours {
+                    // The user may have changed to another app since.
+                    self.capture_previous_app();
+                }
                 self.bring_to_front(ctx);
                 return;
             }

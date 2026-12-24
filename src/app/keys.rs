@@ -1,7 +1,7 @@
 //! Keyboard precedence and one-command-per-press (plan §5 "Keyboard
 //! precedence", B14).
 //!
-//! Both pieces run in `eframe::App::raw_input_hook`, before egui sees
+//! All of it runs in `eframe::App::raw_input_hook`, before egui sees
 //! the frame's events:
 //!
 //! - [`KeyArming`] keeps its **own** set of physically-down keys from the
@@ -10,13 +10,15 @@
 //!   that is down is *disarmed*: its presses — native repeats included —
 //!   are dropped until its release. So a held Enter can't pick a slot,
 //!   then confirm the size dialog, then copy the review.
+//! - [`KeyRest`] swallows the whole keyboard in a window that opened by
+//!   itself, until the user has stopped typing.
 //! - [`route_keys`] hands window commands to the view that owns them
 //!   (History today), removing those events so stock widgets never
 //!   synthesize a click from them. Commands are queued with the view id
 //!   that accepted them and dropped if the view changed before they ran.
 //!
 //! egui_kittest skips `raw_input_hook`; tests feed events through
-//! [`KeyArming::filter`] / [`route_keys`] directly.
+//! `KeyArming::filter` / [`route_keys`] directly.
 
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
@@ -60,6 +62,111 @@ pub(crate) const REPEAT_GAP: Duration = Duration::from_millis(500);
 /// press and release), else the logical key.
 pub(crate) fn key_id(key: Key, physical_key: Option<Key>) -> Key {
     physical_key.unwrap_or(key)
+}
+
+/// Silence after which the keyboard acts in a window that opened by itself.
+/// Nobody reads a text and decides in less.
+const QUIET: Duration = Duration::from_millis(500);
+/// Longest usual delay before a held key starts to repeat.
+const REPEAT_DELAY: Duration = Duration::from_secs(1);
+/// How often to ask whether a key is still down.
+const STILL_DOWN: Duration = Duration::from_millis(50);
+
+/// A finished reading opens the picker while the user may be typing for
+/// another app, and in the picker a digit sends a text nobody has looked at.
+/// So at first its keyboard is dead: every key is dropped until none has
+/// arrived for [`QUIET`] in the focused window. The mouse works at once.
+#[derive(Debug, Default)]
+pub(crate) struct KeyRest {
+    /// The first batch in the focused window, and the last one with a key.
+    focused: Option<Instant>,
+    heard: Option<Instant>,
+    /// Keys that went down meanwhile.
+    held: HashSet<Key>,
+    /// When the last batch arrived.
+    last: Option<Instant>,
+}
+
+impl KeyRest {
+    /// Whether the keys of `input` are to be dropped. `keys_released` tells
+    /// whether all keys are up, for one that went down before the window had
+    /// the focus and hasn't repeated yet.
+    ///
+    /// Only a batch without keys ends the rest: after a slow frame, what was
+    /// typed during it arrives late. So passes have to run, see
+    /// [`Self::next_pass`].
+    pub(crate) fn goes_on(
+        &mut self,
+        input: &egui::RawInput,
+        now: Instant,
+        keys_released: &dyn Fn() -> bool,
+    ) -> bool {
+        self.last = Some(now);
+        let mut heard = false;
+        for event in &input.events {
+            match event {
+                Event::WindowFocused(_) => {
+                    // Nobody tells what goes up in another window.
+                    self.held.clear();
+                    self.focused = None;
+                }
+                Event::Key {
+                    key,
+                    physical_key,
+                    pressed,
+                    ..
+                } => {
+                    let id = key_id(*key, *physical_key);
+                    if *pressed {
+                        self.held.insert(id);
+                    } else {
+                        self.held.remove(&id);
+                    }
+                    heard = true;
+                }
+                event => heard |= is_keyboard(event),
+            }
+        }
+        if !input.focused {
+            self.focused = None;
+            return true;
+        }
+        let first = self.focused.is_none();
+        let focused = *self.focused.get_or_insert(now);
+        if first || heard {
+            self.heard = Some(now);
+            return true;
+        }
+        let silence = now.saturating_duration_since(self.heard.unwrap_or(focused));
+        let needed = if self.held.is_empty() {
+            QUIET
+        } else {
+            REPEAT_DELAY
+        };
+        silence < needed
+            || (now.saturating_duration_since(focused) < REPEAT_DELAY && !keys_released())
+    }
+
+    /// How long after the last batch the next pass has to run for the rest to
+    /// end. `None` while another window has the focus: getting it is a pass.
+    pub(crate) fn next_pass(&self) -> Option<Duration> {
+        self.focused?;
+        let silence = self.last?.saturating_duration_since(self.heard?);
+        Some(QUIET.saturating_sub(silence).max(STILL_DOWN))
+    }
+}
+
+/// Everything that comes from the keyboard, releases too.
+pub(crate) fn is_keyboard(event: &Event) -> bool {
+    matches!(
+        event,
+        Event::Key { .. }
+            | Event::Text(_)
+            | Event::Copy
+            | Event::Cut
+            | Event::Paste(_)
+            | Event::Ime(_)
+    )
 }
 
 /// Per-key arming state, maintained from raw events.
@@ -164,7 +271,36 @@ impl KeyArming {
         true
     }
 
-    /// Filter one raw batch in place.
+    /// [`Self::filter_at`] with a batch that arrives now.
+    #[cfg(test)]
+    pub(crate) fn filter(&mut self, events: &mut Vec<Event>) {
+        let now = self.batch_arrives();
+        self.filter_at(events, now);
+    }
+
+    /// The time of a batch that arrives now.
+    #[cfg(not(test))]
+    pub(crate) fn batch_arrives(&mut self) -> Instant {
+        Instant::now()
+    }
+
+    /// 60 frames a second, whatever the machine does.
+    #[cfg(test)]
+    pub(crate) fn batch_arrives(&mut self) -> Instant {
+        self.let_pass(Duration::from_millis(16))
+    }
+
+    /// `time` goes by without a batch.
+    #[cfg(test)]
+    pub(crate) fn let_pass(&mut self, time: Duration) -> Instant {
+        let now = self
+            .test_clock
+            .map_or_else(Instant::now, |last| last + time);
+        self.test_clock = Some(now);
+        now
+    }
+
+    /// Filter one raw batch in place, which arrived at `now`.
     ///
     /// 1. The down set is updated from every key event first.
     /// 2. Presses of a disarmed key are dropped (native repeats are
@@ -184,25 +320,6 @@ impl KeyArming {
     ///    backstop for in-view actions that don't reach
     ///    `ClipApp::execute` (Add entry, Reset, Use Keychain …). Text
     ///    fields keep their repeats (held Enter in a multi-line editor).
-    pub(crate) fn filter(&mut self, events: &mut Vec<Event>) {
-        #[cfg(not(test))]
-        let now = Instant::now();
-        #[cfg(test)]
-        let now = self.next_test_frame();
-        self.filter_at(events, now);
-    }
-
-    /// 60 frames a second, whatever the machine does.
-    #[cfg(test)]
-    fn next_test_frame(&mut self) -> Instant {
-        let now = self
-            .test_clock
-            .map_or_else(Instant::now, |last| last + Duration::from_millis(16));
-        self.test_clock = Some(now);
-        now
-    }
-
-    /// [`Self::filter`] with the batch's arrival time.
     pub(crate) fn filter_at(&mut self, events: &mut Vec<Event>, now: Instant) {
         let ime_commit = events
             .iter()
@@ -826,5 +943,94 @@ mod tests {
             &mut ime
         )
         .is_empty());
+    }
+
+    /// Whether the keyboard still rests after `ms`, with these events.
+    struct Rest {
+        rest: KeyRest,
+        start: Instant,
+        focused: bool,
+        released: bool,
+    }
+
+    impl Rest {
+        fn new() -> Self {
+            Self {
+                rest: KeyRest::default(),
+                start: Instant::now(),
+                focused: true,
+                released: true,
+            }
+        }
+
+        fn at(&mut self, ms: u64, events: Vec<Event>) -> bool {
+            let input = egui::RawInput {
+                focused: self.focused,
+                events,
+                ..Default::default()
+            };
+            let released = self.released;
+            let now = self.start + Duration::from_millis(ms);
+            self.rest.goes_on(&input, now, &|| released)
+        }
+    }
+
+    #[test]
+    fn the_keyboard_rests_until_it_was_quiet() {
+        let mut rest = Rest::new();
+        assert!(rest.at(0, vec![]));
+        assert!(rest.at(499, vec![]));
+        assert_eq!(rest.rest.next_pass(), Some(STILL_DOWN));
+        // Every kind of key counts, and what the keyboard writes.
+        assert!(rest.at(520, vec![key(Key::A, true), Event::Text("a".into())]));
+        assert_eq!(rest.rest.next_pass(), Some(QUIET));
+        assert!(rest.at(600, vec![key(Key::A, false)]));
+        assert!(rest.at(1000, vec![Event::Ime(ImeEvent::Commit("字".into()))]));
+        assert!(rest.at(1499, vec![]));
+        // A slow pass: the letters typed during it come late, all at once.
+        assert!(rest.at(3000, vec![Event::Text("b".into())]));
+        assert!(rest.at(3400, vec![]));
+        assert!(!rest.at(3500, vec![]));
+    }
+
+    #[test]
+    fn a_held_key_keeps_the_keyboard_at_rest() {
+        let mut rest = Rest::new();
+        assert!(rest.at(0, vec![key(Key::Num1, true)]));
+        // It repeats after a while.
+        assert!(rest.at(700, vec![]));
+        for ms in (720..3000).step_by(33) {
+            assert!(rest.at(ms, vec![key(Key::Num1, true)]));
+        }
+        assert!(rest.at(3000, vec![key(Key::Num1, false)]));
+        assert!(!rest.at(3500, vec![]));
+
+        // It went down before the window had the focus, and nobody has told
+        // the window. Only the system knows.
+        let mut rest = Rest::new();
+        rest.released = false;
+        assert!(rest.at(0, vec![]));
+        assert!(rest.at(660, vec![]));
+        rest.released = true;
+        assert!(!rest.at(700, vec![]));
+
+        // A key that hangs doesn't make the window useless.
+        let mut rest = Rest::new();
+        rest.released = false;
+        assert!(rest.at(0, vec![]));
+        assert!(!rest.at(1000, vec![]));
+    }
+
+    #[test]
+    fn the_rest_begins_with_the_focus() {
+        let mut rest = Rest::new();
+        rest.focused = false;
+        assert!(rest.at(0, vec![]));
+        assert!(rest.at(5000, vec![]));
+        assert_eq!(rest.rest.next_pass(), None, "nothing to wait for");
+        rest.focused = true;
+        assert!(rest.at(6000, vec![Event::WindowFocused(true)]));
+        assert!(rest.at(6400, vec![]));
+        assert!(!rest.at(6500, vec![]));
     }
 }

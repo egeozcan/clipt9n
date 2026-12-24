@@ -10,6 +10,7 @@ use super::{
     Engine, ReadControl, ReadRequest, ScreenAccess, ScreenReader, ScreenText, ScreenTextError,
 };
 use crate::error::TranslateError;
+use crate::platform::front::{self, OurWindow};
 use crate::platform::screen::{self, Capture, TextEngine};
 
 /// All looks at a picture together.
@@ -21,6 +22,7 @@ const KEYS_WAIT: Duration = Duration::from_millis(500);
 /// The reader of this system.
 pub struct SystemScreenReader {
     keys_released: fn() -> bool,
+    window: Option<OurWindow>,
     /// Held while a selection is on the screen, so that a cancelled tool is
     /// gone before the next one starts. Not held while the text is recognised:
     /// a recogniser that hangs must not block the next attempt.
@@ -34,7 +36,16 @@ impl SystemScreenReader {
         screen::sweep();
         Self {
             keys_released,
+            window: None,
             selecting: Mutex::new(()),
+        }
+    }
+
+    /// With the window that shows the texts.
+    pub fn for_window(self, window: OurWindow) -> Self {
+        Self {
+            window: Some(window),
+            ..self
         }
     }
 }
@@ -50,6 +61,20 @@ impl ScreenReader for SystemScreenReader {
 
     fn open_language_settings(&self) -> Result<(), TranslateError> {
         screen::open_language_settings()
+    }
+
+    fn front_window(&self) -> Option<u64> {
+        front::in_front()
+    }
+
+    fn wants_focus(&self, wants: bool) {
+        if let Some(window) = &self.window {
+            window.wants_focus(wants);
+        }
+    }
+
+    fn keys_released(&self) -> bool {
+        (self.keys_released)()
     }
 
     fn read(

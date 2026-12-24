@@ -4,6 +4,7 @@
 
 use crate::error::TranslateError;
 
+pub mod front;
 pub mod screen;
 
 /// Opaque identity for the exact desktop destination that currently owns

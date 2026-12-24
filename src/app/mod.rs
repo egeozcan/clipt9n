@@ -482,6 +482,9 @@ pub struct ClipApp {
     source_mark: held::ClipboardMark,
     /// One command per key press (`keys::KeyArming`, B14).
     key_arming: keys::KeyArming,
+    /// The window opened by itself, and the user may still be typing for
+    /// another one.
+    key_rest: Option<keys::KeyRest>,
     /// Window commands routed out of the raw input, tagged with the view
     /// that accepted them.
     pending_commands: Vec<(keys::ViewId, keys::Command)>,
@@ -614,6 +617,7 @@ impl ClipApp {
             next_held_id: 0,
             source_mark: held::ClipboardMark::default(),
             key_arming: keys::KeyArming::default(),
+            key_rest: None,
             pending_commands: Vec::new(),
             input_view: None,
             last_focus: keys::FocusKind::Other,
@@ -622,7 +626,8 @@ impl ClipApp {
             history_failed_delete: None,
             // No shortcut starts it, so there are no keys to wait for.
             screen: screen::ScreenState::new(std::sync::Arc::new(
-                crate::screen_text::SystemScreenReader::new(|| true),
+                crate::screen_text::SystemScreenReader::new(|| true)
+                    .for_window(crate::platform::front::OurWindow::of(cc)),
             )),
             startup_hotkeys: cfg_hotkeys,
         }
@@ -640,7 +645,22 @@ impl ClipApp {
     /// `raw_input_hook` body: arm/disarm, then route window commands.
     pub(crate) fn preprocess_input(&mut self, raw_input: &mut egui::RawInput) {
         self.input_view = Some(self.app_state.label());
-        self.key_arming.filter(&mut raw_input.events);
+        let now = self.key_arming.batch_arrives();
+        let reader = &self.screen.reader;
+        let rests =
+            |rest: &mut keys::KeyRest| rest.goes_on(raw_input, now, &|| reader.keys_released());
+        let picker = matches!(
+            self.app_state,
+            AppState::Showing | AppState::ReadingScreen { .. }
+        );
+        if !(picker && self.key_rest.as_mut().is_some_and(rests)) {
+            self.key_rest = None;
+        }
+        // It has to see what goes up in any case.
+        self.key_arming.filter_at(&mut raw_input.events, now);
+        if self.key_rest.is_some() {
+            raw_input.events.retain(|event| !keys::is_keyboard(event));
+        }
         if self.app_state.has_modal() {
             keys::strip_window_shortcuts(&mut raw_input.events);
         }
@@ -673,6 +693,8 @@ impl ClipApp {
         if visible {
             // Size first, so the window never appears at a stale size.
             self.apply_window_size(ctx);
+        } else {
+            self.screen.wants_focus(true);
         }
         self.last_sent_visible = Some(visible);
         ctx.send_viewport_cmd(ViewportCommand::Visible(visible));
@@ -912,6 +934,9 @@ impl eframe::App for ClipApp {
             self.apply_window_size(ctx);
         }
         self.set_window_visible(ctx, want_visible);
+        if let Some(after) = self.key_rest.as_ref().and_then(keys::KeyRest::next_pass) {
+            ctx.request_repaint_after(after);
+        }
     }
 
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
@@ -956,6 +981,9 @@ impl ClipApp {
             // A view change is an executed command: a key still held from
             // it must not act on the next view (B14).
             let _ = self.execute(ui.ctx());
+            // Only the mouse gets here while the keyboard rests: the user is
+            // in this window now.
+            self.key_rest = None;
         }
         // Queued commands never outlive the pass for their view.
         self.pending_commands.clear();

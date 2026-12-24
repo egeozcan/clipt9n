@@ -165,6 +165,23 @@ keys there.)
 
 Cancelling the selection is silent and leaves focus where it was. If a picker with text was open, it comes back.
 
+**The picker opens by itself, so it must not get what the user types for another app.** This holds for the picker with the
+text, for a message (§3.3) and for the progress window:
+
+- *Whoever has gone on elsewhere keeps the focus.* If the user has left the progress window, or another window is in front than
+  at the end of the drag (or at the command), the window opens without taking the focus. It is on top of the others until it
+  had the focus once, and a click, the picker shortcut or the tray item lead into it.
+- *Its keyboard is dead at first.* Every key is dropped, whatever it is, held or released, and what it writes too, until none has
+  arrived for 500 ms in the focused window. A key that is held without repeating extends this to 1 s. The mouse works at once, and
+  so does the keyboard after a click that leads somewhere or after the picker shortcut.
+
+| System | What is in front | Opening without the focus |
+|---|---|---|
+| macOS | the app, not its window: a change between two windows of one app isn't seen | no activation, the window comes to the front |
+| Windows | the window | no activation; Windows doesn't give the focus to an app that didn't get the last input |
+| X11 | `_NET_ACTIVE_WINDOW` | `_NET_WM_USER_TIME` 0 before the window is shown; a window manager may ignore it |
+| Wayland | nobody tells | the desktop alone decides. Only the dead keyboard protects |
+
 ### 3.2 Text is shown before anything is sent, and it stays
 
 - Screen text is previewed even with `[ui] show_preview = false`. That option hides text the user already knows;

@@ -322,6 +322,12 @@ pub(super) struct FakeScreen {
     pub(super) stopped: usize,
     pub(super) asked_for_access: usize,
     pub(super) opened_languages: usize,
+    /// The window in front, if the system tells.
+    pub(super) front: Option<u64>,
+    /// Keys are down that our window doesn't know of.
+    pub(super) keys_down: bool,
+    /// What was last asked for our window; at first it gets the focus.
+    pub(super) shown_without_focus: bool,
 }
 
 #[derive(Clone, Default)]
@@ -343,6 +349,18 @@ impl ScreenReader for FakeReader {
     fn open_language_settings(&self) -> Result<(), crate::error::TranslateError> {
         self.0.lock().unwrap().opened_languages += 1;
         Ok(())
+    }
+
+    fn front_window(&self) -> Option<u64> {
+        self.0.lock().unwrap().front
+    }
+
+    fn wants_focus(&self, wants: bool) {
+        self.0.lock().unwrap().shown_without_focus = !wants;
+    }
+
+    fn keys_released(&self) -> bool {
+        !self.0.lock().unwrap().keys_down
     }
 
     fn read(
@@ -454,6 +472,7 @@ pub(super) fn test_app(glossary_path: PathBuf) -> super::ClipApp {
         next_held_id: 0,
         source_mark: super::held::ClipboardMark::default(),
         key_arming: super::keys::KeyArming::default(),
+        key_rest: None,
         pending_commands: Vec::new(),
         input_view: None,
         last_focus: super::keys::FocusKind::Other,

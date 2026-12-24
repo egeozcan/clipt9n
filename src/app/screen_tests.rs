@@ -87,6 +87,17 @@ impl Test {
             self.app.follow_screen_read(&ctx(BEHIND), start);
             std::thread::sleep(Duration::from_millis(1));
         }
+        self.look();
+    }
+
+    /// The user looks at the window that opened, without touching a key.
+    fn look(&mut self) {
+        for _ in 0..2 {
+            self.app.preprocess_input(&mut egui::RawInput::default());
+            self.app.key_arming.let_pass(Duration::from_millis(600));
+        }
+        self.app.preprocess_input(&mut egui::RawInput::default());
+        assert!(self.app.key_rest.is_none(), "the keyboard is dead");
     }
 
     /// Until the worker has asked the reader `n` times in all.
@@ -146,6 +157,36 @@ impl Test {
         for pressed in [true, false] {
             let event = key_event(key, pressed, egui::Modifiers::NONE);
             frame(&mut self.app, &self.window, vec![event]);
+        }
+    }
+
+    /// A click on the control with this name.
+    fn click(&mut self, name: &str) {
+        self.window.enable_accesskit();
+        let mut bounds = None;
+        for _ in 0..3 {
+            let mut input = egui::RawInput::default();
+            self.app.preprocess_input(&mut input);
+            let mut out = self.window.run_ui(input, |ui| self.app.render(ui));
+            out.textures_delta.clear();
+            let nodes = out.platform_output.accesskit_update.unwrap().nodes;
+            let found = nodes.iter().find(|(_, n)| n.label() == Some(name));
+            bounds = found.and_then(|(_, n)| n.bounds());
+        }
+        let bounds = bounds.expect("a control with this name");
+        let pos = egui::pos2(
+            (bounds.x0 + bounds.x1) as f32 / 2.0,
+            (bounds.y0 + bounds.y1) as f32 / 2.0,
+        );
+        for pressed in [true, false] {
+            let button = egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            let events = vec![egui::Event::PointerMoved(pos), button];
+            frame(&mut self.app, &self.window, events);
         }
     }
 
@@ -426,6 +467,13 @@ fn a_reader_that_panics_ends_in_a_message() {
         fn open_language_settings(&self) -> Result<(), crate::error::TranslateError> {
             Ok(())
         }
+        fn front_window(&self) -> Option<u64> {
+            None
+        }
+        fn wants_focus(&self, _: bool) {}
+        fn keys_released(&self) -> bool {
+            true
+        }
         fn read(
             &self,
             _: &crate::screen_text::ReadRequest,
@@ -477,6 +525,7 @@ fn the_progress_window_waits() {
     t.blur();
     assert_eq!(t.state(), "reading_screen", "it stays");
     // Esc cancels and gives the focus back.
+    t.look();
     t.press(egui::Key::Escape);
     assert_eq!(t.state(), "idle");
     assert_eq!(t.app.activated_pids, [USERS_APP]);
@@ -492,6 +541,237 @@ fn closing_the_progress_window_cancels() {
         .follow_screen_read(&ctx(BEHIND), start + 2 * PROGRESS_AFTER);
     native_close(&mut t.app, &egui::Context::default());
     t.assert_text(TEXT);
+}
+
+// ---------------------------------------------------------------------
+// A window that opens by itself
+// ---------------------------------------------------------------------
+
+/// What the user is typing for another app while the reading goes on.
+const TYPED: &str = "we need 2 or 3 chairs for the meeting, thank you";
+
+/// The batches of a typist: a key goes down with its text and up again.
+fn typing(text: &str) -> Vec<Vec<egui::Event>> {
+    text.chars()
+        .flat_map(|c| {
+            let key = if c == ' ' {
+                egui::Key::Space
+            } else {
+                egui::Key::from_name(&c.to_uppercase().to_string()).unwrap_or(egui::Key::Quote)
+            };
+            [
+                vec![
+                    key_event(key, true, egui::Modifiers::NONE),
+                    egui::Event::Text(c.into()),
+                ],
+                vec![key_event(key, false, egui::Modifiers::NONE)],
+            ]
+        })
+        .collect()
+}
+
+/// Whether the app asks for the focus when it takes in what the worker said.
+fn asks_for_focus(t: &mut Test, focused: bool, now: Instant) -> bool {
+    let window = ctx(focused);
+    let input = egui::RawInput {
+        focused,
+        ..Default::default()
+    };
+    let mut out = window.run_ui(input, |ui| t.app.follow_screen_read(ui.ctx(), now));
+    out.textures_delta.clear();
+    out.viewport_output[&egui::ViewportId::ROOT]
+        .commands
+        .contains(&egui::ViewportCommand::Focus)
+}
+
+#[test]
+fn what_is_typed_for_another_app_sends_nothing() {
+    // Without and with the progress window; a letter every 60 to 240 ms.
+    for (slow, pace) in [(false, 60), (false, 240), (true, 60), (true, 240)] {
+        for opens_after in [0, 1, 7, 8, 9, 20] {
+            let mut t = Test::new();
+            t.app.translate_from_screen(&ctx(BEHIND), true);
+            let start = Instant::now();
+            t.step(ReadStep::Captured, start);
+            if slow {
+                t.app
+                    .follow_screen_read(&ctx(BEHIND), start + 2 * PROGRESS_AFTER);
+            }
+            let batches = typing(TYPED).into_iter().chain([
+                vec![key_event(egui::Key::Enter, true, egui::Modifiers::NONE)],
+                vec![key_event(egui::Key::Enter, false, egui::Modifiers::NONE)],
+            ]);
+            for (i, batch) in batches.enumerate() {
+                if i == opens_after {
+                    t.step(ReadStep::Done(Ok(read_of(TEXT))), start);
+                }
+                let gap = if i % 2 == 0 { pace } else { 40 };
+                t.app.key_arming.let_pass(Duration::from_millis(gap));
+                if t.app.last_sent_visible == Some(true) {
+                    frame(&mut t.app, &t.window, batch);
+                    frame(&mut t.app, &t.window, Vec::new());
+                }
+            }
+            t.assert_text(TEXT);
+            // Now the user looks at it, and the first digit counts.
+            t.look();
+            t.press(egui::Key::Num1);
+            assert_eq!(t.sent(), TEXT);
+        }
+    }
+}
+
+#[test]
+fn the_first_digit_after_a_short_look_sends() {
+    let open = || {
+        let mut t = Test::new();
+        t.app.translate_from_screen(&ctx(BEHIND), true);
+        let now = Instant::now();
+        t.step(ReadStep::Captured, now);
+        t.step(ReadStep::Done(Ok(read_of(TEXT))), now);
+        frame(&mut t.app, &t.window, Vec::new());
+        t
+    };
+    let mut t = open();
+    t.app.key_arming.let_pass(Duration::from_millis(400));
+    t.press(egui::Key::Num1);
+    t.assert_text(TEXT);
+
+    let mut t = open();
+    t.app.key_arming.let_pass(Duration::from_millis(500));
+    frame(&mut t.app, &t.window, Vec::new());
+    t.press(egui::Key::Num1);
+    assert_eq!(t.sent(), TEXT);
+}
+
+#[test]
+fn a_click_works_at_once() {
+    let mut t = Test::new();
+    t.app.translate_from_screen(&ctx(BEHIND), true);
+    let start = Instant::now();
+    t.step(ReadStep::Captured, start);
+    t.step(ReadStep::Done(Ok(read_of(TEXT))), start);
+    assert!(t.app.key_rest.is_some());
+    t.click("Edit text");
+    assert_eq!(t.state(), "editing_source");
+    // And the user can type where they clicked.
+    frame(&mut t.app, &t.window, Vec::new());
+    frame(&mut t.app, &t.window, vec![egui::Event::Text("!".into())]);
+    let AppState::EditingSource { model } = &t.app.app_state else {
+        panic!("{}", t.state());
+    };
+    assert_ne!(model.text, TEXT);
+}
+
+#[test]
+fn a_message_that_opens_by_itself_ignores_the_keyboard_too() {
+    let mut t = Test::new();
+    t.app.translate_from_screen(&ctx(BEHIND), true);
+    let nothing = ScreenTextError::NothingFound {
+        looked_for: Vec::new(),
+    };
+    t.step(ReadStep::Done(Err(nothing)), Instant::now());
+    // Enter would press "Try again", Esc close it.
+    t.press(egui::Key::Enter);
+    t.press(egui::Key::Escape);
+    assert_eq!(t.problem().title, "No text found");
+    assert_eq!(t.requests(), 1);
+    t.look();
+    t.press(egui::Key::Escape);
+    assert_eq!(t.state(), "idle");
+}
+
+#[test]
+fn the_picker_shortcut_makes_the_keyboard_work() {
+    let mut t = Test::new();
+    t.app.translate_from_screen(&ctx(BEHIND), true);
+    let now = Instant::now();
+    t.step(ReadStep::Captured, now);
+    t.step(ReadStep::Done(Ok(read_of(TEXT))), now);
+    t.app.summon_picker(&ctx(BEHIND));
+    t.press(egui::Key::Num1);
+    assert_eq!(t.sent(), TEXT);
+}
+
+/// The reading ends with a text. Returns whether the app asked for the focus.
+fn finishes(t: &mut Test, focused: bool, now: Instant) -> bool {
+    let AppState::ReadingScreen { gen, .. } = t.app.app_state else {
+        panic!("not reading: {}", t.state());
+    };
+    let done = ReadStep::Done(Ok(read_of(TEXT)));
+    t.app.screen.tx.send((gen, done)).unwrap();
+    let focus = asks_for_focus(t, focused, now);
+    t.assert_text(TEXT);
+    assert_eq!(t.app.last_sent_visible, Some(true), "visible in any case");
+    assert!(t.app.key_rest.is_some());
+    focus
+}
+
+#[test]
+fn who_has_gone_on_elsewhere_keeps_the_focus() {
+    const EDITOR: Option<u64> = Some(1);
+    const MAIL: Option<u64> = Some(2);
+    let start = Instant::now();
+    // In front at the command, at the end of the drag and of the reading.
+    let opens_with_focus = |fronts: [Option<u64>; 3]| {
+        let mut t = Test::new();
+        let show = |t: &Test, front| t.screen.lock().unwrap().front = front;
+        show(&t, fronts[0]);
+        t.app.translate_from_screen(&ctx(BEHIND), true);
+        show(&t, fronts[1]);
+        t.step(ReadStep::Captured, start);
+        show(&t, fronts[2]);
+        let focus = finishes(&mut t, BEHIND, start);
+        let told = t.screen.lock().unwrap().shown_without_focus;
+        assert_eq!(told, !focus, "{fronts:?}");
+        // It stays on top although it doesn't have the focus.
+        t.app.handle_focus_change(&ctx(BEHIND));
+        assert_eq!(t.app.last_sent_on_top, Some(true));
+        // The next time it opens as always.
+        t.app.set_window_visible(&ctx(BEHIND), false);
+        assert!(!t.screen.lock().unwrap().shown_without_focus);
+        focus
+    };
+    assert!(opens_with_focus([EDITOR, EDITOR, EDITOR]));
+    assert!(!opens_with_focus([EDITOR, EDITOR, MAIL]));
+    // The drag can bring another window to the front, or the overlay is still
+    // closing.
+    assert!(opens_with_focus([EDITOR, MAIL, MAIL]));
+    assert!(opens_with_focus([EDITOR, MAIL, EDITOR]));
+    // Where nobody tells, only the keyboard rests.
+    assert!(opens_with_focus([None, None, None]));
+    assert!(opens_with_focus([None, None, MAIL]));
+    assert!(opens_with_focus([EDITOR, EDITOR, None]));
+}
+
+#[test]
+fn who_leaves_the_progress_window_keeps_the_focus() {
+    let start = Instant::now();
+    let slow = start + 2 * PROGRESS_AFTER;
+    let reading = |front| {
+        let mut t = Test::new();
+        t.screen.lock().unwrap().front = Some(1);
+        t.app.translate_from_screen(&ctx(BEHIND), true);
+        t.step(ReadStep::Captured, start);
+        t.screen.lock().unwrap().front = Some(front);
+        let focus = asks_for_focus(&mut t, BEHIND, slow);
+        assert_eq!(t.app.last_sent_visible, Some(true));
+        (t, focus)
+    };
+    // The progress window took the focus and still has it.
+    let (mut t, focus) = reading(1);
+    assert!(focus);
+    t.app.handle_focus_change(&ctx(IN_FRONT));
+    t.screen.lock().unwrap().front = Some(99);
+    assert!(finishes(&mut t, IN_FRONT, slow));
+    // The user went back to the same app and types there.
+    let (mut t, _) = reading(1);
+    t.blur();
+    assert!(!finishes(&mut t, BEHIND, slow));
+    // The user had gone on before the progress window came.
+    let (mut t, focus) = reading(2);
+    assert!(!focus);
+    assert!(!finishes(&mut t, BEHIND, slow));
 }
 
 // ---------------------------------------------------------------------
