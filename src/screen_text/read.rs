@@ -310,7 +310,7 @@ impl Reading<'_> {
         }
         Ok(ScreenText {
             text,
-            doubtful: 10 * read.doubtful >= read.total,
+            doubtful: 10 * read.doubtful >= read.total || is_garbled(&self.lines),
             missing: self.missing,
             not_installed: self.not_installed,
         })
@@ -353,6 +353,32 @@ impl Count {
 
 fn is_readable(word: &OcrWord) -> bool {
     word.quality.is_readable() && layout::has_content(word)
+}
+
+/// What an engine makes of a script it doesn't know, often without any doubt:
+/// similar letters of a script it knows. Then at least two words, and one in
+/// eight, look like none of any language.
+fn is_garbled(lines: &[OcrLine]) -> bool {
+    let words = lines
+        .iter()
+        .flat_map(|l| l.words.iter())
+        .flat_map(|w| w.text.split(|c: char| !c.is_alphabetic()))
+        .filter(|w| w.chars().nth(2).is_some());
+    let (mut total, mut strange) = (0, 0);
+    for word in words {
+        let letters: Vec<char> = word.chars().collect();
+        // A capital inside a word, but not the ones in "JavaScript".
+        let capital = letters.windows(2).enumerate().any(|(i, pair)| {
+            pair[0].is_lowercase()
+                && pair[1].is_uppercase()
+                && !letters.get(i + 2).is_some_and(|c| c.is_lowercase())
+        });
+        let scripts = ["en", "ru", "el"];
+        let scripts = scripts.iter().filter(|code| letters_of(code, word) > 0);
+        total += 1;
+        strange += usize::from(capital || scripts.count() > 1);
+    }
+    strange >= 2 && 8 * strange >= total
 }
 
 /// The language of the readable words, and how many letters they have.

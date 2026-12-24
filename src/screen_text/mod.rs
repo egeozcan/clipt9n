@@ -288,17 +288,17 @@ impl ScreenProblem {
                 actions: vec![(ScreenAction::AllowAccess, "Allow screen access…")],
                 ..problem(
                     "Allow clipt9n to read the screen",
-                    "macOS calls this Screen Recording. clipt9n takes one picture of the area \
-                     you drag over, reads the text on this Mac and deletes the picture. It is \
-                     never sent or saved.",
+                    "macOS calls this Screen Recording, or Screen & System Audio Recording. \
+                     clipt9n takes one picture of the area you drag over, reads the text on \
+                     this Mac and deletes the picture. It is never sent or saved.",
                     None,
                 )
             },
             ScreenTextError::NoAccess => problem(
                 "Screen access is still off",
-                "Turn on clipt9n in System Settings, Privacy & Security, Screen Recording. If \
-                 it is already on, remove it with − and add it again. Then quit clipt9n and \
-                 open it again.",
+                "Turn on clipt9n in System Settings, Privacy & Security, Screen & System Audio \
+                 Recording (on older versions Screen Recording). If it is already on, remove it \
+                 with − and add it again with +. Then quit clipt9n and open it again.",
                 Some((ScreenAction::AllowAccess, "Open System Settings")),
             ),
             ScreenTextError::NoCaptureTool(tool) => install("A screenshot tool is missing", tool),
@@ -320,7 +320,9 @@ impl ScreenProblem {
             }
             ScreenTextError::Unreadable { installed } => {
                 let body = if system == System::MacOs {
-                    "It may be too small or blurred. Zoom in and try again.".to_string()
+                    "It may be too small or blurred, or in a language macOS can't read. Zoom in \
+                     and try again."
+                        .to_string()
                 } else {
                     format!(
                         "It may be too small or blurred, or in a language that isn't installed \
@@ -355,7 +357,9 @@ impl ScreenText {
             Some(code) => {
                 let name = languages::name(code);
                 if system == System::MacOs {
-                    format!("This macOS version can't read {name}, so some letters may be wrong.")
+                    return Some(format!(
+                        "This macOS version can't read {name}. Words may be wrong or missing."
+                    ));
                 } else {
                     format!(
                         "{name} isn't installed for text recognition, so some letters may be \
@@ -428,7 +432,8 @@ mod tests {
         );
         assert_eq!(
             problem(error, System::MacOs).body,
-            "It may be too small or blurred. Zoom in and try again."
+            "It may be too small or blurred, or in a language macOS can't read. Zoom in and try \
+             again."
         );
     }
 
@@ -519,10 +524,12 @@ mod tests {
             "German isn't installed for text recognition, so some letters may be wrong. Some \
              text may be missing."
         );
-        assert_eq!(
-            read(Some("tr"), true, false).note(System::MacOs).unwrap(),
-            "This macOS version can't read Turkish, so some letters may be wrong."
-        );
+        for missing in [false, true] {
+            assert_eq!(
+                read(Some("tr"), true, missing).note(System::MacOs).unwrap(),
+                "This macOS version can't read Turkish. Words may be wrong or missing."
+            );
+        }
     }
 
     #[test]

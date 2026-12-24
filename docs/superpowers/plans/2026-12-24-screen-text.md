@@ -204,8 +204,8 @@ One line in warning colour may appear under the preview:
 | When | Line |
 |---|---|
 | Linux, Windows: the text has 40 letters or more, its language was detected, and the list of installed languages was checked and lacks it | `German isn't installed for text recognition, so some letters may be wrong.` |
-| macOS: the same, with the list Vision reports | `This macOS version can't read Turkish, so some letters may be wrong.` |
-| else: ≥ 10 % of the characters are doubtful | `Some words were hard to read. Check them before you send.` |
+| macOS: the same, with the list Vision reports | `This macOS version can't read Turkish. Words may be wrong or missing.` Nothing is added to it. |
+| else: ≥ 10 % of the characters are doubtful, or one word in eight (at least two) has a capital inside or letters of two scripts, as when an engine doesn't know the script | `Some words were hard to read. Check them before you send.` |
 | after all looks, letters are still uncovered | `Some text may be missing.` (alone, or after one of the lines above) |
 
 ### 3.3 When it doesn't work
@@ -216,9 +216,9 @@ reachable, and nothing is armed. The first button has focus. **Try again** start
 | Case | Title | Text | Buttons |
 |---|---|---|---|
 | Nothing found | `No text found` | `Drag closely around the words. If they are small, zoom in first.` On Linux and Windows also: `clipt9n looked for English and German.` | Try again |
-| Unreadable (fewer than half of the characters readable after the last look) | `The text couldn't be read` | `It may be too small or blurred, or in a language that isn't installed for text recognition (installed: English and German).` macOS: only `It may be too small or blurred. Zoom in and try again.` | Try again |
-| macOS, no permission | `Allow clipt9n to read the screen` | `macOS calls this Screen Recording. clipt9n takes one picture of the area you drag over, reads the text on this Mac and deletes the picture. It is never sent or saved.` | Allow screen access… |
-| macOS, still none after asking | `Screen access is still off` | `Turn on clipt9n in System Settings, Privacy & Security, Screen Recording. If it is already on, remove it with − and add it again. Then quit clipt9n and open it again.` | Open System Settings, Try again |
+| Unreadable (fewer than half of the characters readable after the last look) | `The text couldn't be read` | `It may be too small or blurred, or in a language that isn't installed for text recognition (installed: English and German).` macOS: `It may be too small or blurred, or in a language macOS can't read. Zoom in and try again.` | Try again |
+| macOS, no permission | `Allow clipt9n to read the screen` | `macOS calls this Screen Recording, or Screen & System Audio Recording. clipt9n takes one picture of the area you drag over, reads the text on this Mac and deletes the picture. It is never sent or saved.` | Allow screen access… |
+| macOS, still none after asking | `Screen access is still off` | `Turn on clipt9n in System Settings, Privacy & Security, Screen & System Audio Recording (on older versions Screen Recording). If it is already on, remove it with − and add it again with +. Then quit clipt9n and open it again.` | Open System Settings, Try again |
 | Linux, no capture tool | `A screenshot tool is missing` | `Install maim, then try again: sudo apt install maim` (tool by session, command by distribution) | Copy command, Try again |
 | Linux, no tesseract | `Text recognition is missing` | `Install Tesseract, then try again: sudo apt install tesseract-ocr` | Copy command, Try again |
 | Windows, no OCR language at all | `Windows can't read text yet` | `Add a language with optical character recognition in Windows language settings, then try again.` | Open language settings, Try again |
@@ -386,7 +386,8 @@ AppState::EditingSource { model: SourceEditModel }     // the text, the id of it
 - The worker is a plain `std::thread`. A blocking task on the Tokio runtime would make quitting wait for it. Results
   carry `gen`; stale ones are dropped. Every send is followed by `request_repaint()`.
 - From a shortcut the worker first polls `Platform::keys_released()` like native-selection (every 10 ms, at most 500 ms),
-  so a held key can't disturb the capture tool. `settle` is 200 ms if our window was visible or the tray menu was used.
+  so a held key can't disturb the capture tool. `settle` is 200 ms (Windows 400 ms, because it fades a clicked menu entry out)
+  if our window was visible or the tray menu was used.
 - `SystemScreenReader` holds a `Mutex<()>` while a selection is on screen, so a cancelled tool is gone before the next one
   starts. It is not held during recognition: a stuck recogniser must not block the next attempt.
 - The clipboard mark is taken when the selection is finished, not when the picker opens: what the user copies while the text
@@ -409,6 +410,9 @@ A *look* is one call of the engine. Most pictures need one, none can take more t
    shape (§5.5). Taken if it reads more. This is the button case.
 5. **Letters left over?** If at least 4 uncovered letters stand in a row, one look with the local background. Its readable
    words are added where they touch no word already read. Letters still uncovered → `missing`.
+   Letters inside the box of a whole line count too, if there are 1.3 times as many (and 3 more) as its text has: Vision
+   took two lines of Turkish for one and answered with half of their text. A line that was read right never had more
+   shapes than characters in 1,300 lines. Only for scripts whose letters stand apart.
 6. **Is it text at all?** No words → `NothingFound`. Fewer than half of the characters readable, by the measure of steps 2 and
    4 → `Unreadable`: the picker names the installed languages instead of offering junk to send. Otherwise the text is laid
    out (§5.8).
@@ -519,8 +523,15 @@ A recursive cut instead of the first draft's block rules. On the same words it r
 with vertical overlap) gave 90.0 and 81.6 %: it fixes chats, not tables with wrapped cells, lists or sidebars.
 
 *em* is the font size. It comes from a word's box **and its letters** (`x` 0.53 em, `d` or a capital 0.72, `t` 0.66, `Ä` 0.92,
-descender +0.21, comma +0.13, CJK, Hangul and Thai 0.92), so "news" and "Üdy" give the same size and baseline. Boxes that hold a whole line
-(Vision) use one factor, taken from the CI fixtures. The page's *em* is the median.
+descender +0.21, comma +0.13, CJK, Hangul and Thai 0.92), so "news" and "Üdy" give the same size and baseline. The page's *em*
+is the median.
+
+**Boxes that hold a whole line** (Vision) say less. Measured on macOS 15 with all 69 pages at both scales: their height is
+usually 1.2 em, but between 0.9 and 1.6 for one font (a tenth of the lines lie outside). They are too high by the same above and below, so
+the baseline is 0.28 em under their middle (nine in ten within 0.13 em). The size comes from the width divided by the usual widths of
+the characters, which is right to about a tenth from eight characters on; for shorter lines from the middle one of width,
+height and page. A line's sides are 0.4 em further in. Two lines count as the same size up to 1.2, and columns follow within
+1.6 em. Vision ends a line at every gap of 1.3 em, so nothing is lost by not knowing the words inside.
 
 1. **Clean:** drop `Bad` words without a letter or digit. This removes icons read as symbols. At the very start and end of the text
    drop a lone `|` whose box is higher than 1.4 em: the side of a button (measured 1.5–2.5 em). A lower one stays, because
@@ -529,7 +540,9 @@ descender +0.21, comma +0.13, CJK, Hangul and Thai 0.92), so "news" and "Üdy" g
 2. **Pieces and rows:** cut lines at gaps over 1.5 em. Pieces that share a height form a row. A row that leaves the first column
    empty and follows closely continues the row above (wrapped cells).
 3. **Columns:** find the longest run of rows with one empty strip of at least 1.1 em in common.
-   - Lines left and right are mostly **not level** → a sidebar: left side, then right side.
+     Rows that lie on one side only don't end the run; they may narrow the strip.
+   - Lines left and right are mostly **not level** → a sidebar: left side, then right side. A line on one side that has none
+     beside it, but one on the other side less than one em away, counts as not level.
    - Level → columns only if the lines follow each other within 1.7 em and are typically 20 characters or longer on both
      sides. Otherwise it is a table, form, menu or list and stays in rows.
 

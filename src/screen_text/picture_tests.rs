@@ -178,6 +178,33 @@ fn letters_in_a_row_are_missed_until_a_word_covers_them() {
 }
 
 #[test]
+fn two_lines_read_as_one_are_missed() {
+    let page = drawn(200, 60, 255, |g| {
+        letters(g, 20, 14, 15, 0);
+        letters(g, 20, 30, 15, 0);
+    });
+    let read = |text: &str, whole| {
+        let mut line = read_word(area(18, 12, 137, 30));
+        line.words[0].text = text.into();
+        line.whole = whole;
+        Contrast::new(&page, 1.0).unread(&[line])
+    };
+    assert_eq!(read("HHHHHHH HHHHHHHH", true), 15, "one of two lines");
+    assert_eq!(read("HHHHHHH HHHHHHHH HHHHHHH HHHHHHHH", true), 0);
+    assert_eq!(
+        read("HHHHHHH HHHHHHHH HHHHHHH", true),
+        0,
+        "a few shapes more"
+    );
+    assert_eq!(
+        read("新しい橋が来月開通", true),
+        0,
+        "characters of many shapes"
+    );
+    assert_eq!(read("HHHHHHH HHHHHHHH", false), 0, "the box of a word");
+}
+
+#[test]
 fn text_on_a_light_bubble_in_a_dark_chat_is_found() {
     let chat = drawn(300, 120, 20, |g| {
         letters(g, 20, 20, 6, 230);

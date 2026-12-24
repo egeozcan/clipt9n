@@ -17,16 +17,25 @@ const GAP: f64 = 1.5;
 const PITCH: f64 = 1.9;
 /// The same for telling text set in columns from the rows of a table.
 const TIGHT: f64 = 1.7;
+const TIGHT_WHOLE: f64 = 1.6;
 /// Font sizes that differ by more are different text, for example a heading.
 const SAME_SIZE: f64 = 1.12;
 const SAME_SIZE_CJK: f64 = 1.25;
+const SAME_SIZE_WHOLE: f64 = 1.2;
 /// Two pixel edges closer than this count as touching.
 const TOUCH: f64 = 0.04;
-/// Box height and baseline of a box that holds a whole line (Vision), in em.
-/// Such a box always reaches from above the capitals to below the descenders,
-/// whatever letters are in the line.
+/// A box that holds a whole line (Vision), in em. Its height says little about
+/// the font size: usually 1.2, but anything from 0.9 to 1.6 for the same font.
+/// What it is too high by lies above and below alike, so its middle is where
+/// one expects it: this far above the baseline.
 const WHOLE_LINE_HEIGHT: f64 = 1.2;
-const WHOLE_LINE_DESCENT: f64 = 0.26;
+const WHOLE_LINE_MIDDLE: f64 = 0.28;
+/// It is wider than its text by this much, both sides together. That is the
+/// usual case; it can be 0.4 on each side.
+const WHOLE_LINE_MARGINS: f64 = 0.3;
+const WHOLE_LINE_MARGIN: f64 = 0.4;
+/// With this many characters the width gives the font size to about a tenth.
+const WHOLE_LINE_TELLS: usize = 8;
 /// A lone `|` higher than this is the side of a frame. A lower one is a
 /// misread "I".
 const FRAME_SIDE: f64 = 1.4;
@@ -59,12 +68,20 @@ pub fn has_content(word: &OcrWord) -> bool {
 /// say little.
 pub fn font_size(lines: &[OcrLine]) -> Option<f64> {
     let sizes = |single: bool| -> Vec<f64> {
-        lines
-            .iter()
-            .flat_map(|line| line.words.iter().map(|w| (line.whole, w)))
-            .filter(|(_, w)| single || w.text.chars().nth(1).is_some())
-            .map(|(whole, w)| size_and_descent(w, whole).0)
-            .collect()
+        let mut sizes = Vec::new();
+        for line in lines {
+            for word in &line.words {
+                if !single && word.text.chars().nth(1).is_none() {
+                    continue;
+                }
+                if line.whole {
+                    sizes.extend(sizes_of_whole_line(word));
+                } else {
+                    sizes.push(size_and_descent(word).0);
+                }
+            }
+        }
+        sizes
     };
     median(sizes(false)).or_else(|| median(sizes(true)))
 }
@@ -75,7 +92,11 @@ pub fn text(lines: &[OcrLine]) -> String {
         return String::new();
     };
     let right_to_left = reads_right_to_left(lines);
-    let page = Page { em, right_to_left };
+    let page = Page {
+        em,
+        right_to_left,
+        whole: lines.iter().any(|line| line.whole),
+    };
     let pieces = page.pieces(lines);
     let refs: Vec<&Piece> = pieces.iter().collect();
     let out = page.write(&page.tree(refs, 0), false);
@@ -163,11 +184,8 @@ fn is_ascender(c: char) -> bool {
 
 /// Font size of a word, and how far its box reaches below the baseline (in
 /// font sizes).
-fn size_and_descent(word: &OcrWord, whole_line: bool) -> (f64, f64) {
+fn size_and_descent(word: &OcrWord) -> (f64, f64) {
     let height = f64::from(word.rect.b - word.rect.t);
-    if whole_line {
-        return (height / WHOLE_LINE_HEIGHT, WHOLE_LINE_DESCENT);
-    }
     let any = |f: &dyn Fn(char) -> bool| word.text.chars().any(f);
     if any(&|c| is_cjk(c) || is_hangul(c) || is_thai_like(c)) {
         return (height / 0.92, 0.04);
@@ -189,6 +207,34 @@ fn size_and_descent(word: &OcrWord, whole_line: bool) -> (f64, f64) {
         0.0
     };
     (height / (up + down), down)
+}
+
+/// Two estimates of the font size of a box that holds a whole line: from its
+/// height and from its width.
+fn sizes_of_whole_line(line: &OcrWord) -> [f64; 2] {
+    let Rect { l, t, r, b } = line.rect;
+    let width: f64 = line.text.chars().map(usual_width).sum();
+    [
+        f64::from(b - t) / WHOLE_LINE_HEIGHT,
+        f64::from(r - l) / (width + WHOLE_LINE_MARGINS),
+    ]
+}
+
+/// Width of a character in a common sans serif, in em. A line of text in
+/// another font is seldom more than a tenth wider or narrower.
+fn usual_width(c: char) -> f64 {
+    match c {
+        _ if is_cjk(c) => 1.0,
+        _ if is_hangul(c) => 0.9,
+        'i' | 'l' | 'j' | 'ı' | '\'' | '|' => 0.22,
+        ' ' | 'f' | 't' | 'I' | '.' | ',' | ':' | ';' | '!' | '/' | '[' | ']' | '’' | '‘' | '·'
+        | '•' => 0.28,
+        'r' | '(' | ')' | '-' | '"' | '“' | '”' | '*' => 0.35,
+        'c' | 'k' | 's' | 'v' | 'x' | 'y' | 'z' | 'J' => 0.5,
+        'm' | 'w' | 'M' | 'W' | '@' | '%' | '—' | '…' => 0.82,
+        _ if c.is_uppercase() => 0.69,
+        _ => 0.56,
+    }
 }
 
 fn median(mut values: Vec<f64>) -> Option<f64> {
@@ -297,6 +343,8 @@ struct Piece<'a> {
 struct Page {
     em: f64,
     right_to_left: bool,
+    /// The boxes hold whole lines, so sizes and baselines are less certain.
+    whole: bool,
 }
 
 enum Node<'p, 'a> {
@@ -421,16 +469,36 @@ impl Page {
     }
 
     fn word<'a>(&self, word: &'a OcrWord, whole_line: bool, order: usize) -> Word<'a> {
-        let (em, descent) = size_and_descent(word, whole_line);
-        let Rect { l, r, b, .. } = word.rect;
+        let [mut l, t, mut r, b] =
+            [word.rect.l, word.rect.t, word.rect.r, word.rect.b].map(f64::from);
+        let (em, base) = if whole_line {
+            let [by_height, by_width] = sizes_of_whole_line(word);
+            let em = if word.text.chars().nth(WHOLE_LINE_TELLS - 1).is_some() {
+                by_width
+            } else {
+                // The middle one of three, so that none can be far off.
+                by_height
+                    .min(by_width)
+                    .max(by_height.max(by_width).min(self.em))
+            };
+            // A line ends at a gap of 1.3 em or more. With the margins gone,
+            // it is wider than `GAP` again.
+            let margin = (WHOLE_LINE_MARGIN * em).min(0.3 * (r - l));
+            l += margin;
+            r -= margin;
+            (em, (t + b) / 2.0 + WHOLE_LINE_MIDDLE * em)
+        } else {
+            let (em, descent) = size_and_descent(word);
+            (em, b - em * descent)
+        };
         let (l, r) = if self.right_to_left { (-r, -l) } else { (l, r) };
         Word {
             text: &word.text,
             order,
-            l: f64::from(l),
-            r: f64::from(r),
+            l,
+            r,
             em,
-            base: f64::from(b) - em * descent,
+            base,
             single: word.text.chars().nth(1).is_none(),
         }
     }
@@ -570,6 +638,7 @@ impl Page {
     /// together.
     fn strip(&self, rows: &[Row]) -> Option<Strip> {
         let em = self.em;
+        let tight = if self.whole { TIGHT_WHOLE } else { TIGHT };
         let mut best: Option<Strip> = None;
         let length = |s: &Option<Strip>| s.as_ref().map_or(0, |s| s.last - s.first);
         for first in 0..rows.len() {
@@ -581,6 +650,9 @@ impl Page {
                 let (mut lo, mut hi) = (pair[0].1, pair[1].0);
                 // Rows with something on both sides of the strip.
                 let mut both = Vec::new();
+                // Rows on one side that stand beside no row of the other.
+                let mut between = 0;
+                let mut alone: Option<(bool, f64)> = None;
                 let mut end = first;
                 while end < rows.len() && end - first < MAX_STRIP_ROWS {
                     let row = &rows[end];
@@ -591,8 +663,21 @@ impl Page {
                     if let Some(strip) = shared {
                         (lo, hi) = strip;
                         both.push(end);
-                    } else if row.right() > lo + TOUCH * em && row.left() < hi - TOUCH * em {
+                        alone = None;
+                    } else if row.right() <= (lo + TOUCH * em).max(hi - 0.75 * GAP * em) {
+                        // All of it on one side. It may narrow the strip.
+                        lo = lo.max(row.right().min(hi - 0.75 * GAP * em));
+                    } else if row.left() >= (hi - TOUCH * em).min(lo + 0.75 * GAP * em) {
+                        hi = hi.min(row.left().max(lo + 0.75 * GAP * em));
+                    } else {
                         break;
+                    }
+                    if shared.is_none() {
+                        let on_right = row.left() >= hi - TOUCH * em;
+                        between += usize::from(alone.is_some_and(|(right, base)| {
+                            right != on_right && row.base - base < em
+                        }));
+                        alone = Some((on_right, row.base));
                     }
                     end += 1;
                 }
@@ -603,12 +688,12 @@ impl Page {
                 let levels = both.iter().filter(|&&k| self.level(rows[k].sides(x)));
                 let levels = levels.count();
                 let mut last = end - 1;
-                if levels as f64 >= 0.75 * both.len() as f64 {
+                if levels as f64 >= 0.75 * (both.len() + between) as f64 {
                     // Both sides have the same rhythm: a table, unless it is
                     // running text on both sides. A sidebar has its own rhythm.
                     last = first;
                     while last + 1 < end
-                        && self.follows(rows[last].base, top(&rows[last + 1].pieces), TIGHT)
+                        && self.follows(rows[last].base, top(&rows[last + 1].pieces), tight)
                     {
                         last += 1;
                     }
@@ -725,7 +810,7 @@ impl Page {
         let mut blocks: Vec<std::ops::Range<usize>> = Vec::new();
         for i in 0..lines.len() {
             match blocks.last_mut() {
-                Some(block) if continues(&lines[i - 1], &lines[i]) => block.end = i + 1,
+                Some(block) if self.continues(&lines[i - 1], &lines[i]) => block.end = i + 1,
                 _ => blocks.push(i..i + 1),
             }
         }
@@ -775,6 +860,22 @@ impl Page {
         self.piece(words, None)
     }
 
+    /// `next` is another line of the paragraph that `line` belongs to.
+    fn continues(&self, line: &Piece, next: &Piece) -> bool {
+        let overlap = line.r.min(next.r) - line.l.max(next.l);
+        let em = line.em.max(next.em);
+        let limit = if next.text.chars().next().is_some_and(is_cjk) {
+            SAME_SIZE_CJK
+        } else if self.whole {
+            SAME_SIZE_WHOLE
+        } else {
+            SAME_SIZE
+        };
+        next.base - line.base <= PITCH * em
+            && overlap > 0.5 * (line.r - line.l).min(next.r - next.l)
+            && em / line.em.min(next.em) < limit
+    }
+
     /// The first word of `next` would have fitted behind `line`, so the break
     /// between them was made on purpose.
     fn had_room(&self, line: &Piece, next: &Piece, right: f64) -> bool {
@@ -794,20 +895,6 @@ impl Page {
 
 fn starts_uppercase(text: &str) -> bool {
     text.chars().next().is_some_and(char::is_uppercase)
-}
-
-/// `next` is another line of the paragraph that `line` belongs to.
-fn continues(line: &Piece, next: &Piece) -> bool {
-    let overlap = line.r.min(next.r) - line.l.max(next.l);
-    let em = line.em.max(next.em);
-    let limit = if next.text.chars().next().is_some_and(is_cjk) {
-        SAME_SIZE_CJK
-    } else {
-        SAME_SIZE
-    };
-    next.base - line.base <= PITCH * em
-        && overlap > 0.5 * (line.r - line.l).min(next.r - next.l)
-        && em / line.em.min(next.em) < limit
 }
 
 /// Columns that follow one another. A sentence may run from one to the next.

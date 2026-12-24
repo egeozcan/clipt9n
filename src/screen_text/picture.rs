@@ -3,7 +3,7 @@
 //! Pure pixel work in time linear in the picture, on every system the same.
 //! *Points* are the units of the user interface: `scale` pixels each.
 
-use super::{layout, OcrLine, Rect};
+use super::{layout, OcrLine, OcrWord, Rect};
 
 /// Border around the text, in pixels. Text that touches the edge isn't read.
 const BORDER: usize = 12;
@@ -232,6 +232,32 @@ pub fn inside(grey: &Grey, scale: f32) -> Option<Area> {
     })
 }
 
+/// Letters in the box of a whole line that its text doesn't have. Now and then
+/// Vision takes two lines for one and answers with half of their text.
+fn left_out(line: &OcrWord, shapes: &[Rect]) -> usize {
+    // In other scripts one shape can be a whole word or a part of a character.
+    if !line
+        .text
+        .chars()
+        .all(|c| c < '\u{0530}' || !c.is_alphanumeric())
+    {
+        return 0;
+    }
+    let characters = line.text.chars().filter(|c| !c.is_whitespace()).count();
+    let Rect { l, t, r, b } = line.rect;
+    let inside = |s: &&Rect| {
+        let (x, y) = ((s.l + s.r) / 2.0, (s.t + s.b) / 2.0);
+        l < x && x < r && t < y && y < b
+    };
+    let shapes = shapes.iter().filter(inside).count();
+    // A letter is one shape at most: the dot of an "i" is too small to count.
+    if 10 * shapes > 13 * characters + 30 {
+        shapes - characters
+    } else {
+        0
+    }
+}
+
 /// How far every pixel is from the background **around it**. One light/dark
 /// decision for the whole picture loses white text on a coloured bubble next
 /// to dark text on a white page; this finds both.
@@ -282,7 +308,8 @@ impl Contrast {
         Prepared::new(picture, self.area, self.scale, max_side)
     }
 
-    /// Letter-sized shapes in rows of four or more that no word covers.
+    /// Letter-sized shapes in rows of four or more that no word covers, and
+    /// those in the box of a line whose text is too short for them.
     pub fn unread(&self, lines: &[OcrLine]) -> usize {
         let em = layout::font_size(lines).unwrap_or(USUAL_FONT * f64::from(self.scale)) as f32;
         let words: Vec<Rect> = lines
@@ -290,18 +317,14 @@ impl Contrast {
             .flat_map(|l| l.words.iter())
             .map(|w| w.rect.grown(2.0))
             .collect();
-        let mut free: Vec<Rect> = self
+        let (mut free, covered): (Vec<Rect>, Vec<Rect>) = self
             .shapes()
             .into_iter()
             .filter(|s| {
                 let (w, h) = (s.r - s.l, s.b - s.t);
-                h > 0.35 * em
-                    && h < 1.3 * em
-                    && w > 0.08 * em
-                    && w < 1.6 * em
-                    && !words.iter().any(|word| word.overlaps(s))
+                h > 0.35 * em && h < 1.3 * em && w > 0.08 * em && w < 1.6 * em
             })
-            .collect();
+            .partition(|s| !words.iter().any(|word| word.overlaps(s)));
         free.sort_by(|a, b| {
             let key = |r: &Rect| [r.l, r.t, r.r, r.b];
             key(a)
@@ -309,7 +332,12 @@ impl Contrast {
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
         let mut used = vec![false; free.len()];
-        let mut letters = 0;
+        let mut letters = lines
+            .iter()
+            .filter(|line| line.whole)
+            .flat_map(|line| line.words.iter())
+            .map(|line| left_out(line, &covered))
+            .sum();
         for start in 0..free.len() {
             if used[start] {
                 continue;

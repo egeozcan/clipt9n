@@ -151,6 +151,19 @@ fn most_pictures_need_one_look() {
     assert_eq!(outcome.text(), &expected);
 }
 
+/// Vision's answer to a sentence in Greek, given without any doubt.
+#[test]
+fn letters_of_no_language_are_doubtful() {
+    let doubtful = |text| CASE.run(vec![good(text)], &[]).text().doubtful;
+    assert!(doubtful("H RADOYVENÍA DAS ÉXEL. H raDÁDOOn AV SEV pTÓDEL"));
+    assert!(doubtful("Av SEv btáogI eyxaiowc. H ЛOOCOON OLAQHEL TOEL"));
+    assert!(!doubtful(
+        "async function flushAndClose waits for JavaScript"
+    ));
+    assert!(!doubtful("Open the PDFs on macOS with the app you like"));
+    assert!(!doubtful("Das Wort Книга heißt Buch, βιβλίο auch"));
+}
+
 #[test]
 fn the_users_languages_are_looked_for_first() {
     let case = Case {

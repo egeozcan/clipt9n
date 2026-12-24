@@ -18,7 +18,7 @@ fn word(text: &str, x: f32, baseline: f32) -> OcrWord {
         quality: Quality::Good,
     };
     // Turn the measure around: a box of height 1 tells the factor.
-    let (size, descent) = size_and_descent(&probe(1.0), false);
+    let (size, descent) = size_and_descent(&probe(1.0));
     let (height, descent) = (EM / size as f32, EM * descent as f32);
     OcrWord {
         rect: Rect {
@@ -43,6 +43,26 @@ fn line(text: &str, x: f32, baseline: f32) -> OcrLine {
     OcrLine {
         words,
         whole: false,
+    }
+}
+
+/// A box around a whole line, as from Vision: a little wider than its letters
+/// and `height` em high.
+fn whole(text: &str, x: f32, baseline: f32, height: f32) -> OcrLine {
+    let width: f64 = text.chars().map(usual_width).sum();
+    let middle = baseline - WHOLE_LINE_MIDDLE as f32 * EM;
+    OcrLine {
+        words: vec![OcrWord {
+            text: text.into(),
+            rect: Rect {
+                l: x,
+                t: middle - height / 2.0 * EM,
+                r: x + (width + WHOLE_LINE_MARGINS) as f32 * EM,
+                b: middle + height / 2.0 * EM,
+            },
+            quality: Quality::Good,
+        }],
+        whole: true,
     }
 }
 
@@ -85,20 +105,8 @@ fn the_font_size_does_not_depend_on_the_letters() {
         let size = font_size(&[line(sample, 0.0, 50.0)]).unwrap();
         assert!((size - f64::from(EM)).abs() < 0.01, "{sample}: {size}");
     }
-    let whole = OcrLine {
-        words: vec![OcrWord {
-            text: "a whole line".into(),
-            rect: Rect {
-                l: 0.0,
-                t: 0.0,
-                r: 200.0,
-                b: 24.0,
-            },
-            quality: Quality::Good,
-        }],
-        whole: true,
-    };
-    assert!((font_size(&[whole]).unwrap() - 20.0).abs() < 0.01);
+    let size = font_size(&[whole("a whole line", 0.0, 50.0, 1.2)]).unwrap();
+    assert!((size - f64::from(EM)).abs() < 0.01, "whole line: {size}");
 }
 
 #[test]
@@ -461,11 +469,59 @@ fn clean_drops_only_what_the_engine_took_for_a_symbol() {
     assert_eq!(words, ["Settings", "a"]);
 }
 
+/// The boxes of Vision reach into each other, and for the same font one is
+/// half as high again as the next.
+#[test]
+fn boxes_around_whole_lines_of_any_height_are_read_alike() {
+    let left = [
+        "The transfer cannot be paused once it",
+        "has started, so make sure that nobody",
+        "is working on the old server.",
+    ];
+    let right = [
+        "Which plan fits best depends on how",
+        "many people need to sign in at the",
+        "same time on an ordinary day.",
+    ];
+    let both = format!("{}\n\n{}", left.join(" "), right.join(" "));
+    let heights = [1.0, 1.6, 1.2, 1.5, 0.9, 1.4];
+    for turn in 0..heights.len() {
+        let mut lines = Vec::new();
+        for (i, (l, r)) in left.iter().zip(right).enumerate() {
+            let height = |k: usize| heights[(turn + 2 * i + k) % heights.len()];
+            let baseline = 50.0 + 27.0 * i as f32;
+            lines.push(whole(l, 0.0, baseline, height(0)));
+            // The gap is 1.6 em wide, the one between the boxes 1.3 em.
+            lines.push(whole(r, 375.0, baseline + 9.0, height(1)));
+        }
+        let gap = lines[1].words[0].rect.l - lines[2].words[0].rect.r;
+        assert!(gap < GAP as f32 * EM, "{gap}");
+        assert_eq!(text(&lines), both, "turn {turn}");
+    }
+}
+
+#[test]
+fn a_heading_over_a_whole_line_stays_alone() {
+    let mut heading = whole("Trains back on schedule", 0.0, 50.0, 1.0);
+    heading.words[0].rect.r *= 1.3;
+    let lines = [
+        heading,
+        whole("After two days of delays, all services", 0.0, 80.0, 1.6),
+        whole("are running normally again.", 0.0, 107.0, 1.1),
+    ];
+    assert_eq!(
+        text(&lines),
+        "Trains back on schedule\nAfter two days of delays, all services are running normally \
+         again."
+    );
+}
+
 #[test]
 fn margins_find_the_longest_line_of_a_range() {
     let page = Page {
         em: 20.0,
         right_to_left: false,
+        whole: false,
     };
     let lines: Vec<Piece> = [("abc", 0.0), ("a long line", 5.0), ("ab", 40.0)]
         .into_iter()
