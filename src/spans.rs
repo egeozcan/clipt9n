@@ -272,16 +272,14 @@ pub(crate) fn is_in_block(text: &str, at: usize) -> bool {
 }
 
 /// Info strings of fences that hold prose.
-const PROSE: [&str; 8] = [
-    "text",
-    "txt",
-    "plain",
-    "plaintext",
-    "markdown",
-    "md",
-    "email",
-    "mail",
-];
+const PROSE: [&str; 4] = ["markdown", "md", "email", "mail"];
+
+/// Info strings that say nothing: often the output of a program, which is
+/// rightly left as it is.
+const ANYTHING: [&str; 4] = ["text", "txt", "plain", "plaintext"];
+
+/// How programs begin a message. People begin theirs with a capital.
+const REPORTS: [&str; 6] = ["error:", "warning:", "fatal:", "hint:", "note:", "usage:"];
 
 impl Fence<'_> {
     /// `rust` in `rust,ignore`
@@ -304,8 +302,9 @@ impl Fence<'_> {
     /// Whether it is left out where words and numbers are compared. Any
     /// other fence is prose in a box, which is checked like ordinary text.
     fn holds_code(&self) -> bool {
-        if !self.info.is_empty() {
-            return !PROSE.contains(&self.label().as_str());
+        let label = self.label();
+        if !self.info.is_empty() && !ANYTHING.contains(&label.as_str()) {
+            return !PROSE.contains(&label.as_str());
         }
         let lines = line_ranges(self.body);
         let lines = lines
@@ -327,6 +326,7 @@ fn looks_like_a_code_line(line: &str) -> bool {
     if indent >= 2
         || trimmed.starts_with(['#', '$'])
         || trimmed.starts_with("//")
+        || REPORTS.iter().any(|word| trimmed.starts_with(word))
         || line.contains(['{', '}', '<', '>', '=', ';', '$', '\\', '|', '`'])
         || ["()", "::", "--"].iter().any(|sign| line.contains(sign))
     {
@@ -1728,6 +1728,17 @@ mod tests {
                 "Dear customer,\nyour order has shipped.\nKind regards",
             ),
             (false, "text", "Please water the plants on Monday."),
+            (
+                false,
+                "text",
+                "Note: the office is closed.\nSee you on Monday.",
+            ),
+            (true, "text", "error: the plugin isn't installed"),
+            (
+                true,
+                "Text",
+                "error: x@2.1.0 is not installed\nhint: run \"weave enable x --version 2.1.0\"",
+            ),
             (
                 false,
                 "markdown",
