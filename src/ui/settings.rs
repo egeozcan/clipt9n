@@ -1590,7 +1590,7 @@ fn draw_hotkeys_tab(ui: &mut egui::Ui, f: Form, model: &mut SettingsModel) {
     hotkey_card(
         ui,
         "Translate selection",
-        "Reads the selected text, then opens the picker. The result goes to your clipboard.",
+        "Copies the current selection first, then opens the picker.",
         HotkeyFields {
             enabled: &mut hs.enabled,
             modifier: &mut hs.modifier,
@@ -1614,7 +1614,7 @@ fn draw_hotkeys_tab(ui: &mut egui::Ui, f: Form, model: &mut SettingsModel) {
     hotkey_card(
         ui,
         "Replace inline",
-        &format!("Sends the selected text to {origin} and puts the result in its place."),
+        &format!("Sends the selection to {origin}, then pastes the result over it."),
         HotkeyFields {
             enabled: &mut hr.enabled,
             modifier: &mut hr.modifier,

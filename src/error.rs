@@ -29,8 +29,6 @@ pub enum TranslateError {
     IncompleteReply,
     /// The model (or the provider's content filter) declined the request.
     Declined,
-    /// The model answered with nothing.
-    EmptyReply,
     UnsupportedLanguage(String),
     InvalidClipboard(String),
     AccessibilityPermissionDenied,
@@ -43,25 +41,12 @@ pub enum TranslateError {
     /// the path for display.
     FileConflict(String),
     /// Selection capture refused before copying: the clipboard holds
-    /// something (files, several items, an app's own format) that a copy
-    /// and restore would degrade.
+    /// more than one plain-text item (rich text, files, images, several
+    /// items), which a copy + restore could degrade.
     ClipboardNotPlain,
     /// Another app wrote to the clipboard while the selection was being
     /// copied. Neither the restore nor the send happened.
     ClipboardChangedDuringCapture,
-    /// The focused field hides its text (a password field).
-    ProtectedField,
-    NoSelectedText,
-    /// The app says that nothing is selected, yet a copy brought one line.
-    /// Editors copy the line of the caret like that, so it is not replaced.
-    /// But an app may also be wrong about its selection.
-    AppReportsNoSelection,
-    /// Selections can't be read or replaced here at all. The text says why,
-    /// is fixed, and may be shown anywhere.
-    SelectionUnsupported(&'static str),
-    /// A key of the shortcut was held for too long to send another
-    /// keystroke.
-    KeysHeld,
 }
 
 impl fmt::Display for TranslateError {
@@ -81,9 +66,6 @@ impl fmt::Display for TranslateError {
             Self::Timeout => "translation timed out".to_string(),
             Self::IncompleteReply => "the reply was cut off at the model's length limit, so it was not used; try again with a shorter text".to_string(),
             Self::Declined => "the provider declined to process this text".to_string(),
-            Self::EmptyReply => {
-                "the model returned an empty reply, so nothing was copied".to_string()
-            }
             Self::UnsupportedLanguage(code) => format!(
                 "unsupported language code '{code}'; add a slot to [languages] in config.toml"
             ),
@@ -98,13 +80,8 @@ impl fmt::Display for TranslateError {
             Self::FileConflict(path) => format!(
                 "{path} changed on disk since it was loaded; nothing was saved"
             ),
-            Self::ClipboardNotPlain => "the clipboard holds content that clipt9n can't put back, so it was left untouched".to_string(),
+            Self::ClipboardNotPlain => "the clipboard holds more than plain text, so it was left untouched; copy the text yourself, then try again".to_string(),
             Self::ClipboardChangedDuringCapture => "another app changed the clipboard while the selection was being copied; nothing was sent and the clipboard was left as is".to_string(),
-            Self::ProtectedField => "this field is protected, so its text was not read".to_string(),
-            Self::NoSelectedText => "no text is selected".to_string(),
-            Self::AppReportsNoSelection => "the app says that nothing is selected; if that is wrong, copy the text yourself".to_string(),
-            Self::SelectionUnsupported(why) => why.to_string(),
-            Self::KeysHeld => "the shortcut keys are still pressed; release them and try again".to_string(),
         };
         f.write_str(&bounded_sanitized(&raw))
     }
@@ -142,7 +119,6 @@ impl TranslateError {
             Self::Timeout => "the request timed out".into(),
             Self::IncompleteReply => "the reply was cut off at the model's length limit".into(),
             Self::Declined => "the provider declined to process the text".into(),
-            Self::EmptyReply => "the model returned an empty reply".into(),
             Self::UnsupportedLanguage(_) => "the language is not configured".into(),
             Self::InvalidClipboard(_) => "the clipboard contents are invalid".into(),
             Self::AccessibilityPermissionDenied => "Accessibility permission is not granted".into(),
@@ -152,19 +128,11 @@ impl TranslateError {
             Self::SetupWizard(_) => "setup could not finish".into(),
             Self::FileConflict(_) => "a file changed on disk; nothing was saved".into(),
             Self::ClipboardNotPlain => {
-                "the clipboard holds content that clipt9n can't put back".into()
+                "the clipboard holds more than plain text, so it was left untouched".into()
             }
             Self::ClipboardChangedDuringCapture => {
                 "another app changed the clipboard during the copy".into()
             }
-            Self::ProtectedField => "the field is protected".into(),
-            Self::NoSelectedText => "no text is selected".into(),
-            Self::AppReportsNoSelection => {
-                "the app says that nothing is selected; if that is wrong, copy the text yourself"
-                    .into()
-            }
-            Self::SelectionUnsupported(why) => why.trim_end_matches('.').into(),
-            Self::KeysHeld => "the shortcut keys were still pressed".into(),
         }
     }
 }

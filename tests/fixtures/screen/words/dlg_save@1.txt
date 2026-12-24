@@ -1,0 +1,52 @@
+look Normal en de tr ja
+line
+G 35 34 77 45.5 Leave
+G 81.5 33.5 135.5 45.5 without
+G 140 33.5 195 48.5 saving?
+line
+G 35 60.5 56.5 70 You
+G 61.5 60.5 113.5 73 changed
+G 118 61.5 140 70 two
+G 144.5 60 180.5 70 fields.
+G 186.5 60 215.5 73 They
+G 220 63 235 73 go
+G 240 60.5 268.5 70.5 back
+G 273 61 284 70 to
+G 288.5 60.5 307 70 the
+G 312 60.5 329.5 70 old
+G 335 60.5 373 70 values
+G 378 60 385 70 if
+line
+G 34.5 81 55.5 91 you
+G 61 78.5 92 88 leave
+G 97 81 124 88 now.
+unread 15
+look Local en de tr ja
+line
+G 35 34 77 45.5 Leave
+G 81 33 135.5 45.5 without
+G 140 33 195 48.5 saving?
+line
+G 35 60.5 56.5 70.5 You
+G 61.5 60.5 114 73 changed
+G 118 61 140 70.5 two
+G 144.5 60 181 70.5 fields.
+G 186 60 215.5 73 They
+G 220 62.5 235 73 go
+G 240 60.5 269 70.5 back
+G 273 61 284 70 to
+G 288.5 60.5 307 70.5 the
+G 312 60.5 330 70.5 old
+G 334.5 60.5 373 70.5 values
+G 378 60 385 70 if
+line
+G 34.5 81 55.5 91 you
+G 61 78.5 92 88.5 leave
+G 97 80.5 124 88.5 now.
+line
+G 138 118 164 131 Stay
+G 205 118.5 240.5 128.5 Leave
+G 281 117.5 309.5 127.5 Save
+G 314 117.5 336 127 and
+G 341 117.5 372.5 127 leave
+unread 0

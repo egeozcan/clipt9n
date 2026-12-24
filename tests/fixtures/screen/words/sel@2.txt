@@ -1,0 +1,96 @@
+look Normal en de tr ja
+line
+G 16 21 63 41 The
+G 73 21 168 47 delivery
+G 176 21 214 41 will
+G 224 21 292 41 arrive
+G 302 26 330 41 on
+G 342 21 439 47 Monday
+G 449 21 547 47 morning
+G 558 21 660 41 between
+G 671 21 730 47 eight
+G 739 21 783 41 and
+G 793 23 837 41 ten.
+line
+G 17 68 69 83 sure
+G 79 63 125 83 that
+G 134 63 246 83 somebody
+G 272 63 289 83 is
+G 299 65 321 83 at
+G 331 63 404 87 home,
+G 416 63 519 83 because
+G 528 63 566 83 the
+G 576 63 644 83 driver
+G 654 63 728 83 needs
+G 738 68 752 83 a
+G 761 63 881 83 signature
+B 893 63 1006 89 ‚Jiäateleis[e)13
+line
+G 17 110 91 131 opens
+G 100 105 138 125 the
+G 148 105 207 129 door,
+G 217 105 255 125 the
+G 265 105 338 131 parcel
+G 349 110 407 131 goes
+G 418 105 475 125 back
+G 483 107 505 125 to
+G 514 105 552 125 the
+G 562 105 636 131 depot,
+G 647 105 722 125 where
+G 732 105 744 125 it
+G 754 105 772 125 is
+G 782 105 833 131 kept
+G 841 105 873 125 for
+G 883 110 927 125 one
+G 936 105 1007 125 week.
+unread 10
+look Local en de tr ja
+line
+G 17 21 63 41 The
+G 73 21 168 47 delivery
+G 176 21 213 41 will
+G 224 21 292 41 arrive
+G 302 26 330 41 on
+G 342 21 439 47 Monday
+G 449 21 547 47 morning
+G 558 21 660 41 between
+G 671 21 730 47 eight
+G 739 21 783 41 and
+G 793 23 837 41 ten.
+G 850 21 931 41 Please
+G 942 21 1007 41 make
+line
+G 32 68 69 83 ure
+G 79 63 125 83 that
+B 134 63 246 83 somebod
+G 272 63 289 83 is
+G 299 65 321 83 at
+G 331 63 404 86 home,
+G 416 63 519 83 because
+G 529 63 566 83 the
+G 576 63 644 83 driver
+G 654 63 728 83 needs
+G 738 68 752 83 a
+G 761 63 778 83 si
+D 798 65 880 83 nature.
+G 893 63 906 83 If
+G 916 63 1006 89 nobody
+line
+G 17 110 91 131 opens
+G 100 105 138 125 the
+G 148 105 207 129 door,
+G 217 105 255 125 the
+G 265 105 338 131 parcel
+G 349 110 407 131 goes
+G 418 105 475 125 back
+G 483 107 505 125 to
+G 514 105 552 125 the
+G 562 105 636 131 depot,
+G 647 105 722 125 where
+G 732 105 744 125 it
+G 754 105 772 125 is
+G 782 105 833 131 kept
+G 841 105 873 125 for
+G 883 110 927 125 one
+G 936 105 1007 125 week.
+unread 0

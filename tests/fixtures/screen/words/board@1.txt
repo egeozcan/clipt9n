@@ -1,0 +1,83 @@
+look Normal en de tr ja
+line
+G 16 19 66 36.5 Waiting
+G 252 21 305 34 Working
+G 309 23.5 324 31.5 on
+G 328.5 21 336 31 it
+G 486.5 21 539.5 31.5 Finished
+line
+G 28.5 56 63 66.5 Order
+G 67.5 58.5 92 66.5 new
+G 96.5 56.5 124 66.5 door
+G 129 56 160 69 signs
+G 263 56 318 66.5 Translate
+G 322 56.5 341 66.5 the
+G 346 56 382.5 66.5 visitor
+G 387 56 420 69 guide
+G 497 56 544.5 69 Replace
+G 549.5 56 602 66.5 batteries
+G 607 56 616 66 in
+G 621.5 56.5 660.5 66.5 smoke
+line
+G 496.5 74.5 536.5 84.5 alarms
+line
+G 28.5 120 50.5 130.5 Call
+G 55 120.5 74 130.5 the
+G 79 120 115 130.5 roofer
+G 119 120.5 153.5 130.5 about
+G 157.5 120.5 176 130.5 the
+G 181 120.5 205.5 130.5 leak
+G 263 120 308 133 Repaint
+G 312 120.5 331 130.5 the
+G 336 120 378 133 bicycle
+G 383 120.5 415.5 130.5 stand
+unread 22
+look Local en de tr ja
+line
+G 18.5 21 66 34 Waiting
+line
+G 28.5 56 63 66.5 Order
+G 67.5 58.5 92 66.5 new
+G 96.5 56.5 124 66.5 door
+G 129 56 160 69 signs
+line
+G 36.5 75 67 83 Office
+line
+G 28.5 120 50.5 133 Call
+G 55 120 74 133 the
+G 79 120 115 130.5 roofer
+G 119 120 153.5 130.5 about
+G 157.5 120.5 176 130.5 the
+G 181 120.5 205.5 130.5 leak
+line
+G 37 139 71 149.5 Urgent
+line
+G 252.5 21 305 34 Working
+G 309 23.5 324 31.5 on
+G 328.5 21 336 31 it
+line
+G 263 56 318 69 Translate
+G 322 56.5 341 66.5 the
+G 346 56 382.5 66.5 visitor
+G 387 56 420 69 guide
+line
+G 270.5 75 292 83 Text
+line
+G 263 120 308 133 Repaint
+G 312 120.5 331 130.5 the
+G 336 120 378 133 bicycle
+G 383 120.5 415.5 130.5 stand
+line
+G 271 139 309 147 Outside
+line
+G 486.5 21 539.5 31.5 Finished
+line
+G 497 56 544.5 69 Replace
+G 549.5 56 602 66.5 batteries
+G 607 56 616 66 in
+G 621.5 56.5 660.5 66.5 smoke
+line
+G 496.5 74.5 536.5 84.5 alarms
+line
+G 505 93 537 103 Safety
+unread 0

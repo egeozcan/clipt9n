@@ -1,0 +1,6 @@
+[]
+$ npm run build
+warning: 3 packages are out of date
+error: cannot find module './config/local' required by src/server/start.js, line 18
+Build stopped after 4.2 seconds.
+Hint: copy config/example.js and adjust the paths.
