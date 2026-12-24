@@ -1,6 +1,0 @@
-[]
-Neues Update verfügbar
-
-Die Aktualisierung behebt mehrere Fehler und schließt eine Sicherheitslücke. Während der Installation wird das Gerät neu gestartet.
-
-Später erinnern	Jetzt installieren

@@ -328,7 +328,7 @@ pub struct Config {
     pub history: HistoryConfig,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ProviderConfig {
     /// One of: "anthropic", "openai", "gemini", "ollama", "deepseek".
@@ -386,7 +386,7 @@ impl Default for ApiKeyConfig {
     }
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
 pub struct LanguagesConfig {
     pub slot_1: LanguageSlot,
@@ -423,7 +423,7 @@ impl Default for LanguagesConfig {
     }
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct LanguageSlot {
     pub label: String,

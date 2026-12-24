@@ -59,41 +59,9 @@ pub fn title_for(overlay_label: &str) -> &str {
 
 /// Render the window. Returns `Some(Cancel)` when Cancel was clicked.
 pub fn draw(ui: &mut egui::Ui, model: &TranslatingModel) -> Option<TranslatingOutcome> {
-    let detail = format!(
-        "{} · {}",
-        model.provider_model,
-        format_elapsed(model.elapsed)
-    );
-    let cancelled = draw_progress(
-        ui,
-        &Progress {
-            title: title_for(&model.overlay_label),
-            status: "Working…",
-            status_name: "Translation in progress",
-            detail: &detail,
-            reduced_motion: model.reduced_motion,
-        },
-    );
-    cancelled.then_some(TranslatingOutcome::Cancel)
-}
-
-/// A small window that shows that something is going on.
-pub(crate) struct Progress<'a> {
-    pub(crate) title: &'a str,
-    /// Next to the spinner.
-    pub(crate) status: &'a str,
-    /// What screen readers hear for it.
-    pub(crate) status_name: &'a str,
-    /// Muted line below.
-    pub(crate) detail: &'a str,
-    pub(crate) reduced_motion: bool,
-}
-
-/// Returns whether Cancel was clicked.
-pub(crate) fn draw_progress(ui: &mut egui::Ui, model: &Progress<'_>) -> bool {
-    let mut cancelled = false;
+    let mut clicked = None;
     widgets::transient_window(ui, |ui| {
-        widgets::header(ui, model.title, None, |_| {});
+        widgets::header(ui, title_for(&model.overlay_label), None, |_| {});
         widgets::with_footer(
             ui,
             &[("Esc", "cancel")],
@@ -119,7 +87,7 @@ pub(crate) fn draw_progress(ui: &mut egui::Ui, model: &Progress<'_>) -> bool {
                                         }
                                         ui.add(
                                             egui::Label::new(
-                                                text::body_strong(model.status).color(p.ink),
+                                                text::body_strong("Working…").color(p.ink),
                                             )
                                             .selectable(false),
                                         )
@@ -131,24 +99,35 @@ pub(crate) fn draw_progress(ui: &mut egui::Ui, model: &Progress<'_>) -> bool {
                                     egui::WidgetInfo::labeled(
                                         egui::Role::Label,
                                         true,
-                                        model.status_name,
+                                        "Translation in progress",
                                     )
                                 });
                                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                                     ui.add_space(if model.reduced_motion { 0.0 } else { 24.0 });
                                     ui.add(
-                                        egui::Label::new(text::small(model.detail).color(p.ink_3))
-                                            .truncate()
-                                            .selectable(false),
+                                        egui::Label::new(
+                                            text::small(format!(
+                                                "{} · {}",
+                                                model.provider_model,
+                                                format_elapsed(model.elapsed)
+                                            ))
+                                            .color(p.ink_3),
+                                        )
+                                        .truncate()
+                                        .selectable(false),
                                     );
                                 });
                             });
                     });
             },
-            |ui| cancelled = widgets::button(ui, Kind::Secondary, "Cancel", None).clicked(),
+            |ui| {
+                if widgets::button(ui, Kind::Secondary, "Cancel", None).clicked() {
+                    clicked = Some(TranslatingOutcome::Cancel);
+                }
+            },
         );
     });
-    cancelled
+    clicked
 }
 
 #[cfg(test)]

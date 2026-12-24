@@ -6,13 +6,18 @@
 //! hidden one (blurred away) is copied automatically when that is safe or
 //! held — with one notification — when it isn't.
 
+use std::sync::Arc;
 use std::time::Duration;
 
-use super::held::{HeldKind, HeldWork, Job, ProblemCause};
+use super::held::{HeldKind, HeldWork, Job, ProblemCause, Request};
+use super::providers::ProviderCache;
 use super::pure;
+use crate::actions::Prepared;
+use crate::config::Config;
 use crate::desktop_io::{DesktopTarget, PasteDisposition};
 use crate::error::TranslateError;
 use crate::history::store::NewEntry;
+use crate::llm::LlmProvider;
 use crate::translator::{Action, Translator};
 use crate::ui::result::{CLIPBOARD_CHANGED, COPY_FAILED};
 
@@ -32,6 +37,28 @@ pub(super) struct TranslationOutcome {
     pub(super) target: Option<DesktopTarget>,
 }
 
+enum JobProvider {
+    /// The main connection's, already built.
+    Main(Arc<dyn LlmProvider>),
+    /// An action's own: built in the worker, because reading its key can
+    /// block.
+    Own(Arc<ProviderCache>),
+}
+
+impl JobProvider {
+    async fn resolve(self, cfg: &Arc<Config>) -> Result<Arc<dyn LlmProvider>, TranslateError> {
+        match self {
+            Self::Main(provider) => Ok(provider),
+            Self::Own(cache) => {
+                let cfg = Arc::clone(cfg);
+                tokio::task::spawn_blocking(move || cache.get(&cfg))
+                    .await
+                    .map_err(|e| TranslateError::Internal(format!("reading the key failed: {e}")))?
+            }
+        }
+    }
+}
+
 /// Minimum interval between consecutive dispatches, to stop rapid-fire
 /// bursts (e.g. alternating hotkey presses and dismissals).
 const MIN_TRANSLATION_INTERVAL: Duration = Duration::from_millis(500);
@@ -43,13 +70,11 @@ impl super::ClipApp {
     pub(super) fn dispatch_translate(
         &mut self,
         ctx: &egui::Context,
-        slot: u8,
-        action: Action,
-        action_label: String,
-        overlay_label: String,
+        run: &Prepared,
+        request: Request,
     ) {
         let review = std::mem::take(&mut self.pending_preview);
-        let job = self.job_for_current_source(slot, action, action_label, overlay_label, review);
+        let job = self.job_for_current_source(run, request, review);
         self.submit_job(ctx, job, None, None);
     }
 
@@ -119,11 +144,11 @@ impl super::ClipApp {
         job: Job,
         retry_of: Option<Box<HeldWork>>,
     ) {
-        // B19: `last_slot` is recorded only here, when a send is actually
-        // dispatched — never on pick, never for a cancelled size-confirm.
-        // (`record_slot` ignores 8: Custom is never a repeatable default.)
-        if (1..=7).contains(&job.slot) {
-            self.state.record_slot(job.slot);
+        // B19: what was used last is recorded only here, when a send is
+        // actually dispatched — never on pick, never for a cancelled
+        // size-confirm.
+        if job.remember {
+            self.state.record_action(&job.action_id, job.slot);
             if let Err(e) = self.state.save(&self.state_path) {
                 tracing::warn!(error = %e, "state.toml save failed");
             }
@@ -131,18 +156,6 @@ impl super::ClipApp {
 
         self.dispatch_gen = pure::next_gen(self.dispatch_gen);
         let gen = self.dispatch_gen;
-        let cfg = self.cfg.clone();
-        let provider = self
-            .provider
-            .as_ref()
-            .expect(
-                "provider must be Some; None is unreachable from start_translation \
-                 (hotkey + tray ID_TRANSLATE both gate on AppState::Idle, which \
-                 implies the wizard completed successfully and provider was rebuilt)",
-            )
-            .clone();
-        let tx = self.result_tx.clone();
-
         self.app_state = super::AppState::Translating {
             gen,
             job: job.clone(),
@@ -151,40 +164,58 @@ impl super::ClipApp {
             retry_of,
         };
         ctx.request_repaint();
+        self.spawn_worker(ctx, gen, job, None);
+    }
 
-        let templates = self.templates.clone();
-        let glossary = self.glossary.clone();
-        self.spawn_worker(ctx, cfg, provider, templates, glossary, tx, gen, job, None);
+    /// Where the worker gets the provider for `cfg` from.
+    fn provider_for(&self, cfg: &Config) -> JobProvider {
+        if cfg.provider != self.cfg.provider {
+            return JobProvider::Own(Arc::clone(&self.providers));
+        }
+        JobProvider::Main(
+            self.provider
+                .as_ref()
+                .expect(
+                    "provider must be Some; None is unreachable when a request starts \
+                     (hotkey + tray ID_TRANSLATE both gate on AppState::Idle, which \
+                     implies the wizard completed successfully and provider was rebuilt)",
+                )
+                .clone(),
+        )
     }
 
     /// Spawn the worker plus its panic watcher. The watcher guarantees
     /// `tx.send` fires exactly once, so the overlay never gets stuck; a
     /// panic still carries the job, so the failure becomes a retryable
     /// Problem rather than lost text.
-    #[allow(clippy::too_many_arguments)]
     fn spawn_worker(
         &mut self,
         ctx: &egui::Context,
-        cfg: crate::config::Config,
-        provider: std::sync::Arc<dyn crate::llm::LlmProvider>,
-        templates: std::sync::Arc<crate::llm::templates::Templates>,
-        glossary: std::sync::Arc<std::sync::RwLock<crate::glossary::Glossary>>,
-        tx: std::sync::mpsc::Sender<TranslationOutcome>,
         gen: u64,
         job: Job,
         target: Option<DesktopTarget>,
     ) {
+        let provider = self.provider_for(&job.cfg);
+        let templates = self.templates.clone();
+        let glossary = self.glossary.clone();
+        let tx = self.result_tx.clone();
         let ctx_for_repaint = ctx.clone();
         let job_for_panic = job.clone();
         let target_for_panic = target.clone();
         let worker = self.runtime.spawn(async move {
-            // Take a read snapshot of the glossary at dispatch time. If a
-            // SIGHUP-driven reload arrives mid-translation, the running
-            // worker uses the snapshot it captured here; the next dispatch
-            // sees the new entries.
-            let g_snapshot = crate::glossary::Glossary::read_shared(&glossary).clone();
-            let translator = Translator::new(&cfg, provider.as_ref(), &templates, &g_snapshot);
-            let result = translator.execute(&job.action, &job.source_text).await;
+            let result = match provider.resolve(&job.cfg).await {
+                Ok(provider) => {
+                    // Take a read snapshot of the glossary at dispatch time.
+                    // If a SIGHUP-driven reload arrives mid-translation, the
+                    // running worker uses the snapshot it captured here; the
+                    // next dispatch sees the new entries.
+                    let g_snapshot = crate::glossary::Glossary::read_shared(&glossary).clone();
+                    Translator::new(&job.cfg, provider.as_ref(), &templates, &g_snapshot)
+                        .execute(&job.action, &job.source_text)
+                        .await
+                }
+                Err(e) => Err(e),
+            };
             TranslationOutcome {
                 result,
                 gen,
@@ -218,67 +249,26 @@ impl super::ClipApp {
         });
     }
 
-    #[allow(clippy::too_many_arguments)]
+    /// Run `job` in the background; its result replaces the selection
+    /// `target` describes.
     pub(super) fn start_translation_inline(
         &mut self,
-        clipboard_mark: super::held::ClipboardMark,
-        source_text: String,
-        target: DesktopTarget,
-        action: Action,
-        action_label: String,
-        slot: u8,
         ctx: &egui::Context,
+        job: Job,
+        target: DesktopTarget,
     ) {
         self.dispatch_gen = pure::next_gen(self.dispatch_gen);
         let gen = self.dispatch_gen;
-        let cfg = self.cfg.clone();
-        let provider = self
-            .provider
-            .as_ref()
-            .expect("provider must be Some; None is unreachable from start_translation_inline")
-            .clone();
-        let tx = self.result_tx.clone();
-
         self.app_state = super::AppState::TranslatingInline {
             gen,
-            action_label: action_label.clone(),
+            action_label: job.action_label.clone(),
+            provider_model: super::prompt::provider_model(&job.cfg),
             started_at: std::time::Instant::now(),
             target: target.clone(),
             visible: false,
         };
         ctx.request_repaint();
-
-        let detected_source_lang = crate::glossary::detect_source_lang(&source_text)
-            .as_deref()
-            .and_then(crate::glossary::iso3_to_iso2)
-            .map(String::from);
-        let overlay_label = action_label.clone();
-        let job = Job {
-            source_text,
-            action,
-            action_label,
-            overlay_label,
-            slot,
-            detected_source_lang,
-            review: false,
-            clipboard_mark,
-            origin: self.current_origin(),
-            connection: self.cfg.connection_id(),
-            held_id: None,
-        };
-        let templates = self.templates.clone();
-        let glossary = self.glossary.clone();
-        self.spawn_worker(
-            ctx,
-            cfg,
-            provider,
-            templates,
-            glossary,
-            tx,
-            gen,
-            job,
-            Some(target),
-        );
+        self.spawn_worker(ctx, gen, job, Some(target));
     }
 
     pub(super) fn handle_translation_done(
@@ -301,6 +291,15 @@ impl super::ClipApp {
                 "dropping stale translation outcome"
             );
             return;
+        }
+        if matches!(
+            outcome.result,
+            Err(TranslateError::Provider {
+                status: 401 | 403,
+                ..
+            })
+        ) {
+            self.providers.forget(&outcome.job.connection);
         }
         if let Some(target) = inline_target {
             self.finish_inline(outcome, target, ctx);
@@ -486,6 +485,22 @@ impl super::ClipApp {
                         "API key rejected",
                         "API key rejected — open Settings",
                     ) {
+                        tracing::warn!(error = %e, "notification failed");
+                    }
+                } else if cause == ProblemCause::KeyMissing {
+                    // Nothing was sent yet: with a key, Retry sends it, and
+                    // the result is copied.
+                    let item = self.held_item(
+                        job,
+                        HeldKind::Problem {
+                            cause,
+                            repair_only: false,
+                        },
+                    );
+                    self.hold(item);
+                    if let Err(e) =
+                        crate::notify::held_work("No API key", "No API key yet — open Settings")
+                    {
                         tracing::warn!(error = %e, "notification failed");
                     }
                 } else if let Err(notify_err) =

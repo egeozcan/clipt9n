@@ -12,6 +12,11 @@ use crate::error::TranslateError;
 #[serde(default)]
 pub struct State {
     pub last_slot: Option<u8>,
+    /// Id of the action used last, the user's own included. Only decides
+    /// where the picker starts; `last_slot` stays what the Replace shortcut
+    /// and older versions go by.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_action: Option<String>,
     pub tray: TrayState,
 }
 
@@ -60,6 +65,13 @@ impl State {
             self.last_slot = Some(slot);
         }
     }
+
+    /// Record that an action was sent: by its id, and by its slot if it is
+    /// one of the repeatable standard ones.
+    pub fn record_action(&mut self, id: &str, slot: u8) {
+        self.last_action = Some(id.to_owned());
+        self.record_slot(slot);
+    }
 }
 
 #[cfg(test)]
@@ -94,6 +106,29 @@ mod tests {
         assert_eq!(s.last_slot, Some(7));
         s.record_slot(8);
         assert_eq!(s.last_slot, Some(7));
+    }
+
+    /// The newest key comes and goes with the version; `last_slot` and the
+    /// tray state survive both ways.
+    #[test]
+    fn last_action_is_optional_in_both_directions() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("state.toml");
+        let mut s = State::default();
+        s.record_action("fix_grammar", 6);
+        s.record_action("kundenmail-de", 0);
+        s.tray.visible = false;
+        s.save(&path).unwrap();
+        let loaded = State::load(&path);
+        assert_eq!(loaded, s);
+        assert_eq!(loaded.last_slot, Some(6), "an own action has no slot");
+        assert_eq!(loaded.last_action.as_deref(), Some("kundenmail-de"));
+
+        // As an older version writes it back.
+        std::fs::write(&path, "last_slot = 6\n\n[tray]\nvisible = false\n").unwrap();
+        let loaded = State::load(&path);
+        assert_eq!((loaded.last_slot, loaded.last_action), (Some(6), None));
+        assert!(!loaded.tray.visible);
     }
 
     #[test]

@@ -1,6 +1,8 @@
 //! Public library surface.
 
+pub mod actions;
 pub mod app;
+pub mod checks;
 pub mod clipboard;
 pub mod config;
 pub mod config_commit;
@@ -11,9 +13,12 @@ pub mod history;
 pub mod hotkeys;
 pub mod llm;
 pub mod notify;
+mod numbers;
 pub mod platform;
-pub mod screen_text;
+mod scan;
 pub mod secrets;
+pub mod spans;
+pub mod split;
 pub mod state;
 pub mod translator;
 pub mod tray;

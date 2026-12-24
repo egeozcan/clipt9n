@@ -1014,6 +1014,13 @@ fn kbd_font() -> FontId {
     FontId::monospace(size::CAPTION)
 }
 
+/// Text of a shortcut spec as [`kbd`] shows it, without the cap.
+pub fn key_text(ui: &Ui, spec: &str) -> String {
+    let font = kbd_font();
+    ui.ctx()
+        .fonts_mut(|f| key_label(spec, cfg!(target_os = "macos"), |c| f.has_glyph(&font, c)))
+}
+
 /// Platform-aware key cap (`⌘↵` on macOS, `Ctrl+Enter` elsewhere).
 /// Non-focusable; exposes the spoken form as its accessible name.
 pub fn kbd(ui: &mut Ui, spec: &str) -> Response {
@@ -1077,12 +1084,6 @@ fn tone_colors(p: &Palette, tone: Tone) -> (Color32, Color32) {
         Tone::Bad => (Palette::over(p.bad_soft, p.surface), p.bad),
         Tone::Good => (Palette::over(p.good_soft, p.surface), p.good),
     }
-}
-
-/// Width of a [`pill`].
-pub fn pill_width(ui: &Ui, label: &str) -> f32 {
-    let font = theme::strong_font(ui.ctx(), size::CAPTION);
-    layout(ui, label, font, Color32::PLACEHOLDER).size().x + 2.0 * space::S + 2.0
 }
 
 /// Small rounded status label.

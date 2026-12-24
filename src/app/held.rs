@@ -8,8 +8,12 @@
 //! Discard, or quitting after the one-time confirmation). `held` is
 //! in-memory only — consistent with "History stores only copied results".
 
+use std::sync::Arc;
+
 use egui::ViewportCommand;
 
+use crate::actions::{Actions, Intent, Prepared};
+use crate::config::Config;
 use crate::desktop_io::ClipboardPrint;
 use crate::error::TranslateError;
 use crate::platform::Platform;
@@ -18,7 +22,6 @@ use crate::ui::held::{
     HeldItemView, HeldListModel, HeldListOutcome, ProblemModel, ProblemOutcome, ProblemPrimary,
     QuitModel, QuitOutcome,
 };
-use crate::ui::prompt::SourceKind;
 use crate::ui::result::COPY_FAILED;
 
 use super::pure;
@@ -61,6 +64,67 @@ pub(super) struct Job {
     /// Set when this job retries a held Problem: its outcome takes the
     /// Problem's place instead of becoming a new item.
     pub(super) held_id: Option<u64>,
+    /// The action this ran ([`crate::actions::Entry::id`]): a retry uses
+    /// the connection that action has by then.
+    pub(super) action_id: String,
+    /// The config the request runs with: the action's connection, model
+    /// and glossary choice. Never holds a key.
+    pub(super) cfg: Arc<Config>,
+    /// Whether sending makes this the last used action.
+    pub(super) remember: bool,
+}
+
+/// What a job sends, and what the windows call it.
+#[derive(Debug, Clone)]
+pub(super) struct Request {
+    pub(super) action: Action,
+    pub(super) action_label: String,
+    pub(super) overlay_label: String,
+}
+
+/// The provider origin `cfg` sends to (full: scheme, host, port), for
+/// display and for telling a retry's origin change.
+pub(super) fn origin_of(cfg: &Config) -> String {
+    cfg.provider_endpoint()
+        .map(|endpoint| endpoint.origin_full())
+        .unwrap_or_else(|_| cfg.provider.base_url.clone())
+}
+
+impl Job {
+    pub(super) fn new(
+        run: &Prepared,
+        request: Request,
+        source_text: String,
+        clipboard_mark: ClipboardMark,
+    ) -> Self {
+        Self {
+            detected_source_lang: crate::glossary::detect_source_lang(&source_text)
+                .as_deref()
+                .and_then(crate::glossary::iso3_to_iso2)
+                .map(String::from),
+            source_text,
+            action: request.action,
+            action_label: request.action_label,
+            overlay_label: request.overlay_label,
+            slot: run.slot,
+            review: false,
+            clipboard_mark,
+            origin: origin_of(&run.cfg),
+            connection: run.cfg.connection_id(),
+            held_id: None,
+            action_id: run.id.clone(),
+            cfg: Arc::clone(&run.cfg),
+            // An action that asks is never a repeatable default.
+            remember: !matches!(run.intent, Intent::EnterCustom),
+        }
+    }
+
+    /// Send over `cfg`'s connection from now on.
+    fn route_over(&mut self, cfg: Arc<Config>) {
+        self.origin = origin_of(&cfg);
+        self.connection = cfg.connection_id();
+        self.cfg = cfg;
+    }
 }
 
 /// Why a request failed, reduced to what the user can do about it.
@@ -68,12 +132,16 @@ pub(super) struct Job {
 pub(super) enum ProblemCause {
     /// 401/403 — the provider rejected the key.
     KeyRejected,
+    /// The connection has no key yet; nothing was sent.
+    KeyMissing,
     /// 404 — wrong model or endpoint.
     NotFound,
     /// 429 — rate limited or out of credits.
     RateLimited,
     /// Network, timeout, 5xx.
     Unreachable,
+    /// The provider took the request and stayed silent.
+    NoReply { seconds: u64 },
     /// Anything else (template, internal, …). `message` is display-safe
     /// for the in-app Problem view; `category` is the fixed, content-free
     /// text used for anything that leaves the window (OS notifications).
@@ -85,14 +153,15 @@ impl ProblemCause {
         match error {
             TranslateError::Provider {
                 status: 401 | 403, ..
-            }
-            | TranslateError::MissingApiKey { .. } => Self::KeyRejected,
+            } => Self::KeyRejected,
+            TranslateError::MissingApiKey { .. } => Self::KeyMissing,
             TranslateError::Provider { status: 404, .. } => Self::NotFound,
             TranslateError::Provider { status: 429, .. } | TranslateError::RateLimited => {
                 Self::RateLimited
             }
             TranslateError::Provider { status, .. } if *status >= 500 => Self::Unreachable,
             TranslateError::Network(_) | TranslateError::Timeout => Self::Unreachable,
+            TranslateError::NoReply { seconds } => Self::NoReply { seconds: *seconds },
             other => Self::Other {
                 message: other.to_string(),
                 category: other.category(),
@@ -104,9 +173,17 @@ impl ProblemCause {
     pub(super) fn describe(&self, origin: &str) -> String {
         match self {
             Self::KeyRejected => format!("{origin} rejected the API key"),
+            Self::KeyMissing => format!(
+                "No API key for {} yet",
+                origin.trim_start_matches("https://")
+            ),
             Self::NotFound => "Model or endpoint not found".into(),
             Self::RateLimited => "Rate limited or out of credits".into(),
             Self::Unreachable => format!("Couldn't reach {origin}"),
+            Self::NoReply { seconds } => format!(
+                "{} sent nothing for {seconds} s. If this model needs longer, raise Timeout in Settings.",
+                origin.trim_start_matches("https://")
+            ),
             Self::Other { message, .. } => format!("The request failed: {message}"),
         }
     }
@@ -116,9 +193,11 @@ impl ProblemCause {
     pub(super) fn notification_category(&self) -> String {
         match self {
             Self::KeyRejected => "the provider rejected the API key".into(),
+            Self::KeyMissing => "no API key is set".into(),
             Self::NotFound => "the model or endpoint was not found".into(),
             Self::RateLimited => "rate limited or out of credits".into(),
             Self::Unreachable => "the provider couldn't be reached".into(),
+            Self::NoReply { seconds } => format!("the provider sent nothing for {seconds} s"),
             Self::Other { category, .. } => category.clone(),
         }
     }
@@ -127,21 +206,25 @@ impl ProblemCause {
     pub(super) fn status(&self) -> &'static str {
         match self {
             Self::KeyRejected => "Key rejected",
+            Self::KeyMissing => "No API key",
             Self::NotFound => "Model not found",
             Self::RateLimited => "Rate limited",
+            Self::NoReply { .. } => "No reply",
             Self::Unreachable | Self::Other { .. } => "Request failed",
         }
     }
 
     pub(super) fn primary(&self) -> ProblemPrimary {
         match self {
-            Self::KeyRejected | Self::NotFound => ProblemPrimary::OpenSettings,
-            Self::RateLimited | Self::Unreachable | Self::Other { .. } => ProblemPrimary::Retry,
+            Self::KeyRejected | Self::KeyMissing | Self::NotFound => ProblemPrimary::OpenSettings,
+            Self::RateLimited | Self::Unreachable | Self::NoReply { .. } | Self::Other { .. } => {
+                ProblemPrimary::Retry
+            }
         }
     }
 
     pub(super) fn needs_settings(&self) -> bool {
-        matches!(self, Self::KeyRejected | Self::NotFound)
+        matches!(self, Self::KeyRejected | Self::KeyMissing | Self::NotFound)
     }
 }
 
@@ -227,17 +310,13 @@ pub(super) enum BlurAction {
     Later,
 }
 
-/// `source` is where the text in the picker comes from: one that was read
-/// from the screen exists nowhere else and stays.
-pub(super) fn blur_action(state: &AppState, source: SourceKind) -> BlurAction {
+pub(super) fn blur_action(state: &AppState) -> BlurAction {
     match state {
         AppState::Settings { .. }
         | AppState::SetupWizard { .. }
         | AppState::ShowingGlossary { .. }
         | AppState::ShowingTemplates { .. }
         | AppState::ShowingHistory { .. }
-        | AppState::ReadingScreen { .. }
-        | AppState::EditingSource { .. }
         | AppState::EnteringCustom { .. }
         | AppState::ConfirmingSize {
             custom_draft: Some(_),
@@ -254,11 +333,6 @@ pub(super) fn blur_action(state: &AppState, source: SourceKind) -> BlurAction {
         | AppState::Idle
         | AppState::TranslatingInline { visible: false, .. } => BlurAction::Stay,
         AppState::Showing
-        | AppState::ConfirmingSize { retry_of: None, .. }
-        | AppState::ShowingHeld {
-            from_picker: true, ..
-        } if source == SourceKind::Screen => BlurAction::Stay,
-        AppState::Showing
         | AppState::ShowingHeld { .. }
         | AppState::ConfirmingSize { .. }
         | AppState::ConfirmingTrayHide { .. }
@@ -267,24 +341,44 @@ pub(super) fn blur_action(state: &AppState, source: SourceKind) -> BlurAction {
 }
 
 /// Custom is an editor that must not float over other apps while
-/// unfocused, so it (and its size-confirm) drops always-on-top on blur. The
-/// same for everything that stays because its text is from the screen.
-fn floats_only_when_focused(state: &AppState, source: SourceKind) -> bool {
-    match state {
+/// unfocused, so it (and its size-confirm) drops always-on-top on blur.
+fn floats_only_when_focused(state: &AppState) -> bool {
+    matches!(
+        state,
         AppState::EnteringCustom { .. }
-        | AppState::ReadingScreen { .. }
-        | AppState::EditingSource { .. }
-        | AppState::ConfirmingSize {
-            custom_draft: Some(_),
-            ..
-        } => true,
-        AppState::Showing
-        | AppState::ConfirmingSize { retry_of: None, .. }
-        | AppState::ShowingHeld {
-            from_picker: true, ..
-        } => source == SourceKind::Screen,
-        _ => false,
+            | AppState::ConfirmingSize {
+                custom_draft: Some(_),
+                ..
+            }
+    )
+}
+
+/// Turn `model` to the connection of an action that a request failed on.
+/// `false` if there is none like that in the list.
+fn repair_action_connection(
+    model: &mut crate::ui::settings::SettingsModel,
+    cause: &ProblemCause,
+    origin: &str,
+    connection: &crate::config::ConnectionId,
+) -> bool {
+    use crate::ui::settings::{key_missing_banner, key_rejected_banner, KeyStorage, SettingsTab};
+    let storage = KeyStorage::from_source(&connection.storage);
+    let var = &connection.credential;
+    let banner = match cause {
+        ProblemCause::KeyRejected => key_rejected_banner(origin, storage, var),
+        ProblemCause::KeyMissing => key_missing_banner(origin, storage, var),
+        _ => format!(
+            "{origin}: model or endpoint not found (404). Check the model and the address, then \
+             Save."
+        ),
+    };
+    let key = matches!(cause, ProblemCause::KeyRejected | ProblemCause::KeyMissing)
+        && storage != KeyStorage::Env;
+    let found = model.actions.repair(connection, banner, key);
+    if found {
+        model.tab = SettingsTab::Actions;
     }
+    found
 }
 
 impl super::ClipApp {
@@ -315,54 +409,41 @@ impl super::ClipApp {
         }
     }
 
-    /// Whether the clipboard is known to differ from `mark`. Not the opposite
-    /// of [`Self::clipboard_unchanged`]: unknown is `false` here too, so a
-    /// text on screen isn't replaced on a guess.
-    pub(super) fn clipboard_changed(&mut self, mark: &ClipboardMark) -> bool {
-        match (mark.revision, &mark.print) {
-            (Some(revision), _) => self
-                .desktop_io
-                .clipboard_revision()
-                .is_some_and(|now| now != revision),
-            (None, Some(print)) => self
-                .desktop_io
-                .clipboard_print()
-                .is_some_and(|now| now != *print),
-            (None, None) => false,
-        }
+    /// The origin of the main connection.
+    pub(super) fn current_origin(&self) -> String {
+        origin_of(&self.cfg)
     }
 
-    /// The provider origin requests go to right now (full: scheme, host,
-    /// port), for display and for telling a retry's origin change.
-    pub(super) fn current_origin(&self) -> String {
-        self.cfg
-            .provider_endpoint()
-            .map(|endpoint| endpoint.origin_full())
-            .unwrap_or_else(|_| self.cfg.provider.base_url.clone())
+    /// The standard action of `slot` (1–8) as config.toml alone defines
+    /// it: over the main connection, whatever the list says about it.
+    pub(super) fn standard_run(&self, slot: u8) -> Option<Prepared> {
+        Actions::standard()
+            .prepare_row(usize::from(slot).checked_sub(1)?, &self.cfg)?
+            .ok()
     }
 
     /// Build a job for the picker's current source.
     pub(super) fn job_for_current_source(
         &self,
-        slot: u8,
-        action: Action,
-        action_label: String,
-        overlay_label: String,
+        run: &Prepared,
+        request: Request,
         review: bool,
     ) -> Job {
         Job {
-            source_text: self.prompt_model.clipboard_text.clone(),
-            action,
-            action_label,
-            overlay_label,
-            slot,
-            detected_source_lang: self.prompt_model.detected_lang.clone(),
             review,
-            clipboard_mark: self.source_mark.clone(),
-            origin: self.current_origin(),
-            connection: self.cfg.connection_id(),
-            held_id: None,
+            ..Job::new(
+                run,
+                request,
+                self.prompt_model.clipboard_text.clone(),
+                self.source_mark.clone(),
+            )
         }
+    }
+
+    /// Where a retry of `job` goes now, or why it can't.
+    fn retry_config(&self, job: &Job) -> Result<Arc<Config>, String> {
+        self.actions
+            .config_for_retry(&job.action_id, &job.action_label, &job.cfg, &self.cfg)
     }
 
     fn next_held_id(&mut self) -> u64 {
@@ -391,7 +472,7 @@ impl super::ClipApp {
         self.held.insert(at, item);
     }
 
-    fn take_held(&mut self, id: u64) -> Option<HeldWork> {
+    pub(super) fn take_held(&mut self, id: u64) -> Option<HeldWork> {
         let at = self.held.iter().position(|h| h.id == id)?;
         Some(self.held.remove(at))
     }
@@ -435,7 +516,7 @@ impl super::ClipApp {
         if !pure::update_focus_loss_latch(focused, &mut self.has_been_focused) {
             return;
         }
-        match blur_action(&self.app_state, self.prompt_model.blur_kind()) {
+        match blur_action(&self.app_state) {
             BlurAction::Stay => {}
             BlurAction::Dismiss => {
                 // The user clicked away on purpose — don't yank them back.
@@ -460,8 +541,7 @@ impl super::ClipApp {
         // Editor windows sit at the normal level on every platform
         // (`app/window.rs`), with or without native chrome.
         let editor = super::window::EditorKind::of(&self.app_state).is_some();
-        let source = self.prompt_model.blur_kind();
-        let on_top = !editor && (focused || !floats_only_when_focused(&self.app_state, source));
+        let on_top = !editor && (focused || !floats_only_when_focused(&self.app_state));
         if self.last_sent_on_top == Some(on_top) {
             return;
         }
@@ -526,7 +606,10 @@ impl super::ClipApp {
         match &self.app_state {
             AppState::Translating { visible: false, .. }
             | AppState::TranslatingInline { visible: false, .. } => self.reshow_job(ctx),
-            AppState::Idle => open(self),
+            AppState::Idle => {
+                self.refresh_actions();
+                open(self);
+            }
             _ => ctx.send_viewport_cmd(ViewportCommand::Focus),
         }
     }
@@ -569,7 +652,6 @@ impl super::ClipApp {
             AppState::ShowingTemplates { model } if model.dirty() => {
                 Some("the template editor has unsaved changes")
             }
-            _ if self.screen_work_is_open() => Some("an edited screen text is open"),
             _ => None,
         };
         if let Some(reason) = owner {
@@ -673,7 +755,6 @@ impl super::ClipApp {
     }
 
     pub(super) fn held_list_model(&self, expanded: bool) -> HeldListModel {
-        let destination = format!("sends to {}", self.current_origin());
         HeldListModel {
             items: self
                 .held
@@ -694,7 +775,10 @@ impl super::ClipApp {
                         is_problem,
                         can_retry: item.can_retry(),
                         can_open_settings,
-                        destination: destination.clone(),
+                        destination: match self.retry_config(&item.job) {
+                            Ok(cfg) => format!("sends to {}", origin_of(&cfg)),
+                            Err(_) => "can't be sent right now".into(),
+                        },
                     }
                 })
                 .collect(),
@@ -863,23 +947,31 @@ impl super::ClipApp {
         let HeldKind::Problem { cause, .. } = &item.kind else {
             return ProblemModel::default();
         };
-        let origin_now = self.current_origin();
         // The full routing identity, not just the origin: two tenants on
         // one gateway share it (`retry_origin_change`, which Retry uses).
-        let mut now_job = item.job.clone();
-        now_job.origin = origin_now.clone();
-        now_job.connection = self.cfg.connection_id();
-        let origin_change =
-            super::prompt::retry_origin_change(&now_job, Some(item)).map(|(was, now)| {
-                format!("This request originally went to {was}; a retry sends it to {now}.")
-            });
+        let (retry_line, origin_change) = match self.retry_config(&item.job) {
+            Ok(cfg) => {
+                let mut now_job = item.job.clone();
+                now_job.route_over(cfg);
+                let change =
+                    super::prompt::retry_origin_change(&now_job, Some(item)).map(|(was, now)| {
+                        format!("This request originally went to {was}; a retry sends it to {now}.")
+                    });
+                let line = format!(
+                    "Retry {} — sends to {}",
+                    item.job.action_label, now_job.origin
+                );
+                (line, change)
+            }
+            Err(why) => (why, None),
+        };
         ProblemModel {
             action_label: item.job.action_label.clone(),
             snippet: snippet(&item.job.source_text),
             cause: cause.describe(&item.job.origin),
             primary: Some(cause.primary()),
             can_retry: item.can_retry(),
-            retry_line: format!("Retry {} — sends to {origin_now}", item.job.action_label),
+            retry_line,
             origin_change,
             status,
             item_id: item.id,
@@ -964,8 +1056,18 @@ impl super::ClipApp {
         }
         let mut job = item.job.clone();
         job.held_id = Some(item.id);
-        job.origin = self.current_origin();
-        job.connection = self.cfg.connection_id();
+        match self.retry_config(&item.job) {
+            Ok(cfg) => job.route_over(cfg),
+            Err(why) => {
+                // Never sent somewhere the user didn't choose: the text
+                // stays, with the reason.
+                self.app_state = AppState::ShowingProblem {
+                    item,
+                    status: Some(why),
+                };
+                return;
+            }
+        }
         self.submit_job(ctx, job, None, Some(Box::new(item)));
     }
 
@@ -1017,6 +1119,12 @@ impl super::ClipApp {
             return;
         }
         let mut model = self.build_settings_model();
+        if *connection != self.cfg.connection_id()
+            && repair_action_connection(&mut model, cause, origin, connection)
+        {
+            self.show_settings_model(ctx, Box::new(model));
+            return;
+        }
         self.bind_repair_to_running(&mut model);
         model.tab = crate::ui::settings::SettingsTab::Provider;
         let now = self.current_origin();
@@ -1043,6 +1151,17 @@ impl super::ClipApp {
             ProblemCause::KeyRejected => {
                 let storage = model.key_storage;
                 model.repair_banner = crate::ui::settings::key_rejected_banner(
+                    origin,
+                    storage,
+                    &model.cfg.provider.api_key.env_var,
+                );
+                let env = storage == crate::ui::settings::KeyStorage::Env;
+                model.offer_keychain_switch = env;
+                model.focus_key_field = !env;
+            }
+            ProblemCause::KeyMissing => {
+                let storage = model.key_storage;
+                model.repair_banner = crate::ui::settings::key_missing_banner(
                     origin,
                     storage,
                     &model.cfg.provider.api_key.env_var,
@@ -1126,5 +1245,23 @@ mod tests {
             ProblemPrimary::OpenSettings
         );
         assert_eq!(ProblemCause::Unreachable.primary(), ProblemPrimary::Retry);
+    }
+
+    /// The provider can be reached, so "couldn't reach" would send the
+    /// user looking in the wrong place.
+    #[test]
+    fn silence_is_its_own_cause() {
+        let cause = ProblemCause::from_error(&TranslateError::NoReply { seconds: 30 });
+        assert_eq!(
+            cause.describe("https://api.openai.com"),
+            "api.openai.com sent nothing for 30 s. If this model needs longer, raise Timeout in Settings."
+        );
+        assert_eq!(
+            cause.notification_category(),
+            "the provider sent nothing for 30 s"
+        );
+        assert_eq!(cause.status(), "No reply");
+        assert_eq!(cause.primary(), ProblemPrimary::Retry);
+        assert!(!cause.needs_settings());
     }
 }

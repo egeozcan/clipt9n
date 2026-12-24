@@ -8,7 +8,6 @@
 use egui::text::{LayoutJob, TextFormat, TextWrapping};
 use egui::{pos2, vec2, Align, FontId, Layout, Rect, Sense, Stroke, StrokeKind, UiBuilder};
 
-use crate::ui::prompt::SourceKind;
 use crate::ui::theme::{self, size, space, text, RADIUS_CARD};
 use crate::ui::widgets::{self, Icon, Kind, Tone};
 
@@ -28,8 +27,8 @@ pub struct SizeConfirmModel {
     pub destination: String,
     /// The result will be reviewed before it's copied.
     pub review: bool,
-    /// Where the text comes from.
-    pub source: SourceKind,
+    /// The source is selected text (vs. the clipboard).
+    pub selection: bool,
     /// Over the size threshold (the "Large …" banner). A retry whose
     /// origin changed asks even when it isn't.
     pub large: bool,
@@ -83,10 +82,10 @@ pub fn thousands(n: usize) -> String {
 pub fn banner_text(model: &SizeConfirmModel) -> String {
     format!(
         "Large {} — {} characters",
-        match model.source {
-            SourceKind::Selection => "selection",
-            SourceKind::Clipboard => "clipboard",
-            SourceKind::Screen => "screen text",
+        if model.selection {
+            "selection"
+        } else {
+            "clipboard"
         },
         thousands(model.char_count)
     )
@@ -352,10 +351,8 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(banner_text(&m), "Large clipboard — 4,560 characters");
-        m.source = SourceKind::Selection;
+        m.selection = true;
         assert_eq!(banner_text(&m), "Large selection — 4,560 characters");
-        m.source = SourceKind::Screen;
-        assert_eq!(banner_text(&m), "Large screen text — 4,560 characters");
         assert_eq!(result_line(false), "Result is copied to your clipboard");
         assert_eq!(
             result_line(true),
@@ -372,7 +369,7 @@ mod tests {
             action_label: "Translate to English".into(),
             destination: "api.anthropic.com".into(),
             review: false,
-            source: SourceKind::Clipboard,
+            selection: false,
             large: true,
             origin_change: None,
             confirm_id: 0,

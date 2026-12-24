@@ -71,7 +71,6 @@ fn lint_detects_raw_calls() {
 fn migrated_views_use_focus_ring_wrappers() {
     const MIGRATED: &[&str] = &[
         "prompt.rs",
-        "screen_text.rs",
         "custom_prompt.rs",
         "translating.rs",
         "result.rs",
@@ -81,6 +80,8 @@ fn migrated_views_use_focus_ring_wrappers() {
         "history.rs",
         "setup.rs",
         "settings.rs",
+        "actions.rs",
+        "connections.rs",
         "glossary.rs",
         "templates.rs",
         "conflict.rs",
