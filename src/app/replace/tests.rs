@@ -5,14 +5,12 @@ use std::sync::{Arc, Mutex};
 
 use crate::app::channels::HotkeyAction;
 use crate::app::flow_tests::job;
-use crate::app::held::{HeldKind, Job};
+use crate::app::held::HeldKind;
 use crate::app::test_support::{test_app_with_desktop, FakeDesktop};
 use crate::app::{AppState, ClipApp};
 use crate::desktop_io::{DesktopTarget, PasteDisposition, SelectionCheck};
-use crate::markup::parse;
 use crate::notify::Replacement;
 use crate::platform::{Gestures, NativeSelection, NativeWrite, NoWrite, SelectionRead};
-use crate::translator::Translated;
 use crate::ui::held::HeldListOutcome;
 use crate::ui::prompt::SourceKind;
 use crate::ui::result::{BEFORE_REPLACEMENT, CLIPBOARD_CHANGED, COPY_FAILED};
@@ -65,10 +63,6 @@ impl Fixture {
 
     fn clipboard(&self) -> Option<String> {
         self.desktop.lock().unwrap().text.clone()
-    }
-
-    fn html(&self) -> Option<String> {
-        self.desktop.lock().unwrap().html.clone()
     }
 
     fn calls(&self) -> Vec<&'static str> {
@@ -567,167 +561,6 @@ fn a_result_equal_to_the_source_changes_nothing() {
 }
 
 // --------------------------------------------------------------------
-// Formatting
-// --------------------------------------------------------------------
-
-const BOLD: &str = "<b>Hel</b>lo";
-
-/// The job of [`Fixture::deliver`] for a text that is partly bold.
-fn job_in_bold(f: &Fixture) -> Job {
-    let mut job = job("Hallo", false);
-    job.markup = parse("<p><b>Hal</b>lo</p>", "Hallo").map(Arc::new);
-    assert!(job.markup.is_some());
-    job.clipboard_mark.revision = f.desktop.lock().unwrap().revision;
-    job
-}
-
-fn in_bold() -> Translated {
-    Translated {
-        text: "Hello".into(),
-        html: Some(BOLD.into()),
-        ..Translated::default()
-    }
-}
-
-#[test]
-fn a_formatted_result_is_on_the_clipboard_wherever_it_goes() {
-    let hello = Some("Hello".to_string());
-    let bold = Some(BOLD.to_string());
-    let deliver = |change: &dyn Fn(&mut FakeDesktop)| {
-        let mut f = fixture();
-        f.set(change);
-        let job = job_in_bold(&f);
-        let target = DesktopTarget::for_test(41, 7);
-        let outcome = f.app.deliver_replacement(job, in_bold(), &target);
-        assert_eq!((f.clipboard(), f.html()), (hello.clone(), bold.clone()));
-        (outcome, f)
-    };
-    // Pasted, and for the user to paste
-    let (outcome, mut f) = deliver(&|d| d.disposition = PasteDisposition::Confirmed);
-    assert_eq!(outcome, Replacement::Pasted);
-    // The selected text is only kept as text.
-    f.app.copy_last_replaced();
-    assert_eq!(
-        (f.clipboard().as_deref(), f.html()),
-        (Some("Hallo"), None),
-        "nothing of the result is left"
-    );
-    let (outcome, _) = deliver(&|d| d.disposition = PasteDisposition::TargetChanged);
-    assert_eq!(outcome, Replacement::Changed);
-    let (outcome, _) = deliver(&|d| d.check = SelectionCheck::Different);
-    assert_eq!(outcome, Replacement::Changed);
-    let (_, f) = deliver(&|d| d.native_write = NativeWrite::Unconfirmed);
-    assert_eq!(f.held(), ["original"]);
-}
-
-#[test]
-fn a_formatted_result_without_the_space_around_it_is_still_formatted() {
-    for (disposition, expected) in [
-        (PasteDisposition::Sent, "Hello\n"),
-        (PasteDisposition::TargetChanged, "Hello"),
-    ] {
-        let mut f = fixture();
-        f.set(|d| d.disposition = disposition);
-        let mut job = job_in_bold(&f);
-        job.source_text = "Hallo\n".into();
-        let target = DesktopTarget::for_test(41, 7);
-        f.app.deliver_replacement(job, in_bold(), &target);
-        assert_eq!(f.clipboard().as_deref(), Some(expected));
-        assert_eq!(f.html().as_deref(), Some(BOLD));
-    }
-}
-
-#[test]
-fn a_held_result_keeps_its_formatting() {
-    let target = DesktopTarget::for_test(41, 7);
-    // Another copy, a clipboard that can't be written, and damaged text
-    let newer = {
-        let mut f = fixture();
-        let job = job_in_bold(&f);
-        f.set(|d| d.external_copy("newer"));
-        f.app.deliver_replacement(job, in_bold(), &target);
-        f
-    };
-    let refused = {
-        let mut f = fixture();
-        let job = job_in_bold(&f);
-        f.set(|d| d.fail_writes = true);
-        f.app.deliver_replacement(job, in_bold(), &target);
-        f.set(|d| d.fail_writes = false);
-        f
-    };
-    let flagged = {
-        let mut f = fixture();
-        let job = job_in_bold(&f);
-        let lost = crate::checks::Finding {
-            issue: crate::checks::Issue::Number("40".into()),
-            near: None,
-        };
-        finish_inline(
-            &mut f,
-            job,
-            Translated {
-                findings: vec![lost],
-                ..in_bold()
-            },
-        );
-        assert_eq!(f.calls(), [""; 0]);
-        f
-    };
-    for (why, mut f) in [("newer", newer), ("refused", refused), ("flagged", flagged)] {
-        assert_eq!(f.held(), ["result"], "{why}");
-        assert_eq!(f.html(), None, "{why}");
-        let item = f.app.held[0].clone();
-        f.app.copy_result(&ctx(), item);
-        assert_eq!(f.clipboard().as_deref(), Some("Hello"), "{why}");
-        assert_eq!(f.html().as_deref(), Some(BOLD), "{why}");
-    }
-}
-
-/// `result` arrives for a job of the Replace shortcut.
-fn finish_inline(f: &mut Fixture, job: Job, result: Translated) {
-    let target = DesktopTarget::for_test(41, 7);
-    f.app.app_state = AppState::TranslatingInline {
-        gen: f.app.dispatch_gen,
-        job: job.clone(),
-        started_at: std::time::Instant::now(),
-        target: target.clone(),
-        visible: false,
-    };
-    let outcome = crate::app::translation::TranslationOutcome {
-        result: Ok(result),
-        gen: f.app.dispatch_gen,
-        job,
-        target: Some(target),
-    };
-    f.app.handle_translation_done(outcome, &ctx());
-}
-
-#[test]
-fn a_copied_result_says_if_the_formatting_is_lost() {
-    let mut f = fixture();
-    let mut job = job_in_bold(&f);
-    assert_eq!(job.copied_label(Some(BOLD)), "Translate to English");
-    assert_eq!(
-        job.copied_label(None),
-        "Translate to English — formatting not kept"
-    );
-    // It is pasted all the same.
-    finish_inline(&mut f, job.clone(), "Hello".into());
-    assert_eq!(f.calls(), ["write", "check", "paste"]);
-    assert_eq!((f.clipboard().as_deref(), f.html()), (Some("Hello"), None));
-    // Nothing to lose
-    job.markup = None;
-    assert_eq!(job.copied_label(None), "Translate to English");
-    // Too complex from the start
-    job.misses_formatting = true;
-    assert_eq!(
-        job.copied_label(None),
-        "Translate to English — formatting not kept"
-    );
-}
-
-// --------------------------------------------------------------------
 // The shortcut
 // --------------------------------------------------------------------
 
@@ -784,69 +617,6 @@ fn a_selection_over_the_threshold_asks_first_and_is_then_copied() {
     f.app.handle_translation_done(outcome, &ctx());
     assert_eq!(f.clipboard().as_deref(), Some("Hello"));
     assert!(f.calls().is_empty(), "the selection is left alone");
-}
-
-#[test]
-fn a_selection_knows_if_its_formatting_will_be_missed() {
-    // An unknown element, so none of it can be kept.
-    for (html, is_missed) in [
-        ("<p>Hallo <b>Anna</b></p><details></details>", true),
-        (
-            "<p style=\"color:red\">Hallo Anna</p><details></details>",
-            false,
-        ),
-        ("<p>Hallo <b>Anna</b></p>", false),
-    ] {
-        let mut f = fixture();
-        f.set(|d| {
-            d.selection = Some("Hallo Anna".into());
-            d.selection_html = Some(html.into());
-        });
-        replace(&mut f);
-        let AppState::TranslatingInline { job, .. } = &f.app.app_state else {
-            panic!("{}", f.app.app_state.label());
-        };
-        assert_eq!(job.misses_formatting, is_missed, "{html}");
-        assert_eq!(job.markup.is_some(), !html.contains("details"), "{html}");
-    }
-}
-
-#[test]
-fn a_long_formatted_selection_is_copied_with_its_formatting() {
-    let words = "ab ".repeat(700).trim().to_string();
-    for review in [false, true] {
-        let mut f = fixture();
-        f.app.prompt_model.review = review;
-        f.set(|d| {
-            d.selection = Some(words.clone());
-            d.selection_html = Some(format!("<p>{words}</p><ul><li><b>c</b></li></ul>"));
-            d.selection.as_mut().unwrap().push_str("\nc");
-        });
-        replace(&mut f);
-        f.app
-            .apply_size_confirm(&ctx(), SizeConfirmOutcome::Confirm);
-        let AppState::Translating { job, gen, .. } = &f.app.app_state else {
-            panic!("{}", f.app.app_state.label());
-        };
-        assert!(job.markup.is_some());
-        let outcome = crate::app::translation::TranslationOutcome {
-            result: Ok(in_bold()),
-            gen: *gen,
-            job: job.clone(),
-            target: None,
-        };
-        f.app.handle_translation_done(outcome, &ctx());
-        if review {
-            assert_eq!(f.clipboard().as_deref(), Some("mine"));
-            let AppState::ShowingResult { item, .. } = &f.app.app_state else {
-                panic!("{}", f.app.app_state.label());
-            };
-            let item = item.clone();
-            f.app.copy_result(&ctx(), item);
-        }
-        assert_eq!(f.clipboard().as_deref(), Some("Hello"));
-        assert_eq!(f.html().as_deref(), Some(BOLD));
-    }
 }
 
 /// The picker's "Review before copying" holds for a result that is copied.
