@@ -259,6 +259,11 @@ impl Templates {
         Ok(next)
     }
 
+    /// False once the user has changed this template.
+    pub fn is_built_in(&self, kind: TemplateKind) -> bool {
+        self.source(kind) == kind.built_in_source()
+    }
+
     fn source(&self, kind: TemplateKind) -> &str {
         match kind {
             TemplateKind::Translate => &self.translate,

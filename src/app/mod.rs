@@ -15,7 +15,6 @@ mod action_shortcut_tests;
 mod action_tests;
 pub(crate) mod atomic;
 mod channels;
-mod draft;
 #[cfg(test)]
 mod flow_tests;
 mod glossary;
@@ -25,15 +24,12 @@ mod held;
 mod history;
 mod keys;
 mod late_focus;
+#[cfg(test)]
+mod long_text_tests;
 mod prompt;
 mod providers;
 mod pure;
-#[cfg(test)]
-mod refine_tests;
 mod replace;
-mod review;
-#[cfg(test)]
-mod review_tests;
 mod settings;
 mod setup;
 mod templates;
@@ -101,9 +97,11 @@ enum AppState {
         /// editor with the draft, blur doesn't dismiss, and the guard
         /// treats it as the user's open draft.
         custom_draft: Option<prompt_custom::CustomPromptModel>,
-        /// Set when the send retries a held Problem (Cancel / blur put it
-        /// back into held work) or changes a result (Cancel goes back to
-        /// Review, blur holds it).
+        /// How many parts will be sent, and how many the text has, if it is
+        /// cut into several.
+        parts: Option<(usize, usize)>,
+        /// Set when the send retries a held Problem: Cancel / blur put the
+        /// Problem back into held work.
         retry_of: Option<Box<held::HeldWork>>,
     },
     /// Translation in flight. `visible` is false after a blur hid the
@@ -113,8 +111,7 @@ enum AppState {
         job: held::Job,
         started_at: std::time::Instant,
         visible: bool,
-        /// The held Problem this job retries, or the result whose text it
-        /// changes; restored on Cancel.
+        /// The held Problem this job retries; restored on Cancel.
         retry_of: Option<Box<held::HeldWork>>,
     },
     /// Background translation for inline replacement. Runs hidden; a
@@ -123,9 +120,7 @@ enum AppState {
     /// paste, which stays bound to `target` and its own checks.
     TranslatingInline {
         gen: u64,
-        action_label: String,
-        /// What it runs on, for the progress window ("OpenAI · gpt-5").
-        provider_model: String,
+        job: held::Job,
         started_at: std::time::Instant,
         target: DesktopTarget,
         visible: bool,
@@ -144,8 +139,13 @@ enum AppState {
     },
     /// Held work list. `from_picker`: Back returns to the picker session.
     ShowingHeld { expanded: bool, from_picker: bool },
-    /// "Quit and discard …?" — asked once when held work exists.
-    ConfirmingQuit { model: crate::ui::held::QuitModel },
+    /// "Quit and discard …?" — asked once when held work or a running job
+    /// would be lost.
+    ConfirmingQuit {
+        model: crate::ui::held::QuitModel,
+        /// The state of the running job. It goes on behind the question.
+        running: Option<Box<AppState>>,
+    },
     /// Encrypted history viewer is open. The model holds the
     /// most-recent query results plus search/selection state.
     ShowingHistory {
@@ -299,6 +299,10 @@ pub struct ClipApp {
     /// this for re-reads.
     glossary_path: PathBuf,
 
+    /// Glossary entries whose warning the user has overruled, until the
+    /// glossary changes. In memory only.
+    quiet_terms: crate::translator::QuietTerms,
+
     /// Set to true at startup iff `Glossary::load` returned an error
     /// (file existed but was malformed). Cleared by `reload_glossary`
     /// when a SIGHUP-triggered reload succeeds with at least one entry.
@@ -421,8 +425,6 @@ pub struct ClipApp {
     last_translation_at: Option<std::time::Instant>,
     /// Bumped per size confirmation; salts its preview scroll state.
     size_confirm_seq: u64,
-    /// The open Review window, for its height.
-    review_window: Option<review::ReviewWindow>,
 
     /// Whether the user has reduced motion enabled at OS level. Queried
     /// once at construction; the translating overlay reads this to decide
@@ -607,6 +609,7 @@ impl ClipApp {
             job_abort: None,
             glossary,
             glossary_path,
+            quiet_terms: Default::default(),
             glossary_malformed: std::sync::atomic::AtomicBool::new(false),
             runtime,
             hotkey_rx,
@@ -641,7 +644,6 @@ impl ClipApp {
             dispatch_gen: 0,
             last_translation_at: None,
             size_confirm_seq: 0,
-            review_window: None,
             reduced_motion,
             pending_preview: false,
             previous_app_pid: None,
@@ -1092,30 +1094,16 @@ impl ClipApp {
             AppState::Idle => {}
             AppState::TranslatingInline {
                 gen,
-                action_label,
-                provider_model,
+                job,
                 started_at,
                 target,
                 visible,
-            } => self.update_translating_inline(
-                ui,
-                gen,
-                action_label,
-                provider_model,
-                started_at,
-                target,
-                visible,
-            ),
+            } => self.update_translating_inline(ui, gen, job, started_at, target, visible),
             AppState::Showing => self.update_showing(ui),
             AppState::EnteringCustom { model } => self.update_entering_custom(ui, model),
-            AppState::ConfirmingSize {
-                job,
-                char_count,
-                preview,
-                custom_draft,
-                retry_of,
-            } => {
-                self.update_confirming_size(ui, job, char_count, preview, custom_draft, retry_of);
+            state @ AppState::ConfirmingSize { .. } => {
+                self.app_state = state;
+                self.update_confirming_size(ui);
             }
             AppState::Translating {
                 gen,
@@ -1141,7 +1129,9 @@ impl ClipApp {
                 expanded,
                 from_picker,
             } => self.update_showing_held(ui, expanded, from_picker),
-            AppState::ConfirmingQuit { model } => self.update_confirming_quit(ui, model),
+            AppState::ConfirmingQuit { model, running } => {
+                self.update_confirming_quit(ui, model, running);
+            }
             AppState::ConfirmingTrayHide { model } => {
                 self.update_confirming_tray_hide(ui, model);
             }

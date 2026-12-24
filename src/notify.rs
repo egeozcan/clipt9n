@@ -56,6 +56,12 @@ pub(crate) fn failure_body(action_label: &str, category: &str) -> String {
     error_presentation_text(&format!("{action_label} failed — {category}"))
 }
 
+/// Body for a result that looks damaged. What looks damaged is part of the
+/// user's text, so only the window shows it.
+pub(crate) fn check_body(action_label: &str) -> String {
+    format!("{action_label} — check it before you use it")
+}
+
 /// Tell the user a hidden job's result or failure is waiting as held work
 /// (one notification per hidden completion that needs action). The body
 /// names the action, never the text.
@@ -110,6 +116,11 @@ pub enum Replacement {
         action: String,
         reason: &'static str,
     },
+    /// The result looks damaged. It is held, and the clipboard is untouched
+    /// as well.
+    Flagged {
+        action: String,
+    },
 }
 
 impl Replacement {
@@ -129,6 +140,7 @@ impl Replacement {
             Self::NotAccepted => "pasted, old text still selected",
             Self::NothingToChange { .. } => "result equals the source",
             Self::Held { .. } => "held",
+            Self::Flagged { .. } => "held: maybe damaged",
         }
     }
 
@@ -186,6 +198,7 @@ impl Replacement {
                 format!("{action}: the text stays as it is."),
             )),
             Self::Held { action, reason } => Some(("Result held", format!("{action} — {reason}"))),
+            Self::Flagged { action } => Some(("Result not pasted", check_body(action))),
         }
     }
 }
@@ -464,6 +477,13 @@ mod tests {
                 Some((
                     "Result held",
                     "Fix grammar — You copied something else meanwhile — result held",
+                )),
+            ),
+            (
+                Replacement::Flagged { action: action() },
+                Some((
+                    "Result not pasted",
+                    "Fix grammar — check it before you use it",
                 )),
             ),
         ];

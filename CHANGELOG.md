@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- **Long texts and a warning for obvious damage.** Texts of more than about
+  5,000 characters are sent in parts. The progress window shows how far it is,
+  and the question before a large text how many requests it takes. If a part
+  fails or you cancel, the finished parts are kept and Retry sends only the
+  rest.
+- Before a result is copied, clipt9n compares it with your text. If a number, a
+  link, an @name, a placeholder or a paragraph seems to be missing or changed,
+  it asks the model once more. If that doesn't help, the result opens in Review
+  with a warning, or waits as held work, and never replaces a selection. A
+  wrong word or a changed name isn't noticed.
+- `clipt9n` on the command line writes such a result and prints a warning to
+  stderr.
+- With an edited prompt template and for your own instructions, texts are sent
+  in one piece as before and hardly compared.
+- The timeout now counts the time without any answer from the provider, so a
+  long answer that keeps coming is no longer cut off.
+- Quit asks while a translation runs.
 - **Your own actions.** Settings › Actions replaces the five language slots
   with a list you can add to, reorder and shorten: more languages and styles,
   and instructions you use often. The first nine run with one digit; with more
@@ -14,14 +31,6 @@
   that file, so going back to it is safe.
 - New: `clipt9n --action <name>` runs one of your actions from the command
   line.
-- **More in Review.** The review window marks what Fix grammar and Rewrite
-  changed (`C`), lets you edit the result before you copy it (`E`), and can
-  make it shorter (`S`) or more formal (`F`). Every version stays within reach
-  (`B`) until you copy or discard the result. Shorter and More formal are
-  requests of their own: they send the text on screen, and the window says
-  where before you press them.
-- The review window is as high as its content needs, so a notice no longer
-  takes its room from the result.
 - Settings now keeps your `config.toml` as `config.toml.bak` before a save
   that would drop comments. Until now they were lost without a copy.
 - **Replace a selection on Windows and Linux.** The result now takes the place

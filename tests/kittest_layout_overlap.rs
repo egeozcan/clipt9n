@@ -166,6 +166,7 @@ fn held_items() -> Vec<HeldItemView> {
         action_label: action.into(),
         snippet: "Guten Morgen. Bitte sende mir die Rechnung, sobald sie fertig ist.".into(),
         is_problem: problem,
+        check: status == "Check result",
         can_retry: problem,
         can_open_settings: settings,
         destination: "sends to https://llm-gateway.platform.internal.example.com:8443".into(),
@@ -188,6 +189,8 @@ fn problem(primary: ProblemPrimary, origin_change: bool) -> ProblemModel {
         retry_line: "Retry Translate to English — sends to api.anthropic.com".into(),
         origin_change: origin_change
             .then(|| "The provider changed from a.example.com to b.example.com".into()),
+        kept_line: None,
+        stopped: false,
         status: Some("Copied the original text".into()),
         item_id: 1,
     }
@@ -238,12 +241,12 @@ fn other_transient_views_never_overlap() {
         source_char_count: 98,
         source_text: "Guten Morgen. Bitte sende mir die Rechnung.".into(),
         banner: Some(ui::result::COPY_FAILED.into()),
+        check: None,
         item_id: 1,
         original: false,
-        tools: None,
     };
     check_view("review", 380.0, move |ui| {
-        let _ = ui::result::draw(ui, &mut rm.clone());
+        let _ = ui::result::draw(ui, &rm);
     });
 
     let tr = ui::translating::TranslatingModel {
@@ -251,6 +254,7 @@ fn other_transient_views_never_overlap() {
         provider_model: "Anthropic · claude-sonnet-4-5".into(),
         elapsed: Duration::from_millis(1400),
         reduced_motion: true,
+        progress: Default::default(),
     };
     check_view("translating", 176.0, move |ui| {
         let _ = ui::translating::draw(ui, &tr);
@@ -273,8 +277,8 @@ fn other_transient_views_never_overlap() {
             review: true,
             replaces: replace,
             selection: true,
-            refines: false,
             large: true,
+            parts: None,
             origin_change,
             confirm_id: 0,
         };

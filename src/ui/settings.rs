@@ -1317,7 +1317,8 @@ fn draw_provider_tab(
     if provider_origin_changed(model) {
         f.row_plain(ui, "", None, |ui| origin_consent(ui, model));
     }
-    f.row(ui, "Timeout", None, |ui| {
+    let help = "Gives up when the provider sends nothing for this long.";
+    f.row(ui, "Timeout", Some(help), |ui| {
         ui.add(
             egui::DragValue::new(&mut model.cfg.provider.timeout_seconds)
                 .range(1..=600)
