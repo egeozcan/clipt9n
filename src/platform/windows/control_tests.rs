@@ -15,7 +15,7 @@ use windows_sys::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     FindWindowExW, GetWindowTextW, PostMessageW, SendMessageTimeoutW, SMTO_NORMAL,
-    SW_SHOWNOACTIVATE, WM_APP, WM_CLOSE, WM_PASTE, WM_SETTEXT,
+    SW_SHOWNOACTIVATE, WM_APP, WM_CLOSE, WM_COPY, WM_PASTE, WM_SETTEXT, WM_USER,
 };
 
 use super::clipboard::{restore, snapshot};
@@ -47,7 +47,10 @@ const EDIT: usize = 0;
 const ONE_LINE: usize = 1;
 const READ_ONLY: usize = 2;
 const PASSWORD: usize = 3;
-pub(super) const RICH_EDIT: usize = 4;
+const RICH_EDIT: usize = 4;
+/// What Windows Forms uses. It treats pictures, tables and links in its own
+/// ways.
+const OLD_RICH_EDIT: usize = 5;
 
 #[test]
 #[ignore = "the other process of the tests in this file"]
@@ -72,7 +75,7 @@ mod host {
         fn LoadLibraryW(name: *const u16) -> *mut std::ffi::c_void;
     }
 
-    static CONTROLS: [AtomicIsize; 5] = [const { AtomicIsize::new(0) }; 5];
+    static CONTROLS: [AtomicIsize; 6] = [const { AtomicIsize::new(0) }; 6];
 
     unsafe extern "system" fn window_procedure(
         window: HWND,
@@ -104,8 +107,10 @@ mod host {
         // their messages until the window is closed. All strings end with a
         // zero and outlive the calls.
         unsafe {
-            let library = wide_null_terminated("Msftedit.dll");
-            assert!(!LoadLibraryW(library.as_ptr()).is_null(), "RichEdit");
+            for library in ["Msftedit.dll", "Riched20.dll"] {
+                let library = wide_null_terminated(library);
+                assert!(!LoadLibraryW(library.as_ptr()).is_null(), "RichEdit");
+            }
             let class = wide_null_terminated("clipt9n-control-host");
             let registered = RegisterClassW(&WNDCLASSW {
                 lpfnWndProc: Some(window_procedure),
@@ -121,7 +126,7 @@ mod host {
                 50,
                 50,
                 400,
-                400,
+                500,
                 null_mut(),
                 null_mut(),
                 null_mut(),
@@ -135,6 +140,7 @@ mod host {
                 ("EDIT", lines | ES_READONLY),
                 ("EDIT", ES_PASSWORD | ES_AUTOHSCROLL),
                 ("RICHEDIT50W", lines),
+                ("RichEdit20W", lines),
             ]
             .into_iter()
             .enumerate()
@@ -157,7 +163,7 @@ mod host {
                 assert!(!control.is_null());
                 const EM_EXLIMITTEXT: u32 = WM_USER + 53;
                 const EM_SETLIMITTEXT: u32 = 0x00c5;
-                if at == RICH_EDIT {
+                if [RICH_EDIT, OLD_RICH_EDIT].contains(&at) {
                     SendMessageW(control, EM_EXLIMITTEXT, 0, 10_000_000);
                 } else {
                     SendMessageW(control, EM_SETLIMITTEXT, 0, 0);
@@ -183,15 +189,15 @@ mod host {
     }
 }
 
-pub(super) struct Host {
+struct Host {
     child: Child,
     window: isize,
-    pub(super) controls: Vec<isize>,
+    controls: Vec<isize>,
     _desktop: MutexGuard<'static, ()>,
 }
 
 impl Host {
-    pub(super) fn start() -> Self {
+    fn start() -> Self {
         Self::start_as(&std::env::current_exe().unwrap())
     }
 
@@ -310,7 +316,7 @@ impl Drop for Host {
 }
 
 fn breaks(at: usize) -> LineBreaks {
-    if at == RICH_EDIT {
+    if [RICH_EDIT, OLD_RICH_EDIT].contains(&at) {
         LineBreaks::OneUnit
     } else {
         LineBreaks::TwoUnits
@@ -468,57 +474,117 @@ fn protected_and_read_only_controls_stay_as_they_are() {
     assert_eq!(host.text(ONE_LINE), "one row only");
 }
 
+/// Everything in the control, which has nothing but this.
+fn paste_and_select(host: &Host, at: usize, rtf: &str) {
+    let window = host.controls[at];
+    let empty = [0u16];
+    host.send(window, WM_SETTEXT, 0, empty.as_ptr() as LPARAM);
+    put(&rich(&[("Rich Text Format", rtf.as_bytes())]));
+    host.send(window, WM_PASTE, 0, 0);
+    host.send(window, EM_SETSEL, 0, -1);
+}
+
 #[test]
 fn a_picture_in_the_selection_is_noticed() {
     let host = Host::start();
-    const RTF: &[u8] = b"{\\rtf1 Guten {\\pict\\dibitmap0\\picw1\\pich1\\picwgoal300\\pichgoal300 \
-        2800000001000000010000000100180000000000040000000000000000000000000000000000000000ff0000} Morgen}";
-    // As another app would find it.
-    put(&rich(&[
-        ("#13", &utf16("Guten Morgen")),
-        ("Rich Text Format", RTF),
-    ]));
-    assert_eq!(copied().html, CopiedHtml::Unreadable);
+    // Each control takes only one kind of picture, and says nothing about
+    // the other.
+    const BITMAP: &str = "\\dibitmap0\\picw1\\pich1\\picwgoal300\\pichgoal300 \
+        2800000001000000010000000100180000000000040000000000000000000000000000000000000000ff0000";
+    const PNG: &str = "\\pngblip\\picw1\\pich1\\picwgoal300\\pichgoal300 \
+        89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489\
+        0000000d49444154789c63f8cfc0f01f0005000201af2a7ad50000000049454e44ae426082";
+    for (at, picture) in [(RICH_EDIT, PNG), (OLD_RICH_EDIT, BITMAP)] {
+        let rtf = format!("{{\\rtf1 Guten {{\\pict{picture}}} Morgen}}");
+        // As another app would find it.
+        put(&rich(&[
+            ("#13", &utf16("Guten Morgen")),
+            ("Rich Text Format", rtf.as_bytes()),
+        ]));
+        assert_eq!(copied().html, CopiedHtml::Unreadable);
 
-    let rich_edit = host.controls[RICH_EDIT];
-    put(&rich(&[("Rich Text Format", RTF)]));
-    host.send(rich_edit, WM_PASTE, 0, 0);
-    let control = || host.control(RICH_EDIT);
-    // "Guten ", the picture, " Morgen".
-    let all = 14;
-    host.send(rich_edit, EM_SETSEL, 0, all);
-    let kinds = host.send(rich_edit, EM_SELECTIONTYPE, 0, 0) as usize;
-    assert_ne!(kinds & SEL_OBJECT, 0, "the picture is there");
-    assert!(control().has_objects_selected());
-    let has_a_place = control().len() == Some(all as usize);
-    match control().read() {
-        // The copy tells, as above.
-        SelectionRead::Text(read) if has_a_place => {
-            assert_eq!(read.range, Some((0, all as usize)));
-            assert!(read.web && !read.writable, "{read:?}");
+        paste_and_select(&host, at, &rtf);
+        let window = host.controls[at];
+        let kinds = host.send(window, EM_SELECTIONTYPE, 0, 0) as usize;
+        assert_ne!(kinds & SEL_OBJECT, 0, "the picture is there: {at}");
+        assert!(host.control(at).has_objects_selected());
+        // "Guten ", the picture, " Morgen".
+        let all = 14;
+        let has_a_place = host.control(at).len() == Some(all);
+        match host.control(at).read() {
+            // The copy tells, as above.
+            SelectionRead::Text(read) if has_a_place => {
+                assert_eq!(read.range, Some((0, all)));
+                assert!(read.web && !read.writable, "{read:?}");
+            }
+            // Its text has less than its offsets say.
+            read => assert!(
+                !has_a_place && read == SelectionRead::Unavailable,
+                "{read:?}"
+            ),
         }
-        // Its text has less than its offsets say.
-        read => assert!(
-            !has_a_place && read == SelectionRead::Unavailable,
-            "{read:?}"
-        ),
+
+        // Next to it.
+        host.send(window, EM_SETSEL, 0, 5);
+        assert!(!host.control(at).has_objects_selected());
+        if has_a_place {
+            assert_eq!(
+                host.control(at).read(),
+                SelectionRead::Text(NativeSelection {
+                    text: "Guten".into(),
+                    range: Some((0, 5)),
+                    focused: true,
+                    writable: true,
+                    web: false,
+                    may_be_cut: false,
+                })
+            );
+        }
+    }
+}
+
+#[test]
+fn a_table_is_not_taken_for_text() {
+    let host = Host::start();
+    for at in [RICH_EDIT, OLD_RICH_EDIT] {
+        let table = r"{\rtf1 a\par\trowd\cellx1000\cellx2000 x\intbl\cell y\cell\row\pard b}";
+        paste_and_select(&host, at, table);
+        match host.control(at).read() {
+            SelectionRead::Text(read) => assert!(read.web && !read.writable, "{read:?}"),
+            read => assert_eq!(read, SelectionRead::Unavailable),
+        }
+        host.send(host.controls[at], WM_COPY, 0, 0);
+        assert_eq!(copied().html, CopiedHtml::Unreadable, "{at}");
     }
 
-    // Next to it.
-    host.send(rich_edit, EM_SETSEL, 0, 5);
-    assert!(!control().has_objects_selected());
-    if has_a_place {
-        assert_eq!(
-            control().read(),
-            SelectionRead::Text(NativeSelection {
-                text: "Guten".into(),
-                range: Some((0, 5)),
-                focused: true,
-                writable: true,
-                web: false,
-                may_be_cut: false,
-            })
-        );
+    // Tabs in a text without any formatting are just that.
+    let window = host.controls[RICH_EDIT];
+    let empty = [0u16];
+    host.send(window, WM_SETTEXT, 0, empty.as_ptr() as LPARAM);
+    const EM_SETTEXTMODE: u32 = WM_USER + 89;
+    const TM_PLAINTEXT: usize = 1;
+    host.send(window, EM_SETTEXTMODE, TM_PLAINTEXT, 0);
+    let marked = "a [b\tc] d";
+    host.fill(RICH_EDIT, marked);
+    assert_eq!(host.control(RICH_EDIT).read(), selected(marked, true));
+}
+
+#[test]
+fn the_address_of_a_link_is_not_taken_for_text() {
+    let host = Host::start();
+    let link = r#"{\rtf1 a {\field{\*\fldinst HYPERLINK "https://x.example"}{\fldrslt link}} b}"#;
+    for (at, seen) in [
+        (RICH_EDIT, "a link b"),
+        (OLD_RICH_EDIT, "a link <https://x.example> b"),
+    ] {
+        paste_and_select(&host, at, link);
+        match host.control(at).read() {
+            // This one does show the address.
+            SelectionRead::Text(read) => assert_eq!(read.text, seen),
+            read => assert_eq!(read, SelectionRead::Unavailable),
+        }
+        host.send(host.controls[at], WM_COPY, 0, 0);
+        assert_eq!(copied().text.as_deref(), Some(seen), "{at}");
     }
 }
 

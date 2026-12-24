@@ -12,7 +12,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     SMTO_ABORTIFHUNG, WM_GETTEXT, WM_GETTEXTLENGTH, WM_USER,
 };
 
-use super::edit_text::{with_crlf, EditText, LineBreaks};
+use super::edit_text::{has_hidden_address, with_crlf, EditText, LineBreaks};
 use super::wide_null_terminated;
 use crate::platform::selection::{replace_verified, with_lf, Allowance, TextControl, WriteCall};
 use crate::platform::{NativeSelection, NativeWrite, NoWrite, SelectionRead};
@@ -27,6 +27,9 @@ const EM_GETPASSWORDCHAR: u32 = 0x00d2;
 pub(super) const EM_SELECTIONTYPE: u32 = WM_USER + 66;
 pub(super) const SEL_OBJECT: usize = 2;
 const SEL_MULTIOBJECT: usize = 8;
+/// Only `RichEdit` knows it.
+const EM_GETTEXTMODE: u32 = WM_USER + 90;
+const TM_PLAINTEXT: usize = 1;
 
 /// How long the control may take to answer one message.
 const ANSWER: Duration = Duration::from_millis(300);
@@ -160,6 +163,16 @@ impl EditControl {
                 .is_none_or(|kinds| kinds & (SEL_OBJECT | SEL_MULTIOBJECT) != 0)
     }
 
+    /// Older `RichEdit`s show a table as text with tabs, and have no message
+    /// that tells the two apart.
+    fn may_be_a_table(&self, selected: &str) -> bool {
+        self.breaks == LineBreaks::OneUnit
+            && selected.contains('\t')
+            && self
+                .ask(EM_GETTEXTMODE, 0)
+                .is_none_or(|mode| mode & TM_PLAINTEXT == 0)
+    }
+
     fn text(&self) -> Option<EditText> {
         let selected = self.selected()?;
         let text = self.read_text()?;
@@ -185,8 +198,14 @@ impl EditControl {
         match text.selected() {
             None => SelectionRead::Unavailable,
             Some(selected) if selected.is_empty() => SelectionRead::Empty,
+            // A copy is what the user sees.
+            Some(selected)
+                if self.breaks == LineBreaks::OneUnit && has_hidden_address(&selected) =>
+            {
+                SelectionRead::Unavailable
+            }
             Some(selected) => {
-                let embedded = self.has_objects_selected();
+                let embedded = self.has_objects_selected() || self.may_be_a_table(&selected);
                 SelectionRead::Text(NativeSelection {
                     text: selected,
                     range: Some(text.selection()),

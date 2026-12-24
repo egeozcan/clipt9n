@@ -495,6 +495,9 @@ check_selection
 - **Pictures in Windows apps.** A UIA range with embedded objects (`GetChildren`, or no answer to it) and a `RichEdit` selection
   with one (`EM_SELECTIONTYPE`) count as `web`: the copy has to tell, and without it nothing is replaced. A copy with RTF but
   without HTML is `Unreadable` if the RTF has `\pict`, `\object` or `\trowd`.
+- **Tables and links in a `RichEdit`.** `RichEdit20W` (Windows Forms) shows a table as text with tabs. So a selection with a tab
+  counts as `web` too, unless the control holds plain text only (`EM_GETTEXTMODE`). `RICHEDIT50W` has a link's hidden address in its
+  text (`HYPERLINK "…"` before the words); such a selection is read by copying.
 - **UIA has no "replace the selection" call.** `ValuePattern.SetValue` replaces the whole field and drops undo, so it is not
   used. `EditControl` implements `TextControl` with `EM_REPLACESEL` (undo flag set); not for `ES_READONLY`, nor for texts
   over 1 M characters. A result with several lines for a control that takes one → `NativeWrite::Refused(OneLine)`: a paste would
@@ -760,9 +763,9 @@ its format is kept because the control applies the format at the start of the se
   (noted in the output, not required: macOS doesn't promise it); then capture and paste through the copy route. GitHub's image script grants `/bin/bash` Accessibility in both permission
   databases and event posting in the user's, but whether a test started by `cargo` counts as covered can only be seen there.
   So the test asks `AXIsProcessTrusted()` and prints `TEXTEDIT: RAN` or `TEXTEDIT: SKIPPED, no Accessibility permission` as a
-  workflow notice. The step fails if neither line is there. It never changes the permission database. **Before step 3 is merged, the log is read:** if it ran, the step
-  is blocking from then on; if not, the manual script below is the only evidence for macOS writes, and the changelog calls them
-  new.
+  workflow notice. It never changes the permission database. On `macos-15` it runs, and `Cmd+Z` undoes a write in place, so the
+  step fails if it was skipped. The document needs `com.apple.TextEncoding`: without it TextEdit guesses, and shows an emoji as
+  other characters.
 - **Windows child process** (new `src/platform/windows/control_tests.rs`, because
   `windows_desktop_io_has_no_process_launch_path` rightly allows no process start in `windows.rs`): the test starts its
   own binary again (`current_exe()`, `--ignored --exact platform::windows::control_tests::control_host`). The child
@@ -770,7 +773,9 @@ its format is kept because the control applies the format at the start of the se
   pointers, and Windows has to translate them between processes; inside one process the test would prove nothing. Cases:
   read, replace, read-only, password, undo (`EM_UNDO`), astral characters, CRLF, 100 k characters, a child that stops
   answering (nothing read or written; `Unconfirmed` if it stops just before the write). Reading by handle needs no focus. The full
-  path with focus and `Ctrl+V` runs if the child can get the foreground, and prints `WINDOWS: RAN` or `WINDOWS: SKIPPED, …`. The
+  path with focus and `Ctrl+V` runs if the child can get the foreground, and prints `WINDOWS: RAN the keystrokes` or
+  `WINDOWS: SKIPPED the keystrokes, …`; the console, the control's id and UI Automation have lines of their own. On the runner all
+  of them run, so there a skipped one fails the job. The
   tests run under Wine 9 as well, all but the two UIA ones: Wine has no UIA client yet.
 
 Without the variable, the desktop tests print why they did nothing, so plain `cargo test` still needs no display. The

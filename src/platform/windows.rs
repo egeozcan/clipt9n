@@ -9,8 +9,6 @@ mod edit_text;
 mod clipboard;
 #[cfg(all(target_os = "windows", test))]
 mod control_tests;
-#[cfg(all(target_os = "windows", test))]
-mod diagnosis;
 #[cfg(target_os = "windows")]
 mod edit;
 #[cfg(target_os = "windows")]

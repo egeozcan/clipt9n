@@ -87,6 +87,12 @@ impl EditText {
     }
 }
 
+/// Whether a `RichEdit`'s text has the address of a link in it, which the
+/// control doesn't show: `HYPERLINK "https://x.example"` before its words.
+pub(super) fn has_hidden_address(text: &str) -> bool {
+    text.contains("HYPERLINK \"")
+}
+
 /// Edit controls want CR LF, whatever a text has.
 pub(super) fn with_crlf(text: &str) -> String {
     super::super::selection::with_lf(text).replace('\n', "\r\n")
@@ -190,5 +196,15 @@ mod tests {
     fn every_line_break_becomes_cr_lf_once() {
         assert_eq!(with_crlf("a\nb\r\nc\rd"), "a\r\nb\r\nc\r\nd");
         assert_eq!(with_crlf(""), "");
+    }
+
+    #[test]
+    fn only_the_code_of_a_link_hides_an_address() {
+        assert!(has_hidden_address(
+            r#"a HYPERLINK "https://x.example"link b"#
+        ));
+        for text in ["", "a hyperlink", "HYPERLINK", "https://x.example"] {
+            assert!(!has_hidden_address(text), "{text}");
+        }
     }
 }
