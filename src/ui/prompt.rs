@@ -1743,10 +1743,21 @@ pub(crate) fn destination_galley(
     color: Color32,
     width: f32,
 ) -> std::sync::Arc<egui::Galley> {
+    shortened_galley(ui, "→ ", label, color, width)
+}
+
+/// The same with other words `before` it, which stay.
+pub(crate) fn shortened_galley(
+    ui: &Ui,
+    before: &str,
+    label: &str,
+    color: Color32,
+    width: f32,
+) -> std::sync::Arc<egui::Galley> {
     let mut max = label.chars().count();
     loop {
         let galley = ui.painter().layout_no_wrap(
-            format!("→ {}", middle_ellipsis(label, max)),
+            format!("{before}{}", middle_ellipsis(label, max)),
             FontId::proportional(size::SMALL),
             color,
         );

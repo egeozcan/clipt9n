@@ -232,7 +232,6 @@ impl super::ClipApp {
             // The picker keeps starting on the action last used there.
             remember: false,
             replaces,
-            markup: snapshot.formatting(),
             ..Job::new(&run, request, snapshot.selected_text, mark)
         };
         self.last_translation_at = Some(std::time::Instant::now());

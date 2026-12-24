@@ -17,7 +17,7 @@ use crate::ui::held::{HeldListOutcome, ProblemOutcome};
 use crate::ui::result::{ResultOutcome, CLIPBOARD_CHANGED, COPY_FAILED};
 use crate::ui::size_confirm::SizeConfirmOutcome;
 
-const GEN: u64 = 5;
+pub(super) const GEN: u64 = 5;
 
 /// A picker job for `source`, marked against the fake desktop's default
 /// clipboard (revision 1).
@@ -45,7 +45,6 @@ pub(super) fn job(source: &str, review: bool) -> Job {
         remember: true,
         replaces: false,
         parts: Arc::default(),
-        markup: None,
     }
 }
 
@@ -67,7 +66,7 @@ fn default_origin() -> String {
         .origin_full()
 }
 
-fn new_app() -> (tempfile::TempDir, ClipApp, Arc<Mutex<FakeDesktop>>) {
+pub(super) fn new_app() -> (tempfile::TempDir, ClipApp, Arc<Mutex<FakeDesktop>>) {
     let dir = tempfile::tempdir().unwrap();
     let glossary_path = dir.path().join("glossary.toml");
     std::fs::write(&glossary_path, "").unwrap();
@@ -75,11 +74,11 @@ fn new_app() -> (tempfile::TempDir, ClipApp, Arc<Mutex<FakeDesktop>>) {
     (dir, app, desktop)
 }
 
-fn ctx() -> egui::Context {
+pub(super) fn ctx() -> egui::Context {
     egui::Context::default()
 }
 
-fn translating(app: &mut ClipApp, job: Job, visible: bool) {
+pub(super) fn translating(app: &mut ClipApp, job: Job, visible: bool) {
     app.dispatch_gen = GEN;
     app.app_state = AppState::Translating {
         gen: GEN,
@@ -90,7 +89,7 @@ fn translating(app: &mut ClipApp, job: Job, visible: bool) {
     };
 }
 
-fn finish(app: &mut ClipApp, result: Result<String, TranslateError>) {
+pub(super) fn finish(app: &mut ClipApp, result: Result<String, TranslateError>) {
     let AppState::Translating { job, .. } = &app.app_state else {
         panic!("not translating: {}", app.app_state.label());
     };
@@ -111,7 +110,7 @@ fn provider_error(status: u16) -> TranslateError {
 }
 
 /// Run one pass with the window focused / unfocused.
-fn focus(app: &mut ClipApp, focused: bool) {
+pub(super) fn focus(app: &mut ClipApp, focused: bool) {
     let ctx = ctx();
     let input = egui::RawInput {
         focused,
@@ -126,7 +125,7 @@ pub(super) fn blur(app: &mut ClipApp) {
     focus(app, false);
 }
 
-fn held_kinds(app: &ClipApp) -> Vec<&'static str> {
+pub(super) fn held_kinds(app: &ClipApp) -> Vec<&'static str> {
     app.held
         .iter()
         .map(|h| match &h.kind {
@@ -1753,7 +1752,7 @@ pub(super) fn key_event(key: egui::Key, pressed: bool, modifiers: egui::Modifier
     }
 }
 
-fn enter(pressed: bool) -> egui::Event {
+pub(super) fn enter(pressed: bool) -> egui::Event {
     key_event(egui::Key::Enter, pressed, egui::Modifiers::NONE)
 }
 
@@ -1797,7 +1796,7 @@ pub(super) fn frame_focus(
 }
 
 /// Tab (one press per frame) until the control labelled `label` has focus.
-fn tab_to(app: &mut ClipApp, ctx: &egui::Context, label: &str) {
+pub(super) fn tab_to(app: &mut ClipApp, ctx: &egui::Context, label: &str) {
     let tab = |pressed| key_event(egui::Key::Tab, pressed, egui::Modifiers::NONE);
     for _ in 0..30 {
         if frame_focus(app, ctx, vec![tab(true), tab(false)]).as_deref() == Some(label) {
@@ -1808,7 +1807,7 @@ fn tab_to(app: &mut ClipApp, ctx: &egui::Context, label: &str) {
 }
 
 /// A Review result on screen for `Hello` (source `Hallo`).
-fn review_app() -> (
+pub(super) fn review_app() -> (
     tempfile::TempDir,
     ClipApp,
     Arc<Mutex<FakeDesktop>>,
@@ -1998,7 +1997,7 @@ fn holding_space_on_a_glossary_trash_button_deletes_only_that_row() {
 }
 
 /// One frame in which the native close button (⌘W / title bar) is hit.
-fn native_close(app: &mut ClipApp, ctx: &egui::Context) {
+pub(super) fn native_close(app: &mut ClipApp, ctx: &egui::Context) {
     let mut input = egui::RawInput::default();
     input.viewports.insert(
         egui::ViewportId::ROOT,
@@ -2644,12 +2643,7 @@ fn quitting_commits_the_pending_delete_including_quit_and_discard() {
     app.held.push(super::held::HeldWork {
         id: 99,
         job: job("Hallo", true),
-        kind: HeldKind::Result {
-            text: "Hello".into(),
-            html: None,
-            reason: None,
-            findings: Vec::new(),
-        },
+        kind: HeldKind::result("Hello".into(), None),
     });
     delete_selected(&mut app);
     app.request_quit(&ctx);

@@ -113,7 +113,7 @@ impl<'a> Translator<'a> {
         clipboard_text: &str,
     ) -> Result<String, TranslateError> {
         let result = self
-            .run(action, clipboard_text, None, &JobParts::default())
+            .run(action, clipboard_text, &JobParts::default())
             .await?;
         if !result.findings.is_empty() {
             let findings = result.findings.len();

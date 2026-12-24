@@ -699,9 +699,7 @@ async fn a_short_text_can_have_long_thoughts() {
             label: None,
         };
         let parts = JobParts::default();
-        let result = translator
-            .run(&action, "Hello everyone.", None, &parts)
-            .await;
+        let result = translator.run(&action, "Hello everyone.", &parts).await;
         assert_eq!(result.unwrap(), "Hallo zusammen.".into());
         assert_eq!(server.requests().len(), 1);
     }
@@ -902,7 +900,7 @@ async fn the_worst_server_is_paid_for_a_few_requests() {
         .with_pauses(Duration::from_millis(1));
     let finished = JobParts::default();
     let text = parts.join("\n\n");
-    let result = translator.run(&Action::FixGrammar, &text, None, &finished);
+    let result = translator.run(&Action::FixGrammar, &text, &finished);
     let error = result.await.unwrap_err();
     assert!(matches!(
         error,

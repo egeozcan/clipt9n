@@ -72,6 +72,15 @@ impl CheckView {
         fewer.next().unwrap_or_else(|| self.cut(ctx, 1, width))
     }
 
+    /// All of it if the list for `item` is open, else what fits `height`.
+    fn shown(&self, ctx: &Context, item: u64, width: f32, height: f32) -> String {
+        if is_open(ctx, item) {
+            self.whole(usize::MAX)
+        } else {
+            self.text_for(ctx, width, height)
+        }
+    }
+
     fn leaves_out(&self, text: &str) -> bool {
         text != self.whole(usize::MAX)
     }
@@ -117,6 +126,20 @@ pub fn wanted_height(ctx: &Context, item: u64) -> f32 {
     least_height(ctx) + rows * widgets::banner_text_height(ctx, f32::INFINITY, "x")
 }
 
+/// The height with as many findings as are shown without the button.
+pub fn usual_height(ctx: &Context, view: &CheckView, width: f32) -> f32 {
+    let shown = view.whole(SHOWN);
+    height_of(ctx, width, &shown, view.leaves_out(&shown))
+}
+
+/// The height that [`banner`] takes of at most `height`.
+pub fn height(ctx: &Context, view: &CheckView, item: u64, width: f32, height: f32) -> f32 {
+    let most = height.max(least_height(ctx));
+    let shown = view.shown(ctx, item, width, most);
+    let button = is_open(ctx, item) || view.leaves_out(&shown);
+    height_of(ctx, width, &shown, button).min(most)
+}
+
 /// The height with `text` under the title.
 fn height_of(ctx: &Context, width: f32, text: &str, button: bool) -> f32 {
     let text = widgets::banner_text_height(ctx, width, text);
@@ -138,11 +161,7 @@ pub fn banner(ui: &mut egui::Ui, view: &CheckView, item: u64, height: f32) {
     let width = ui.available_width();
     let most = height.max(least_height(ctx));
     let open = is_open(ctx, item);
-    let shown = if open {
-        view.whole(usize::MAX)
-    } else {
-        view.text_for(ctx, width, most)
-    };
+    let shown = view.shown(ctx, item, width, most);
     let button = open || view.leaves_out(&shown);
     let needed = height_of(ctx, width, &shown, button);
     let row = title_bottom(ctx, button);

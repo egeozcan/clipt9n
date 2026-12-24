@@ -45,3 +45,41 @@ fn keychain_round_trip() {
         .expect("keychain readback must succeed after a successful write");
     assert_eq!(&*key, "sk-test-keychain-roundtrip");
 }
+
+#[test]
+#[ignore = "requires an interactive OS keychain available to the test process"]
+fn the_keychain_keeps_the_key_of_a_memory_file() {
+    use clipt9n::memory::{Event, KeyStore, Keychain, Memory, Notify, Opened};
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    std::env::set_var(clipt9n::secrets::ALLOW_REAL_KEYCHAIN_ENV, "1");
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("memory.db");
+    let wait = Duration::from_secs(60);
+    let (tell, events) = std::sync::mpsc::channel();
+    let keys = || -> Arc<dyn KeyStore> { Arc::new(Keychain) };
+    let notify = || -> Notify {
+        let tell = tell.clone();
+        Box::new(move |event| drop(tell.send(event)))
+    };
+
+    let memory = Memory::turn_on(&path, keys(), 1, notify()).expect("a key is made");
+    assert!(memory.close(wait));
+    let opened = Memory::open(&path, keys(), 1, notify());
+    let Ok(Opened::On(memory)) = opened else {
+        panic!("the key was not found again");
+    };
+    // Leaves nothing in the keychain.
+    memory.turn_off();
+    assert_eq!(events.recv_timeout(wait), Ok(Event::Off { stored: 0 }));
+    let id = |file: &[u8]| {
+        let file = String::from_utf8_lossy(file).into_owned();
+        let at = file.find("idx").expect("the id of the file") + 2;
+        file[at..at + 33].to_string()
+    };
+    let id = id(&std::fs::read(&path).unwrap());
+    assert!(Keychain.read(&id).unwrap().is_some());
+    Memory::delete_while_off(&path, &Keychain).unwrap();
+    assert!(Keychain.read(&id).unwrap().is_none());
+}

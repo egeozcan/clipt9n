@@ -211,36 +211,11 @@ impl Replacement {
             Self::Flagged { action } => Some(("Result not pasted", check_body(action))),
         }
     }
-
-    /// The same for a result without the formatting of the selection. Of a
-    /// held one the user is told when they copy it.
-    fn notification_without_formatting(&self) -> Option<(&'static str, String)> {
-        match self {
-            Self::InPlace
-            | Self::NothingToChange { .. }
-            | Self::Held { .. }
-            | Self::Flagged { .. }
-            | Self::Unconfirmed { .. } => self.notification(),
-            _ => Some(match self.notification() {
-                Some((title, body)) => (title, format!("{body} Its formatting could not be kept.")),
-                None => (
-                    "Replaced without formatting",
-                    "The formatting or links of the text could not be kept. Undo brings the original back."
-                        .into(),
-                ),
-            }),
-        }
-    }
 }
 
 /// Tell the user how a replacement ended, unless they see it.
-pub fn replacement(outcome: &Replacement, lost_formatting: bool) -> Result<(), TranslateError> {
-    let notification = if lost_formatting {
-        outcome.notification_without_formatting()
-    } else {
-        outcome.notification()
-    };
-    match notification {
+pub fn replacement(outcome: &Replacement) -> Result<(), TranslateError> {
+    match outcome.notification() {
         Some((title, body)) => show(title, &body, 5000),
         None => Ok(()),
     }
@@ -359,36 +334,6 @@ mod tests {
             super::translation_copied_body("Translate to Deutsch", "private medical text", false);
         assert_eq!(body, "Translate to Deutsch");
         assert!(!body.contains("medical"));
-    }
-
-    #[test]
-    fn a_replacement_says_if_the_formatting_is_lost() {
-        use super::Replacement::*;
-        let action = || "Fix grammar".to_string();
-        for outcome in [Pasted, PasteSent { hint: false }] {
-            assert_eq!(outcome.notification(), None);
-            let (title, body) = outcome.notification_without_formatting().unwrap();
-            assert_eq!(title, "Replaced without formatting");
-            assert_eq!(
-                body,
-                "The formatting or links of the text could not be kept. Undo brings the original \
-                 back."
-            );
-        }
-        for outcome in [PasteSent { hint: true }, Changed, ClipboardInUse] {
-            let (title, body) = outcome.notification().unwrap();
-            let expected = (title, format!("{body} Its formatting could not be kept."));
-            assert_eq!(outcome.notification_without_formatting(), Some(expected));
-        }
-        // Nothing was replaced, or not yet.
-        for outcome in [
-            InPlace,
-            NothingToChange { action: action() },
-            Flagged { action: action() },
-        ] {
-            let plain = outcome.notification();
-            assert_eq!(outcome.notification_without_formatting(), plain);
-        }
     }
 
     #[test]

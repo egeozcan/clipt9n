@@ -1842,16 +1842,21 @@ pub fn instruction_tokens(instruction: &str) -> usize {
     crate::split::weight(instruction.trim()).div_ceil(4)
 }
 
+/// Also what `Shorter` does to a result.
+pub const SHORTEN: (&str, &str) = (
+    "Shorten",
+    "Shorten the text by about half. Keep every fact, name and number. Keep the language.",
+);
+/// Also what `More formal` does to a result.
+pub const MORE_FORMAL: (&str, &str) = (
+    "More formal",
+    "Make the text more formal and polite. Keep its meaning, language and length.",
+);
+
 /// Instructions offered under **Add action**.
 pub const PRESETS: [(&str, &str); 5] = [
-    (
-        "Shorten",
-        "Shorten the text by about half. Keep every fact, name and number. Keep the language.",
-    ),
-    (
-        "More formal",
-        "Make the text more formal and polite. Keep its meaning, language and length.",
-    ),
+    SHORTEN,
+    MORE_FORMAL,
     (
         "Bullet points",
         "Summarize the text in at most five bullet points, in its language.",

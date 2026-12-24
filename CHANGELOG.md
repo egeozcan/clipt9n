@@ -32,6 +32,18 @@
   that file, so going back to it is safe.
 - New: `clipt9n --action <name>` runs one of your actions from the command
   line.
+- **More in Review.** The review window marks what Fix grammar and Rewrite
+  changed (`C`), lets you edit the result before you copy it (`E`), and can
+  make it shorter (`S`) or more formal (`F`). `B` switches between the last two
+  versions; the arrow button goes back to all others, until you copy or discard
+  the result. Shorter and More formal are requests of their own: they send the
+  text on screen, and the window shows where as long as you can press them.
+- A warning about a result leaves the review window when you have solved it in
+  the editor.
+- The text in the review window can be scrolled with the arrow keys, `Page Up`,
+  `Page Down`, `Home` and `End`.
+- The review window is as high as its content needs, so a notice no longer
+  takes its room from the result.
 - Settings now keeps your `config.toml` as `config.toml.bak` before a save
   that would drop comments. Until now they were lost without a copy.
 - **Replace a selection on Windows and Linux.** The result now takes the place
@@ -55,11 +67,6 @@
 - Replacing a long selection (`[ui] confirm_size_threshold`, 2,000 characters)
   asks before anything is sent. Its result is copied.
 - White space around the selected text is kept when it is replaced.
-- **Formatting is kept.** In web pages and in apps built like them, such as
-  Gmail and Slack, a replaced text keeps bold and italic words, links, lists
-  and headings. If the formatting is too complex or the model loses it, the
-  result is pasted as plain text as before. The address behind a link is not
-  sent.
 - Fixed: copy, cut and paste in clipt9n's own text fields didn't reach the
   system clipboard, so an API key, an instruction or a template couldn't be
   pasted, and no part of a result copied. An API key can be pasted but not

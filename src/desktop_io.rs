@@ -11,11 +11,9 @@
 use std::borrow::Cow;
 use std::cell::Cell;
 use std::ops::Range;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::error::TranslateError;
-use crate::markup::Template;
 use crate::platform::selection::with_lf;
 use crate::platform::{
     Chord, ChordResult, CopiedHtml, DestinationIdentity, Gestures, NativeSelection, NativeWrite,
@@ -136,18 +134,6 @@ pub struct SelectionSnapshot {
     pub maybe_unselected: bool,
 }
 
-impl SelectionSnapshot {
-    /// The formatting of the text, if there is any that can be kept.
-    pub fn formatting(&self) -> Option<Arc<Template>> {
-        let formatting = crate::markup::parse(self.html.as_deref()?, &self.selected_text);
-        tracing::info!(
-            formatted = formatting.is_some(),
-            "the selection came with HTML"
-        );
-        formatting.map(Arc::new)
-    }
-}
-
 /// Whether the captured text is still what a replacement would hit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SelectionCheck {
@@ -211,9 +197,6 @@ pub trait DesktopIo: Send {
     ) -> Checked;
 
     fn write_clipboard(&mut self, text: &str) -> Result<(), TranslateError>;
-
-    /// The same `text` for apps that take it formatted and for all others.
-    fn write_clipboard_html(&mut self, text: &str, html: &str) -> Result<(), TranslateError>;
 
     /// Current clipboard text. Errors (non-text, unreadable) are the
     /// caller's to interpret.
@@ -326,13 +309,6 @@ impl DesktopIo for SystemDesktopIo {
 
     fn write_clipboard(&mut self, text: &str) -> Result<(), TranslateError> {
         Self::open(&mut self.kept_open)?.write_text(text)
-    }
-
-    fn write_clipboard_html(&mut self, text: &str, html: &str) -> Result<(), TranslateError> {
-        Self::open(&mut self.kept_open)?
-            .inner
-            .set_html(html, Some(text))
-            .map_err(|error| clipboard_error("writing formatted text to", error))
     }
 
     fn read_clipboard_text(&mut self) -> Result<String, TranslateError> {
