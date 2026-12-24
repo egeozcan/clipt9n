@@ -26,10 +26,6 @@ plist="$app_path/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c 'Add :LSUIElement bool true' "$plist"
 /usr/libexec/PlistBuddy -c 'Delete :LSBackgroundOnly' "$plist" >/dev/null 2>&1 || true
 /usr/libexec/PlistBuddy -c 'Add :LSBackgroundOnly bool false' "$plist"
-# For the dialog in which macOS asks whether the app may record the screen. Some
-# versions may not show it.
-/usr/libexec/PlistBuddy -c 'Delete :NSScreenCaptureUsageDescription' "$plist" >/dev/null 2>&1 || true
-/usr/libexec/PlistBuddy -c 'Add :NSScreenCaptureUsageDescription string clipt9n reads the text in the area you select. The picture is read on this Mac and deleted right away.' "$plist"
 
 # Signing identity: CODESIGN_IDENTITY wins when set ("-" forces an ad-hoc
 # signature). Otherwise the first "Developer ID Application" identity in the

@@ -25,6 +25,8 @@ pub struct FileConflict {
     /// running settings instead, and the banner is a recovery choice:
     /// open the file to fix it, or explicitly replace it.
     pub parse_error: Option<String>,
+    /// What the window shows instead of a file that doesn't parse.
+    pub showing: &'static str,
 }
 
 impl FileConflict {
@@ -36,6 +38,7 @@ impl FileConflict {
             note: None,
             detail: None,
             parse_error: None,
+            showing: "the running settings",
         }
     }
 
@@ -55,9 +58,9 @@ impl FileConflict {
     pub fn message(&self) -> String {
         if let Some(error) = &self.parse_error {
             return format!(
-                "{} has an error: {error}. This window shows the running settings. Open the \
-                 file to fix it (then Reload), or replace it with these settings.",
-                self.file_label
+                "{} has an error: {error}. This window shows {}. Open the file to fix it (then \
+                 Reload), or replace it with these settings (a copy of it is kept).",
+                self.file_label, self.showing
             );
         }
         if let Some(detail) = &self.detail {

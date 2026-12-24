@@ -21,6 +21,7 @@
 use egui::{Pos2, Rect, Vec2, ViewportCommand, WindowLevel};
 
 use super::AppState;
+use crate::platform::monitors::{work_area_containing, MonitorRects};
 use crate::platform::Platform;
 
 /// Custom instruction editor.
@@ -193,12 +194,14 @@ pub(super) fn chrome_commands(
                 // blur, so it must not float over the app the user went
                 // to. It is moved by its drag strip (`ui::widgets::
                 // drag_strip`).
-                let (size, _) = fit_to_work_area(kind.initial_size(), None, work_area);
-                return vec![
+                let (size, pos) = fit_to_work_area(kind.initial_size(), outer, work_area);
+                let mut cmds = vec![
                     ViewportCommand::WindowLevel(WindowLevel::Normal),
                     title,
                     ViewportCommand::InnerSize(size),
                 ];
+                cmds.extend(pos.map(ViewportCommand::OuterPosition));
+                return cmds;
             }
             // The work area bounds the complete outer frame (the
             // decorations measured, else the guess): fit that, then derive
@@ -305,8 +308,8 @@ enum Want {
 
 /// Clamp `size` (egui points) to `work_area` (egui points) and, when the
 /// window at `outer` would extend past it, return a position that moves
-/// it inside with [`SCREEN_MARGIN`]. Without a work area (Linux) the size
-/// and placement are left alone.
+/// it inside with [`SCREEN_MARGIN`]. Without a work area the size and
+/// placement are left alone.
 pub(super) fn fit_to_work_area(
     size: Vec2,
     outer: Option<Rect>,
@@ -355,21 +358,112 @@ pub(super) fn fit_outer_frame(
     (inner, pos)
 }
 
+/// For how long after it was shown or resized a window is fitted again when
+/// the window manager puts it somewhere else.
+const SETTLE: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// A window whose place isn't certain yet: an X11 window manager places a
+/// window when it is shown, whatever position was asked for before.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Settling {
+    /// Size before it was fitted.
+    wanted: Vec2,
+    /// Size asked for last.
+    sent: Vec2,
+    /// Where the window was when it was fitted last.
+    at: Option<Rect>,
+    until: std::time::Instant,
+}
+
+impl Settling {
+    fn new(wanted: Vec2, sent: Vec2, at: Option<Rect>, now: std::time::Instant) -> Self {
+        Self {
+            wanted,
+            sent,
+            at,
+            until: now + SETTLE,
+        }
+    }
+
+    /// Fit again if the window is somewhere else than last time.
+    fn refit(
+        &mut self,
+        outer: Option<Rect>,
+        work_area: Option<Rect>,
+        now: std::time::Instant,
+    ) -> Vec<ViewportCommand> {
+        if outer.is_none() || outer == self.at || now > self.until {
+            return Vec::new();
+        }
+        self.at = outer;
+        let (size, pos) = fit_to_work_area(self.wanted, outer, work_area);
+        let mut cmds = Vec::new();
+        if (size - self.sent).length() >= 0.5 {
+            self.sent = size;
+            cmds.push(ViewportCommand::InnerSize(size));
+        }
+        cmds.extend(pos.map(ViewportCommand::OuterPosition));
+        cmds
+    }
+}
+
 impl super::ClipApp {
+    /// Linux names no work area: take the displays from the window. On
+    /// Wayland, which tells no window where it is, only their size is used.
+    pub(super) fn note_displays(&mut self, frame: &eframe::Frame) {
+        if !cfg!(target_os = "linux") {
+            return;
+        }
+        let Some(window) = frame.winit_window() else {
+            return;
+        };
+        self.displays = window
+            .available_monitors()
+            .map(|m| (m.position(), m.size()))
+            .map(|(at, size)| MonitorRects::whole((at.x, at.y), (size.width, size.height)))
+            .collect();
+    }
+
+    /// The window is about to be shown: its place may change once more.
+    pub(super) fn settle_again(&mut self) {
+        if let Some(settling) = &mut self.settling {
+            settling.at = None;
+            settling.until = std::time::Instant::now() + SETTLE;
+        }
+    }
+
+    /// Bring a window back inside that the window manager put half off the
+    /// display ([`Settling`]).
+    fn settle(&mut self, ctx: &egui::Context) {
+        if self.displays.is_empty() || self.settling.is_none() {
+            return;
+        }
+        if ctx.input(|i| i.pointer.any_down()) {
+            // From here on it is where the user wants it.
+            self.settling = None;
+            return;
+        }
+        let outer = ctx.input(|i| i.viewport().outer_rect);
+        let work_area = self.current_work_area(ctx, outer);
+        let now = std::time::Instant::now();
+        if let Some(settling) = &mut self.settling {
+            for cmd in settling.refit(outer, work_area, now) {
+                ctx.send_viewport_cmd(cmd);
+            }
+        }
+    }
+
     fn wanted_size(&self, ctx: &egui::Context) -> Want {
         match &self.app_state {
             AppState::Idle
             | AppState::TranslatingInline { visible: false, .. }
-            | AppState::Translating { visible: false, .. }
-            | AppState::ReadingScreen { visible: false, .. } => Want::NoOpinion,
+            | AppState::Translating { visible: false, .. } => Want::NoOpinion,
             AppState::Showing => Want::Transient(crate::ui::prompt::picker_size(
                 ctx,
                 &self.cfg,
                 &self.prompt_model,
             )),
-            AppState::EnteringCustom { .. } | AppState::EditingSource { .. } => {
-                Want::Transient(CUSTOM_SIZE)
-            }
+            AppState::EnteringCustom { .. } => Want::Transient(CUSTOM_SIZE),
             AppState::ConfirmingSize { job, retry_of, .. } => {
                 let base = if super::prompt::retry_origin_change(job, retry_of.as_deref()).is_some()
                 {
@@ -383,8 +477,9 @@ impl super::ClipApp {
                 ))
             }
             AppState::Translating { visible: true, .. }
-            | AppState::TranslatingInline { visible: true, .. }
-            | AppState::ReadingScreen { visible: true, .. } => Want::Transient(TRANSLATING_SIZE),
+            | AppState::TranslatingInline { visible: true, .. } => {
+                Want::Transient(TRANSLATING_SIZE)
+            }
             AppState::ShowingResult { .. } => Want::Transient(REVIEW_SIZE),
             AppState::ShowingProblem { .. } => Want::Transient(PROBLEM_SIZE),
             AppState::ShowingHeld { .. } => Want::Transient(HELD_SIZE),
@@ -400,7 +495,7 @@ impl super::ClipApp {
     }
 
     /// The work area (egui points) of the display under the window.
-    fn current_work_area(ctx: &egui::Context, outer: Option<Rect>) -> Option<Rect> {
+    fn current_work_area(&self, ctx: &egui::Context, outer: Option<Rect>) -> Option<Rect> {
         let zoom = ctx.zoom_factor();
         // The window's own scale lets the platform fit in physical pixels
         // (mixed-DPI setups); the work area comes back in the window's
@@ -409,11 +504,18 @@ impl super::ClipApp {
         let window_scale = ctx
             .input(|i| i.viewport().native_pixels_per_point)
             .unwrap_or(1.0);
-        outer.and_then(|o| {
-            crate::platform::current()
-                .work_area_at(o.center() * zoom, window_scale)
-                .map(|wa| Rect::from_min_max(wa.min / zoom, wa.max / zoom))
-        })
+        let Some(outer) = outer else {
+            // Only the size can be fitted.
+            let size = ctx.input(|i| i.viewport().monitor_size);
+            return size
+                .filter(|_| !self.displays.is_empty())
+                .map(|size| Rect::from_min_size(Pos2::ZERO, size));
+        };
+        let point = outer.center() * zoom;
+        crate::platform::current()
+            .work_area_at(point, window_scale)
+            .or_else(|| work_area_containing(&self.displays, point, window_scale))
+            .map(|wa| Rect::from_min_max(wa.min / zoom, wa.max / zoom))
     }
 
     /// Remember the native frame while a decorated editor is up, so the
@@ -465,10 +567,14 @@ impl super::ClipApp {
             FullscreenGate::Proceed => self.fullscreen_exit_at = None,
         }
         let outer = ctx.input(|i| i.viewport().outer_rect);
-        let work_area = Self::current_work_area(ctx, outer);
+        let work_area = self.current_work_area(ctx, outer);
         let native = native_editor_chrome();
         let insets = self.frame_insets.unwrap_or(FrameInsets::GUESS);
         for cmd in chrome_commands(self.last_chrome, to, outer, work_area, insets, native) {
+            if let (Chrome::Editor(kind), ViewportCommand::InnerSize(sent)) = (to, &cmd) {
+                let now = std::time::Instant::now();
+                self.settling = Some(Settling::new(kind.initial_size(), *sent, outer, now));
+            }
             ctx.send_viewport_cmd(cmd);
         }
         // `chrome_commands` set the level (on every platform); keep
@@ -494,7 +600,7 @@ impl super::ClipApp {
     /// routed through the state's safe dismissal — an editor's Esc path
     /// (a dirty form asks first; see [`Self::take_native_close`]), Review
     /// / Problem → Later (held), a picker or modal → dismissed, a running
-    /// job → hidden, Custom → kept, the editor of a screen text → its picker. Only a close sent by a confirmed Quit
+    /// job → hidden, Custom → kept. Only a close sent by a confirmed Quit
     /// (`quit_now`) passes through.
     pub(super) fn intercept_native_close(&mut self, ctx: &egui::Context) {
         if self.quitting || !ctx.input(|i| i.viewport().close_requested()) {
@@ -510,18 +616,15 @@ impl super::ClipApp {
             self.native_close_pending = true;
             return;
         }
-        if self.close_screen_view(ctx) {
-            return;
-        }
         use super::held::{blur_action, BlurAction};
         match self.app_state {
             AppState::ConfirmingQuit { .. } | AppState::ConfirmingTrayHide { .. } => {
                 // Same as the modal's Cancel.
                 self.dismiss_modal_to_idle(ctx);
             }
-            _ => match blur_action(&self.app_state, self.prompt_model.blur_kind()) {
+            _ => match blur_action(&self.app_state) {
                 // Custom (and its size-confirm) keep the draft on screen.
-                BlurAction::Stay => self.say_that_edits_are_open(),
+                BlurAction::Stay => {}
                 BlurAction::Dismiss => {
                     self.previous_app_pid = None;
                     self.dismiss_to_idle(ctx);
@@ -552,7 +655,6 @@ impl super::ClipApp {
         self.commit_history_delete();
         // A job still retrying must not send anything after Quit.
         self.abort_job();
-        self.screen.quit();
         self.quitting = true;
         ctx.send_viewport_cmd(ViewportCommand::Close);
     }
@@ -570,18 +672,24 @@ impl super::ClipApp {
         }
         match self.wanted_size(ctx) {
             Want::NoOpinion => {}
-            Want::Editor => self.last_sent_size = None,
+            Want::Editor => {
+                self.last_sent_size = None;
+                self.settle(ctx);
+            }
             Want::Transient(size) => {
                 if self
                     .last_sent_size
                     .is_some_and(|last| (last - size).length() < 0.5)
                 {
+                    self.settle(ctx);
                     return;
                 }
                 self.last_sent_size = Some(size);
                 let outer = ctx.input(|i| i.viewport().outer_rect);
-                let work_area = Self::current_work_area(ctx, outer);
+                let work_area = self.current_work_area(ctx, outer);
                 let (fitted, pos) = fit_to_work_area(size, outer, work_area);
+                let now = std::time::Instant::now();
+                self.settling = Some(Settling::new(size, fitted, outer, now));
                 ctx.send_viewport_cmd(ViewportCommand::InnerSize(fitted));
                 if let Some(pos) = pos {
                     ctx.send_viewport_cmd(ViewportCommand::OuterPosition(pos));
@@ -1146,6 +1254,124 @@ mod tests {
 
     fn wa() -> Option<Rect> {
         Some(Rect::from_min_size(pos2(0.0, 25.0), vec2(1440.0, 768.0)))
+    }
+
+    /// One pass of the picker with the window at `outer`, on Linux with one
+    /// display of `size`; the size and position it asks for.
+    fn placed(
+        app: &mut ClipApp,
+        size: (u32, u32),
+        outer: Option<Rect>,
+    ) -> (Option<Vec2>, Option<Pos2>) {
+        app.displays = vec![MonitorRects::whole((0, 0), size)];
+        let ctx = egui::Context::default();
+        let mut input = egui::RawInput::default();
+        let info = input.viewports.entry(egui::ViewportId::ROOT).or_default();
+        info.outer_rect = outer;
+        info.monitor_size = Some(vec2(size.0 as f32, size.1 as f32));
+        let mut out = ctx.run_ui(input, |ui| app.apply_window_size(ui.ctx()));
+        out.textures_delta.clear();
+        let root = out.viewport_output.remove(&egui::ViewportId::ROOT);
+        let (mut size, mut pos) = (None, None);
+        for cmd in root.map(|v| v.commands).unwrap_or_default() {
+            match cmd {
+                ViewportCommand::InnerSize(s) => size = Some(s),
+                ViewportCommand::OuterPosition(p) => pos = Some(p),
+                _ => {}
+            }
+        }
+        (size, pos)
+    }
+
+    /// An app that shows the picker with 40 actions.
+    fn long_picker() -> (tempfile::TempDir, ClipApp) {
+        let (dir, mut app) = app_in(AppState::Showing);
+        let entries: String = (0..40)
+            .map(|i| format!("[[action]]\nid = \"a{i}\"\nname = \"A{i}\"\ndoes = \"rewrite\"\n"))
+            .collect();
+        let list = crate::actions::Actions::parse(&entries, dir.path(), &app.cfg).unwrap();
+        app.prompt_model.actions = list.rows_for_picker(&app.cfg);
+        app.prompt_model.clipboard_text = "Hallo Welt".into();
+        (dir, app)
+    }
+
+    /// Finding: the picker with many actions on a 1366×768 screen had its
+    /// last rows and the footer below the edge.
+    #[test]
+    fn a_long_picker_stays_on_a_small_linux_display() {
+        if cfg!(target_os = "macos") || cfg!(target_os = "windows") {
+            return; // these name their real work area
+        }
+        let (_dir, mut app) = long_picker();
+        let at = |x, y, size| Some(Rect::from_min_size(pos2(x, y), size));
+        let hidden = at(423.0, 194.0, vec2(520.0, 380.0));
+        let (size, pos) = placed(&mut app, (1366, 768), hidden);
+        let (size, pos) = (size.unwrap(), pos.unwrap());
+        assert!(size.y > 600.0, "{size}");
+        assert_eq!(pos.x, 423.0, "only as far as needed");
+        assert!((pos.y + size.y - 760.0).abs() < 0.01, "{pos}");
+        // The window manager puts it somewhere else when it is shown.
+        app.settle_again();
+        assert_eq!(
+            placed(&mut app, (1366, 768), at(423.0, 149.0, size)),
+            (None, Some(pos)),
+            "back, at the same size"
+        );
+        assert_eq!(
+            placed(&mut app, (1366, 768), at(pos.x, pos.y, size)),
+            (None, None)
+        );
+
+        // Lower than the picker: it gets less height.
+        let (_dir, mut app) = long_picker();
+        let (size, pos) = placed(&mut app, (1024, 600), hidden);
+        assert_eq!(size.unwrap().y, 600.0 - 2.0 * SCREEN_MARGIN);
+        assert_eq!(pos.unwrap().y, SCREEN_MARGIN);
+        // Wayland says no position, so only the size is fitted.
+        let (_dir, mut app) = long_picker();
+        let (size, pos) = placed(&mut app, (1024, 600), None);
+        assert_eq!(size.unwrap().y, 600.0 - 2.0 * SCREEN_MARGIN);
+        assert_eq!(pos, None);
+    }
+
+    #[test]
+    fn a_window_is_fitted_again_only_where_it_was_just_placed() {
+        let now = std::time::Instant::now();
+        let at = |y| Some(Rect::from_min_size(pos2(100.0, y), vec2(520.0, 700.0)));
+        let size = vec2(520.0, 700.0);
+        let mut settling = Settling::new(size, size, at(300.0), now);
+        assert!(settling.refit(at(300.0), wa(), now).is_empty(), "as asked");
+        assert!(settling.refit(None, wa(), now).is_empty());
+        let moved = settling.refit(at(400.0), wa(), now);
+        assert!(
+            matches!(moved[..], [ViewportCommand::OuterPosition(_)]),
+            "{moved:?}"
+        );
+        assert!(
+            settling.refit(at(400.0), wa(), now).is_empty(),
+            "asked once: a tiling window manager refuses"
+        );
+        // Later it was the user.
+        let later = now + SETTLE + std::time::Duration::from_millis(1);
+        assert!(settling.refit(at(500.0), wa(), later).is_empty());
+        // On a smaller display than the one it was sized for.
+        let small = Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0)));
+        let moved = settling.refit(at(450.0), small, now);
+        assert_eq!(moved[0], ViewportCommand::InnerSize(vec2(520.0, 584.0)));
+        assert_eq!(moved.len(), 2);
+    }
+
+    #[test]
+    fn a_chromeless_editor_moves_inside_too() {
+        let at = Some(Rect::from_min_size(pos2(423.0, 149.0), vec2(520.0, 380.0)));
+        let small = Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1366.0, 768.0)));
+        let kind = Chrome::Editor(EditorKind::Settings);
+        let cmds = chrome_commands(None, kind, at, small, FrameInsets::GUESS, false);
+        let height = EditorKind::Settings.initial_size().y;
+        assert!(
+            cmds.contains(&ViewportCommand::OuterPosition(pos2(423.0, 760.0 - height))),
+            "{cmds:?}"
+        );
     }
 
     #[test]

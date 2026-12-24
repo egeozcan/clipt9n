@@ -107,7 +107,7 @@ impl super::ClipApp {
                 crate::tray::WarnReason::AccessibilityPermissionRevoked,
             );
         }
-        if self.hotkey_in_use {
+        if self.hotkey_in_use || !self.action_hotkeys.refused().is_empty() {
             return crate::tray::TrayStatus::Warn(crate::tray::WarnReason::HotkeyInUse);
         }
         if self.glossary_was_malformed_at_startup() {
@@ -136,8 +136,8 @@ impl super::ClipApp {
         self.tray_status_observer = Some(Box::new(observer));
     }
 
-    /// Live work the tray menu mirrors (plan §5): a job in flight and
-    /// held work.
+    /// Live work the tray menu mirrors (plan §5): a job in flight, held
+    /// work and the original of the last replacement.
     pub(super) fn compute_tray_activity(&self) -> crate::tray::TrayActivity {
         crate::tray::TrayActivity {
             translating: matches!(
@@ -145,6 +145,7 @@ impl super::ClipApp {
                 AppState::Translating { .. } | AppState::TranslatingInline { .. }
             ),
             held: self.held.len(),
+            replaced: self.last_replaced.is_some(),
         }
     }
 

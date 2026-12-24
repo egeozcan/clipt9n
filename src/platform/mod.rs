@@ -4,13 +4,20 @@
 
 use crate::error::TranslateError;
 
-pub mod front;
-pub mod screen;
+#[allow(dead_code)] // Each system uses its own part.
+pub(crate) mod selection;
+pub use selection::{
+    Chord, ChordResult, CopiedHtml, Gestures, NativeSelection, NativeWrite, NoWrite, RichClipboard,
+    SelectionRead,
+};
 
-/// Opaque identity for the exact desktop destination that currently owns
-/// keyboard focus. On macOS this retains the Accessibility focused-window and
-/// focused-UI-element identities. Platforms that cannot provide a reliable
-/// identity return `None` instead of constructing this value.
+/// Opaque identity for the desktop destination that currently owns keyboard
+/// focus, as exact as the OS can tell. On macOS this retains the
+/// Accessibility focused-window and focused-UI-element identities. Where
+/// two fields of one window look the same to the OS, so do their
+/// identities; replacing text therefore also needs the selection check
+/// (`desktop_io`). Platforms that cannot provide a reliable identity return
+/// `None` instead of constructing this value.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DestinationIdentity(DestinationIdentityInner);
 
@@ -18,10 +25,15 @@ pub struct DestinationIdentity(DestinationIdentityInner);
 enum DestinationIdentityInner {
     #[cfg(target_os = "macos")]
     MacOs(macos::MacOsDestinationIdentity),
+    #[cfg(target_os = "linux")]
+    X11(x11::Focus),
+    #[cfg(target_os = "windows")]
+    Windows(windows::Destination),
     #[cfg(test)]
     Test {
         process_id: i32,
         destination_id: u64,
+        exact: bool,
     },
 }
 
@@ -31,12 +43,90 @@ impl DestinationIdentity {
         Self(DestinationIdentityInner::MacOs(identity))
     }
 
+    #[cfg(target_os = "macos")]
+    fn macos(&self) -> Option<&macos::MacOsDestinationIdentity> {
+        match &self.0 {
+            DestinationIdentityInner::MacOs(identity) => Some(identity),
+            #[cfg(test)]
+            DestinationIdentityInner::Test { .. } => None,
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn from_x11(focus: x11::Focus) -> Self {
+        Self(DestinationIdentityInner::X11(focus))
+    }
+
+    #[cfg(target_os = "linux")]
+    fn x11(&self) -> Option<&x11::Focus> {
+        match &self.0 {
+            DestinationIdentityInner::X11(focus) => Some(focus),
+            #[cfg(test)]
+            DestinationIdentityInner::Test { .. } => None,
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    fn from_windows(destination: windows::Destination) -> Self {
+        Self(DestinationIdentityInner::Windows(destination))
+    }
+
+    #[cfg(target_os = "windows")]
+    fn windows(&self) -> Option<&windows::Destination> {
+        match &self.0 {
+            DestinationIdentityInner::Windows(destination) => Some(destination),
+            #[cfg(test)]
+            DestinationIdentityInner::Test { .. } => None,
+        }
+    }
+
     #[cfg(test)]
     pub(crate) fn for_test(process_id: i32, destination_id: u64) -> Self {
         Self(DestinationIdentityInner::Test {
             process_id,
             destination_id,
+            exact: true,
         })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn inexact_for_test(process_id: i32, destination_id: u64) -> Self {
+        Self(DestinationIdentityInner::Test {
+            process_id,
+            destination_id,
+            exact: false,
+        })
+    }
+
+    /// Whether it is as exact as this OS can be. Otherwise the app didn't
+    /// name its control: a copy may go there, but nothing may be written,
+    /// because another control of the same window would look the same.
+    pub fn is_exact(&self) -> bool {
+        match self.0 {
+            #[cfg(target_os = "macos")]
+            DestinationIdentityInner::MacOs(_) => true,
+            #[cfg(target_os = "linux")]
+            DestinationIdentityInner::X11(_) => true,
+            #[cfg(target_os = "windows")]
+            DestinationIdentityInner::Windows(ref destination) => destination.is_exact(),
+            #[cfg(test)]
+            DestinationIdentityInner::Test { exact, .. } => exact,
+        }
+    }
+
+    /// Names the app for the rest of this session, however many of its
+    /// windows get the focus.
+    pub fn app_key(&self) -> u64 {
+        match self.0 {
+            #[cfg(target_os = "macos")]
+            DestinationIdentityInner::MacOs(ref identity) => identity.app_key(),
+            #[cfg(target_os = "linux")]
+            DestinationIdentityInner::X11(ref focus) => focus.app_key(),
+            #[cfg(target_os = "windows")]
+            DestinationIdentityInner::Windows(ref destination) => destination.app_key(),
+            #[cfg(test)]
+            DestinationIdentityInner::Test { process_id, .. } => process_id as u64,
+        }
     }
 }
 
@@ -49,6 +139,8 @@ impl DestinationIdentity {
 pub struct AttributedClipboardText {
     /// The text; `None` when the clipboard holds no text format.
     pub text: Option<String>,
+    /// The HTML next to it, if it was asked for.
+    pub html: CopiedHtml,
     /// Process owning the clipboard (its owner window's process).
     pub owner: Option<u32>,
     /// `clipboard_revision` the text and owner belong to.
@@ -139,21 +231,135 @@ pub trait Platform {
 
     /// Whether copy/paste gesture automation is available in this desktop
     /// session. Native Wayland is explicitly unsupported until a portal or
-    /// compositor adapter replaces the X11-only xdotool path.
+    /// compositor adapter joins the X11-only path.
     fn selection_automation(&self) -> SelectionAutomation {
         SelectionAutomation::Supported
     }
 
+    /// Whether selections can be read and keystrokes sent at all: the user
+    /// allows it (macOS), and the session has the means (Linux). Otherwise
+    /// every other question here goes unanswered, as if nothing were
+    /// selected. Asked before the clipboard is touched. Never opens a
+    /// dialog.
+    fn ensure_selection_access(&self) -> Result<(), TranslateError> {
+        Ok(())
+    }
+
+    /// Read the selected text of the focused app through the OS, without
+    /// touching the clipboard. Bounded: an app that doesn't answer in time
+    /// is `Unavailable`.
+    fn read_selection(&self) -> SelectionRead {
+        SelectionRead::Unavailable
+    }
+
+    /// The same for an app that has answered before: worth a longer wait.
+    fn read_selection_patiently(&self) -> SelectionRead {
+        self.read_selection()
+    }
+
+    /// Whether apps announce what the user selects (X11's `PRIMARY`), so
+    /// that a copy without such an announcement may be something else.
+    fn announces_selections(&self) -> bool {
+        false
+    }
+
+    /// Which keystrokes are harmless in the focused app.
+    fn gestures(&self) -> Gestures {
+        Gestures::CopyAndPaste
+    }
+
+    /// Whether the control `at` would drop everything after the first line
+    /// of a text, as far as the OS knows. Also of one that is pasted.
+    fn takes_one_line(&self, at: &DestinationIdentity) -> bool {
+        let _ = at;
+        false
+    }
+
+    /// Replace the selected text of the control `at` through the OS, if it
+    /// still is `expected`. Never writes more than once.
+    fn write_selection(
+        &self,
+        at: &DestinationIdentity,
+        expected: &str,
+        replacement: &str,
+    ) -> NativeWrite {
+        let _ = (at, expected, replacement);
+        NativeWrite::NotWritten
+    }
+
+    /// Every format of a clipboard that holds more than plain text, with
+    /// the revision it was read at. `None` when a part of it couldn't be
+    /// put back exactly; it must then be left alone.
+    fn snapshot_rich_clipboard(&self) -> Option<(RichClipboard, Option<i64>)> {
+        None
+    }
+
+    /// Put back what [`Self::snapshot_rich_clipboard`] saved.
+    fn restore_rich_clipboard(&self, saved: &RichClipboard) -> Result<(), TranslateError> {
+        let _ = saved;
+        Err(TranslateError::Internal(
+            "restoring formatted clipboard content is not implemented on this platform".into(),
+        ))
+    }
+
+    /// Called once at the start: a key that is down now and stays down is
+    /// stuck, and [`Self::keys_released`] ignores it.
+    fn note_stuck_keys(&self) {}
+
+    /// Whether no key is down that would change what a synthetic keystroke
+    /// means (or, on X11, keep it from arriving).
+    fn keys_released(&self) -> bool {
+        true
+    }
+
+    /// Look at the keys now: one that is up isn't stuck. Called between the
+    /// waits for them, because a key that is down in two waits and wasn't
+    /// seen to come up in between counts as stuck.
+    fn note_released_keys(&self) {}
+
+    /// Asked after a wait for the keys that was in vain: whether the ones
+    /// that are down are stuck. They are if they have been down since the
+    /// end of an earlier such wait. From then on,
+    /// [`Self::keys_released`] ignores them.
+    fn held_keys_are_stuck(&self) -> bool {
+        false
+    }
+
+    /// Send the copy or paste keystroke, but only to `expected` and only
+    /// with no other key held. Never waits: waiting between the check and
+    /// the keystroke would give the focus time to move. `expected` is
+    /// `None` only for a first copy where the OS can't name the window, and
+    /// where no app is harmed by that keystroke.
+    fn send_chord(
+        &self,
+        chord: Chord,
+        expected: Option<&DestinationIdentity>,
+    ) -> Result<ChordResult, TranslateError> {
+        if expected.is_some() && self.active_destination_identity().as_ref() != expected {
+            return Ok(ChordResult::FocusChanged);
+        }
+        if !self.keys_released() {
+            return Ok(ChordResult::KeysHeld);
+        }
+        match chord {
+            Chord::Copy => self.copy_selection_to_clipboard()?,
+            Chord::Paste => self.paste_from_clipboard()?,
+        }
+        Ok(ChordResult::Sent)
+    }
+
     /// Ask the foreground app to copy its current selection to the system
     /// clipboard. This intentionally performs only the copy gesture; callers
-    /// decide whether and how to restore prior clipboard contents.
+    /// decide whether and how to restore prior clipboard contents. Use
+    /// [`Self::send_chord`], which checks first where the keystroke goes.
     fn copy_selection_to_clipboard(&self) -> Result<(), TranslateError> {
         Err(TranslateError::Internal(
             "selected-text capture is not implemented on this platform".into(),
         ))
     }
 
-    /// Ask the foreground app to paste from the system clipboard.
+    /// Ask the foreground app to paste from the system clipboard. Use
+    /// [`Self::send_chord`], which checks first where the keystroke goes.
     fn paste_from_clipboard(&self) -> Result<(), TranslateError> {
         Err(TranslateError::Internal(
             "clipboard paste is not implemented on this platform".into(),
@@ -171,6 +377,12 @@ pub trait Platform {
         None
     }
 
+    /// Something that changes as soon as an app copies, and can be asked for
+    /// often. Where there is no revision (X11), the clipboard's owner.
+    fn clipboard_mark(&self) -> Option<i64> {
+        self.clipboard_revision()
+    }
+
     /// Whether the clipboard holds nothing a synthetic copy + restore
     /// could degrade: `Some(true)` for a genuinely empty clipboard or a
     /// single plain-text item, `Some(false)` for anything else **or
@@ -180,6 +392,26 @@ pub trait Platform {
     /// Windows `EnumClipboardFormats`.
     fn clipboard_is_plain(&self) -> Option<bool> {
         None
+    }
+
+    /// Whether nothing is on the clipboard. `Some(false)` also for contents
+    /// that can't be read; `None`: this platform can't tell.
+    fn clipboard_is_empty(&self) -> Option<bool> {
+        None
+    }
+
+    /// Whether the app that has to hand out the clipboard's contents does
+    /// so in reasonable time. Reading them may take very long otherwise.
+    fn clipboard_answers(&self) -> bool {
+        true
+    }
+
+    /// Whether the clipboard belongs to another app than the one it was
+    /// just copied `at`, where that can be told without a revision (X11).
+    /// A clipboard manager that has taken it over counts as another app.
+    fn clipboard_is_foreign(&self, at: &DestinationIdentity) -> bool {
+        let _ = at;
+        false
     }
 
     /// Whether one copy moves [`Self::clipboard_revision`] by exactly one,
@@ -198,11 +430,18 @@ pub trait Platform {
         false
     }
 
-    /// Process that owns the foreground window, i.e. the one the
-    /// synthetic copy goes to. Captured before the copy. Windows:
-    /// `GetForegroundWindow` → `GetWindowThreadProcessId`.
-    fn copy_target_process(&self) -> Option<u32> {
-        None
+    /// Processes that the synthetic copy goes to: the one of the focused
+    /// control, and the one of the window around it. They differ in apps
+    /// built on a web view, where the browser's own process copies.
+    /// Captured before the copy.
+    fn copy_target_processes(&self) -> Vec<u32> {
+        Vec::new()
+    }
+
+    /// Whether what `process` wrote to the clipboard is the answer to a copy
+    /// sent to `targets`.
+    fn copies_for(&self, process: u32, targets: &[u32]) -> bool {
+        targets.contains(&process)
     }
 
     /// Process that owns the clipboard now. Windows: `GetClipboardOwner`
@@ -212,12 +451,14 @@ pub trait Platform {
         None
     }
 
-    /// Text, owner and revision as one snapshot ([`AttributedClipboardText`]).
+    /// Text (with the HTML next to it, if asked for), owner and revision
+    /// as one snapshot ([`AttributedClipboardText`]).
     /// `None` when they can't be read consistently (the clipboard changed
     /// during the read, couldn't be opened, or its text couldn't be read);
     /// attribution then fails closed. Only consulted where
     /// [`Self::clipboard_owner_attribution`] is true.
-    fn read_attributed_clipboard_text(&self) -> Option<AttributedClipboardText> {
+    fn read_attributed_clipboard_text(&self, with_html: bool) -> Option<AttributedClipboardText> {
+        let _ = with_html;
         None
     }
 
@@ -229,8 +470,9 @@ pub trait Platform {
         None
     }
 
-    /// Identity of the exact focused paste destination, when it can be
-    /// captured and revalidated reliably. Returning `None` makes inline
+    /// Identity of the focused paste destination, as exact as the OS can
+    /// tell, when it can be captured and revalidated reliably. Replacing
+    /// also needs the selection check. Returning `None` makes inline
     /// replacement clipboard-only; callers must never fall back to a PID.
     fn active_destination_identity(&self) -> Option<DestinationIdentity> {
         None
@@ -262,8 +504,8 @@ pub trait Platform {
     /// it picks the display there (monitor rectangles don't overlap) and
     /// converts its physical work area with the *window's* scale, not the
     /// display's (`monitors::work_area_containing`).
-    /// `None` where unsupported (Linux); callers then leave placement
-    /// unchanged. macOS reports one global point space for every screen.
+    /// `None` where the system names none (Linux); callers then take the
+    /// whole display. macOS reports one global point space for every screen.
     fn work_area_at(&self, _point: egui::Pos2, _window_scale: f32) -> Option<egui::Rect> {
         None
     }
@@ -300,6 +542,12 @@ pub trait Platform {
     }
 }
 
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
+#[allow(dead_code)] // Each system uses its own part.
+mod formats;
+
+#[cfg(any(target_os = "macos", test))]
+mod focused;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
@@ -309,9 +557,10 @@ pub use macos::MacOsPlatform as ActivePlatform;
 mod linux;
 #[cfg(target_os = "linux")]
 pub use linux::LinuxPlatform as ActivePlatform;
+#[cfg(target_os = "linux")]
+mod x11;
 
-#[cfg(any(target_os = "windows", test))]
-mod monitors;
+pub(crate) mod monitors;
 #[cfg(any(target_os = "windows", test))]
 mod windows;
 #[cfg(target_os = "windows")]

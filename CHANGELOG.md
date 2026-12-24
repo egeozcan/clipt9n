@@ -2,6 +2,45 @@
 
 ## Unreleased
 
+- **Your own actions.** Settings › Actions replaces the five language slots
+  with a list you can add to, reorder and shorten: more languages and styles,
+  and instructions you use often. The first nine run with one digit; with more
+  than nine the picker gets a search field. An action can open its result in
+  Review or replace the selection, can have its own shortcut for the selected
+  text, and can use another model or another provider with its own key. The
+  picker marks every action that sends somewhere else.
+- Until you change something, all eight actions work and send exactly what
+  they did before. The list is in the new file `actions.toml`; 0.2.0 ignores
+  that file, so going back to it is safe.
+- New: `clipt9n --action <name>` runs one of your actions from the command
+  line.
+- Settings now keeps your `config.toml` as `config.toml.bak` before a save
+  that would drop comments. Until now they were lost without a copy.
+- **Replace a selection on Windows and Linux.** The result now takes the place
+  of the selected text there as well; until now it was only copied. On Linux
+  this needs an X11 session, and `xdotool` is no longer needed.
+- **Select and replace without the clipboard.** In macOS text fields that allow
+  it, and in Notepad and similar Windows fields, clipt9n now reads and replaces
+  the selected text directly. This is new: if an app misbehaves, start once
+  with `clipt9n --selection=copy` to always copy and paste instead.
+- **Safer replacing.** A selection is replaced only if the same text is still
+  selected in the same window. Until now, only the text field was checked.
+  In terminals, remote desktops and virtual machines, and if the selection
+  contains pictures or tables, the result is copied instead; on Windows and
+  Linux also in editors with a built-in terminal. A notification says why.
+- Selected text can be read while the clipboard holds formatted text or web
+  content, which is then put back, on Linux also a picture. Password fields are
+  not read.
+- The tray menu has **Copy last replaced text**. If an app doesn't confirm a
+  change, the old text is kept as held work.
+- Replacing a long selection (`[ui] confirm_size_threshold`, 2,000 characters)
+  asks before anything is sent. Its result is copied.
+- White space around the selected text is kept when it is replaced.
+- Fixed (Windows, Linux): in terminals, the selection shortcuts pressed `Ctrl+C`,
+  which could stop the running command. On Linux, the picker now shows the text
+  highlighted last there.
+- Fixed (Linux): the selection shortcuts worked only if you let go of the keys
+  almost at once.
 - Fixed: a reply cut off at the model's output limit was treated as complete,
   so a partial translation could be copied, or pasted over a selection, with
   no warning. Cut-off and declined replies are now kept as a failed request
@@ -17,6 +56,12 @@
 - Fixed (Linux): the tray icon never appeared. It now does on every desktop
   that shows StatusNotifierItem icons, such as KDE Plasma, Xfce and Cinnamon;
   GNOME needs the AppIndicator extension. The app no longer needs GTK.
+- Windows and Linux: shortcuts are written with Ctrl and Alt everywhere, no
+  longer with the names of the Mac keys. Config files stay as they are.
+- Fixed (Linux): on a small screen the picker and the other windows could be
+  partly outside it.
+- Fixed: a menu in Settings stayed open when an item was chosen with the
+  keyboard, and Esc in an open menu closed the whole window.
 - Fixed (Linux, Windows): the "T" of the tray icon was black and disappeared
   on a dark taskbar.
 - Fixed (macOS, Linux): other users of the same computer could read when, with
@@ -24,7 +69,6 @@
   database. Only you can read the file now. The texts were always encrypted.
 - Fixed: when History was full, entries made within the same second could be
   removed newest first.
-- README: describes inline replacement, and on which systems it pastes.
 
 ## 0.2.0 - 2026-12-04
 

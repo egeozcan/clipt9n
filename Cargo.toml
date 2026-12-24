@@ -55,7 +55,6 @@ notify-rust = "4.19"
 crossbeam-channel = "0.5"
 anyhow = "1"
 libc = "0.2"
-image = { version = "0.25", default-features = false, features = ["png"] }
 
 [target.'cfg(any(target_os = "linux", target_os = "dragonfly", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))'.dependencies]
 # tray-icon needs a Linux/BSD backend once default features are off. `ksni`
@@ -64,22 +63,13 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 tray-icon = { version = "0.28", default-features = false, features = ["ksni"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-# Both already in the tree through winit and arboard. To show our window
-# without taking the focus from the window the user is in.
-raw-window-handle = "0.6"
-x11rb = "0.13"
-
-[target.'cfg(target_os = "macos")'.dependencies]
-# Typed bindings for the text recogniser: a wrong selector or argument type
-# doesn't compile, where a call through objc_msgSend would crash.
-objc2 = { version = "0.6", default-features = false, features = ["std"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSData", "NSDictionary", "NSError", "NSLocale", "NSString"] }
-objc2-vision = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "VNObservation", "VNRecognizeTextRequest", "VNRequest", "VNRequestHandler", "VNTypes"] }
+# Already in the tree through arboard and winit.
+x11rb = { version = "0.13", features = ["xkb", "xtest"] }
 
 [target.'cfg(windows)'.dependencies]
-# The text recogniser is WinRT, which windows-sys doesn't have.
-windows = { version = "0.62", features = ["Foundation_Collections", "Globalization", "Graphics_Imaging", "Media_Ocr", "Storage_Streams", "System_UserProfile"] }
-windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_DataExchange", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+# COM interfaces, which windows-sys doesn't have: UI Automation.
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_Ole", "Win32_System_Variant", "Win32_UI_Accessibility"] }
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_DataExchange", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Memory", "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
 wiremock = "0.6"
@@ -87,8 +77,8 @@ tempfile = "3"
 egui_kittest = { version = "0.38", features = ["wgpu", "snapshot"] }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
-# Lets a test drag and press keys.
-x11rb = { version = "0.13", features = ["xtest"] }
+# Lets a test press keys on a particular keyboard.
+x11rb = { version = "0.13", features = ["xinput", "xkb", "xtest"] }
 
 [features]
 internal-test-helpers = []
