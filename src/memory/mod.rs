@@ -3,6 +3,8 @@
 //!
 //! - Off until the user turns it on. While it is off there is no file, the
 //!   keychain isn't touched, and requests are the same as without it.
+//! - Sending corrections along as examples is off until the user turns that on
+//!   too, see [`send`].
 //! - Only a copy the user saw in Review is stored, and nothing that looks
 //!   like a credential.
 //! - Source, result and terms go into the encrypted part of the file and
@@ -23,6 +25,7 @@ pub mod opposite;
 mod opposite_words;
 pub mod secret;
 pub mod segment;
+pub mod send;
 pub mod similar;
 mod store;
 #[cfg(test)]
@@ -78,9 +81,12 @@ pub struct Entry {
     /// Unix time in seconds.
     pub created: i64,
     pub used: i64,
-    /// How often it went along with a request, and where to the last time.
+    /// How often it went along with a request, and where to and when the last
+    /// time.
     pub sent: u32,
     pub sent_to: Option<String>,
+    #[serde(default)]
+    pub sent_at: Option<i64>,
 }
 
 impl Drop for Entry {
@@ -149,16 +155,6 @@ pub struct Row<'a> {
     pub glossary: &'a GlossaryConfig,
 }
 
-/// What the memory has for a row. Only ids: an entry that is deleted
-/// meanwhile must not be used from a copy.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Found {
-    /// This very text. Nothing needs to be sent.
-    Saved(i64),
-    /// Corrected sentences that resemble some in the text.
-    Examples(Vec<i64>),
-}
-
 /// A corrected sentence as it goes along with a request.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Example {
@@ -175,9 +171,17 @@ impl std::fmt::Debug for Example {
 /// Where a job gets its examples. It is asked before each request, because
 /// the user can delete one or take back a permission meanwhile.
 pub trait ExampleSource: Send + Sync {
-    /// The examples for a part of a text, the most similar last. `context`
-    /// is the weight of what else goes along with it.
-    fn for_part(&self, part: &str, context: usize) -> Vec<Example>;
+    /// The examples for a part of a text, at most `most`, the most similar
+    /// last. `context` is the weight of what else goes along with it.
+    fn for_part(&self, part: &str, context: usize, most: usize) -> Vec<Example>;
+}
+
+/// Unix time in seconds.
+pub fn now() -> i64 {
+    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    since.map_or(0, |since| {
+        i64::try_from(since.as_secs()).unwrap_or(i64::MAX)
+    })
 }
 
 /// Why the memory can't be used. The details say what the system said, never

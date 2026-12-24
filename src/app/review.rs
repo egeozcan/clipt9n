@@ -184,6 +184,8 @@ fn refine_job(
         parts: Arc::new(JobParts::default()),
         saved: None,
         again: false,
+        examples: Vec::new(),
+        sent: Arc::default(),
         ..item.job.clone()
     };
     job.route_over(Arc::new(cfg));
@@ -191,13 +193,16 @@ fn refine_job(
 }
 
 /// The job that translates the source of `item`, a saved translation, over
-/// the connection of `cfg`.
+/// the connection of `cfg`. Without examples: the user wants another
+/// translation than the memory's.
 fn job_again(item: &HeldWork, cfg: Arc<Config>) -> Job {
     let mut job = Job {
         review: true,
         held_id: Some(item.id),
         saved: None,
         again: true,
+        examples: Vec::new(),
+        sent: Arc::default(),
         ..item.job.clone()
     };
     job.route_over(cfg);
@@ -554,6 +559,7 @@ impl super::ClipApp {
             ResultOutcome::CloseNotice => self.change_draft(ctx, |_, _| {}),
             ResultOutcome::Refine(refinement) => self.refine(ctx, refinement),
             ResultOutcome::TranslateAgain => self.translate_again(ctx),
+            ResultOutcome::ShowSent => self.show_sent(ctx),
             ResultOutcome::AddToGlossary => self.add_from_review(ctx),
             ResultOutcome::DismissSuggestion => self.dismiss_in_review(),
             ResultOutcome::Remember(on) => {

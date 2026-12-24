@@ -40,7 +40,7 @@ pub(super) fn give_memory(app: &mut ClipApp) -> Arc<Keys> {
     keys
 }
 
-fn settle(app: &mut ClipApp) {
+pub(super) fn settle(app: &mut ClipApp) {
     let start = Instant::now();
     while matches!(app.memory.state, MemoryState::Opening) {
         assert!(start.elapsed() < LONG);
@@ -1023,7 +1023,7 @@ fn english(source: &str) -> Entry {
     confirmed(source, "Saved for you.")
 }
 
-fn labels(app: &mut ClipApp, ctx: &egui::Context) -> Vec<String> {
+pub(super) fn labels(app: &mut ClipApp, ctx: &egui::Context) -> Vec<String> {
     ctx.enable_accesskit();
     let mut input = egui::RawInput::default();
     app.preprocess_input(&mut input);

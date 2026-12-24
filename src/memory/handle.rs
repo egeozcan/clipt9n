@@ -8,17 +8,19 @@
 //! If a change can't be written, the memory stops: [`Event::Failed`]. What
 //! the file really holds is known when it is opened again.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::sync::{Arc, Mutex, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::Duration;
 
-use super::choose::agrees;
+use super::choose::{agrees, Job, Similar};
 use super::index::{Change, Index, Question};
 use super::keys::{self, KeyStore, Secret};
+use super::send::Sources;
 use super::store::{self, Loaded, Store};
 use super::suggest::{Dismissed, Suggestion, Terms};
-use super::{Entry, Found, KeyMark, Kind, MemoryError, Row};
+use super::{Entry, KeyMark, Kind, MemoryError, Recipient, Row};
 use crate::glossary::Glossary;
 
 /// What happened to the file.
@@ -56,12 +58,16 @@ pub struct Memory {
     tasks: Sender<Task>,
     /// The clock at the opening before this one, `None` for a new file.
     opened_before: Option<i64>,
+    /// For [`Self::examples`] only.
+    sources: Box<Mutex<Sources>>,
 }
 
 enum Task {
     Write(Change),
     /// All terms that the user dismissed.
     Dismiss(Vec<Dismissed>),
+    /// Whether corrections may go along as examples.
+    Send(bool),
     TurnOff,
     DeleteAll,
     Close(Sender<()>),
@@ -120,14 +126,18 @@ impl Memory {
             entries,
             next_id,
             dismissed,
+            sends,
         } = loaded;
         let opened_before = store.opened(now);
         let (tasks, queue) = mpsc::channel();
+        let mut index = Index::new(entries, next_id, dismissed);
+        index.set_sends(sends);
         let memory = Self {
-            index: Arc::new(RwLock::new(Index::new(entries, next_id, dismissed))),
+            index: Arc::new(RwLock::new(index)),
             secret: Arc::new(RwLock::new(Some(store.secret().clone()))),
             tasks,
             opened_before,
+            sources: Box::default(),
         };
         let writer = Writer {
             index: Arc::clone(&memory.index),
@@ -145,8 +155,9 @@ impl Memory {
         memory
     }
 
-    /// What the memory has for each of `rows` when `text` is picked.
-    pub fn find(&self, text: &str, rows: &[Row<'_>], glossary: &Glossary) -> Vec<Option<Found>> {
+    /// The entry that has the translation for each of `rows` when `text` is
+    /// picked.
+    pub fn find(&self, text: &str, rows: &[Row<'_>], glossary: &Glossary) -> Vec<Option<i64>> {
         let index = self.index();
         let find = |row: &Row<'_>| {
             let id = index.answer(&Question {
@@ -156,9 +167,84 @@ impl Memory {
                 label: row.label,
                 template: row.template,
             })?;
-            agrees(index.get(id)?, row, glossary).then_some(Found::Saved(id))
+            agrees(index.get(id)?, row, glossary).then_some(id)
         };
         rows.iter().map(find).collect()
+    }
+
+    /// Whether corrections may go along as examples.
+    pub fn sends(&self) -> bool {
+        self.index().sends()
+    }
+
+    /// Off counts at once, also for work that already waits or runs.
+    pub fn set_sends(&self, on: bool) {
+        let mut index = lock(&self.index);
+        if index.is_closed() || index.sends() == on {
+            return;
+        }
+        index.set_sends(on);
+        self.send(Task::Send(on));
+    }
+
+    /// The corrections that would go along with the `parts` of a text, for
+    /// each of `jobs`. Takes up to seconds for a long text, so it is never
+    /// for the thread of the window. It stops, with nothing found, when the
+    /// answer isn't `wanted` any more.
+    pub fn examples(
+        &self,
+        parts: &[&str],
+        jobs: &[Job<'_>],
+        wanted: impl Fn() -> bool,
+    ) -> Vec<Vec<i64>> {
+        let nothing = || vec![Vec::new(); jobs.len()];
+        let entries = {
+            let index = self.index();
+            if !index.sends() {
+                return nothing();
+            }
+            index.entries().clone()
+        };
+        let mut similar = Vec::with_capacity(parts.len());
+        {
+            let mut sources = self.sources.lock().unwrap_or_else(PoisonError::into_inner);
+            sources.follow(&entries);
+            for part in parts {
+                if !wanted() {
+                    return nothing();
+                }
+                similar.push(Similar::find(part, sources.index()));
+            }
+        }
+        let get = |id: i64| entries.get(&id).map(|entry| &**entry);
+        let chosen = jobs.iter().map(|job| {
+            let chosen = wanted().then(|| job.for_text(&similar, get));
+            chosen.unwrap_or_default()
+        });
+        chosen.collect()
+    }
+
+    /// Whether there may be a correction for `row`, whatever the text. This
+    /// takes no time.
+    pub fn may_have_examples(&self, row: &Row<'_>) -> bool {
+        let index = self.index();
+        let mut entries = index.entries().values().filter(|_| index.sends());
+        entries.any(|entry| row.may_use(entry))
+    }
+
+    /// Those of `ids` that are there and may go along with a request `to`
+    /// this service now.
+    pub fn may_send(&self, ids: &[i64], to: &Recipient) -> BTreeMap<i64, Arc<Entry>> {
+        let index = self.index();
+        let ids = ids.iter().filter(|_| index.sends());
+        ids.filter_map(|id| Some((*id, Arc::clone(index.get(*id)?))))
+            .filter(|(_, entry)| entry.made_by.same(to))
+            .collect()
+    }
+
+    /// The entries go along with a request to `to`.
+    pub(super) fn sent(&self, ids: &[i64], to: &str, now: i64) {
+        self.change(|index| index.sent(ids, to, now));
     }
 
     /// `None` if it was deleted meanwhile.
@@ -316,6 +402,10 @@ impl Memory {
         } else {
             index.close();
         }
+        // Whoever is reading it now takes them out the next time.
+        if let Ok(mut sources) = self.sources.try_lock() {
+            *sources = Sources::default();
+        }
         self.send(task);
     }
 
@@ -376,6 +466,11 @@ impl Writer {
                 }
                 Task::Dismiss(all) => {
                     if let Err(e) = store.dismiss(&all) {
+                        return failed(e);
+                    }
+                }
+                Task::Send(on) => {
+                    if let Err(e) = store.set_sends(on) {
                         return failed(e);
                     }
                 }

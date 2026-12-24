@@ -232,10 +232,94 @@ fn rows_with_a_saved_translation_say_so() {
 
         // The picker with an edited text comes back after the other window.
         model.earlier = Some(true);
+        model.actions[0].saved = true;
         model.source_edited = true;
         let (h, _) = searching(cfg, model, natural);
         h.get_by_label("Use earlier translations");
         h.get_by_label("Show earlier translations");
+    }
+}
+
+/// Whatever the size, a row that sends corrections along says how many, and a
+/// screen reader hears to whom.
+#[test]
+fn rows_say_which_corrections_go_along() {
+    for compact in [false, true] {
+        let cfg = config(compact);
+        let toml = format!(
+            "[[action]]\nid = \"slot_1\"\n[[action]]\nid = \"slot_2\"\n\
+             [[action]]\nid = \"k\"\nname = \"Kundenmail DE\"\ndoes = \"translate\"\n\
+             language = \"German\"\nprovider = \"openai\"\n{OPENAI}\n{}",
+            list(6)
+        );
+        let mut model = model(&toml, &cfg);
+        // The line is there while they are looked for: it moves nothing.
+        model.earlier = Some(true);
+        model.is_looking = true;
+        let natural = natural_size(&cfg, &model);
+        let none = "None for this text";
+        let (h, _) = searching(cfg.clone(), model.clone(), natural);
+        assert!(h.query_by_label(none).is_none(), "nobody knows yet");
+        let before = row(&h, "English");
+        model.is_looking = false;
+        let (h, _) = searching(cfg.clone(), model.clone(), natural);
+        h.get_by_label(none);
+        assert!(h.query_by_label("Show earlier translations").is_none());
+
+        model.actions[0].examples = vec![7, 8];
+        model.actions[1].saved = true;
+        model.actions[2].examples = vec![7];
+        assert_eq!(natural_size(&cfg, &model), natural);
+        for size in [natural, Vec2::new(480.0, 480.0), Vec2::new(480.0, 360.0)] {
+            let (h, _) = searching(cfg.clone(), model.clone(), size);
+            let english = row(
+                &h,
+                "English, also sends 2 earlier corrections to api.anthropic.com",
+            );
+            row(&h, "Deutsch, uses your saved translation, sends nothing");
+            let own = "Kundenmail DE, sends to api.openai.com, with 1 earlier correction";
+            assert!(row(&h, own).right() <= size.x);
+            assert!(h.query_by_label(none).is_none());
+            if size == natural {
+                assert_eq!(english, before);
+                h.get_by_label("Show earlier translations");
+            }
+        }
+    }
+}
+
+/// The mark is painted, whatever else the row has, and nothing runs into it.
+#[test]
+fn a_mark_for_corrections_never_gives_way() {
+    let cfg = config(false);
+    let long = "Kundenmail für die Hausverwaltung mit freundlicher Anrede";
+    let toml = format!(
+        "[[action]]\nid = \"k\"\nname = \"{long}\"\ndoes = \"translate\"\n\
+         language = \"German\"\ncode = \"de\"\nprovider = \"openai\"\n\
+         output = \"review\"\n{OPENAI}"
+    );
+    let mut model = model(&toml, &cfg);
+    model.earlier = Some(true);
+    model.actions[0].examples = vec![7, 8];
+    for width in [natural_size(&cfg, &model).x, 480.0, 400.0] {
+        let h = show(cfg.clone(), model.clone(), Vec2::new(width, 480.0));
+        let mut painted = Vec::new();
+        for clipped in &h.output().shapes {
+            if let egui::Shape::Text(text) = &clipped.shape {
+                let rect = text.galley.rect.translate(text.pos.to_vec2());
+                painted.push((text.galley.text().to_owned(), rect, clipped.clip_rect));
+            }
+        }
+        let find = |what: &str| {
+            let mut all = painted.iter().filter(|(text, ..)| text.contains(what));
+            all.next().unwrap_or_else(|| panic!("{what}: {painted:?}"))
+        };
+        let (_, mark, clip) = find("+2 examples");
+        assert!(clip.contains_rect(*mark) && mark.right() < width);
+        let (_, name, _) = find("Kundenmail");
+        assert!(name.right() <= mark.left(), "{name:?} {mark:?}");
+        let (_, to, _) = find("api.openai.com");
+        assert!(!to.intersects(*mark), "{to:?} {mark:?}");
     }
 }
 

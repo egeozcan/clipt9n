@@ -502,18 +502,19 @@ fn the_list_is_used_with_the_keyboard_alone() {
     let texts = ["Eins", "Zwei", "Drei"].map(|text| corrected(text, "x"));
     let mut rig = Rig::with(texts.into());
     rig.open_window();
-    // Tab goes from the switch over the search to the rows.
+    // Tab goes from the switches over the search to the rows.
     let tab = |on| key_event(egui::Key::Tab, on, egui::Modifiers::NONE);
     let mut seen = Vec::new();
-    for _ in 0..3 {
+    for _ in 0..4 {
         seen.extend(frame_focus(
             &mut rig.app,
             &rig.ctx,
             vec![tab(true), tab(false)],
         ));
     }
-    assert_eq!(seen[..2], [SWITCH, "Search stored translations"]);
-    assert_eq!(seen[2], "Corrected, Drei, just now");
+    let examples = "Also send similar corrections as examples";
+    assert_eq!(seen[..3], [SWITCH, examples, "Search stored translations"]);
+    assert_eq!(seen[3], "Corrected, Drei, just now");
     rig.press(egui::Key::ArrowDown);
     rig.press(egui::Key::Backspace);
     assert_eq!(rig.sources(), ["Drei", "Eins"]);

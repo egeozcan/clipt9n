@@ -154,9 +154,9 @@ One line, first match wins:
 | When | Text |
 |---|---|
 | Served from memory | `Your saved translation, stored 2 d ago. Nothing was sent.` · `Translate again` · `Forget` (narrow: `Saved. Nothing was sent.`) |
-| Examples were sent | `Sent with 2 earlier corrections.` · `Show` (each with `Forget`) |
 | Text has a credential word or value | `Not remembered: may contain a password or key` |
 | Only numbers or addresses of a person keep it out | `Not remembered: may contain an email address, phone or account number` (narrow: `Not remembered: may contain personal data`) |
+| Examples were sent with this very version | `Sent with 2 earlier corrections.` · `Show`: the memory window on these, with `Delete`, and back. Without `Show` when none of them is left. On a small screen it gives way like a suggestion: the picker said it before |
 | The user just said yes to the question of 3.2 | `Turning it on…`; if that fails, the reason as a notice above the text |
 | Its saved translation was deleted meanwhile, and the text is as it was | `Deleted from the translation memory` · `Undo` if it was deleted here |
 | A glossary suggestion fits this source | `You often write “agreement” for “Vertrag”.` · `Add to glossary…` · `Dismiss` (narrow: `Vertrag → agreement`). It is what goes into the glossary, which can have another word than the text. Never with a warning, and only where the buttons, the tick and the result keep their place |
@@ -225,19 +225,22 @@ apply at once.
 >
 > ☐ **Also send similar corrections as examples**
 > When a text resembles a sentence you corrected, that sentence and your correction are sent with it: at most 2 per request,
-> only to the service that translated them (api.anthropic.com). Applies to the 38 corrections already stored.
-> Adds about 60 tokens to a short text, at most about 170 per request; now and then a second request follows.
-> Rarely, the service may repeat an example instead of translating your text. Check the result. Whether examples improve
-> translations has not been measured.
+> only to the service that translated them (api.anthropic.com). Applies to 38 corrections already stored. 8 of them were
+> made with another service or API key and won't go to api.anthropic.com.
+> Rarely, the service may repeat an example instead of translating your text. Check the result.
 
-The second switch needs the first. Turning off the first stops storing, lookups and sending at once; it then says `124
-translations are still stored.` · `Delete all…`.
+What it costs and what was measured is in the README: here it pushed the list out of the window.
+
+The second switch needs the first and is there only while that is on. Turning off the first stops storing, lookups and
+sending at once; it then says `124 translations are still stored.` · `Delete all…`. Turning it on again never turns the
+second one on: that is a yes of its own. `Delete all` leaves it on. If "off" can't be written, the memory stops, and `Try
+again` writes it first.
 
 | Part | Content |
 |---|---|
-| Other services | only when needed: `Made with another service or API key. Not sent to api.openai.com unless you tick it:` `☐ api.anthropic.com (30)` `☐ api.openai.com, earlier API key (8)` |
+| Only some | when `Show` opened it: `☑ Only the 2 for this text` or `☑ Only the 2 sent with this text`, above the list |
 | Glossary suggestions | `Vorgang → case, German to English, 3 corrections` · `Add to glossary…` (leads back here) · `Dismiss`. Three at a time, the most frequent first (`Glossary suggestions, 3 of 7`), so that the list keeps its room. The second click of a double click dismisses nothing. None if the glossary is turned off in Settings |
-| List and detail | search, newest first, a text before its sentences, `Corrected` / `Confirmed` (`Confirmed, copied without changes` in the detail) / `Sentence`; result, source, `stored 2 d ago · used 1 h ago`, with B7 also `Sent 3 times, last 5 h ago to api.anthropic.com`. Relative times as in History: the app has no calendar of the user |
+| List and detail | search, newest first, a text before its sentences, `Corrected` / `Confirmed` (`Confirmed, copied without changes` in the detail) / `Sentence`; result, source, `stored 2 d ago · used 1 h ago`, and `sent 3 times, last 5 h ago to api.anthropic.com`. Relative times as in History: the app has no calendar of the user |
 | Footer | `Delete all…` · `Delete` · `Close`. For 6 seconds `Deleted · Undo` stands in the place of `Delete all…`, which then ignores clicks for another 1.5 seconds: they were meant for Undo |
 | Keys | as in History, and Page Up/Down, Home and End in the list (in History too). The list is one stop for Tab, whatever its length; the arrow keys move in it. The text below is one more stop, where these keys move the text. The focus stays on its button when Undo comes or goes, and goes to the list when Undo is used or gone |
 
@@ -263,8 +266,8 @@ Settings while memory is on, a line there says `Translation memory is still on (
 
 | Place | Saved translation | Examples (second switch on) |
 |---|---|---|
-| Picker row | mark `Saved`; name `Deutsch, uses your saved translation, sends nothing` | mark `+2 examples`; name `Deutsch, also sends 2 earlier corrections` |
-| Picker line, only with marks | `☑ Use earlier translations` · `Show`. Unticked: for this text, no marks and no examples | same |
+| Picker row | mark `Saved`; name `Deutsch, uses your saved translation, sends nothing` | mark `+2 examples`; name `Deutsch, also sends 2 earlier corrections to api.anthropic.com` |
+| Picker line, only with marks | `☑ Use earlier translations` · `Show`. Unticked: for this text, no marks and no examples | same, but there from the start if there may be examples: finding them can take a second, and the list must not move under the pointer. Then `Show`, or `None for this text` |
 | Size question | – | `Also sends 2 earlier corrections.` |
 | Problem, retry line | – | `Retry Translate to Deutsch, sends to api.anthropic.com, with 2 earlier corrections` |
 
@@ -277,6 +280,11 @@ so. With a `Saved` row the footer says `run now` and `runs focused`, not `send n
 uses your earlier text, sends nothing`. Replace-in-place, action shortcuts and
 the command line use neither, because they show nothing beforehand.
 
+**What wasn't announced doesn't go.** A job gets the examples that its row had a mark for, once the mark was on screen for
+300 ms: a key that was pressed before sends none. From then on it can lose some, never gain any. Whether each may still go
+is asked again where it is said (question, Retry, held list) and before each request. `Translate again`, `Shorter` and `More
+formal` have none.
+
 ## 4. What is stored, sent and kept
 
 | Data | Stored | Sent | Kept |
@@ -284,7 +292,7 @@ the command line use neither, because they show nothing beforehand.
 | Corrected or confirmed **whole texts** up to 1,000 weight | `memory.db`, encrypted | **never**, unless it is a single corrected sentence | until deleted, unused for 12 months, or over 2,000 entries |
 | Corrected **sentences**, source and result | same | only with the second switch, rules below | same |
 | Replaced wording, language, connection, API key mark, dates | same | never | same |
-| Dismissed suggestions, ticked services | `memory.db`, encrypted | never | until `Delete all` |
+| Dismissed suggestions | `memory.db`, encrypted | never | until `Delete all` |
 | Two switches, version, file id, number of rows | `memory.db`, readable | never | with the file |
 | Key | OS keychain, one per file | never | replaced by `Delete all` |
 
@@ -293,11 +301,14 @@ Texts and terms never go into logs or notifications.
 **To whom.** An entry carries the `ConnectionId` of its request **and a mark of the API key**. `ConnectionId` holds only the
 place of the key (`config.rs:289`): replace a private key by a company key in the same keychain item, and it is unchanged.
 The mark is Argon2id over the API key, salted with the memory key, 16 bytes, stored only in the encrypted entry. Minimal
-settings are enough (8 KiB, one pass), because API keys are random and the salt is secret. The provider that made the
+settings are enough (8 KiB, one pass), because API keys are random and the salt is secret. After `Delete all` the salt is
+another one. The provider that made the
 translation computes it (`LlmProvider::key_mark`), and Review keeps that provider until the text is copied: Settings may have
 another key by then. An unknown mark matches nothing, not even another unknown one: then only examples are missing. After a retry
 that keeps finished parts, the mark is known only if they were made with the same connection and key. A service
-without a key gets the mark of an empty key.
+without a key gets the mark of an empty key. There is no way to allow an entry for another service or key: that would send one
+company's texts to the next, and nobody would remember having ticked it. The key of an action's own connection is read only
+by its first request after a start, so its rows have marks from the second one on.
 
 | Entry made with | New request to | Sent? |
 |---|---|---|
@@ -442,8 +453,8 @@ replaced word ("addition" / "deletion"). One comparison takes 0.2 to 0.3 ms, so 
 
 ### 5.5 Choice, and never worse
 
-Candidates are corrected sentences with the same language, label and template, an allowed service, no glossary conflict, and
-not the opposite. **The most similar wins; newest only breaks ties.** One example per sentence, 2 per request, 6 per job
+Candidates are corrected sentences with the same language, label and template, the same service and key, no glossary conflict,
+and not the opposite. **The most similar wins; newest only breaks ties.** One example per sentence, 2 per request, 6 per job
 (an example that goes along with three parts counts three times: B7 counts in `Translator::run`, where they are sent).
 Total weight ≤ 1.5 × the text, at least 240 and at most 480; less if part, context and examples would exceed 4,800 (Ollama's
 default context). The most similar example stands last, next to the text; the context of the previous part comes after them.
@@ -623,12 +634,11 @@ pub enum Kind { Whole, Sentence }
 pub struct Entry { pub kind: Kind, pub corrected: bool, pub source: String, pub target: String, pub lang: Option<String>,
                    pub code: String, pub label: String, pub template: String, pub made_by: Recipient,
                    pub replaced: Vec<(String, String)>, pub from: Option<i64>,
-                   pub created: i64, pub used: i64, pub sent: u32, pub sent_to: Option<String> }
+                   pub created: i64, pub used: i64, pub sent: u32, pub sent_to: Option<String>, pub sent_at: Option<i64> }
 pub struct Row<'a> { pub code: &'a str, pub label: &'a str, pub template: &'a str, pub to: &'a Recipient,
                      pub glossary: &'a GlossaryConfig }        // an action may not use the glossary
 pub struct Recipient { pub connection: ConnectionId, pub key_mark: KeyMark }
 pub enum KeyMark { Unknown, Known([u8; 16]) }                 // no PartialEq; `same()` is false if either is Unknown
-pub enum Found { Saved(i64), Examples(Vec<i64>) }             // ids only
 pub enum MemoryError { InUse, Keychain(String), Unreadable, Newer, Full, File(String) }
 
 pub trait KeyStore { read(id), write(id, key), delete(id) }   // the keychain; one key for each file
@@ -643,7 +653,14 @@ impl Memory {
     pub fn start_again(…) -> Result<Self, MemoryError>;       // deletes a file that can't be read, and its key
     pub fn delete_while_off(path: &Path, keys: &dyn KeyStore) -> Result<(), MemoryError>;
     // These don't wait: they change what is in memory, and a thread writes the file.
-    pub fn find(&self, text: &str, rows: &[Row<'_>], glossary: &Glossary) -> Vec<Option<Found>>;
+    pub fn find(&self, text: &str, rows: &[Row<'_>], glossary: &Glossary) -> Vec<Option<i64>>;   // the saved text
+    pub fn sends(&self) -> bool;                              // the second switch
+    pub fn set_sends(&self, on: bool);
+    pub fn may_have_examples(&self, row: &Row<'_>) -> bool;   // at once, without the text
+    pub fn may_send(&self, ids: &[i64], to: &Recipient) -> BTreeMap<i64, Arc<Entry>>;   // empty while the switch is off
+    pub fn sent(&self, ids: &[i64], to: &str, now: i64);
+    // Up to seconds for a long text, on `clipt9n-examples`; `wanted` stops it when the picker has another text.
+    pub fn examples(&self, parts: &[&str], jobs: &[Job<'_>], wanted: impl Fn() -> bool) -> Vec<Vec<i64>>;
     pub fn get(&self, id: i64) -> Option<Arc<Entry>>;         // None if deleted meanwhile
     pub fn entries(&self) -> Vec<(i64, Arc<Entry>)>;          // latest first
     // ≤ 40 per copy; `again`: after Translate again; stores nothing if `deletions()` isn't `since` any more
@@ -669,8 +686,8 @@ impl choose::Job<'_> {
 }
 pub fn suspect::is_suspicious(source: &str, reply: &str, examples: &[Example]) -> bool;
 /// Asked before every request; checks switch, permission and that the entry still exists, and counts "sent".
-/// `context` is the weight of the end of the previous part, which goes along too.
-pub trait ExampleSource: Send + Sync { fn for_part(&self, part: &str, context: usize) -> Vec<Example>; }
+/// `context` is the weight of the end of the previous part, which goes along too; `most`, what the job has left of its six.
+pub trait ExampleSource: Send + Sync { fn for_part(&self, part: &str, context: usize, most: usize) -> Vec<Example>; }
 pub enum MemoryState { Off { stored: usize }, Opening, On(Arc<Memory>), Paused(MemoryError) }  // in ClipApp
 ```
 
@@ -686,7 +703,8 @@ pub enum MemoryState { Off { stored: usize }, Opening, On(Arc<Memory>), Paused(M
 - Entries are decrypted once into memory with an n-gram map; a sentence visits about 17,000 postings at 2,000 entries.
 - **Sending:** `ChatRequest.earlier` becomes `&'a [(&'a str, &'a str)]`: examples, then the end of the previous part, then
   the text, as user and assistant turns. No template changes. `Job` gains `examples: Vec<i64>`. Only the picker path calls
-  the builder `Translator::with_examples(&dyn ExampleSource)`; `run` keeps its signature. If the provider itself waits
+  the builder `Translator::with_examples(&dyn ExampleSource)`; `run` keeps its signature. `memory/send.rs` is the
+  `ExampleSource` of a job, `app/examples.rs` finds the marks and remembers which were on screen. If the provider itself waits
   out a rate limit, it sends the request it has: an entry deleted in those seconds still goes out with it.
 
 ### 6.3 File, lock, key
@@ -696,7 +714,7 @@ BEGIN EXCLUSIVE;  PRAGMA locking_mode = EXCLUSIVE;  COMMIT;        -- before any
 PRAGMA user_version = 1;  PRAGMA secure_delete = ON;
 PRAGMA journal_mode = TRUNCATE;   -- the others keep the old pages while the lock is held
 CREATE TABLE plain   (name TEXT PRIMARY KEY, value TEXT NOT NULL);       -- 'remember', 'send', 'id', 'old_id'
-CREATE TABLE sealed  (name TEXT PRIMARY KEY, data BLOB NOT NULL, nonce BLOB NOT NULL); -- 'check', 'opened', 'dismissed', 'allowed'
+CREATE TABLE sealed  (name TEXT PRIMARY KEY, data BLOB NOT NULL, nonce BLOB NOT NULL); -- 'check', 'opened', 'dismissed'
 CREATE TABLE entries (id INTEGER PRIMARY KEY AUTOINCREMENT, data BLOB NOT NULL, nonce BLOB NOT NULL);
 ```
 

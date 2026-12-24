@@ -66,6 +66,8 @@ pub(super) struct Index {
     deletions: u64,
     /// Terms that aren't suggested any more.
     dismissed: Vec<Dismissed>,
+    /// Whether corrections may go along as examples.
+    sends: bool,
 }
 
 impl Index {
@@ -146,6 +148,31 @@ impl Index {
         // What this copy stored and replaced again.
         change.put.retain(|(id, _)| self.entries.contains_key(id));
         change
+    }
+
+    /// The entries go along with a request to `to`.
+    pub fn sent(&mut self, ids: &[i64], to: &str, now: i64) -> Change {
+        let mut change = Change::default();
+        for id in ids {
+            let Some(entry) = self.entries.get(id) else {
+                continue;
+            };
+            let mut entry = Entry::clone(entry);
+            entry.used = entry.used.max(now);
+            entry.sent = entry.sent.saturating_add(1);
+            entry.sent_to = Some(to.to_owned());
+            entry.sent_at = Some(now);
+            self.replace(*id, entry, &mut change);
+        }
+        change
+    }
+
+    pub fn sends(&self) -> bool {
+        self.sends
+    }
+
+    pub fn set_sends(&mut self, on: bool) {
+        self.sends = on;
     }
 
     pub fn used(&mut self, id: i64, now: i64) -> Change {
@@ -245,6 +272,7 @@ impl Index {
     /// Forget everything and take nothing new: there is no file any more.
     pub fn close(&mut self) {
         self.clear();
+        self.sends = false;
         self.closed = true;
     }
 

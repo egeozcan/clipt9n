@@ -546,6 +546,8 @@ pub struct PickerRow {
     pub blocked: Option<String>,
     /// The memory has a translation of the text: nothing is sent.
     pub saved: bool,
+    /// Corrections in the memory that go along with the text.
+    pub examples: Vec<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1026,6 +1028,7 @@ impl Actions {
                 .and_then(|p| row_destination(&p.cfg.provider, &cfg.provider)),
             blocked: prepared.err().map(|e| e.to_string()),
             saved: false,
+            examples: Vec::new(),
         }
     }
 }

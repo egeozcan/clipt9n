@@ -10,6 +10,7 @@ use egui::{vec2, Align, Context, FontId, Id, Label, Layout, Role, Ui, UiBuilder,
 
 use super::ResultOutcome;
 use crate::memory::Suggestion;
+use crate::ui::memory::earlier_corrections;
 use crate::ui::theme::{self, size, space, text};
 use crate::ui::widgets::{self, Answer, Confirm, Kind};
 
@@ -31,6 +32,12 @@ pub enum Says {
     Saved {
         stored: String,
         is_on: bool,
+    },
+    /// Earlier corrections went along as examples. `can_show`: some are
+    /// still there.
+    SentWith {
+        count: usize,
+        can_show: bool,
     },
     /// The user deleted the saved translation while it was open here.
     /// `can_undo`: it can be brought back.
@@ -77,6 +84,7 @@ const FORGET: &str = "Forget";
 const UNDO: &str = "Undo";
 /// Beside the source, instead of the whole sentence.
 const NOT_REMEMBERED: &str = "Not remembered";
+const SHOW: &str = "Show";
 const HOW: &str = "How it works…";
 pub(crate) const ADD: &str = "Add to glossary…";
 pub(crate) const DISMISS: &str = "Dismiss";
@@ -110,14 +118,15 @@ impl MemoryRow {
     }
 
     /// Whether the line only takes what the buttons and the text leave: a tick
-    /// or what stands for it has another place, and a suggestion can wait for
-    /// the next time.
+    /// or what stands for it has another place, and the others can be left out.
     pub(super) fn comes_last(&self) -> bool {
-        self.has_long_tick() || self.is_kept_out() || self.is_suggestion()
+        self.has_long_tick() || self.is_kept_out() || self.can_be_left_out()
     }
 
-    pub(super) fn is_suggestion(&self) -> bool {
-        matches!(self.says, Some(Says::Often(_)))
+    /// A suggestion can wait for the next time, and what went along with the
+    /// request was announced before.
+    pub(super) fn can_be_left_out(&self) -> bool {
+        matches!(self.says, Some(Says::Often(_) | Says::SentWith { .. }))
     }
 
     fn is_kept_out(&self) -> bool {
@@ -204,7 +213,12 @@ impl MemoryRow {
                     (DISMISS, ResultOutcome::DismissSuggestion),
                 ],
                 Says::Ask => &[(HOW, ResultOutcome::AskAboutMemory)],
-                Says::Forgotten { .. } | Says::Secret | Says::Private | Says::TurningOn => &[],
+                Says::SentWith { can_show: true, .. } => &[(SHOW, ResultOutcome::ShowSent)],
+                Says::SentWith { .. }
+                | Says::Forgotten { .. }
+                | Says::Secret
+                | Says::Private
+                | Says::TurningOn => &[],
             };
             let sends = |outcome: &ResultOutcome| *outcome == ResultOutcome::TranslateAgain;
             let buttons = buttons
@@ -222,6 +236,10 @@ impl MemoryRow {
                         Some("Deletes it from the translation memory".to_owned())
                     }
                     (ResultOutcome::AddToGlossary, _) => says.entry(),
+                    (ResultOutcome::ShowSent, _) => Some(
+                        "Opens them in the translation memory. This text waits in Held work"
+                            .to_owned(),
+                    ),
                     _ => None,
                 };
                 if let Some(about) = about {
@@ -352,6 +370,10 @@ impl Says {
                 "Saved. Nothing was sent.".into(),
             ),
             Self::Forgotten { .. } => both("Deleted from the translation memory"),
+            Self::SentWith { count, .. } => {
+                let along = earlier_corrections(*count);
+                (format!("Sent with {along}."), format!("Sent with {along}"))
+            }
             Self::Secret => both("Not remembered: may contain a password or key"),
             Self::Private => (
                 "Not remembered: may contain an email address, phone or account number".into(),
@@ -546,6 +568,36 @@ mod tests {
                     assert_eq!(view.state().1, Some(outcome));
                 }
                 assert!(memory_seen(&view.ctx).tick, "it stands beside the source");
+            }
+        }
+    }
+
+    #[test]
+    fn what_went_along_is_said_and_can_be_seen() {
+        for (count, can_show, said) in [
+            (2, true, "Sent with 2 earlier corrections."),
+            (1, true, "Sent with 1 earlier correction."),
+            // Deleted since.
+            (2, false, "Sent with 2 earlier corrections."),
+        ] {
+            for size in [USUAL, SMALL] {
+                let sent = Says::SentWith { count, can_show };
+                let mut view = view(says(sent, Some(true)), size);
+                view.get(by().role(AccessRole::Label).label(said));
+                assert!(memory_seen(&view.ctx).tick, "it stands beside the source");
+                assert_eq!(view.query_by_label(SHOW).is_some(), can_show);
+                if !can_show {
+                    continue;
+                }
+                let show = view.get(by().role(AccessRole::Button).label(SHOW));
+                let about = show.accesskit_node().description();
+                let leads = "Opens them in the translation memory. This text waits in Held work";
+                assert_eq!(about.as_deref(), Some(leads));
+                show.focus();
+                view.run();
+                view.key_press(Key::Space);
+                view.run();
+                assert_eq!(view.state().1, Some(ResultOutcome::ShowSent));
             }
         }
     }

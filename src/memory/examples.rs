@@ -28,6 +28,7 @@ pub fn entry(kind: Kind, corrected: bool, source: &str, target: &str) -> Entry {
         used: NOW,
         sent: 0,
         sent_to: None,
+        sent_at: None,
     }
 }
 
@@ -41,4 +42,28 @@ pub fn sentence(source: &str, target: &str) -> Entry {
 
 pub fn confirmed(source: &str, target: &str) -> Entry {
     entry(Kind::Whole, false, source, target)
+}
+
+pub const BOAT: &str = "Das Boot liegt im Hafen von Kiel.";
+/// It resembles [`BOAT`], and says something else.
+pub const OTHER_BOAT: &str = "Das Boot liegt im Hafen von Emden.";
+pub const FERRY: &str = "Die Fähre wartet seit gestern am Kai.";
+pub const OTHER_FERRY: &str = "Die Fähre wartet seit heute am Kai.";
+
+/// Two corrected sentences, [`BOAT`] and [`FERRY`].
+pub fn boats() -> Vec<Entry> {
+    let entry = |source: &str, target: &str, was: &str, is: &str| {
+        let mut entry = sentence(source, target);
+        entry.replaced = vec![(was.into(), is.into())];
+        entry
+    };
+    vec![
+        entry(BOAT, "The boat is in Kiel marina.", "harbour", "marina"),
+        entry(
+            FERRY,
+            "The ferry has been at the wharf since yesterday.",
+            "quay",
+            "wharf",
+        ),
+    ]
 }

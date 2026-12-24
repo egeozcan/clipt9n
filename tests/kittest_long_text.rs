@@ -542,6 +542,7 @@ fn the_size_question_says_how_many_requests_go_where() {
                 destination: origin.into(),
                 large: true,
                 parts,
+                examples: 0,
                 confirm_id: 1,
                 ..Default::default()
             };
@@ -550,6 +551,41 @@ fn the_size_question_says_how_many_requests_go_where() {
             });
             harness.get_by_label(&sentence);
             assert!(!harness.get_by_label("Send").accesskit_node().is_disabled());
+        }
+    }
+}
+
+/// What goes along is said in the same sentence as where to.
+#[test]
+fn the_size_question_says_that_corrections_go_along() {
+    for (examples, says) in [
+        (0, ""),
+        (1, " Also sends 1 earlier correction."),
+        (2, " Also sends 2 earlier corrections."),
+    ] {
+        for parts in [None, Some((12, 12))] {
+            let requests = parts.map_or("", |_| " in at least 12 requests");
+            let sentence = format!(
+                "Translate to English sends this text to https://api.anthropic.com{requests}.{says}"
+            );
+            for width in WIDTHS {
+                let model = SizeConfirmModel {
+                    char_count: 40_000,
+                    preview: "Guten Morgen. ".repeat(20),
+                    action_label: "Translate to English".into(),
+                    destination: "https://api.anthropic.com".into(),
+                    large: true,
+                    parts,
+                    examples,
+                    confirm_id: 1,
+                    ..Default::default()
+                };
+                let harness = window(vec2(width, 340.0), move |ui| {
+                    let _ = ui::size_confirm::draw(ui, &model);
+                });
+                harness.get_by_label(&sentence);
+                harness.get_by_label("Send");
+            }
         }
     }
 }
