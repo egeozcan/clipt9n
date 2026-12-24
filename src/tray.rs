@@ -1,8 +1,8 @@
 //! Tray icon integration. `tray-icon` crate is the unified
 //! cross-platform abstraction (macOS NSStatusItem / Windows shell tray
-//! / Linux StatusNotifierItem). Per the cross-cutting decision, this
-//! file contains no target-OS cfg attributes — all OS-specific bits
-//! live inside the crate.
+//! / Linux StatusNotifierItem over D-Bus, from a thread of the crate).
+//! Per the cross-cutting decision, this file contains no target-OS cfg
+//! attributes — all OS-specific bits live inside the crate.
 //!
 //! Construction site is the eframe creator closure (main thread, after
 //! the run loop has started). Constructed-but-failed is OK: `main.rs`
@@ -417,11 +417,36 @@ fn build_icon_buffer(status: TrayStatus, size: u32) -> Vec<u8> {
     buf
 }
 
+/// Put the stencil on a dark tile and turn its black glyph light, so that
+/// glyph and dot can be seen on a dark and on a light panel. For systems that
+/// show the icon as it is; macOS tints the bare stencil itself.
+fn put_on_tile(buf: &mut [u8], size: u32) {
+    const TILE: [u8; 4] = [0x1C, 0x1C, 0x1F, 255];
+    const GLYPH: [u8; 4] = [0xF4, 0xF4, 0xF5, 255];
+    let radius = size as f32 / 5.0;
+    let last = (size - 1) as f32;
+    for (i, pixel) in buf.chunks_exact_mut(4).enumerate() {
+        let (x, y) = ((i as u32 % size) as f32, (i as u32 / size) as f32);
+        // How far the pixel lies beyond the centre of its corner's circle.
+        let beyond = |v: f32| (radius - v).max(v - (last - radius)).max(0.0);
+        if pixel[3] == 0 {
+            if beyond(x).hypot(beyond(y)) <= radius {
+                pixel.copy_from_slice(&TILE);
+            }
+        } else if pixel[..3] == [0, 0, 0] {
+            pixel.copy_from_slice(&GLYPH);
+        }
+    }
+}
+
 /// Build the 22×22 RGBA icon for the given status. Procedural — no
 /// asset bundling.
 pub(crate) fn build_icon(status: TrayStatus) -> Icon {
     const SIZE: u32 = 22;
-    let buf = build_icon_buffer(status, SIZE);
+    let mut buf = build_icon_buffer(status, SIZE);
+    if !crate::platform::TRAY_ICON_IS_TINTED {
+        put_on_tile(&mut buf, SIZE);
+    }
     Icon::from_rgba(buf, SIZE, SIZE).expect("22x22 RGBA buffer is always valid")
 }
 
@@ -465,6 +490,17 @@ mod tests {
             );
             assert_eq!(buf[i + 3], 255, "dot alpha should be 255");
         }
+    }
+
+    #[test]
+    fn on_a_tile_glyph_and_dot_stand_out_from_a_dark_and_a_light_panel() {
+        let mut buf = build_icon_buffer(TrayStatus::Ready, 22);
+        put_on_tile(&mut buf, 22);
+        let at = |x: usize, y: usize| <[u8; 4]>::try_from(&buf[(y * 22 + x) * 4..][..4]).unwrap();
+        assert_eq!(at(0, 0)[3], 0, "the corners are round");
+        assert_eq!(at(11, 0), [0x1C, 0x1C, 0x1F, 255], "tile");
+        assert_eq!(at(11, 10), [0xF4, 0xF4, 0xF5, 255], "glyph");
+        assert_eq!(at(18, 18), [0xC8, 0xFF, 0x5E, 255], "the dot is untouched");
     }
 
     #[test]

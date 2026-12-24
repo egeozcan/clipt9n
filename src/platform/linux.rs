@@ -88,6 +88,19 @@ impl Platform for LinuxPlatform {
 mod tests {
     use super::*;
 
+    /// With tray-icon's GTK backend this panics ("GTK has not been
+    /// initialized"), and the app runs without a tray icon. This module's
+    /// tests also run on other systems, where a tray icon is something else.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_tray_icon_needs_no_running_gui_toolkit() {
+        let tray = crate::tray::TrayHandle::build(Default::default(), &egui::Context::default());
+        // Without a session bus, as in CI, there is nowhere to show it.
+        if let Err(error) = tray {
+            assert!(error.to_string().contains("D-Bus"), "{error}");
+        }
+    }
+
     #[test]
     fn native_wayland_reports_actionable_unsupported_capability() {
         let capability = selection_automation_for_session(Some("wayland"), Some("wayland-0"));
