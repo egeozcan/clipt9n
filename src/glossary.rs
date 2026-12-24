@@ -165,7 +165,8 @@ impl Glossary {
 /// value — `target = "C# language"` — is not a false positive.
 ///
 /// Deliberately biased toward false positives: quote state resets at
-/// each line, so a `#` inside a multi-line string reports as a comment.
+/// each line and `"""` / `'''` don't open a string, so a `#` inside a
+/// multi-line string reports as a comment.
 /// Over-warning costs the user one dismissible banner; under-warning
 /// costs them their comments.
 pub fn contains_comments(toml_src: &str) -> bool {
@@ -173,7 +174,7 @@ pub fn contains_comments(toml_src: &str) -> bool {
         let mut in_basic = false; // "…"
         let mut in_literal = false; // '…'
         let mut escaped = false;
-        for ch in line.chars() {
+        for ch in line.replace("\"\"\"", "").replace("'''", "").chars() {
             if escaped {
                 escaped = false;
                 continue;
@@ -599,6 +600,13 @@ mod tests {
         // The escaped quote must not be read as closing the string, or
         // the `#` after it would look like a comment.
         assert!(!contains_comments(r#"source = "say \"hi\" #1""#));
+    }
+
+    #[test]
+    fn comment_detection_sees_a_comment_after_a_multi_line_string() {
+        assert!(contains_comments("a = \"\"\"\none\ntwo\"\"\" # note\n"));
+        assert!(contains_comments("a = '''\none\ntwo''' # note\n"));
+        assert!(!contains_comments("a = \"\"\"one \"two\" three\"\"\"\n"));
     }
 
     #[test]
