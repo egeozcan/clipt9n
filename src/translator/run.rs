@@ -11,7 +11,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use super::job::{is_quiet, is_quiet_term, JobParts, Phase, Progress, Translated};
-use super::{post_process, strip_unopened_thinking, Action, Translator};
+use super::{post_process, shows_nothing, strip_unopened_thinking, Action, Translator};
 use crate::checks::{self, check, Checked, Finding, Issue, Level, Scope};
 use crate::error::TranslateError;
 use crate::llm::templates::render;
@@ -403,7 +403,9 @@ impl Asker<'_> {
             text = spans::without_fence(&text, source).trim().to_string();
         }
         text = without_earlier(&text, source, self.earlier).to_string();
-        if text.is_empty() {
+        // Nothing is left of `""` or a bare "Translation:" either. Delivered,
+        // it would delete the text it stands for.
+        if text.chars().all(shows_nothing) {
             return Err(TranslateError::EmptyReply);
         }
         let mut checked = check(source, &text, scope);

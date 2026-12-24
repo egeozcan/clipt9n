@@ -8,25 +8,28 @@
 //! and paired with opening System Settings because local ad-hoc app rebuilds
 //! can leave stale TCC entries behind.
 
+mod ax;
+mod objc;
+mod pasteboard;
+#[cfg(test)]
+mod textedit;
+
 use std::ffi::c_void;
 use std::os::raw::{c_char, c_long};
 use std::process::Command;
 
-use super::{DestinationIdentity, Platform};
+pub(super) use ax::MacOsDestinationIdentity;
+
+use super::selection::{is_mac_remote_desktop, is_mac_terminal};
+use super::{
+    DestinationIdentity, Gestures, NativeWrite, NoWrite, Platform, RichClipboard, SelectionRead,
+};
 use crate::error::TranslateError;
 
 #[link(name = "ApplicationServices", kind = "framework")]
 extern "C" {
     fn AXIsProcessTrusted() -> bool;
     fn AXIsProcessTrustedWithOptions(options: *const c_void) -> bool;
-    fn AXUIElementCreateSystemWide() -> *const c_void;
-    fn AXUIElementGetPid(element: *const c_void, pid: *mut i32) -> i32;
-    fn AXUIElementGetTypeID() -> usize;
-    fn AXUIElementCopyAttributeValue(
-        element: *const c_void,
-        attribute: *const c_void,
-        value: *mut *const c_void,
-    ) -> i32;
     fn CGEventCreateKeyboardEvent(
         source: *const c_void,
         virtual_key: u16,
@@ -38,15 +41,7 @@ extern "C" {
 
 #[link(name = "CoreFoundation", kind = "framework")]
 extern "C" {
-    fn CFEqual(first: *const c_void, second: *const c_void) -> u8;
-    fn CFGetTypeID(cf: *const c_void) -> usize;
-    fn CFRetain(cf: *const c_void) -> *const c_void;
     fn CFRelease(cf: *const c_void);
-    fn CFStringCreateWithCString(
-        allocator: *const c_void,
-        bytes: *const c_char,
-        encoding: u32,
-    ) -> *const c_void;
     fn CFDictionaryCreate(
         allocator: *const c_void,
         keys: *const *const c_void,
@@ -142,20 +137,34 @@ impl Platform for MacOsPlatform {
     }
 
     fn copy_selection_to_clipboard(&self) -> Result<(), TranslateError> {
-        post_cmd_c()
+        post_cmd(KEY_C)
     }
 
     fn paste_from_clipboard(&self) -> Result<(), TranslateError> {
-        post_cmd_v()
+        post_cmd(KEY_V)
     }
 
     fn clipboard_revision(&self) -> Option<i64> {
-        unsafe { pasteboard_change_count() }
+        pasteboard::change_count()
     }
 
     fn clipboard_is_plain(&self) -> Option<bool> {
         // Fail closed: anything we can't inspect counts as "not plain".
-        Some(unsafe { pasteboard_types() }.is_some_and(|items| pasteboard_is_plain(&items)))
+        Some(pasteboard::types().is_some_and(|items| pasteboard::is_plain(&items)))
+    }
+
+    fn snapshot_rich_clipboard(&self) -> Option<(RichClipboard, Option<i64>)> {
+        pasteboard::snapshot().map(|(saved, revision)| (saved, Some(revision)))
+    }
+
+    fn restore_rich_clipboard(&self, saved: &RichClipboard) -> Result<(), TranslateError> {
+        if pasteboard::restore(saved) {
+            Ok(())
+        } else {
+            Err(TranslateError::Internal(
+                "the pasteboard didn't take its contents back".into(),
+            ))
+        }
     }
 
     fn clipboard_revision_counts_writes(&self) -> bool {
@@ -164,7 +173,48 @@ impl Platform for MacOsPlatform {
     }
 
     fn active_destination_identity(&self) -> Option<DestinationIdentity> {
-        unsafe { focused_destination_identity().map(DestinationIdentity::from_macos) }
+        ax::focused_destination().map(DestinationIdentity::from_macos)
+    }
+
+    fn ensure_selection_access(&self) -> Result<(), TranslateError> {
+        accessibility_probe_result(is_process_trusted())
+    }
+
+    fn read_selection(&self) -> SelectionRead {
+        ax::read_selection(ax::READ_BUDGET, is_terminal)
+    }
+
+    fn read_selection_patiently(&self) -> SelectionRead {
+        ax::read_selection(ax::PATIENT_BUDGET, is_terminal)
+    }
+
+    fn write_selection(
+        &self,
+        at: &DestinationIdentity,
+        expected: &str,
+        replacement: &str,
+    ) -> NativeWrite {
+        match at.macos() {
+            Some(at) => ax::write_selection(at, expected, replacement),
+            None => NativeWrite::NotWritten,
+        }
+    }
+
+    fn gestures(&self) -> Gestures {
+        let focused = ax::focused_process().or_else(|| self.frontmost_app_pid());
+        let is_risky = |process| {
+            is_app(process, |id, name| {
+                is_mac_terminal(id, name) || is_mac_remote_desktop(id, name)
+            })
+        };
+        if focused.is_some_and(is_risky) {
+            // Cmd+C is harmless in a terminal, but a paste goes to the
+            // shell. In a window into another computer, even Cmd+C may be
+            // an interrupt.
+            Gestures::CopyOnly(NoWrite::Unsafe)
+        } else {
+            Gestures::CopyAndPaste
+        }
     }
 
     fn configure_notifications(&self) -> Result<(), TranslateError> {
@@ -295,134 +345,6 @@ type Id = *mut c_void;
 type Sel = *mut c_void;
 type Class = *mut c_void;
 
-/// Exact macOS paste destination. Accessibility elements are retained rather
-/// than reduced to hashes or labels: `CFEqual` can therefore revalidate the
-/// same focused window and focused UI element without collision-prone tokens.
-pub(super) struct MacOsDestinationIdentity {
-    process_id: i32,
-    focused_window: RetainedAxElement,
-    focused_ui_element: RetainedAxElement,
-}
-
-impl Clone for MacOsDestinationIdentity {
-    fn clone(&self) -> Self {
-        Self {
-            process_id: self.process_id,
-            focused_window: self.focused_window.clone(),
-            focused_ui_element: self.focused_ui_element.clone(),
-        }
-    }
-}
-
-impl std::fmt::Debug for MacOsDestinationIdentity {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("MacOsDestinationIdentity")
-            .field("process_id", &self.process_id)
-            .finish_non_exhaustive()
-    }
-}
-
-impl PartialEq for MacOsDestinationIdentity {
-    fn eq(&self, other: &Self) -> bool {
-        self.process_id == other.process_id
-            && self.focused_window == other.focused_window
-            && self.focused_ui_element == other.focused_ui_element
-    }
-}
-
-impl Eq for MacOsDestinationIdentity {}
-
-struct RetainedAxElement(*const c_void);
-
-impl Clone for RetainedAxElement {
-    fn clone(&self) -> Self {
-        unsafe {
-            CFRetain(self.0);
-        }
-        Self(self.0)
-    }
-}
-
-impl PartialEq for RetainedAxElement {
-    fn eq(&self, other: &Self) -> bool {
-        unsafe { CFEqual(self.0, other.0) != 0 }
-    }
-}
-
-impl Eq for RetainedAxElement {}
-
-impl Drop for RetainedAxElement {
-    fn drop(&mut self) {
-        unsafe {
-            CFRelease(self.0);
-        }
-    }
-}
-
-// AXUIElement is an immutable CFType reference. Accessibility queries may run
-// from any thread, and Core Foundation retain/release is thread-safe. The
-// identity is carried through the Send translation outcome but only compared
-// by the main-thread desktop adapter.
-unsafe impl Send for RetainedAxElement {}
-unsafe impl Sync for RetainedAxElement {}
-
-/// Capture both the focused window and the focused UI element. If either is
-/// unavailable (including missing Accessibility permission), refuse to create
-/// an identity so inline replacement degrades to clipboard-only.
-unsafe fn focused_destination_identity() -> Option<MacOsDestinationIdentity> {
-    let system_wide = RetainedAxElement::from_created(AXUIElementCreateSystemWide())?;
-    let application = copy_ax_element_attribute(&system_wide, c"AXFocusedApplication".as_ptr())?;
-    let mut process_id = 0;
-    if AXUIElementGetPid(application.0, &mut process_id) != 0 || process_id <= 0 {
-        return None;
-    }
-    let focused_window = copy_ax_element_attribute(&application, c"AXFocusedWindow".as_ptr())?;
-    let focused_ui_element =
-        copy_ax_element_attribute(&application, c"AXFocusedUIElement".as_ptr())?;
-
-    Some(MacOsDestinationIdentity {
-        process_id,
-        focused_window,
-        focused_ui_element,
-    })
-}
-
-impl RetainedAxElement {
-    unsafe fn from_created(element: *const c_void) -> Option<Self> {
-        if element.is_null() || CFGetTypeID(element) != AXUIElementGetTypeID() {
-            if !element.is_null() {
-                CFRelease(element);
-            }
-            return None;
-        }
-        Some(Self(element))
-    }
-}
-
-unsafe fn copy_ax_element_attribute(
-    element: &RetainedAxElement,
-    attribute_name: *const c_char,
-) -> Option<RetainedAxElement> {
-    // kCFStringEncodingUTF8 from CFString.h. AX attribute constants are
-    // CFSTR macros rather than exported symbols, so construct their exact
-    // string values here.
-    const K_CF_STRING_ENCODING_UTF8: u32 = 0x0800_0100;
-    let attribute =
-        CFStringCreateWithCString(std::ptr::null(), attribute_name, K_CF_STRING_ENCODING_UTF8);
-    if attribute.is_null() {
-        return None;
-    }
-
-    let mut value = std::ptr::null();
-    let result = AXUIElementCopyAttributeValue(element.0, attribute, &mut value);
-    CFRelease(attribute);
-    if result != 0 {
-        return None;
-    }
-    RetainedAxElement::from_created(value)
-}
-
 /// Resolve `[NSApplication sharedApplication]`. Safe to call from any
 /// thread (lazily creates the singleton if missing), but anything
 /// downstream of the returned id must be on the main thread.
@@ -431,102 +353,6 @@ unsafe fn shared_application() -> Id {
     let shared_sel: Sel = sel_registerName(c"sharedApplication".as_ptr());
     let shared: extern "C" fn(Class, Sel) -> Id = std::mem::transmute(objc_msgSend as *const ());
     shared(cls, shared_sel)
-}
-
-/// Return `[NSPasteboard generalPasteboard].changeCount`.
-unsafe fn pasteboard_change_count() -> Option<i64> {
-    let cls: Class = objc_getClass(c"NSPasteboard".as_ptr());
-    if cls.is_null() {
-        return None;
-    }
-    let general_sel: Sel = sel_registerName(c"generalPasteboard".as_ptr());
-    let general: extern "C" fn(Class, Sel) -> Id = std::mem::transmute(objc_msgSend as *const ());
-    let pasteboard = general(cls, general_sel);
-    if pasteboard.is_null() {
-        return None;
-    }
-    let change_count_sel: Sel = sel_registerName(c"changeCount".as_ptr());
-    let change_count: extern "C" fn(Id, Sel) -> c_long =
-        std::mem::transmute(objc_msgSend as *const ());
-    Some(change_count(pasteboard, change_count_sel) as i64)
-}
-
-/// UTIs (and legacy names) that carry nothing but plain text. Rich text,
-/// HTML, files, images, `org.nspasteboard.*` markers (concealed,
-/// transient) and anything unknown are not on this list.
-const PLAIN_TEXT_TYPES: &[&str] = &[
-    "public.utf8-plain-text",
-    "public.utf16-plain-text",
-    "public.utf16-external-plain-text",
-    "public.plain-text",
-    "public.text",
-    "NSStringPboardType",
-];
-
-/// Plain means a genuinely empty pasteboard (zero items) or exactly one
-/// item whose types are all plain-text representations.
-fn pasteboard_is_plain(items: &[Vec<String>]) -> bool {
-    match items {
-        [] => true,
-        [types] => {
-            !types.is_empty() && types.iter().all(|t| PLAIN_TEXT_TYPES.contains(&t.as_str()))
-        }
-        _ => false,
-    }
-}
-
-/// `[NSPasteboard generalPasteboard].pasteboardItems`, as each item's
-/// type identifiers. `None` when anything along the way is nil.
-unsafe fn pasteboard_types() -> Option<Vec<Vec<String>>> {
-    let pool = objc_autoreleasePoolPush();
-    let result = (|| {
-        let cls: Class = objc_getClass(c"NSPasteboard".as_ptr());
-        if cls.is_null() {
-            return None;
-        }
-        let send_id: extern "C" fn(Id, Sel) -> Id = std::mem::transmute(objc_msgSend as *const ());
-        let send_count: extern "C" fn(Id, Sel) -> usize =
-            std::mem::transmute(objc_msgSend as *const ());
-        let send_index: extern "C" fn(Id, Sel, usize) -> Id =
-            std::mem::transmute(objc_msgSend as *const ());
-        let send_utf8: extern "C" fn(Id, Sel) -> *const c_char =
-            std::mem::transmute(objc_msgSend as *const ());
-        let pasteboard = send_id(cls, sel_registerName(c"generalPasteboard".as_ptr()));
-        if pasteboard.is_null() {
-            return None;
-        }
-        let count_sel = sel_registerName(c"count".as_ptr());
-        let index_sel = sel_registerName(c"objectAtIndex:".as_ptr());
-        let items = send_id(pasteboard, sel_registerName(c"pasteboardItems".as_ptr()));
-        if items.is_null() {
-            return None;
-        }
-        let mut out = Vec::new();
-        for i in 0..send_count(items, count_sel) {
-            let item = send_index(items, index_sel, i);
-            let types = send_id(item, sel_registerName(c"types".as_ptr()));
-            if item.is_null() || types.is_null() {
-                return None;
-            }
-            let mut names = Vec::new();
-            for j in 0..send_count(types, count_sel) {
-                let name = send_index(types, index_sel, j);
-                let utf8 = send_utf8(name, sel_registerName(c"UTF8String".as_ptr()));
-                if utf8.is_null() {
-                    return None;
-                }
-                names.push(
-                    std::ffi::CStr::from_ptr(utf8)
-                        .to_string_lossy()
-                        .into_owned(),
-                );
-            }
-            out.push(names);
-        }
-        Some(out)
-    })();
-    objc_autoreleasePoolPop(pool);
-    result
 }
 
 /// Call `[[NSApplication sharedApplication] setActivationPolicy: policy]`.
@@ -584,14 +410,18 @@ fn is_process_trusted_with_prompt() -> bool {
     }
 }
 
-fn post_cmd_c() -> Result<(), TranslateError> {
+// Virtual key codes from HIToolbox/Events.h.
+const KEY_C: u16 = 0x08;
+const KEY_V: u16 = 0x09;
+
+/// Press and release `key` with Cmd.
+fn post_cmd(key: u16) -> Result<(), TranslateError> {
     const K_CG_HID_EVENT_TAP: u32 = 0;
     const K_CG_EVENT_FLAG_MASK_COMMAND: u64 = 1 << 20;
-    const MACOS_VIRTUAL_KEY_C: u16 = 0x08;
 
     unsafe {
-        let down = CGEventCreateKeyboardEvent(std::ptr::null(), MACOS_VIRTUAL_KEY_C, true);
-        let up = CGEventCreateKeyboardEvent(std::ptr::null(), MACOS_VIRTUAL_KEY_C, false);
+        let down = CGEventCreateKeyboardEvent(std::ptr::null(), key, true);
+        let up = CGEventCreateKeyboardEvent(std::ptr::null(), key, false);
         if down.is_null() || up.is_null() {
             if !down.is_null() {
                 CFRelease(down.cast_const());
@@ -600,7 +430,7 @@ fn post_cmd_c() -> Result<(), TranslateError> {
                 CFRelease(up.cast_const());
             }
             return Err(TranslateError::Internal(
-                "creating Cmd+C keyboard event failed".into(),
+                "creating a keyboard event failed".into(),
             ));
         }
         CGEventSetFlags(down, K_CG_EVENT_FLAG_MASK_COMMAND);
@@ -614,34 +444,27 @@ fn post_cmd_c() -> Result<(), TranslateError> {
     Ok(())
 }
 
-fn post_cmd_v() -> Result<(), TranslateError> {
-    const K_CG_HID_EVENT_TAP: u32 = 0;
-    const K_CG_EVENT_FLAG_MASK_COMMAND: u64 = 1 << 20;
-    const MACOS_VIRTUAL_KEY_V: u16 = 0x09;
+/// Whether the app of this process is a terminal.
+fn is_terminal(process_id: i32) -> bool {
+    is_app(process_id, is_mac_terminal)
+}
 
-    unsafe {
-        let down = CGEventCreateKeyboardEvent(std::ptr::null(), MACOS_VIRTUAL_KEY_V, true);
-        let up = CGEventCreateKeyboardEvent(std::ptr::null(), MACOS_VIRTUAL_KEY_V, false);
-        if down.is_null() || up.is_null() {
-            if !down.is_null() {
-                CFRelease(down.cast_const());
-            }
-            if !up.is_null() {
-                CFRelease(up.cast_const());
-            }
-            return Err(TranslateError::Internal(
-                "creating Cmd+V keyboard event failed".into(),
-            ));
-        }
-        CGEventSetFlags(down, K_CG_EVENT_FLAG_MASK_COMMAND);
-        CGEventSetFlags(up, K_CG_EVENT_FLAG_MASK_COMMAND);
-        CGEventPost(K_CG_HID_EVENT_TAP, down);
-        CGEventPost(K_CG_HID_EVENT_TAP, up);
-        CFRelease(down.cast_const());
-        CFRelease(up.cast_const());
-    }
-
-    Ok(())
+/// Whether `is` says so of the app's bundle id and name.
+fn is_app(process_id: i32, is: impl Fn(Option<&str>, Option<&str>) -> bool) -> bool {
+    use objc::{class, non_null, send, send1, text_of, Pool};
+    let _pool = Pool::new();
+    // SAFETY: a class method that takes a pid_t and returns an
+    // NSRunningApplication, or nil if there is no such app.
+    let app: Option<Id> = class(c"NSRunningApplication").and_then(|class| unsafe {
+        let message = c"runningApplicationWithProcessIdentifier:";
+        non_null(send1(class, message, process_id))
+    });
+    app.is_some_and(|app| {
+        // SAFETY: both return an NSString or nil.
+        let (bundle_id, name) =
+            unsafe { (send(app, c"bundleIdentifier"), send(app, c"localizedName")) };
+        is(text_of(bundle_id).as_deref(), text_of(name).as_deref())
+    })
 }
 
 /// Return the PID of the frontmost (focused) application via
@@ -812,25 +635,25 @@ mod tests {
     #[test]
     fn only_a_single_plain_text_item_or_an_empty_pasteboard_is_plain() {
         let v = |types: &[&str]| types.iter().map(|t| t.to_string()).collect::<Vec<_>>();
-        assert!(pasteboard_is_plain(&[]));
-        assert!(pasteboard_is_plain(&[v(&[
+        assert!(pasteboard::is_plain(&[]));
+        assert!(pasteboard::is_plain(&[v(&[
             "public.utf8-plain-text",
             "NSStringPboardType"
         ])]));
-        assert!(!pasteboard_is_plain(&[v(&[
+        assert!(!pasteboard::is_plain(&[v(&[
             "public.utf8-plain-text",
             "public.rtf"
         ])]));
-        assert!(!pasteboard_is_plain(&[v(&["public.png"])]));
-        assert!(!pasteboard_is_plain(&[
+        assert!(!pasteboard::is_plain(&[v(&["public.png"])]));
+        assert!(!pasteboard::is_plain(&[
             v(&["public.utf8-plain-text"]),
             v(&["public.utf8-plain-text"])
         ]));
-        assert!(!pasteboard_is_plain(&[v(&[
+        assert!(!pasteboard::is_plain(&[v(&[
             "public.utf8-plain-text",
             "org.nspasteboard.ConcealedType"
         ])]));
-        assert!(!pasteboard_is_plain(&[v(&[])]));
+        assert!(!pasteboard::is_plain(&[v(&[])]));
     }
 
     #[test]

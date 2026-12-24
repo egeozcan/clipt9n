@@ -10,6 +10,8 @@ use std::time::Duration;
 use async_trait::async_trait;
 
 use super::AppState;
+use crate::desktop_io::SelectionCheck;
+use crate::platform::{Gestures, NativeWrite, SelectionRead};
 
 struct NoopProvider;
 
@@ -54,6 +56,8 @@ pub(super) struct FakeDesktop {
     pub(super) owner_attribution: bool,
     /// Process owning the foreground window (the copy target).
     pub(super) foreground_pid: Option<u32>,
+    /// The focused control is another process'.
+    pub(super) web_view_pid: Option<u32>,
     /// Process owning the clipboard.
     pub(super) owner_pid: Option<u32>,
     /// The copied-from app's copy lands late: only after the first
@@ -72,6 +76,20 @@ pub(super) struct FakeDesktop {
     /// The clipboard *before* the copy holds delayed-rendered text: the
     /// first read of it renders it and advances the revision once.
     pub(super) initial_delayed_render: bool,
+    /// What the OS says is selected.
+    pub(super) native: SelectionRead,
+    pub(super) gestures: Gestures,
+    /// What replacing in place, and the check before a paste, answer.
+    pub(super) native_write: NativeWrite,
+    /// The text that was to be put in place.
+    pub(super) offered_in_place: Option<String>,
+    pub(super) check: SelectionCheck,
+    /// The check copies the selection and puts the clipboard back.
+    pub(super) check_copies: bool,
+    /// Another app's copy that lands during the check.
+    pub(super) copy_during_check: Option<String>,
+    /// Calls that touch the selection, in order.
+    pub(super) calls: Vec<&'static str>,
 }
 
 impl Default for FakeDesktop {
@@ -90,12 +108,21 @@ impl Default for FakeDesktop {
             restores: 0,
             owner_attribution: false,
             foreground_pid: Some(41),
+            web_view_pid: None,
             owner_pid: None,
             late_selection: false,
             pending_selection: None,
             torn_read: false,
             delayed_render: false,
             initial_delayed_render: false,
+            native: SelectionRead::Unavailable,
+            gestures: Gestures::CopyAndPaste,
+            native_write: NativeWrite::NotWritten,
+            offered_in_place: None,
+            check: SelectionCheck::Same,
+            check_copies: false,
+            copy_during_check: None,
+            calls: Vec::new(),
         }
     }
 }
@@ -111,7 +138,7 @@ impl FakeDesktop {
     fn land_late_selection(&mut self) {
         if let Some(selection) = self.pending_selection.take() {
             self.external_copy(&selection);
-            self.owner_pid = self.foreground_pid;
+            self.owner_pid = self.web_view_pid.or(self.foreground_pid);
         }
     }
 }
@@ -119,7 +146,7 @@ impl FakeDesktop {
 pub(super) struct FakeDesktopIo(pub(super) Arc<Mutex<FakeDesktop>>);
 
 /// Clipboard + platform view of a [`FakeDesktop`] for
-/// `desktop_io::capture_selection_with`.
+/// `desktop_io::capture_with`.
 struct FakeCapture(Arc<Mutex<FakeDesktop>>);
 
 impl FakeDesktop {
@@ -175,13 +202,21 @@ impl crate::desktop_io::DesktopClipboard for FakeCapture {
 }
 
 impl crate::platform::Platform for FakeCapture {
+    fn read_selection(&self) -> SelectionRead {
+        self.0.lock().unwrap().native.clone()
+    }
+
+    fn gestures(&self) -> Gestures {
+        self.0.lock().unwrap().gestures
+    }
+
     fn copy_selection_to_clipboard(&self) -> Result<(), crate::error::TranslateError> {
         let mut d = self.0.lock().unwrap();
         if d.late_selection {
             d.pending_selection = d.selection.clone();
         } else if let Some(selection) = d.selection.clone() {
             d.external_copy(&selection);
-            d.owner_pid = d.foreground_pid;
+            d.owner_pid = d.web_view_pid.or(d.foreground_pid);
         }
         if let Some(write) = d.concurrent_write.clone() {
             d.owner_pid = Some(999);
@@ -212,21 +247,26 @@ impl crate::platform::Platform for FakeCapture {
         self.0.lock().unwrap().owner_attribution
     }
 
-    fn copy_target_process(&self) -> Option<u32> {
-        self.0.lock().unwrap().foreground_pid
+    fn copy_target_processes(&self) -> Vec<u32> {
+        let d = self.0.lock().unwrap();
+        d.foreground_pid.into_iter().chain(d.web_view_pid).collect()
     }
 
     fn clipboard_owner_process(&self) -> Option<u32> {
         self.0.lock().unwrap().owner_pid
     }
 
-    fn read_attributed_clipboard_text(&self) -> Option<crate::platform::AttributedClipboardText> {
+    fn read_attributed_clipboard_text(
+        &self,
+        _with_html: bool,
+    ) -> Option<crate::platform::AttributedClipboardText> {
         let mut d = self.0.lock().unwrap();
         if d.delayed_render {
             d.revision = d.revision.map(|r| r + 1);
         }
         let snapshot = (!d.torn_read).then(|| crate::platform::AttributedClipboardText {
             text: d.text.clone(),
+            html: crate::platform::CopiedHtml::None,
             owner: d.owner_pid,
             revision: d.revision.unwrap_or_default(),
         });
@@ -254,12 +294,51 @@ impl crate::platform::Platform for FakeCapture {
 impl crate::desktop_io::DesktopIo for FakeDesktopIo {
     fn capture_selection(
         &mut self,
+        purpose: crate::desktop_io::CapturePurpose,
         copy_delay: Duration,
     ) -> Result<crate::desktop_io::SelectionSnapshot, crate::error::TranslateError> {
         // The production capture logic, over the in-memory clipboard.
-        let shared = FakeCapture(Arc::clone(&self.0));
-        let mut clipboard = FakeCapture(Arc::clone(&self.0));
-        crate::desktop_io::capture_selection_with(&mut clipboard, &shared, copy_delay)
+        crate::desktop_io::capture_with(
+            || Ok(FakeCapture(Arc::clone(&self.0))),
+            &FakeCapture(Arc::clone(&self.0)),
+            purpose,
+            crate::state::SelectionMode::Auto,
+            copy_delay,
+        )
+    }
+
+    fn write_selection(
+        &mut self,
+        _target: &crate::desktop_io::DesktopTarget,
+        _source: &str,
+        result: &str,
+    ) -> NativeWrite {
+        let mut d = self.0.lock().unwrap();
+        d.calls.push("write");
+        d.offered_in_place = Some(result.to_string());
+        d.native_write
+    }
+
+    fn check_selection(
+        &mut self,
+        _target: &crate::desktop_io::DesktopTarget,
+        _source: &str,
+        _copy_delay: Duration,
+    ) -> crate::desktop_io::Checked {
+        let mut d = self.0.lock().unwrap();
+        d.calls.push("check");
+        let put_back_at = d.check_copies.then(|| {
+            // Its copy, then what was there before.
+            d.revision = d.revision.map(|revision| revision + 2);
+            d.revision
+        });
+        if let Some(text) = d.copy_during_check.take() {
+            d.external_copy(&text);
+        }
+        crate::desktop_io::Checked {
+            selection: d.check,
+            put_back_at: put_back_at.flatten(),
+        }
     }
 
     fn write_clipboard(&mut self, text: &str) -> Result<(), crate::error::TranslateError> {
@@ -298,9 +377,12 @@ impl crate::desktop_io::DesktopIo for FakeDesktopIo {
     fn paste_if_target_current(
         &mut self,
         _target: &crate::desktop_io::DesktopTarget,
+        _source: &str,
     ) -> Result<crate::desktop_io::PasteDisposition, crate::error::TranslateError> {
+        use crate::desktop_io::PasteDisposition::{Confirmed, NotAccepted, Pasted};
         let mut d = self.0.lock().unwrap();
-        if d.disposition == crate::desktop_io::PasteDisposition::Pasted {
+        d.calls.push("paste");
+        if matches!(d.disposition, Pasted | Confirmed | NotAccepted) {
             d.pastes += 1;
         }
         Ok(d.disposition)
@@ -378,6 +460,7 @@ pub(super) fn test_app(glossary_path: PathBuf) -> super::ClipApp {
         dispatch_gen: 0,
         last_translation_at: None,
         size_confirm_seq: 0,
+        replace_confirm: None,
         reduced_motion: false,
         pending_preview: false,
         previous_app_pid: None,
@@ -393,6 +476,8 @@ pub(super) fn test_app(glossary_path: PathBuf) -> super::ClipApp {
         native_close_pending: false,
         held: Vec::new(),
         next_held_id: 0,
+        last_replaced: None,
+        paste_hinted: std::collections::HashSet::new(),
         source_mark: super::held::ClipboardMark::default(),
         key_arming: super::keys::KeyArming::default(),
         pending_commands: Vec::new(),

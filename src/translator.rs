@@ -152,6 +152,27 @@ impl<'a> Translator<'a> {
     }
 }
 
+/// White space, and what Unicode calls `Default_Ignorable_Code_Point`: spaces
+/// without a width, joiners, marks for the direction, fillers.
+fn shows_nothing(c: char) -> bool {
+    c.is_whitespace()
+        || c.is_control()
+        || matches!(c,
+            '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}'
+            | '\u{180b}'..='\u{180f}'
+            | '\u{200b}'..='\u{200f}'
+            | '\u{202a}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}'
+            | '\u{3164}'
+            | '\u{fe00}'..='\u{fe0f}'
+            | '\u{feff}' | '\u{ffa0}'
+            | '\u{fff0}'..='\u{fff8}'
+            | '\u{1bca0}'..='\u{1bca3}'
+            | '\u{1d173}'..='\u{1d17a}'
+            | '\u{e0000}'..='\u{e0fff}'
+        )
+}
+
 // ---------------------------------------------------------------------------
 // Post-processing (spec §5.6)
 // ---------------------------------------------------------------------------
@@ -593,6 +614,41 @@ mod tests {
         let (system, user) = provider.captured();
         assert!(system.contains("Translate the user's text into Deutsch."));
         assert_eq!(user, "Hello, world.");
+    }
+
+    #[tokio::test]
+    async fn a_reply_with_nothing_left_in_it_is_an_error() {
+        let cfg = Config::default();
+        let templates = templates();
+        let glossary = empty_glossary();
+        for (reply, empty) in [
+            ("", true),
+            (" \n", true),
+            ("\"\"", true),
+            ("\u{201C} \u{201D}", true),
+            ("Translation:", true),
+            ("Übersetzung: \n", true),
+            ("\u{200B}", true),
+            ("\u{FEFF}\u{2060}", true),
+            ("\u{200E} \u{AD}\n", true),
+            ("-", false),
+            ("\u{200B}a", false),
+            ("\u{2764}\u{FE0F}", false),
+        ] {
+            let provider = CapturingProvider::new(reply);
+            let translator = Translator::new(&cfg, &provider, &templates, &glossary);
+            let custom = Action::Custom {
+                instruction: "make it formal".into(),
+            };
+            for action in [Action::FixGrammar, Action::Rewrite, custom] {
+                let result = translator.execute(&action, "Hello").await;
+                assert_eq!(
+                    matches!(result, Err(TranslateError::EmptyReply)),
+                    empty,
+                    "{reply:?} {result:?}"
+                );
+            }
+        }
     }
 
     /// B4: default slots 2 and 3 share `de`; picking slot 3 must run

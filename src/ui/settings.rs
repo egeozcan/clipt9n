@@ -1641,7 +1641,7 @@ fn draw_hotkeys_tab(ui: &mut egui::Ui, f: Form, model: &mut SettingsModel) {
     hotkey_card(
         ui,
         "Translate selection",
-        "Copies the current selection first, then opens the picker.",
+        "Reads the selected text, then opens the picker. The result goes to your clipboard.",
         HotkeyFields {
             enabled: &mut hs.enabled,
             modifier: &mut hs.modifier,
