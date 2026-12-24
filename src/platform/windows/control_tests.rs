@@ -1112,7 +1112,8 @@ fn diag_lost_pastes() {
         .unwrap();
     let (target, source) = (&snapshot.target, &snapshot.selected_text);
     let (mut rounds, mut other, mut lost) = (0, 0, Vec::new());
-    let end = Instant::now() + Duration::from_secs(150);
+    let end = Instant::now()
+        + Duration::from_secs(std::env::var("DIAG_SECONDS").unwrap().parse().unwrap());
     let delays: Vec<u64> = delays.split(' ').map(|d| d.parse().unwrap()).collect();
     for delay in delays.iter().cycle() {
         if Instant::now() > end {
