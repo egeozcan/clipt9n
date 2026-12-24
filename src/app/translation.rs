@@ -346,7 +346,7 @@ impl super::ClipApp {
     /// changed clipboard, or a failed copy) or copy-and-hide. Hidden:
     /// copy + notify when safe, otherwise hold + notify.
     fn deliver_result(&mut self, ctx: &egui::Context, job: Job, text: String, visible: bool) {
-        tracing::info!(slot = job.slot, action = %job.action_label, "translation complete");
+        tracing::info!(slot = job.slot, "translation complete");
         let review = job.review;
         let item = self.held_item(job, HeldKind::Result { text, reason: None });
         if review {
@@ -458,11 +458,7 @@ impl super::ClipApp {
         let TranslationOutcome { result, job, .. } = outcome;
         match result {
             Ok(translated) => {
-                tracing::info!(
-                    slot = job.slot,
-                    action = %job.action_label,
-                    "inline replacement complete"
-                );
+                tracing::info!(slot = job.slot, "inline replacement complete");
                 let item = self.held_item(
                     job,
                     HeldKind::Result {

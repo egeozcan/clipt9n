@@ -137,7 +137,8 @@ impl super::ClipApp {
             match registrar.register(hotkey) {
                 Ok(()) => hotkeys.live.push((hotkey, id)),
                 Err(e) => {
-                    tracing::warn!(error = %e, action = %id, "shortcut unavailable");
+                    // Not the action's id: it is made from its name.
+                    tracing::warn!(error = %e, shortcut = %hotkey, "shortcut unavailable");
                     let entry = self.actions.entry(&id);
                     if let Some(combo) = entry.and_then(|e| e.usable_hotkey()?.native()) {
                         hotkeys.refused.push((id, combo));

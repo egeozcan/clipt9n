@@ -1002,7 +1002,7 @@ impl super::ClipApp {
                 self.later(ctx);
             }
             ProblemOutcome::Discard => {
-                tracing::info!(action = %item.job.action_label, "problem discarded");
+                tracing::info!("problem discarded");
                 self.dismiss_to_idle(ctx);
             }
             ProblemOutcome::Retry if item.can_retry() => self.retry(ctx, item),

@@ -568,14 +568,21 @@ fn address(provider: &ProviderConfig) -> String {
 /// variable can be shared, unless the main account or key file was given
 /// the name of an action's ([`credential_place`]).
 pub fn uses_main_key(entry: &ConnectionId, main: &ConnectionId) -> bool {
+    uses_main_key_on(entry, main, cfg!(target_os = "windows"))
+}
+
+/// Windows doesn't tell `Openai_Key` from `OPENAI_KEY`.
+fn uses_main_key_on(entry: &ConnectionId, main: &ConnectionId, windows: bool) -> bool {
     // "prompt" is read from the variable too.
     let place = |c: &ConnectionId| match c.storage.as_str() {
         "prompt" => "env".to_string(),
         storage => storage.to_string(),
     };
-    place(entry) == place(main)
-        && entry.credential == main.credential
-        && entry.base_url != main.base_url
+    let same_credential = entry.credential == main.credential
+        || (windows
+            && place(entry) == "env"
+            && entry.credential.eq_ignore_ascii_case(&main.credential));
+    place(entry) == place(main) && same_credential && entry.base_url != main.base_url
 }
 
 /// What to do about [`uses_main_key`].
@@ -748,47 +755,70 @@ impl Actions {
     /// The action a user calls `called`, by name or id, as the command line
     /// runs it. The error says what to type instead.
     pub fn prepare_called(&self, called: &str, cfg: &Config) -> Result<Prepared, String> {
-        let name = |row: &Item<Entry>| match row {
-            Item::Ok(entry) => entry.display_name(cfg),
-            Item::Broken { raw, .. } => broken_name(raw, cfg),
-        };
-        let folded = called.trim().to_lowercase();
-        let is_called = |text: &str| text.to_lowercase() == folded;
-        // The id as it is written settles it: that is what the error about
-        // two equal names asks for.
-        let found: Vec<usize> = match self.rows.iter().position(|r| item_id(r) == Some(called)) {
-            Some(row) => vec![row],
-            None => (0..self.rows.len())
-                .filter(|row| {
-                    let row = &self.rows[*row];
-                    is_called(&name(row)) || item_id(row).is_some_and(is_called)
-                })
-                .collect(),
-        };
-        let join = |rows: &mut dyn Iterator<Item = String>| rows.collect::<Vec<_>>().join(", ");
+        let found = self.rows_called(called, cfg);
+        let name = |row: usize| self.name_of(row, cfg);
         let row = match found.as_slice() {
             [row] => *row,
             [] => {
-                let mut names = self.rows.iter().map(name);
+                let names: Vec<_> = (0..self.rows.len()).map(name).collect();
                 return Err(format!(
                     "No action \"{called}\". Available: {}",
-                    join(&mut names)
+                    names.join(", ")
                 ));
             }
-            [_, _] | [_, _, ..] => {
+            _ => {
                 let count = match found.len() {
                     2 => "Two".to_string(),
                     n => n.to_string(),
                 };
-                let ids = found.iter().filter_map(|row| item_id(&self.rows[*row]));
+                // An id that is another action's name leads to that one.
+                let mut only_ids = true;
+                let spelled = found.iter().map(|row| match item_id(&self.rows[*row]) {
+                    Some(id) if self.rows_called(id, cfg) == [*row] => id.to_string(),
+                    _ => {
+                        only_ids = false;
+                        name(*row)
+                    }
+                });
+                let spelled = spelled.collect::<Vec<_>>().join(", ");
+                let what = if only_ids { "Use the id" } else { "Use one of" };
                 return Err(format!(
-                    "{count} actions are called \"{called}\". Use the id: {}",
-                    join(&mut ids.map(String::from))
+                    "{count} actions are called \"{called}\". {what}: {spelled}"
                 ));
             }
         };
         let run = self.prepare_row(row, cfg).expect("a row of this list");
         run.map_err(|unusable| unusable.to_string())
+    }
+
+    fn name_of(&self, row: usize, cfg: &Config) -> String {
+        match &self.rows[row] {
+            Item::Ok(entry) => entry.display_name(cfg),
+            Item::Broken { raw, .. } => broken_name(raw, cfg),
+        }
+    }
+
+    /// The rows a user may mean by `called`. Exactly as written, one name
+    /// settles it: an id nobody sees may be an earlier name of another
+    /// action. Then an id does, and only then the spelling doesn't matter.
+    fn rows_called(&self, called: &str, cfg: &Config) -> Vec<usize> {
+        let called = called.trim();
+        let all = || 0..self.rows.len();
+        let id = |row: &usize| item_id(&self.rows[*row]);
+        let named: Vec<_> = all()
+            .filter(|row| self.name_of(*row, cfg) == called)
+            .collect();
+        if named.len() == 1 {
+            return named;
+        }
+        if let Some(row) = all().find(|row| id(row) == Some(called)) {
+            return vec![row];
+        }
+        let folded = called.to_lowercase();
+        let is_called = |text: &str| text.to_lowercase() == folded;
+        all()
+            .filter(|row| is_called(&self.name_of(*row, cfg)) || id(row).is_some_and(is_called))
+            .collect()
     }
 
     /// The config a request made for action `id` over `captured` is sent
@@ -1045,9 +1075,24 @@ pub struct Loaded {
 pub fn file_path(dir: &Path) -> PathBuf {
     let path = dir.join(FILE);
     match std::fs::symlink_metadata(&path) {
-        Ok(meta) if meta.file_type().is_symlink() => std::fs::canonicalize(&path).unwrap_or(path),
+        Ok(meta) if meta.file_type().is_symlink() => {
+            std::fs::canonicalize(&path).unwrap_or_else(|_| link_target(path))
+        }
         _ => path,
     }
+}
+
+/// Where a link leads whose file isn't there (yet).
+fn link_target(mut path: PathBuf) -> PathBuf {
+    // As many as Linux follows; a circle ends there too.
+    for _ in 0..40 {
+        let Ok(target) = std::fs::read_link(&path) else {
+            break;
+        };
+        // An absolute target replaces the folder.
+        path = path.parent().unwrap_or(Path::new("")).join(target);
+    }
+    path
 }
 
 /// Cheap identity of the file on disk (size and time), to notice a hand
@@ -1406,6 +1451,12 @@ fn parse_entry(raw: &toml::Value) -> Result<Entry, String> {
     let mut entry: Entry = table
         .try_into()
         .map_err(|e: toml::de::Error| sentence(e.message()))?;
+    // Reading them into an entry turns dates into text.
+    for (key, value) in &mut entry.extra {
+        if let Some(raw) = raw.get(key) {
+            *value = raw.clone();
+        }
+    }
     if readable.is_none() {
         if let Some(value) = hotkey {
             entry.extra.insert("hotkey".into(), value);
@@ -1971,6 +2022,42 @@ id = "x"
     }
 
     #[test]
+    fn values_of_a_later_version_are_written_back_as_they_were() {
+        let text = "[[action]]\nid = \"slot_1\"\nsince = 2026-01-01\n\
+                    at = [07:32:00, {on = 1979-05-27T07:32:00Z}]\nweight = 2.5\n";
+        let written = parse(text).to_toml().unwrap();
+        let raw = |text: &str| text.parse::<toml::Table>().unwrap();
+        assert_eq!(raw(&written), raw(text), "{written}");
+    }
+
+    /// `mail` was renamed, and its first name given to another action.
+    #[test]
+    fn a_name_as_it_is_written_wins_over_an_old_id() {
+        let own = |id: &str, name: &str| {
+            format!(
+                "[[action]]\nid = \"{id}\"\nname = \"{name}\"\ndoes = \"instruction\"\n\
+                 instruction = \"x\"\n"
+            )
+        };
+        let cfg = Config::default();
+        let list = parse(&(own("mail", "Old") + &own("mail-2", "mail")));
+        let id = |called: &str| list.prepare_called(called, &cfg).map(|run| run.id);
+        assert_eq!(id("mail").unwrap(), "mail-2");
+        assert_eq!(id("old").unwrap(), "mail");
+        assert_eq!(id("mail-2").unwrap(), "mail-2");
+        assert_eq!(
+            id("MAIL").unwrap_err(),
+            "Two actions are called \"MAIL\". Use one of: Old, mail-2"
+        );
+        // Equal names: each has its id.
+        let list = parse(&(own("mail", "Mail") + &own("mail-2", "Mail")));
+        let id = |called: &str| list.prepare_called(called, &cfg).map(|run| run.id);
+        assert!(id("Mail").is_err());
+        assert_eq!(id("mail").unwrap(), "mail");
+        assert_eq!(id("mail-2").unwrap(), "mail-2");
+    }
+
+    #[test]
     fn one_bad_entry_of_ten_keeps_its_place_and_the_others_run() {
         let mut text = String::new();
         for i in 1..=10 {
@@ -2436,6 +2523,12 @@ glossary = false
             &id("env", "OTHER", "https://b.example.com"),
             &main
         ));
+        let small = id("env", "key", "https://b.example.com");
+        assert!(uses_main_key_on(&small, &main, true), "one variable there");
+        assert!(!uses_main_key_on(&small, &main, false));
+        let account = |name: &str, at: &str| id("keychain", name, at);
+        let (a, b) = (account("s/A", "https://a.x"), account("s/a", "https://b.x"));
+        assert!(!uses_main_key_on(&a, &b, true));
     }
 
     // --- which keys a save deletes ---
@@ -2624,6 +2717,37 @@ glossary = false
             .unwrap();
         undo.undo().unwrap();
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    /// The link is there before its file, for example in a new checkout of
+    /// someone's settings.
+    #[test]
+    fn a_save_through_a_link_keeps_the_link() {
+        use crate::platform::create_file_symlink_for_test as link;
+        for exists in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let away = tempfile::tempdir().unwrap();
+            let real = away.path().join("mine.toml");
+            link(Path::new("second.toml"), &dir.path().join(FILE)).unwrap();
+            link(&real, &dir.path().join("second.toml")).unwrap();
+            if exists {
+                std::fs::write(&real, ONE).unwrap();
+            }
+            let loaded = Actions::load(dir.path(), &Config::default());
+            let list = Actions::standard();
+            list.save(dir.path(), &loaded.baseline).unwrap();
+            let meta = std::fs::symlink_metadata(dir.path().join(FILE)).unwrap();
+            assert!(meta.file_type().is_symlink(), "exists: {exists}");
+            assert_eq!(
+                std::fs::read_to_string(&real).unwrap(),
+                list.to_toml().unwrap()
+            );
+        }
+        // A circle ends, and is refused.
+        let dir = tempfile::tempdir().unwrap();
+        link(Path::new(FILE), &dir.path().join(FILE)).unwrap();
+        let loaded = Actions::load(dir.path(), &Config::default());
+        assert!(matches!(loaded.problem, Some(Problem::Unreadable { .. })));
     }
 
     #[test]

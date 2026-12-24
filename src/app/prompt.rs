@@ -670,9 +670,7 @@ impl super::ClipApp {
         match outcome {
             result::ResultOutcome::Later => self.later(ctx),
             result::ResultOutcome::Discard => {
-                if let AppState::ShowingResult { item, .. } = &self.app_state {
-                    tracing::info!(action = %item.job.action_label, "result discarded");
-                }
+                tracing::info!("result discarded");
                 self.dismiss_to_idle(ctx);
             }
             result::ResultOutcome::Copy => {
