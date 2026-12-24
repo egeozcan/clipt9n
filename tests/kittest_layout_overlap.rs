@@ -398,6 +398,34 @@ fn editor_windows_controls_never_overlap() {
             },
         );
     }
+    // The Actions page with each kind of row open.
+    let toml = "[[action]]\nid = \"slot_3\"\n\
+                [[action]]\nid = \"custom\"\n\
+                [[action]]\nid = \"a\"\nname = \"Kundenmail\"\ndoes = \"translate\"\n\
+                language = \"German\"\nprovider = \"openai\"\n\
+                [[action]]\nid = \"b\"\nname = \"Bullet points\"\ndoes = \"instruction\"\n\
+                instruction = \"Summarize the text.\"\noutput = \"review\"\n\
+                [[action]]\nid = \"c\"\ndoes = \"sing\"\n\
+                [[connection]]\ntype = \"openai\"\n";
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join(clipt9n::actions::FILE), toml).unwrap();
+    for row in 0..5 {
+        let mut m = ui::settings::SettingsModel {
+            tab: SettingsTab::Actions,
+            ..Default::default()
+        };
+        let loaded = clipt9n::actions::Actions::load(dir.path(), &m.cfg);
+        m.actions = ui::settings::ActionsForm::new(loaded);
+        m.actions.open_row(row);
+        check_editor(
+            &format!("settings Actions, row {row}"),
+            ui::settings::SETTINGS_INNER_SIZE,
+            &move |ui| {
+                let mut m = m.clone();
+                let _ = ui::settings::draw(ui, &mut m);
+            },
+        );
+    }
     let entries = vec![clipt9n::glossary::GlossaryEntry {
         source: "Rechnung".into(),
         target: "invoice".into(),

@@ -410,6 +410,10 @@ code is in config.toml. Only edits to the list have to settle a broken actions.t
 
 If the app dies between 4 and 5, both files are valid on their own.
 
+Everything of config.toml that can fail without writing (validation, key, provider, glossary, templates) is done in
+step 2, so step 6 is rare. A new action gets its id at Save, from the name it has then; until that the form uses a
+provisional one. Bringing the last list back and keeping the standard one write at once and leave the other edits alone.
+
 **Backup before losing anything.** Serializing drops comments; Settings already does that to config.toml, without a
 copy.
 

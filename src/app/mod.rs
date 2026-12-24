@@ -5,6 +5,8 @@
 
 mod action_list;
 #[cfg(test)]
+mod action_settings_tests;
+#[cfg(test)]
 mod action_tests;
 pub(crate) mod atomic;
 mod channels;

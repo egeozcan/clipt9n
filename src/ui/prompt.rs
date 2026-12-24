@@ -1004,7 +1004,7 @@ fn draw_full(
 }
 
 /// Elided single-paragraph galley.
-fn elided(
+pub(crate) fn elided(
     ui: &Ui,
     text: &str,
     font: FontId,
@@ -1680,7 +1680,7 @@ fn fit_marks(
 }
 
 /// `→ label`, shortened in the middle until it is at most `width` wide.
-fn destination_galley(
+pub(crate) fn destination_galley(
     ui: &Ui,
     label: &str,
     color: Color32,

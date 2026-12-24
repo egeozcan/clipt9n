@@ -26,6 +26,10 @@ use crate::config::{hotkey_combo_display, Config};
 use crate::ui::theme::{self, space, text, Palette, RADIUS_CARD, RADIUS_CONTROL};
 use crate::ui::widgets::{self, ConfirmOutcome, Icon, Kind, Tone};
 
+mod actions;
+
+pub use actions::ActionsForm;
+
 /// Initial settings-window size (resizable down to 480×420; below
 /// [`NARROW_WIDTH`] the page nav becomes a ComboBox).
 pub const SETTINGS_INNER_SIZE: Vec2 = Vec2::new(700.0, 640.0);
@@ -34,7 +38,7 @@ pub const SETTINGS_INNER_SIZE: Vec2 = Vec2::new(700.0, 640.0);
 pub enum SettingsTab {
     #[default]
     Provider,
-    Languages,
+    Actions,
     Hotkeys,
     Behavior,
     Appearance,
@@ -44,7 +48,7 @@ impl SettingsTab {
     pub fn all() -> [Self; 5] {
         [
             Self::Provider,
-            Self::Languages,
+            Self::Actions,
             Self::Hotkeys,
             Self::Behavior,
             Self::Appearance,
@@ -54,7 +58,7 @@ impl SettingsTab {
     pub fn label(self) -> &'static str {
         match self {
             Self::Provider => "Provider",
-            Self::Languages => "Languages",
+            Self::Actions => "Actions",
             Self::Hotkeys => "Hotkeys",
             Self::Behavior => "Behavior",
             Self::Appearance => "Appearance",
@@ -111,6 +115,8 @@ pub struct SettingsModel {
     pub cfg: Config,
     /// The config the form opened with (the file), for the dirty check.
     pub original: Config,
+    /// The Actions page: the working copy of the list in actions.toml.
+    pub actions: ActionsForm,
     /// What the running process actually has in effect, for the
     /// "restart to apply" notice ([`restart_required`]). `None` (tests,
     /// defaults) falls back to `original`.
@@ -139,6 +145,9 @@ pub struct SettingsModel {
     /// silently reverting edits made in a text editor meanwhile
     /// (`app::atomic`).
     pub baseline: crate::app::atomic::FileBaseline,
+    /// The user chose to replace the file on disk (`baseline`): Save
+    /// writes config.toml even if nothing in it was edited.
+    pub overwrite_config: bool,
     /// The file has comments, which Save can't keep: what is said about the
     /// copy it leaves ([`backup_note`]). `None` → nothing is lost.
     pub backup_note: Option<String>,
@@ -199,6 +208,16 @@ impl SettingsModel {
     /// A confirmation is up; it owns the keyboard (no window shortcuts).
     pub fn has_modal(&self) -> bool {
         self.confirm_discard || self.conflict.as_ref().is_some_and(|c| c.confirm_reload)
+    }
+
+    /// The working copy as Save would write it: with the key storage
+    /// chosen on the Provider page.
+    fn config_as_saved(&self) -> Config {
+        let mut cfg = self.cfg.clone();
+        if KeyStorage::from_source(&cfg.provider.api_key.source) != self.key_storage {
+            cfg.provider.api_key.source = self.key_storage.as_source().into();
+        }
+        cfg
     }
 
     /// The connection a key typed now would be stored for and sent to.
@@ -413,7 +432,14 @@ pub fn request_close(model: &mut SettingsModel) -> Option<SettingsOutcome> {
 }
 
 pub fn settings_dirty(model: &SettingsModel) -> bool {
-    !model.api_key.is_empty()
+    config_dirty(model) || model.actions.dirty()
+}
+
+/// Whether Save has to write config.toml (or the main key). Each file is
+/// written only if its own part changed.
+pub fn config_dirty(model: &SettingsModel) -> bool {
+    model.overwrite_config
+        || !model.api_key.is_empty()
         || model.key_storage != KeyStorage::from_source(&model.original.provider.api_key.source)
         || toml::to_string(&model.cfg).ok() != toml::to_string(&model.original).ok()
 }
@@ -429,6 +455,14 @@ pub enum SettingsOutcome {
     OpenConfigFile,
     /// An action from the file-conflict banner.
     Conflict(crate::ui::conflict::ConflictAction),
+    /// The list of actions, in its own file.
+    OpenActionsFile,
+    /// An action from the banner about actions.toml.
+    ActionsConflict(crate::ui::conflict::ConflictAction),
+    /// actions.toml is gone: write the last version that worked again.
+    BringBackActions,
+    /// actions.toml is gone: write the standard list, which settles it.
+    KeepStandardActions,
     /// "Get your API key" link.
     OpenProviderKeyUrl(&'static str),
 }
@@ -518,7 +552,11 @@ fn save_enabled_with_file_storage(
 /// Whether Save should be clickable. Blocked only by things the editor
 /// can detect locally; provider/key errors surface after the attempt.
 pub fn save_enabled(model: &SettingsModel) -> bool {
-    save_enabled_with_file_storage(model, crate::platform::secure_file_storage_supported())
+    // A part that isn't written can't block the other one.
+    let config_ok = !config_dirty(model)
+        || save_enabled_with_file_storage(model, crate::platform::secure_file_storage_supported());
+    let actions_ok = !model.actions.dirty() || model.actions.first_problem(&model.cfg).is_none();
+    config_ok && actions_ok
 }
 
 /// Below this window width the page nav collapses into a ComboBox and
@@ -635,7 +673,9 @@ pub fn draw(ui: &mut egui::Ui, model: &mut SettingsModel) -> Option<SettingsOutc
 fn page_subtitle(tab: SettingsTab) -> &'static str {
     match tab {
         SettingsTab::Provider => "Where your text is sent, and where the API key is kept.",
-        SettingsTab::Languages => "The languages offered in the picker, in order.",
+        SettingsTab::Actions => {
+            "The picker shows these in this order. The first nine run with one digit."
+        }
         SettingsTab::Hotkeys => "Global shortcuts. Changes apply after a relaunch.",
         SettingsTab::Behavior => "Size checks, glossary matching and history.",
         SettingsTab::Appearance => "How clipt9n looks on this Mac or PC.",
@@ -738,8 +778,27 @@ fn draw_content(
     let id = egui::Id::unique("clipt9n.settings.body");
     let restart = restart_required(model);
     // Only while there is something to save.
-    let backup_note = model.backup_note.clone().filter(|_| dirty);
-    let has_messages = !model.err_msg.is_empty() || !restart.is_empty() || backup_note.is_some();
+    let backup_notes: Vec<String> = [
+        model.backup_note.clone().filter(|_| config_dirty(model)),
+        model
+            .actions
+            .backup_note
+            .clone()
+            .filter(|_| model.actions.dirty()),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    // Why Save is off, unless the row that says so is open on this page.
+    let incomplete = model
+        .actions
+        .first_problem(&model.cfg)
+        .filter(|(row, _)| model.tab != SettingsTab::Actions || !model.actions.is_open(*row))
+        .map(|(_, why)| why);
+    let has_messages = !model.err_msg.is_empty()
+        || !restart.is_empty()
+        || incomplete.is_some()
+        || !backup_notes.is_empty();
     let messages_margin = Margin {
         left: mx,
         right: mx,
@@ -758,7 +817,10 @@ fn draw_content(
                 &format!("Takes effect on next launch: {}.", restart.join(", ")),
             );
         }
-        if let Some(note) = &backup_note {
+        if let Some(why) = &incomplete {
+            widgets::banner(ui, Tone::Warn, why);
+        }
+        for note in &backup_notes {
             ui.add(
                 egui::Label::new(text::small(note).color(p.ink_3))
                     .wrap()
@@ -923,7 +985,7 @@ fn draw_page(
             let f = Form { narrow };
             match model.tab {
                 SettingsTab::Provider => draw_provider_tab(ui, f, model, outcome),
-                SettingsTab::Languages => draw_languages_tab(ui, f, model),
+                SettingsTab::Actions => actions::draw(ui, f, model, outcome),
                 SettingsTab::Hotkeys => draw_hotkeys_tab(ui, f, model),
                 SettingsTab::Behavior => draw_behavior_tab(ui, f, model),
                 SettingsTab::Appearance => draw_appearance_tab(ui, f, model),
@@ -1445,100 +1507,6 @@ pub fn env_var_is_set(var: &str) -> bool {
     !var.is_empty() && std::env::var(var).is_ok_and(|v| !v.trim().is_empty())
 }
 
-fn draw_languages_tab(ui: &mut egui::Ui, _f: Form, model: &mut SettingsModel) {
-    let p = theme::palette(ui);
-    widgets::section(
-        ui,
-        "Language slots",
-        Some("Slots 1–5 are translation targets; 6–8 are Fix grammar, Rewrite and Custom."),
-    );
-
-    let num_w = 28.0;
-    let code_w = 84.0;
-    let gap = space::S;
-    let table_w = ui.available_width();
-    let label_w = (table_w - num_w - code_w - 2.0 * gap).max(120.0);
-
-    // Header row, then a hairline.
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = gap;
-        ui.set_min_height(16.0);
-        for (title, w) in [("#", num_w), ("Label", label_w), ("Code", code_w)] {
-            ui.allocate_ui_with_layout(vec2(w, 16.0), Layout::left_to_right(Align::Center), |ui| {
-                ui.set_min_width(w);
-                ui.add(
-                    egui::Label::new(text::caption_strong(title).color(p.ink_3)).selectable(false),
-                );
-            });
-        }
-    });
-    let line_y = ui.cursor().top() - space::XS;
-    ui.painter().hline(
-        ui.max_rect().left()..=ui.max_rect().left() + table_w,
-        line_y,
-        Stroke::new(1.0, p.border_soft),
-    );
-
-    let session = model.session;
-    let slots: [&mut crate::config::LanguageSlot; 5] = [
-        &mut model.cfg.languages.slot_1,
-        &mut model.cfg.languages.slot_2,
-        &mut model.cfg.languages.slot_3,
-        &mut model.cfg.languages.slot_4,
-        &mut model.cfg.languages.slot_5,
-    ];
-    ui.scope(|ui| {
-        ui.spacing_mut().item_spacing.y = space::S;
-        for (i, slot) in slots.into_iter().enumerate() {
-            let n = i + 1;
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = gap;
-                ui.allocate_ui_with_layout(
-                    vec2(num_w, theme::control_height(ui.ctx())),
-                    Layout::left_to_right(Align::Center),
-                    |ui| {
-                        ui.set_min_width(num_w);
-                        ui.add(
-                            egui::Label::new(text::mono(n.to_string()).color(p.ink_3))
-                                .selectable(false),
-                        );
-                    },
-                );
-                let label = ui
-                    .add(
-                        TextEdit::singleline(&mut slot.label)
-                            .id(session.field_id(("slot.label", n)))
-                            .desired_width(label_w)
-                            .hint_text("label shown in the picker"),
-                    )
-                    .accessible_name(format!("Slot {n} label"));
-                widgets::focus_ring(ui, &label);
-                let code = ui
-                    .add(
-                        TextEdit::singleline(&mut slot.code)
-                            .id(session.field_id(("slot.code", n)))
-                            .font(egui::TextStyle::Monospace)
-                            .desired_width(code_w)
-                            .hint_text("code"),
-                    )
-                    .accessible_name(format!("Slot {n} code"));
-                widgets::focus_ring(ui, &code);
-            });
-        }
-    });
-    ui.add(
-        egui::Label::new(
-            text::small(
-                "The code is the ISO language passed to the model. Two slots may share a code \
-                 (e.g. a formal variant); the label is what steers the tone.",
-            )
-            .color(p.ink_3),
-        )
-        .wrap()
-        .selectable(false),
-    );
-}
-
 /// The four hotkey cards in display order.
 const HOTKEY_NAMES: [&str; 4] = ["Prompt", "History", "Selection", "Replace"];
 
@@ -1580,7 +1548,7 @@ struct HotkeyFields<'a> {
 fn draw_hotkeys_tab(ui: &mut egui::Ui, f: Form, model: &mut SettingsModel) {
     let problems = card_problems(&model.cfg);
     let origin = crate::ui::prompt::destination(&model.cfg).origin;
-    let slot_names: Vec<String> = (1..=5).map(|i| slot_label(&model.cfg, i)).collect();
+    let slot_names: Vec<String> = (1..=7).map(|i| slot_label(&model.cfg, i)).collect();
     let [p0, p1, p2, p3] = problems;
     let session = model.session;
     let h = &mut model.cfg.hotkey;
@@ -1644,7 +1612,12 @@ fn draw_hotkeys_tab(ui: &mut egui::Ui, f: Form, model: &mut SettingsModel) {
     hotkey_card(
         ui,
         "Replace inline",
-        &format!("Sends the selection to {origin}, then pastes the result over it."),
+        &format!(
+            "Sends the selected text to {origin} and puts the result in its place. Runs the \
+             standard action you last used in the picker, or the one below if there is none, \
+             always with the main provider and model. Your own actions replace with their own \
+             shortcuts."
+        ),
         HotkeyFields {
             enabled: &mut hr.enabled,
             modifier: &mut hr.modifier,
@@ -1662,19 +1635,18 @@ fn draw_hotkeys_tab(ui: &mut egui::Ui, f: Form, model: &mut SettingsModel) {
                         .suffix(" ms"),
                 )
             });
-            f.row(ui, "Target slot", None, |ui| {
-                let current = hr.default_slot;
-                let shown = match current {
-                    1..=5 => format!("{current} · {}", slot_names[current as usize - 1]),
-                    other => format!("(no slot {other})"),
-                };
+            f.row(ui, "Otherwise run", None, |ui| {
+                let shown = usize::from(hr.default_slot)
+                    .checked_sub(1)
+                    .and_then(|i| slot_names.get(i).cloned())
+                    .unwrap_or_else(|| slot_label(&Config::default(), hr.default_slot));
                 egui::ComboBox::from_id_salt("replace_target_slot")
                     .selected_text(shown)
                     .width(field_width(ui, 240.0))
                     .show_ui(ui, |ui| {
                         for (i, name) in slot_names.iter().enumerate() {
                             let n = i as u8 + 1;
-                            ui.selectable_value(&mut hr.default_slot, n, format!("{n} · {name}"));
+                            ui.selectable_value(&mut hr.default_slot, n, name);
                         }
                     })
                     .response
@@ -1946,17 +1918,14 @@ fn draw_appearance_tab(ui: &mut egui::Ui, f: Form, model: &mut SettingsModel) {
     );
 }
 
-/// Human-readable name of a language slot, for the replace-hotkey's
-/// target-slot spinner. Out-of-range indices can't come from the
-/// spinner (it clamps 1..=5) but the config file can hold anything.
+/// Name of a standard action the Replace shortcut can run (1–7). The
+/// config file can hold any other number.
 fn slot_label(cfg: &Config, slot: u8) -> String {
-    match slot {
-        1 => cfg.languages.slot_1.label.clone(),
-        2 => cfg.languages.slot_2.label.clone(),
-        3 => cfg.languages.slot_3.label.clone(),
-        4 => cfg.languages.slot_4.label.clone(),
-        5 => cfg.languages.slot_5.label.clone(),
-        other => format!("(no slot {other})"),
+    match usize::from(slot).checked_sub(1) {
+        Some(i @ 0..=6) => {
+            crate::actions::Entry::standard(crate::actions::STANDARD_IDS[i]).display_name(cfg)
+        }
+        _ => format!("(no slot {slot})"),
     }
 }
 

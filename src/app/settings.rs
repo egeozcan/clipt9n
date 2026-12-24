@@ -78,6 +78,7 @@ impl super::ClipApp {
             key_storage.as_source(),
         ));
         SettingsModel {
+            actions: self.actions_form(&cfg),
             key_storage,
             stored_key_for,
             config_dir: self.config_path().parent().map(|p| p.to_path_buf()),
@@ -263,6 +264,21 @@ impl super::ClipApp {
                     }
                 }
             }
+            Some(SettingsOutcome::ActionsConflict(action)) => {
+                self.settle_actions_conflict(ctx, model, action);
+            }
+            Some(SettingsOutcome::BringBackActions) => {
+                self.bring_back_actions(&mut model);
+                self.app_state = super::AppState::Settings { model };
+            }
+            Some(SettingsOutcome::KeepStandardActions) => {
+                self.write_actions_at_once(&mut model, crate::actions::Actions::standard());
+                self.app_state = super::AppState::Settings { model };
+            }
+            Some(SettingsOutcome::OpenActionsFile) => {
+                self.open_actions_file();
+                self.app_state = super::AppState::Settings { model };
+            }
             Some(SettingsOutcome::OpenConfigFile) => {
                 self.dispatch_open_config();
                 self.app_state = super::AppState::Settings { model };
@@ -280,18 +296,10 @@ impl super::ClipApp {
         }
     }
 
-    /// Commit the working copy.
-    ///
-    /// Ordering matters: everything that can fail — validation, key
-    /// resolution, provider construction — runs against a *candidate*
-    /// config before a single byte is written or a single field of
-    /// `self` is touched. A rejected save therefore leaves the running
-    /// app exactly as it was, with the user's edits still on screen.
-    /// The setup wizard follows the same candidate/commit/publish ordering.
     /// Save and route the result: close on success, the conflict banner
-    /// when config.toml changed on disk, the error line otherwise. `over`
-    /// is the disk version an explicit Overwrite was confirmed against.
-    fn save_settings(
+    /// of the file that changed on disk, the error line otherwise. `over`
+    /// is the config.toml an explicit Overwrite was confirmed against.
+    pub(super) fn save_settings(
         &mut self,
         ctx: &egui::Context,
         mut model: Box<SettingsModel>,
@@ -299,9 +307,19 @@ impl super::ClipApp {
     ) {
         if let Some(disk) = over {
             model.baseline = disk;
+            model.overwrite_config = true;
         }
         match self.apply_settings(&mut model) {
             Ok(()) => self.dismiss_settings_to_idle(ctx),
+            Err(TranslateError::FileConflict(path))
+                if path == self.actions_path().display().to_string() =>
+            {
+                tracing::warn!("settings save refused: actions.toml changed on disk");
+                model.err_msg.clear();
+                model.actions.conflict = Some(self.actions_conflict_now());
+                model.tab = crate::ui::settings::SettingsTab::Actions;
+                self.app_state = super::AppState::Settings { model };
+            }
             Err(TranslateError::FileConflict(_)) => {
                 tracing::warn!("settings save refused: config.toml changed on disk");
                 model.err_msg.clear();
@@ -316,12 +334,54 @@ impl super::ClipApp {
         }
     }
 
+    /// Write what changed, each part to its own file: the list to
+    /// actions.toml, everything else (the languages of the standard
+    /// actions included) to config.toml. Every file to be written is
+    /// compared with the version the form was loaded from before anything
+    /// is stored; if config.toml fails, actions.toml is put back.
     fn apply_settings(&mut self, model: &mut SettingsModel) -> Result<(), TranslateError> {
-        let cfg_path = self.config_path().to_path_buf();
-        let config_dir = cfg_path
-            .parent()
-            .ok_or_else(|| TranslateError::Config("config path has no parent".into()))?
-            .to_path_buf();
+        if !model.actions.dirty() {
+            let prepared = self.prepare_config(model)?;
+            return self.commit_config(model, prepared);
+        }
+        let list = self.checked_actions(model)?;
+        let mut config = None;
+        if crate::ui::settings::config_dirty(model) {
+            let disk = super::atomic::current_baseline(self.config_path()).map_err(|e| {
+                TranslateError::Config(format!("reading {}: {e}", self.config_path().display()))
+            })?;
+            if !disk.same_content(&model.baseline) {
+                return Err(TranslateError::FileConflict(
+                    self.config_path().display().to_string(),
+                ));
+            }
+            config = Some(self.prepare_config(model)?);
+        }
+        let (_, saved_over) = list.save(&self.config_dir()?, &model.actions.baseline)?;
+        if let Some(prepared) = config {
+            if let Err(e) = self.commit_config(model, prepared) {
+                return Err(match saved_over.undo() {
+                    Ok(()) => e,
+                    Err(undo) => TranslateError::Config(format!(
+                        "{e}; putting the old actions.toml back failed too ({undo})"
+                    )),
+                });
+            }
+        }
+        self.publish_actions(model);
+        Ok(())
+    }
+
+    /// Everything of the part in config.toml that can fail before a write.
+    ///
+    /// Ordering matters: validation, key resolution and provider
+    /// construction run against a *candidate* config before a single byte
+    /// is written or a single field of `self` is touched. A rejected save
+    /// therefore leaves the running app exactly as it was, with the user's
+    /// edits still on screen. The setup wizard follows the same
+    /// candidate/commit/publish ordering.
+    fn prepare_config(&self, model: &mut SettingsModel) -> Result<PreparedConfig, TranslateError> {
+        let config_dir = self.config_dir()?;
 
         if model.key_storage == KeyStorage::File
             && !crate::platform::secure_file_storage_supported()
@@ -381,7 +441,22 @@ impl super::ClipApp {
         // `[templates]` changed on disk (the form doesn't show it): load
         // and validate the new set now, publish it with the config below.
         let new_templates = self.templates_for_commit(&config_dir, &new_cfg.templates)?;
+        Ok(PreparedConfig {
+            cfg: new_cfg,
+            credential,
+            provider: new_provider,
+            glossary: new_glossary,
+            templates: new_templates,
+        })
+    }
 
+    /// Write config.toml and the main key, then use them.
+    fn commit_config(
+        &mut self,
+        model: &mut SettingsModel,
+        prepared: PreparedConfig,
+    ) -> Result<(), TranslateError> {
+        let cfg_path = self.config_path().to_path_buf();
         // Refuse to overwrite a file that changed underneath us. The
         // window offers an "Open config.toml" button, so editing the
         // file while this is open is an invited workflow — and this
@@ -391,24 +466,25 @@ impl super::ClipApp {
         // before the rename.
         let committer = crate::config_commit::ConfigCommitter::new(
             crate::config_commit::DiskAtomicConfig::guarded(&cfg_path, model.baseline),
-            crate::config_commit::SystemCredentialStore::new(&config_dir),
+            crate::config_commit::SystemCredentialStore::new(self.config_dir()?),
         );
-        let committed = committer.commit(new_cfg, credential)?;
+        let committed = committer.commit(prepared.cfg, prepared.credential)?;
         if let Some(baseline) = committer.store().committed_baseline() {
             model.baseline = baseline;
         }
+        model.overwrite_config = false;
         // What was just written has nothing a rewrite could drop.
         model.backup_note = None;
         let new_cfg = committed.config;
 
-        if let Some((path, glossary)) = new_glossary {
+        if let Some((path, glossary)) = prepared.glossary {
             self.install_glossary(path, glossary);
         }
 
         self.cfg = new_cfg;
-        self.provider = Some(new_provider);
+        self.provider = Some(prepared.provider);
         self.connections_changed();
-        if let Some(templates) = new_templates {
+        if let Some(templates) = prepared.templates {
             self.templates = templates;
         }
         model.api_key.clear();
@@ -443,6 +519,16 @@ impl super::ClipApp {
         self.app_state = super::AppState::Idle;
         self.set_window_visible(ctx, false);
     }
+}
+
+/// The part of a save that lives in config.toml, checked and ready.
+struct PreparedConfig {
+    cfg: crate::config::Config,
+    credential: crate::config_commit::Credential,
+    provider: std::sync::Arc<dyn crate::llm::LlmProvider>,
+    /// Only what `[glossary]` and `[templates]` changed on disk.
+    glossary: Option<(std::path::PathBuf, crate::glossary::Glossary)>,
+    templates: Option<std::sync::Arc<crate::llm::templates::Templates>>,
 }
 
 /// The config Settings' Save commits for the form's `cfg`: the chosen key

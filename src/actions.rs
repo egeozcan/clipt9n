@@ -295,8 +295,50 @@ impl Entry {
         )
     }
 
+    /// Set whether glossary terms are added. Written only where it isn't
+    /// what the action does anyway.
+    pub fn set_glossary(&mut self, on: bool) {
+        self.glossary = None;
+        if self.uses_glossary() != on {
+            self.glossary = Some(on);
+        }
+    }
+
+    /// The shortcut, if it is one that can be registered.
+    pub fn usable_hotkey(&self) -> Option<&ActionHotkey> {
+        self.hotkey.as_ref().filter(|h| h.problem().is_none())
+    }
+
+    /// The same action as one of the user's own, without an id and without
+    /// the shortcut, which can run only one action.
+    pub fn copy(&self, cfg: &Config) -> Self {
+        let kind = self.kind();
+        let mut copy = Self {
+            id: String::new(),
+            name: Some(format!(
+                "{} copy",
+                self.display_name(cfg).trim_end_matches('…')
+            )),
+            does: Some(kind),
+            hotkey: None,
+            glossary: None,
+            output: match self.output {
+                Output::Replace => Output::Copy,
+                output => output,
+            },
+            ..self.clone()
+        };
+        copy.extra.remove("hotkey");
+        if let Some(language) = self.slot().and_then(|n| language_slot(n, cfg)) {
+            copy.language = Some(language.label.clone());
+            copy.code = Some(language.code.clone());
+        }
+        copy.set_glossary(self.uses_glossary());
+        copy
+    }
+
     /// Why the entry itself can't run, whatever the connections are.
-    fn problem(&self) -> Option<String> {
+    pub fn problem(&self) -> Option<String> {
         if self.id.trim().is_empty() {
             return Some("It has no id.".into());
         }
@@ -620,6 +662,17 @@ impl Actions {
         Ok(provider)
     }
 
+    /// Where an action sends, when that isn't the main destination, or why
+    /// it can't send at all.
+    pub fn destination(
+        &self,
+        entry: &Entry,
+        cfg: &Config,
+    ) -> Result<Option<RowDestination>, String> {
+        self.effective_provider(entry, cfg)
+            .map(|provider| row_destination(&provider, &cfg.provider))
+    }
+
     fn broken_connection(&self, kind: &str) -> Option<&str> {
         self.connections.iter().find_map(|item| match item {
             Item::Broken { raw, why } if raw_kind(raw) == Some(kind) => Some(why.as_str()),
@@ -858,6 +911,21 @@ pub enum Problem {
 }
 
 impl Problem {
+    /// The banner about a file that can't be used, for an editor that shows
+    /// another list instead. `disk` is the version it was judged by.
+    pub fn file_conflict(&self, disk: FileBaseline) -> Option<crate::ui::conflict::FileConflict> {
+        let Self::Unreadable { why, standard } = self else {
+            return None;
+        };
+        let mut conflict = crate::ui::conflict::FileConflict::unparseable(disk, FILE, why);
+        conflict.showing = if *standard {
+            "the standard actions"
+        } else {
+            "the last version that worked"
+        };
+        Some(conflict)
+    }
+
     /// One line for the picker and Settings.
     pub fn message(&self) -> String {
         match self {
@@ -967,7 +1035,7 @@ impl Actions {
     pub fn parse(text: &str, dir: &Path, cfg: &Config) -> Result<Self, String> {
         let mut table = text
             .parse::<toml::Table>()
-            .map_err(|e| e.to_string().trim_end().to_string())?;
+            .map_err(|e| syntax_error(text, &e))?;
         let mut list = |key: &str| match table.remove(key) {
             None => Ok(Vec::new()),
             Some(toml::Value::Array(values)) => Ok(values),
@@ -1229,6 +1297,22 @@ fn parse_entry(raw: &toml::Value) -> Result<Entry, String> {
         Some(why) => Err(why),
         None => Ok(entry),
     }
+}
+
+/// "line 3, column 8: expected `]`", without the excerpt the parser draws.
+fn syntax_error(text: &str, error: &toml::de::Error) -> String {
+    let before = error
+        .span()
+        .and_then(|span| text.get(..span.start))
+        .unwrap_or_default();
+    let line = before.matches('\n').count() + 1;
+    let column = before.chars().rev().take_while(|c| *c != '\n').count() + 1;
+    let message = error
+        .message()
+        .trim()
+        .trim_end_matches('.')
+        .replace('\n', ", ");
+    format!("line {line}, column {column}: {message}")
 }
 
 /// A parser message as a sentence.

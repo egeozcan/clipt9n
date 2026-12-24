@@ -80,6 +80,7 @@ fn migrated_views_use_focus_ring_wrappers() {
         "history.rs",
         "setup.rs",
         "settings.rs",
+        "actions.rs",
         "glossary.rs",
         "templates.rs",
         "conflict.rs",

@@ -23,6 +23,7 @@ use clipt9n::ui;
 use clipt9n::ui::prompt::{GlossaryHit, PromptModel, SourceKind};
 use clipt9n::ui::theme::ThemePref;
 use egui::Vec2;
+use egui_kittest::kittest::Queryable;
 use egui_kittest::Harness;
 use zeroize::Zeroizing;
 
@@ -149,6 +150,13 @@ fn render_all_screens() {
 #[ignore]
 fn render_action_lists() {
     render_own_actions();
+}
+
+/// Settings › Actions.
+#[test]
+#[ignore]
+fn render_settings_actions() {
+    render_actions_page();
 }
 
 /// History and Setup only (editor windows migrated to the palette).
@@ -793,6 +801,94 @@ fn settings_model(tab: ui::settings::SettingsTab) -> ui::settings::SettingsModel
         config_path_display: "~/Library/Application Support/dev.egecan.clipt9n/config.toml".into(),
         ..Default::default()
     }
+}
+
+/// Settings at its default size after `act`, in both themes.
+fn shoot_settings_after(
+    name: &str,
+    model: ui::settings::SettingsModel,
+    act: impl Fn(&mut Harness<'_>),
+) {
+    for (pref, theme_name) in [(ThemePref::Dark, "dark"), (ThemePref::Light, "light")] {
+        let mut model = model.clone();
+        let mut h = Harness::builder()
+            .with_size(ui::settings::SETTINGS_INNER_SIZE)
+            .with_pixels_per_point(2.0)
+            .wgpu()
+            .with_context_setup(move |ctx| ui::theme::install_with(ctx, pref))
+            .build_ui(move |ui| {
+                ui::theme::install_with(ui.ctx(), pref);
+                full_window(ui, &mut |ui: &mut egui::Ui| {
+                    let _ = ui::settings::draw(ui, &mut model);
+                });
+            });
+        h.run_steps(3);
+        act(&mut h);
+        h.run_steps(8);
+        let path = out_dir().join(format!("{name}_{theme_name}.png"));
+        h.render().expect("render").save(&path).unwrap();
+        eprintln!("wrote {}", path.display());
+    }
+}
+
+/// The page for a folder holding `files`.
+fn actions_form(files: &[(&str, &str)], cfg: &Config) -> ui::settings::ActionsForm {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, contents) in files {
+        std::fs::write(dir.path().join(name), contents).unwrap();
+    }
+    ui::settings::ActionsForm::new(clipt9n::actions::Actions::load(dir.path(), cfg))
+}
+
+fn render_actions_page() {
+    use ui::settings::SettingsTab;
+    let shoot = |name: &str, model: ui::settings::SettingsModel| {
+        let mut shown: Option<ui::settings::SettingsModel> = None;
+        shoot_editor(name, ui::settings::SETTINGS_INNER_SIZE, move |ui| {
+            let m = shown.get_or_insert_with(|| model.clone());
+            let _ = ui::settings::draw(ui, m);
+        });
+    };
+    let page = |toml: &str, open: Option<usize>| {
+        let mut m = settings_model(SettingsTab::Actions);
+        m.actions = actions_form(&[(clipt9n::actions::FILE, toml)], &m.cfg);
+        if let Some(row) = open {
+            m.actions.open_row(row);
+        }
+        m
+    };
+    let list = actions_toml(14).replacen(
+        "id = \"own-8\"\n",
+        "id = \"own-8\"\ncolour = \"red\"\nhotkey = { modifier = \"cmd\", option = true, \
+         shift = true, key = \"K\" }\noutput = \"replace\"\n",
+        1,
+    );
+    let broken = format!("{list}[[action]]\nid = \"x\"\nname = \"Typo\"\ndoes = \"transalte\"\n");
+    shoot("30_actions_page", page(&broken, None));
+    shoot("30b_actions_standard_open", page(&actions_toml(8), Some(0)));
+    shoot("30c_actions_translate_open", page(&broken, Some(8)));
+    shoot("30d_actions_instruction_open", page(&broken, Some(9)));
+    shoot("30e_actions_broken_open", page(&broken, Some(14)));
+    shoot_settings_after("30h_actions_add_menu", page(&actions_toml(8), None), |h| {
+        h.get_by_label("Add action").click();
+    });
+    shoot_settings_after(
+        "30i_actions_deleted",
+        page(&actions_toml(8), Some(2)),
+        |h| {
+            h.get_by_label("Delete").click();
+        },
+    );
+    use clipt9n::actions::{FILE, LAST_GOOD_FILE};
+    let mut gone = settings_model(SettingsTab::Actions);
+    gone.actions = actions_form(&[(LAST_GOOD_FILE, &list)], &gone.cfg);
+    shoot("30f_actions_gone", gone);
+    let mut unreadable = settings_model(SettingsTab::Actions);
+    unreadable.actions = actions_form(
+        &[(LAST_GOOD_FILE, &list), (FILE, "[[action]\n")],
+        &unreadable.cfg,
+    );
+    shoot("30g_actions_unreadable", unreadable);
 }
 
 fn glossary_entries() -> Vec<GlossaryEntry> {
