@@ -182,15 +182,27 @@ impl Memory {
         self.len() == 0
     }
 
+    /// Another number whenever the user deleted something. Work that began
+    /// before that must not bring anything back.
+    pub fn deletions(&self) -> u64 {
+        self.index().deletions()
+    }
+
     /// Store what a copy taught: the whole text, if it may be stored, and
     /// then its corrected sentences. `again`: the user saw what was stored
     /// for this text and asked for another translation.
-    pub fn remember(&self, mut learned: Vec<Entry>, again: bool, now: i64) {
+    ///
+    /// `since` is [`Self::deletions`] at the time of the copy: nothing is
+    /// stored if the user has deleted something meanwhile.
+    pub fn remember(&self, mut learned: Vec<Entry>, again: bool, now: i64, since: u64) {
         for entry in &mut learned {
             // With a clock that is far behind they would be the first to go.
             entry.used = entry.used.max(self.opened_before.unwrap_or(i64::MIN));
         }
         self.change(|index| {
+            if index.deletions() != since {
+                return Change::default();
+            }
             let mut change = index.remember(learned, again);
             let old = index.prune(self.today(now));
             change.put.retain(|(id, _)| !old.contains(id));

@@ -80,6 +80,10 @@ pub struct PromptModel {
     /// Glossary entries whose source term occurs in the text
     /// (pair-agnostic preview; the translator applies pair scoping).
     pub glossary_hits: Vec<GlossaryHit>,
+    /// Entries of the memory that the marks on the rows stand for.
+    pub saved: Vec<i64>,
+    /// Whether they are used for this text. `None`: there are none.
+    pub earlier: Option<bool>,
     /// Clipboard or selected text.
     pub source_kind: SourceKind,
     /// "Review before copying" — remembered for the session, default off.
@@ -149,6 +153,10 @@ pub enum PromptOutcome {
     Cancel,
     /// The `Held (N)` / "Result ready" control.
     OpenHeld,
+    /// Whether to use what the memory has for this text.
+    UseEarlier(bool),
+    /// Show it in the memory's window.
+    ShowEarlier,
     /// The "Review before copying" checkbox was toggled to this value.
     SetReview(bool),
     /// **Use clipboard text** on the empty fallback picker: load the
@@ -461,6 +469,8 @@ struct Plan {
     screen: Option<CardRows>,
     card: f32,
     glossary_line: bool,
+    /// Height of the line about the memory, 0 without one.
+    earlier: f32,
     dest: f32,
     stacked_dest: bool,
     dest_one_line: bool,
@@ -477,6 +487,11 @@ impl Plan {
             + m::GAP
             + if self.glossary_line {
                 m::GLOSSARY_LINE + m::GAP
+            } else {
+                0.0
+            }
+            + if self.earlier > 0.0 {
+                self.earlier + m::GAP
             } else {
                 0.0
             }
@@ -712,7 +727,14 @@ fn plan(
         preview_lines,
         screen,
         card,
-        glossary_line: level == Compression::Full && !model.glossary_hits.is_empty(),
+        glossary_line: level == Compression::Full
+            && !model.glossary_hits.is_empty()
+            && model.earlier.is_none(),
+        earlier: if level == Compression::Full && model.earlier.is_some() {
+            theme::control_height(ctx)
+        } else {
+            0.0
+        },
         dest,
         stacked_dest,
         dest_one_line,
@@ -1020,8 +1042,12 @@ fn hints(
         return vec![hint("↑ ↓", "choose"), esc];
     }
     let blocked = |at: usize| list.rows[shown[at]].blocked.is_some();
+    // Such a row sends nothing.
+    let has_saved = shown.iter().any(|at| list.rows[*at].saved);
     let send = if digits == 1 && blocked(0) {
         "shows why not"
+    } else if has_saved {
+        "run now"
     } else {
         send
     };
@@ -1053,6 +1079,7 @@ fn hints(
         (true, true) => hints.push(hint("Enter", "runs the first")),
         // There is nothing to run for an empty field.
         (true, false) => {}
+        (false, _) if has_saved => hints.push(hint("Enter", "runs focused")),
         (false, _) => hints.push(hint("Enter", "sends focused")),
     }
     let review = hint("Shift", "hold to review");
@@ -1117,6 +1144,10 @@ fn draw_full(
             ui.add_space(m::GAP);
             if plan.glossary_line {
                 glossary_line(&mut ui, &model.glossary_hits);
+                ui.add_space(m::GAP);
+            }
+            if plan.earlier > 0.0 {
+                earlier_line(&mut ui, model, plan.earlier, out);
                 ui.add_space(m::GAP);
             }
             destination_row(&mut ui, cfg, model, &list, &plan, out);
@@ -1305,6 +1336,34 @@ fn glossary_line(ui: &mut Ui, hits: &[GlossaryHit]) {
     ui.painter()
         .galley(pos2(rect.left() + 22.0, y), galley, p.ink_3);
     resp.widget_info(|| WidgetInfo::labeled(egui::Role::Label, true, &line));
+}
+
+/// Whether to use what the memory has for this text, and what that is.
+fn earlier_line(ui: &mut Ui, model: &PromptModel, height: f32, out: &mut Option<PromptOutcome>) {
+    let row = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), height));
+    let builder = UiBuilder::new()
+        .scope_id(Id::unique("clipt9n.picker.earlier"))
+        .max_rect(row)
+        .layout(Layout::left_to_right(Align::Center));
+    ui.scope_builder(builder, |ui| {
+        ui.set_min_height(height);
+        let mut on = model.earlier == Some(true);
+        let tick = widgets::checkbox(ui, &mut on, "Use earlier translations")
+            .on_hover_text("For this text only");
+        if tick.changed() {
+            *out = Some(PromptOutcome::UseEarlier(on));
+        }
+        // An edited text from the screen would be lost.
+        if on && !model.source_edited {
+            let show = widgets::button(ui, Kind::Ghost, "Show", None);
+            show.widget_info(|| {
+                WidgetInfo::labeled(egui::Role::Button, true, "Show earlier translations")
+            });
+            if show.clicked() {
+                *out = Some(PromptOutcome::ShowEarlier);
+            }
+        }
+    });
 }
 
 fn review_checkbox(
@@ -1822,7 +1881,9 @@ fn row_name(row: &PickerRow) -> String {
         return format!("{}, not available", row.name);
     }
     let mut name = row.name.clone();
-    if let Some(destination) = &row.destination {
+    if row.saved {
+        name.push_str(", uses your saved translation, sends nothing");
+    } else if let Some(destination) = &row.destination {
         name.push_str(&format!(", sends to {}", destination.label));
     }
     if row.review {
@@ -1903,7 +1964,7 @@ pub(crate) fn shortened_galley(
 }
 
 /// One action row: number cap, name, then the marks — `Last used`,
-/// `Review`, where it sends if that is somewhere else, and the muted
+/// `Review`, `Saved` or where it sends if that is somewhere else, and the muted
 /// language code ([`fit_marks`] says what goes when it gets narrow). The
 /// row is a single focusable button.
 fn slot_row(
@@ -2021,9 +2082,15 @@ fn slot_row(
         widgets::paint_icon(ui.painter(), Icon::ChevronRight, r, p.ink_3);
         right -= 14.0 + space::S;
     }
-    // Never left out: where it sends if that is somewhere else, and that it
-    // can't run. The name gives way, down to half of the row.
+    // Never left out: that it sends nothing, or where it sends if that is
+    // somewhere else, and that it can't run. The name gives way, down to half
+    // of the row.
     let pinned = match (blocked, &action.destination) {
+        (None, _) if action.saved => Some(ui.painter().layout_no_wrap(
+            "Saved".to_owned(),
+            FontId::proportional(size::SMALL),
+            p.accent_text,
+        )),
         (Some(_), _) => Some(ui.painter().layout_no_wrap(
             "Not available".to_owned(),
             FontId::proportional(size::SMALL),
@@ -2072,6 +2139,7 @@ fn slot_row(
         right = place(ui, right, g, p.ink_3);
     }
     if let Some(g) = pinned {
+        // The galley has its own color.
         right = place(ui, right, g, p.ink_2);
     }
     // On the focused row (already accent_soft) the pill doubles the tint so
@@ -2134,6 +2202,12 @@ fn slot_row(
     match (blocked, &action.destination) {
         (Some(why), _) => {
             resp.on_hover_text(why);
+        }
+        (None, _) if action.saved => {
+            resp.on_hover_text(format!(
+                "{}\nUses your saved translation, sends nothing",
+                action.name
+            ));
         }
         (None, Some(destination)) => {
             resp.on_hover_text(format!("{}\nSends to {}", action.name, destination.address));

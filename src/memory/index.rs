@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::hash::{BuildHasher, RandomState};
 use std::sync::Arc;
 
+use super::learn::key_of;
 use super::{Entry, Kind};
 
 /// Without use for this long, an entry is deleted.
@@ -40,15 +41,14 @@ impl<'a> Question<'a> {
     }
 
     fn parts(&self) -> (Kind, String, &str, &str, &str) {
-        let source = same_text(self.source);
-        (self.kind, source, self.code, self.label, self.template)
+        (
+            self.kind,
+            key_of(self.source),
+            self.code,
+            self.label,
+            self.template,
+        )
     }
-}
-
-/// The text letter for letter, but without the white space around it and
-/// with one kind of line end.
-fn same_text(text: &str) -> String {
-    text.trim().replace("\r\n", "\n").replace('\r', "\n")
 }
 
 #[derive(Default)]
@@ -61,6 +61,8 @@ pub(super) struct Index {
     next_id: i64,
     closed: bool,
     revision: u64,
+    /// See [`Index::deletions`].
+    deletions: u64,
 }
 
 impl Index {
@@ -103,7 +105,7 @@ impl Index {
         for mut entry in learned {
             if let Some(old) = self.answer(&Question::of(&entry)) {
                 let known = &self.entries[&old];
-                let is_same = same_text(&known.target) == same_text(&entry.target);
+                let is_same = key_of(&known.target) == key_of(&entry.target);
                 let keeps = known.corrected && !entry.corrected && (is_same || !again);
                 if keeps || (is_same && known.corrected == entry.corrected) {
                     let mut known = Entry::clone(known);
@@ -118,7 +120,7 @@ impl Index {
                     // Its sentences came from a result that is replaced.
                     Kind::Whole => change
                         .gone
-                        .extend(self.delete(old).iter().map(|(id, _)| id)),
+                        .extend(self.take_with_sentences(old).iter().map(|(id, _)| id)),
                     Kind::Sentence => {
                         self.take(old);
                         change.gone.push(old);
@@ -151,6 +153,11 @@ impl Index {
 
     /// Delete an entry, and with a whole text its sentences.
     pub fn delete(&mut self, id: i64) -> Vec<(i64, Arc<Entry>)> {
+        self.deletions += 1;
+        self.take_with_sentences(id)
+    }
+
+    fn take_with_sentences(&mut self, id: i64) -> Vec<(i64, Arc<Entry>)> {
         let is_from = |(other, entry): (&i64, &Arc<Entry>)| {
             (*other == id || entry.from == Some(id)).then_some(*other)
         };
@@ -205,8 +212,14 @@ impl Index {
         self.revision
     }
 
+    /// Another number whenever the user deleted something.
+    pub fn deletions(&self) -> u64 {
+        self.deletions
+    }
+
     pub fn clear(&mut self) {
         self.revision += 1;
+        self.deletions += 1;
         self.entries.clear();
         self.asked.clear();
     }

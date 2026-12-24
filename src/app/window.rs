@@ -682,6 +682,7 @@ impl super::ClipApp {
         // A job still retrying must not send anything after Quit.
         self.abort_job();
         self.screen.quit();
+        self.finish_learning();
         self.memory.close();
         self.quitting = true;
         ctx.send_viewport_cmd(ViewportCommand::Close);

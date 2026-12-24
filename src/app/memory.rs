@@ -50,6 +50,15 @@ enum News {
     Event(Event),
 }
 
+/// A moment in the life of what is stored: another one after the user deleted
+/// something, turned the memory off, or opened it again. Work that waited
+/// since before that doesn't bring anything back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Since {
+    round: u64,
+    pub(super) deletions: u64,
+}
+
 /// What Undo brings back.
 struct Deleted {
     entries: Vec<(i64, Arc<Entry>)>,
@@ -230,6 +239,19 @@ impl AppMemory {
         }
     }
 
+    /// The memory, if it can be used now.
+    pub(super) fn get(&self) -> Option<(&Arc<Memory>, Since)> {
+        let MemoryState::On(memory) = &self.state else {
+            return None;
+        };
+        let (round, deletions) = (self.round, memory.deletions());
+        Some((memory, Since { round, deletions }))
+    }
+
+    pub(super) fn since(&self) -> Option<Since> {
+        self.get().map(|(_, since)| since)
+    }
+
     pub(super) fn turn_on(&mut self) {
         if matches!(self.state, MemoryState::Off { .. }) {
             self.begin(Task::TurnOn);
@@ -384,10 +406,20 @@ pub(super) fn now() -> i64 {
 impl super::ClipApp {
     pub(super) fn drain_memory(&mut self) {
         self.memory.drain();
+        if matches!(self.app_state, AppState::ShowingMemory { .. }) {
+            return;
+        }
         // Undo is offered only in the window.
-        if !matches!(self.app_state, AppState::ShowingMemory { .. }) {
-            self.memory.deleted = None;
-            self.memory.notice = None;
+        self.memory.deleted = None;
+        let notice = self.memory.notice.take();
+        if let AppState::ShowingResult { item, .. } = &mut self.app_state {
+            let status = self.memory.status();
+            let refused = match &status {
+                Status::Opening => return,
+                Status::Paused(why) => Some(view::paused(why).to_owned()),
+                _ => notice.map(|notice| view::notice(&notice).1),
+            };
+            item.answered(refused);
         }
     }
 
@@ -438,8 +470,11 @@ impl super::ClipApp {
         let outcome = outcome.filter(|_| self.execute(ctx));
         match outcome {
             Some(MemoryOutcome::Close) => return self.dismiss_history_to_idle(ctx),
-            Some(MemoryOutcome::TurnOn) => self.memory.turn_on(),
-            Some(MemoryOutcome::TurnOff) => self.memory.turn_off(),
+            Some(MemoryOutcome::TurnOn) => self.answer_memory_question(true),
+            Some(MemoryOutcome::TurnOff) => {
+                self.answer_memory_question(false);
+                self.memory.turn_off();
+            }
             Some(MemoryOutcome::TryAgain) => self.memory.begin(Task::Open),
             Some(MemoryOutcome::StartAgain) => self.memory.begin(Task::StartAgain),
             Some(MemoryOutcome::DeleteAll) => self.memory.delete_all(),

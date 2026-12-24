@@ -12,6 +12,7 @@
 
 mod changes;
 mod height;
+mod memory;
 mod place;
 mod tools;
 
@@ -22,6 +23,7 @@ use egui::{Context, Id, Stroke};
 
 pub use changes::Changes;
 pub use height::{source_open, wanted_height, WIDTH};
+pub use memory::{memory_seen, MemoryRow, Says, Seen};
 pub use tools::{Next, Refine, Refinement, Tools, Typed};
 
 use height::{divide, keep_height, source_open_id, Rows, CARD_FRAME};
@@ -57,6 +59,8 @@ pub struct ResultModel {
     pub item_id: u64,
     /// The buttons that work on the result. An original has none.
     pub tools: Option<Tools>,
+    /// What the translation memory does with the text.
+    pub memory: MemoryRow,
 }
 
 /// Banner text for a failed clipboard write (spec §4.4, B7).
@@ -88,6 +92,14 @@ pub enum ResultOutcome {
     Refine(Refinement),
     /// Close the banner.
     CloseNotice,
+    /// Whether to remember the text when it is copied.
+    Remember(bool),
+    /// Send the source of a saved translation after all.
+    TranslateAgain,
+    /// Open the question whether to remember texts.
+    AskAboutMemory,
+    /// The answer to it.
+    TurnMemoryOn(bool),
 }
 
 fn copy_enabled_id() -> Id {
@@ -176,7 +188,10 @@ pub fn draw(ui: &mut egui::Ui, model: &mut ResultModel) -> Option<ResultOutcome>
         );
         clicked = clicked.or(tool);
     });
-    clicked
+    match model.memory.question {
+        true => model.memory.ask(ui.ctx()),
+        false => clicked,
+    }
 }
 
 /// What a letter typed in this pass does: it presses its button, if that is
@@ -216,7 +231,17 @@ fn body(ui: &mut egui::Ui, model: &mut ResultModel, rows: Rows) -> Option<Result
             }
             announce(ui, model, rows);
             card(ui, model, rows);
+            let mut seen = Seen {
+                line: rows.memory,
+                tick: rows.memory && model.memory.has_long_tick(),
+            };
+            if rows.memory {
+                let address = model.tools.as_ref().filter(|_| rows.tools == Shown::All);
+                let address = address.and_then(Tools::address);
+                clicked = clicked.or(model.memory.draw(ui, address));
+            }
             if !rows.source_row {
+                memory::keep_seen(ui.ctx(), seen);
                 return;
             }
             let mut open = source_open(ui.ctx());
@@ -249,6 +274,16 @@ fn body(ui: &mut egui::Ui, model: &mut ResultModel, rows: Rows) -> Option<Result
                 let note = model.tools.as_ref().filter(|tools| {
                     rows.tools == Shown::All && tools.needs_room_for_note(ui.ctx(), full_width)
                 });
+                if model.memory.needs_short_tick(rows.memory) {
+                    // The address of a request can be shortened, but not left
+                    // out.
+                    let least = note.map_or(0.0, |_| tools::LEAST_NOTE);
+                    let width = MemoryRow::short_tick_width(ui.ctx()) + least;
+                    if width <= ui.available_width() {
+                        clicked = clicked.or(model.memory.draw_short_tick(ui));
+                        seen.tick = true;
+                    }
+                }
                 if let Some(tools) = note {
                     tools.note(ui);
                     return toggle.id;
@@ -269,6 +304,7 @@ fn body(ui: &mut egui::Ui, model: &mut ResultModel, rows: Rows) -> Option<Result
                 }
                 toggle.id
             });
+            memory::keep_seen(ui.ctx(), seen);
             let toggle = toggle.inner;
             // Opened just now, it gets its room in the next pass.
             let source = (open && rows.source > 0.0).then(|| {
@@ -537,6 +573,7 @@ mod tests {
             original: false,
             tools: None,
             check: None,
+            memory: Default::default(),
         };
         let mut harness = Harness::builder()
             .with_context_setup(crate::ui::theme::install)
@@ -630,6 +667,7 @@ mod tests {
             original: false,
             tools: None,
             check: None,
+            memory: Default::default(),
         }
     }
 

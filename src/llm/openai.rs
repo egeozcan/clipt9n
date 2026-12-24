@@ -16,6 +16,7 @@ use super::exchange::{exchange, lenient, present, stop_event, Api, Call, Event, 
 use super::{ChatReply, ChatRequest, Learned, LlmProvider, OnEvent};
 use crate::config::ProviderEndpoint;
 use crate::error::TranslateError;
+use crate::memory::{KeyMark, Memory};
 
 pub struct OpenAiCompatibleProvider {
     http: Client,
@@ -259,6 +260,10 @@ impl LlmProvider for OpenAiCompatibleProvider {
 
     fn learned(&self) -> Option<&Learned> {
         Some(&self.learned)
+    }
+
+    fn key_mark(&self, memory: &Memory) -> KeyMark {
+        memory.mark(&self.api_key)
     }
 
     /// One attempt and **no** token cap: o-series models reject

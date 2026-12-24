@@ -8,6 +8,8 @@
 use std::borrow::Cow;
 use std::time::Instant;
 
+use super::memory::Since;
+use super::remember::{Asking, Maker};
 use crate::checks::Finding;
 use crate::diff;
 use crate::translator::Action;
@@ -42,16 +44,26 @@ pub(super) struct Draft {
     pub(super) check_at: Option<Instant>,
     /// Why the service couldn't change the text, until the user goes on.
     pub(super) failure: Option<String>,
+    /// The user doesn't want this text to be remembered.
+    pub(super) unticked: bool,
+    /// The tick for it was on, and on screen, when they last saw the text.
+    /// It counts until they delete something from the memory.
+    pub(super) ticked: Option<Since>,
+    /// The question whether to remember texts was on screen, unanswered.
+    pub(super) asked: bool,
+    pub(super) asking: Option<Asking>,
     session: EditorSession,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub(super) struct Version {
     pub(super) text: String,
     /// The version it was made from, numbered like [`Draft::shown`].
     pub(super) made_from: usize,
     /// What the service was asked for ("Shorter"). `None`: the user wrote it.
     pub(super) refined: Option<String>,
+    /// Who translated the source again, if it is that.
+    translated: Option<Maker>,
     /// What was changed is marked while it is on screen.
     marks: bool,
     /// What looks damaged in it. `None`: the same as in the version it was
@@ -70,6 +82,9 @@ pub(super) fn editable(text: &str) -> Cow<'_, str> {
         text.into()
     }
 }
+
+/// What [`Draft::translated`] is called.
+const NEW_TRANSLATION: &str = "New translation";
 
 /// If more than this share of the words changed, it is rather a new text.
 const NEW_TEXT: f32 = 0.5;
@@ -180,6 +195,7 @@ impl Draft {
             text,
             made_from,
             refined,
+            translated: None,
             marks,
             findings,
             order_before: std::mem::replace(&mut self.order, self.visits.clone()),
@@ -198,6 +214,26 @@ impl Draft {
     pub(super) fn refined(&mut self, text: String, refinement: &str, findings: Vec<Finding>) {
         self.push(text, Some(refinement.into()), false, Some(findings));
         self.typed = false;
+    }
+
+    /// `maker` translated the source again.
+    pub(super) fn translated(&mut self, text: String, maker: Maker, findings: Vec<Finding>) {
+        self.refined(text, NEW_TRANSLATION, findings);
+        if let Some(newest) = self.newer.last_mut() {
+            newest.translated = Some(maker);
+        }
+    }
+
+    /// The translation that the shown version is or was edited from, and who
+    /// made it, if that wasn't the first result. `None` if the service
+    /// changed the text on the way.
+    pub(super) fn translation(&self) -> Option<(usize, Option<&Maker>)> {
+        let from = self.edited_from();
+        let Some(at) = from.checked_sub(1) else {
+            return Some((0, None));
+        };
+        let maker = self.newer[at].translated.as_ref()?;
+        Some((from, Some(maker)))
     }
 
     /// Close the editor. An edit that was taken back leaves no version.

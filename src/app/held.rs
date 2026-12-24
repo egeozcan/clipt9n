@@ -29,6 +29,7 @@ use crate::ui::result::{BEFORE_REPLACEMENT, COPY_FAILED};
 
 use super::draft::Draft;
 use super::pure;
+use super::remember::{Asking, Maker, Saved};
 use super::AppState;
 
 /// What the clipboard looked like when the source was captured. Before an
@@ -82,6 +83,12 @@ pub(super) struct Job {
     /// What is finished of a long text. Every copy of the job shares it, so
     /// a retry sends only the rest.
     pub(super) parts: Arc<JobParts>,
+    /// Who translates it. Set when it is sent.
+    pub(super) maker: Option<Maker>,
+    /// The memory has the translation, and nothing is sent.
+    pub(super) saved: Option<Saved>,
+    /// It translates the source of a result again.
+    pub(super) again: bool,
 }
 
 /// What a job sends, and what the windows call it.
@@ -128,6 +135,9 @@ impl Job {
             remember: !matches!(run.intent, Intent::EnterCustom),
             replaces: false,
             parts: Arc::default(),
+            maker: None,
+            saved: None,
+            again: false,
         }
     }
 
@@ -293,7 +303,7 @@ pub(super) enum HeldKind {
         /// as its banner whenever the result is reopened from Held work.
         reason: Option<String>,
         /// What the user made of `text`.
-        draft: Draft,
+        draft: Box<Draft>,
         /// What looks damaged in `text`; the versions in `draft` have their
         /// own. The user sees that before the text goes anywhere, and
         /// `reason` doesn't replace it.
@@ -316,7 +326,7 @@ impl HeldKind {
         Self::Result {
             text: result.text,
             reason,
-            draft: Draft::default(),
+            draft: Box::default(),
             findings: result.findings,
         }
     }
@@ -361,6 +371,21 @@ impl HeldWork {
     /// Whether its text is open for editing.
     pub(super) fn is_edited_now(&self) -> bool {
         matches!(&self.kind, HeldKind::Result { draft, .. } if draft.editing)
+    }
+
+    /// The memory is on after the question, or `refused` says why not.
+    pub(super) fn answered(&mut self, refused: Option<String>) {
+        if let HeldKind::Result { draft, .. } = &mut self.kind {
+            if draft.asking == Some(Asking::TurningOn) {
+                draft.asking = None;
+                draft.failure = refused;
+            }
+        }
+    }
+
+    /// Whether the user is asked if texts are to be remembered.
+    pub(super) fn asks(&self) -> bool {
+        matches!(&self.kind, HeldKind::Result { draft, .. } if draft.asking.is_some())
     }
 
     pub(super) fn can_retry(&self) -> bool {
@@ -446,7 +471,9 @@ pub(super) fn blur_action(state: &AppState, source: SourceKind) -> BlurAction {
             custom_draft: Some(_),
             ..
         } => BlurAction::Stay,
-        AppState::ShowingResult { item, .. } if item.is_edited_now() => BlurAction::Stay,
+        AppState::ShowingResult { item, .. } if item.is_edited_now() || item.asks() => {
+            BlurAction::Stay
+        }
         AppState::ConfirmingSize {
             retry_of: Some(_), ..
         }
@@ -669,7 +696,7 @@ impl super::ClipApp {
     /// retried so a retry updates that item in place.
     pub(super) fn held_item(&mut self, job: Job, mut kind: HeldKind) -> HeldWork {
         if let HeldKind::Result { text, draft, .. } = &mut kind {
-            *draft = Draft::new(&job.action, &job.source_text, text);
+            **draft = Draft::new(&job.action, &job.source_text, text);
         }
         let id = match job.held_id {
             Some(id) => id,
@@ -684,6 +711,7 @@ impl super::ClipApp {
         self.finish_check(&mut item);
         if let HeldKind::Result { text, draft, .. } = &mut item.kind {
             draft.close_editor(text);
+            draft.asking = None;
         }
         if let Some(existing) = self.held.iter_mut().find(|h| h.id == item.id) {
             *existing = item;
@@ -1208,6 +1236,7 @@ impl super::ClipApp {
         match self.desktop_io.write_clipboard(text) {
             Ok(()) => {
                 self.accept_terms(&item);
+                self.learn_from(&item);
                 let job = &item.job;
                 let notified = if matches!(item.kind, HeldKind::Original) {
                     crate::notify::original_copied(&job.action_label)

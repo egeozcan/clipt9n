@@ -115,7 +115,7 @@ impl Folder {
     fn with(entries: Vec<Entry>) -> Self {
         let folder = Self::new();
         let (memory, _) = folder.turn_on();
-        memory.remember(entries, false, NOW);
+        memory.remember(entries, false, NOW, memory.deletions());
         close(&memory);
         folder
     }
@@ -231,7 +231,12 @@ fn turned_off_it_keeps_the_entries_and_leaves_the_keychain_alone() {
     let (memory, events) = folder.opened();
     memory.turn_off();
     assert!(memory.is_empty(), "nothing is found from the click on");
-    memory.remember(vec![corrected("Zu spät.", "Too late.")], false, NOW);
+    memory.remember(
+        vec![corrected("Zu spät.", "Too late.")],
+        false,
+        NOW,
+        memory.deletions(),
+    );
     assert!(memory.is_empty(), "and nothing is taken");
     assert_eq!(events.recv_timeout(LONG), Ok(Event::Off { stored: 3 }));
 
@@ -277,12 +282,12 @@ fn the_file_tells_no_word_and_no_address() {
     let mut whole = contract().remove(0);
     whole.replaced = vec![("lease".into(), "tenancy".into())];
     whole.sent_to = Some("api.example.com".into());
-    memory.remember(vec![whole], false, NOW);
+    memory.remember(vec![whole], false, NOW, memory.deletions());
     let id = memory.entries()[0].0;
     memory.used(id, NOW + 1);
-    memory.remember(contract(), false, NOW);
+    memory.remember(contract(), false, NOW, memory.deletions());
     memory.delete(id);
-    memory.remember(contract(), false, NOW);
+    memory.remember(contract(), false, NOW, memory.deletions());
     close(&memory);
 
     assert!(crate::platform::owner_only_permissions_are_enforced_for_test(&folder.path).unwrap());
@@ -421,7 +426,7 @@ fn one_start_with_a_wrong_clock_deletes_nothing() {
     memory.used(memory.entries()[0].0, 0);
     let mut new = corrected("Neu.", "New.");
     (new.created, new.used) = (0, 0);
-    memory.remember(vec![new], false, 0);
+    memory.remember(vec![new], false, 0, memory.deletions());
     close(&memory);
     assert_eq!(left_at(&folder, NOW + 2), 4);
     assert_eq!(left_at(&folder, NOW + 3), 4);
@@ -439,12 +444,22 @@ fn an_id_is_never_used_twice() {
     memory.delete(last);
     close(&memory);
     let (memory, events) = folder.opened();
-    memory.remember(vec![corrected("Neu.", "New.")], false, NOW);
+    memory.remember(
+        vec![corrected("Neu.", "New.")],
+        false,
+        NOW,
+        memory.deletions(),
+    );
     let new = memory.entries()[0].0;
     assert!(new > last);
     memory.delete_all();
     assert_eq!(events.recv_timeout(LONG), Ok(Event::AllDeleted));
-    memory.remember(vec![corrected("Neuer.", "Newer.")], false, NOW);
+    memory.remember(
+        vec![corrected("Neuer.", "Newer.")],
+        false,
+        NOW,
+        memory.deletions(),
+    );
     assert!(memory.entries()[0].0 > new);
     close(&memory);
 }
@@ -503,7 +518,12 @@ fn a_translation_against_a_term_of_today_is_not_offered() {
 fn start_again(folder: &Folder) {
     let begun = Memory::start_again(&folder.path, folder.keys(), NOW, events().0).unwrap();
     assert!(begun.is_empty());
-    begun.remember(vec![corrected("Neu.", "New.")], false, NOW);
+    begun.remember(
+        vec![corrected("Neu.", "New.")],
+        false,
+        NOW,
+        begun.deletions(),
+    );
     close(&begun);
     assert_eq!(folder.stored(), ["Neu."]);
     assert_eq!(folder.keys.ids().len(), 1, "the old key is deleted");
@@ -602,7 +622,12 @@ fn a_change_that_can_not_be_written_stops_the_memory() {
     folder
         .sql("CREATE TRIGGER full BEFORE INSERT ON entries BEGIN SELECT RAISE(ABORT, 'full'); END");
     let (memory, events) = folder.opened();
-    memory.remember(vec![corrected("Neu.", "New.")], false, NOW);
+    memory.remember(
+        vec![corrected("Neu.", "New.")],
+        false,
+        NOW,
+        memory.deletions(),
+    );
     let failed = events.recv_timeout(LONG).unwrap();
     assert!(
         matches!(failed, Event::Failed(MemoryError::File(_))),
@@ -637,6 +662,29 @@ fn deleting_undone_and_done_again_leaves_no_sentence() {
     assert!(folder.stored().is_empty());
 }
 
+/// The user copied a text, and deleted something while it was looked at.
+#[test]
+fn nothing_comes_back_after_deleting() {
+    let folder = Folder::with(contract());
+    let (memory, _) = folder.opened();
+    let id = memory.entries()[0].0;
+    for delete in [
+        |memory: &Memory, id| drop(memory.delete(id)),
+        |memory: &Memory, _| memory.delete_all(),
+    ] {
+        let before = memory.deletions();
+        delete(&memory, id);
+        let left = memory.len();
+        memory.remember(contract(), false, NOW, before);
+        assert_eq!(memory.len(), left);
+        assert_ne!(memory.deletions(), before);
+    }
+    let deletions = memory.deletions();
+    memory.remember(contract(), false, NOW, deletions);
+    assert_eq!(memory.len(), contract().len());
+    assert_eq!(memory.deletions(), deletions, "storing isn't deleting");
+}
+
 #[test]
 fn delete_all_takes_the_key_along() {
     let folder = Folder::with(contract());
@@ -650,7 +698,12 @@ fn delete_all_takes_the_key_along() {
         !memory.mark("sk-1").same(&mark),
         "it depends on the new key"
     );
-    memory.remember(vec![corrected("Neu.", "New.")], false, NOW);
+    memory.remember(
+        vec![corrected("Neu.", "New.")],
+        false,
+        NOW,
+        memory.deletions(),
+    );
     close(&memory);
 
     let new = folder.keys.ids();
@@ -698,7 +751,12 @@ fn delete_all_does_not_wait_for_the_keychain() {
     assert!(matches!(memory.mark("sk-1"), KeyMark::Unknown));
 
     // What is copied meanwhile is stored when there is a key.
-    memory.remember(vec![corrected("Neu.", "New.")], false, NOW);
+    memory.remember(
+        vec![corrected("Neu.", "New.")],
+        false,
+        NOW,
+        memory.deletions(),
+    );
     drop(asks);
     close(&memory);
     assert_eq!(folder.stored(), ["Neu."]);
@@ -874,7 +932,7 @@ fn what_another_clipt9n_stored_meanwhile_is_not_overwritten() {
                 std::thread::sleep(Duration::from_millis(1));
             }
             let theirs = begin(&folder.path, folder.keys(), NOW, events().0).unwrap();
-            theirs.remember(contract(), false, NOW);
+            theirs.remember(contract(), false, NOW, theirs.deletions());
             close(&theirs);
             drop(asks);
             let ours = ours.join().unwrap();
@@ -930,7 +988,7 @@ fn killed_while_it_was_turned_on_it_can_be_turned_on() {
             assert_eq!(folder.off(), 0, "{step}");
         }
         let (memory, _) = folder.turn_on();
-        memory.remember(contract(), false, NOW);
+        memory.remember(contract(), false, NOW, memory.deletions());
         close(&memory);
         assert_eq!(folder.stored().len(), 3, "{step}");
     }

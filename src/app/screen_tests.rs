@@ -9,7 +9,6 @@ use std::time::{Duration, Instant};
 use global_hotkey::{GlobalHotKeyEvent, HotKeyState};
 
 use super::channels::HotkeyAction;
-use super::draft::Draft;
 use super::flow_tests::{frame, frame_focus, held_kinds, key_event, native_close, new_app, tab_to};
 use super::held::{blur_action, BlurAction, ClipboardMark, HeldKind, HeldWork};
 use super::keys::KeyRest;
@@ -1440,7 +1439,7 @@ fn a_screen_text_survives_a_click_elsewhere() {
             text: "done".into(),
             reason: None,
             findings: Vec::new(),
-            draft: Draft::default(),
+            draft: Box::default(),
         },
     };
     let retry = AppState::ConfirmingSize {
@@ -2074,7 +2073,7 @@ fn held_result() -> HeldWork {
             text: "done".into(),
             reason: None,
             findings: Vec::new(),
-            draft: Draft::default(),
+            draft: Box::default(),
         },
     }
 }

@@ -189,6 +189,7 @@ fn review(findings: &[Finding], banner: Option<&str>) -> ResultModel {
         item_id: 1,
         original: false,
         tools: None,
+        memory: Default::default(),
     }
 }
 

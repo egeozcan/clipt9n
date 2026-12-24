@@ -265,7 +265,7 @@ fn translations(n: usize) -> String {
 }
 
 /// Why it is paused, for the user. The details are in the log.
-fn paused(why: &MemoryError) -> &'static str {
+pub fn paused(why: &MemoryError) -> &'static str {
     match why {
         MemoryError::InUse => "Paused: another clipt9n is using it.",
         MemoryError::Keychain(_) => {
@@ -288,7 +288,8 @@ fn paused(why: &MemoryError) -> &'static str {
     }
 }
 
-fn notice(notice: &Notice) -> (Tone, String) {
+/// What a notice says.
+pub fn notice(notice: &Notice) -> (Tone, String) {
     match notice {
         Notice::Refused(Attempt::TurnOff, MemoryError::InUse) => (
             Tone::Bad,

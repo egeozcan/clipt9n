@@ -140,7 +140,7 @@ Worst case: Source open, a memory line, and a check banner whose long German ter
 
 **The test:** for every height from 200 to 760 pt, widths 416 and 520, no banner / copy failed / check / both, Source open or
 closed, the list of findings open, from Part B on also with a memory line: *if Copy is on in today's layout, it is on in the new one*. As arithmetic it holds in
-all 17,920 cases; A5 runs it on the real layout, for every eighth height.
+all 17,920 cases; A5 runs it on the real layout, for every eighth height, and B4 compares it with and without a memory line.
 
 ## 3. Part B: what the user sees
 
@@ -150,16 +150,25 @@ One line, first match wins:
 
 | When | Text |
 |---|---|
-| Served from memory | `Your saved translation from 12 December. Nothing was sent.` · `Translate again` |
+| Served from memory | `Your saved translation, stored 2 d ago. Nothing was sent.` · `Translate again` (narrow: `Saved translation. Nothing was sent.`) |
 | Examples were sent | `Sent with 2 earlier corrections.` · `Show` (each with `Forget`) |
 | Text has a credential word or value | `Not remembered: may contain a password or key` |
+| The user just said yes to the question of 3.2 | `Turning it on…`; if that fails, the reason as a notice above the text |
 | A glossary suggestion fits this source | `You often change “contract” to “agreement”.` · `Add to glossary…` · `Dismiss` |
 | Memory on, this copy would be remembered | `☑ Remember this translation` (unticking counts for this result only) |
 | Memory off, text was edited, question still open | `Remember the texts you copy here?` · `How it works…` |
 
 **Nothing is stored without a visible tick.** When another line has the place and this copy would be remembered, a short
 `☑ Remember` stands in the Source row, also when a small screen hides the line. It never stands beside
-`Not remembered: …`. A copy from the held list is stored only if the tick was on in Review.
+`Not remembered: …`. A copy from the held list is stored only if the tick was on in Review, and only if the user has not
+deleted anything or turned the memory off since: nothing that was deleted comes back that way.
+
+While the text is edited, the line takes only what everything above the text leaves over, and nothing moves when it comes or
+goes: a password can appear with any key.
+
+`Translate again` sends the source, so it is there only together with the address it sends to. The new translation is
+another version of the same text (`B` goes back to the saved one), and copying it replaces the entry. A saved translation that
+the user edits keeps the connection, key mark and template of the entry: that service made the wording.
 
 ### 3.2 The question
 
@@ -174,7 +183,9 @@ It comes when the user has just corrected a translation; Enter still copies. `Ho
 > in the menu.
 > `Not now` `Turn on`
 
-- `Not now`, or three times ignored: never asked again.
+- `Not now`, Esc, a click beside it, or using the switch in the window: never asked again. The same after three copies with
+  the line on screen (`memory_question` in `state.toml`, 0 to 3).
+- `Turn on` also counts for the text in Review: it gets its tick as soon as the memory is open.
 - Keychain not available: `Your system's keychain isn't available, so translations can't be stored encrypted. Memory stays
   off.` There is no unencrypted fallback.
 - Nothing is imported from History. Not asked when History is off or stores no text.
@@ -233,8 +244,11 @@ Settings while memory is on, a line there says `Translation memory is still on (
 | Size question | – | `Also sends 2 earlier corrections.` |
 | Problem, retry line | – | `Retry Translate to Deutsch, sends to api.anthropic.com, with 2 earlier corrections` |
 
-The picker line replaces the glossary line, which folds into its `Glossary 3` pill. A `Saved` row copies at once, with
-today's clipboard check, History entry and notification; with Shift it opens Review. Replace-in-place, action shortcuts and
+The picker line replaces the glossary line, which folds into its `Glossary 3` pill; in a window that is too short it goes, the
+marks stay. A `Saved` row copies at once, with today's clipboard check, History entry and notification; with Shift it opens
+Review, and also if the entry is corrected but without `replaced`: then the user changed more than the wording, maybe a name or
+a number that was right on that day only. If the entry is deleted before the row is picked, nothing is sent and the picker says
+so. With a `Saved` row the footer says `run now` and `runs focused`, not `send now`. Replace-in-place, action shortcuts and
 the command line use neither, because they show nothing beforehand.
 
 ## 4. What is stored, sent and kept
@@ -253,11 +267,10 @@ Texts and terms never go into logs or notifications.
 **To whom.** An entry carries the `ConnectionId` of its request **and a mark of the API key**. `ConnectionId` holds only the
 place of the key (`config.rs:289`): replace a private key by a company key in the same keychain item, and it is unchanged.
 The mark is Argon2id over the API key, salted with the memory key, 16 bytes, stored only in the encrypted entry. Minimal
-settings are enough (8 KiB, one pass), because API keys are random and the salt is secret. For the main provider it is
-computed in the background when the memory opens, on Save, and when memory is turned on; for an action's own connection by
-the worker that reads its key. On Save the old mark becomes unknown at once, before the new one is computed. An unknown mark
-matches nothing, not even another unknown one, so until then only examples are missing. A service without a key gets the mark
-of an empty key.
+settings are enough (8 KiB, one pass), because API keys are random and the salt is secret. The provider that made the
+translation computes it (`LlmProvider::key_mark`), and Review keeps that provider until the text is copied: Settings may have
+another key by then. An unknown mark matches nothing, not even another unknown one: then only examples are missing. A service
+without a key gets the mark of an empty key.
 
 | Entry made with | New request to | Sent? |
 |---|---|---|
@@ -523,7 +536,9 @@ pub fn spoken(diff: &Diff<'_>) -> String;    // without the heading, which the v
 #[derive(Default, Clone)]
 pub struct Draft { pub newer: Vec<Version>, pub shown: usize, left: Option<usize>, pub changes: bool, pub editing: bool,
                    session: EditorSession }
-// `newer` only grows, except that an edit that was taken back leaves no version; 0 = the first result. Part B adds `remember: Option<bool>`: None = no tick was shown
+// `newer` only grows, except that an edit that was taken back leaves no version; 0 = the first result. Part B adds
+// `unticked: bool`, `ticked: Option<Since>` (the tick was on, and on screen; `Since` is another one after deleting, turning off
+// or opening the memory), `asked: bool` and `asking: Option<Asking>` for the question; `Version` gains `translated: Option<Maker>`
 pub struct Version { pub text: String, pub made_from: usize, pub refined: Option<String>, findings: Option<Vec<Finding>> }
 // findings: None = those of `made_from`. With native-selection also html.
 // src/app/recheck.rs: which findings about a text are still true after a change by the user or by the service
@@ -579,7 +594,9 @@ impl Memory {
     pub fn find(&self, text: &str, rows: &[Row<'_>], glossary: &Glossary) -> Vec<Option<Found>>;
     pub fn get(&self, id: i64) -> Option<Arc<Entry>>;         // None if deleted meanwhile
     pub fn entries(&self) -> Vec<(i64, Arc<Entry>)>;          // latest first
-    pub fn remember(&self, learned: Vec<Entry>, again: bool, now: i64);   // ≤ 40 per copy; `again`: after Translate again
+    // ≤ 40 per copy; `again`: after Translate again; stores nothing if `deletions()` isn't `since` any more
+    pub fn remember(&self, learned: Vec<Entry>, again: bool, now: i64, since: u64);
+    pub fn deletions(&self) -> u64;                           // another number whenever the user deleted something
     pub fn used(&self, id: i64, now: i64);
     pub fn delete(&self, id: i64) -> Vec<(i64, Arc<Entry>)>;  // the text and its sentences
     pub fn restore(&self, deleted: Vec<(i64, Arc<Entry>)>);   // Undo: same ids
@@ -605,6 +622,7 @@ pub enum MemoryState { Off { stored: usize }, Opening, On(Arc<Memory>), Paused(M
   deleted entry can't be used while the disk is slow, and the window never waits. If a change can't be written, the memory
   stops (`Event::Failed`, shown as paused with the reason and `Try again`): what the file holds is certain only when it is
   opened again. Nothing is found or stored until then.
+- **What a copy teaches** takes up to 0.2 s and is worked out on a thread of its own (`clipt9n-learn`); quitting waits for it.
 - **Undo keeps the ids,** so that `from` still links sentences to their text. With new ids, deleting the text again
   would leave its sentences behind, and they could still be sent.
 - Entries are decrypted once into memory with an n-gram map; a sentence visits about 17,000 postings at 2,000 entries.

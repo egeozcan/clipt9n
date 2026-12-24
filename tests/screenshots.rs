@@ -736,6 +736,7 @@ fn render_transient_windows() {
         item_id: 1,
         original: false,
         tools: None,
+        memory: Default::default(),
     };
     shoot_themed("05_review", Vec2::new(520.0, 380.0), {
         let rm = rm.clone();
@@ -1031,6 +1032,23 @@ fn render_own_actions() {
         size,
         picker(cfg.clone(), model.clone(), None),
     );
+    // Two rows have a saved translation.
+    for (name, compact) in [
+        ("23_picker_saved", false),
+        ("23b_picker_saved_compact", true),
+    ] {
+        let mut cfg = Config::default();
+        if compact {
+            cfg.ui.density = "compact".into();
+        }
+        let mut model = with_actions(&actions_toml(9), &cfg, 1);
+        model.earlier = Some(true);
+        for row in &mut model.actions[..2] {
+            row.saved = true;
+        }
+        let size = ui::prompt::picker_size(&mctx, &cfg, &model);
+        shoot_themed(name, size, picker(cfg, model, None));
+    }
     model.notice = model.actions[0].blocked.clone();
     shoot_themed(
         "21b_actions_why",
@@ -1647,6 +1665,47 @@ fn render_review() {
     ] {
         for (narrow, width) in [("", 520.0), ("_416", 416.0)] {
             let model = model.clone();
+            shoot_themed(
+                &format!("{name}{narrow}"),
+                Vec2::new(width, 420.0),
+                move |ui| {
+                    let _ = ui::result::draw(ui, &mut model.clone());
+                },
+            );
+        }
+    }
+
+    // What the memory says.
+    let remembers = |says, tick, question| ui::result::MemoryRow {
+        says,
+        tick,
+        question,
+    };
+    let stored = "2 d ago".into();
+    let saved = ui::result::Says::Saved { stored };
+    for (name, memory) in [
+        ("51_remember", remembers(None, Some(true), false)),
+        ("52_saved", remembers(Some(saved.clone()), None, false)),
+        ("53_saved_edited", remembers(Some(saved), Some(true), false)),
+        (
+            "54_secret",
+            remembers(Some(ui::result::Says::Secret), None, false),
+        ),
+        (
+            "55_asks",
+            remembers(Some(ui::result::Says::Ask), None, false),
+        ),
+        (
+            "56_question",
+            remembers(Some(ui::result::Says::Ask), None, true),
+        ),
+    ] {
+        for (narrow, width) in [("", 520.0), ("_416", 416.0)] {
+            let model = ResultModel {
+                action_label: "Translate to English".into(),
+                memory: memory.clone(),
+                ..base.clone()
+            };
             shoot_themed(
                 &format!("{name}{narrow}"),
                 Vec2::new(width, 420.0),

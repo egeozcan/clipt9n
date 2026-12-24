@@ -250,6 +250,7 @@ fn other_transient_views_never_overlap() {
         item_id: 1,
         original: false,
         tools: None,
+        memory: Default::default(),
     };
     check_view("review", 380.0, move |ui| {
         let _ = ui::result::draw(ui, &mut rm.clone());

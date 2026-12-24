@@ -84,6 +84,8 @@ pub enum Typed {
 }
 
 const PREVIOUS: &str = "Previous version";
+/// Room for a shortened [`Tools::note`].
+pub(super) const LEAST_NOTE: f32 = 150.0;
 
 struct Entry {
     id: Id,
@@ -254,6 +256,14 @@ impl Tools {
         match &self.refine {
             Refine::To(origin) => ("Sends to ", origin),
             Refine::Off(why) => ("", why),
+        }
+    }
+
+    /// Where requests go, if they can be made.
+    pub(super) fn address(&self) -> Option<&str> {
+        match &self.refine {
+            Refine::To(origin) => Some(origin),
+            Refine::Off(_) => None,
         }
     }
 

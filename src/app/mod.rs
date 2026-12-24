@@ -36,10 +36,14 @@ mod pure;
 mod recheck;
 #[cfg(test)]
 mod refine_tests;
+mod remember;
+#[cfg(test)]
+mod remember_tests;
 mod replace;
 mod review;
 #[cfg(test)]
 mod review_tests;
+mod saved;
 mod screen;
 #[cfg(test)]
 mod screen_tests;
@@ -477,6 +481,10 @@ pub struct ClipApp {
     size_confirm_seq: u64,
     /// The open Review window, for its height.
     review_window: Option<review::ReviewWindow>,
+    /// Whether the text in Review can be remembered.
+    judged: Option<remember::Judged>,
+    /// The thread that learns from the last copy.
+    learning: Option<std::thread::JoinHandle<()>>,
 
     /// Whether the user has reduced motion enabled at OS level. Queried
     /// once at construction; the translating overlay reads this to decide
@@ -710,6 +718,8 @@ impl ClipApp {
             last_translation_at: None,
             size_confirm_seq: 0,
             review_window: None,
+            judged: None,
+            learning: None,
             reduced_motion,
             pending_preview: false,
             previous_app_pid: None,
@@ -911,7 +921,9 @@ impl ClipApp {
                     action_label,
                     overlay_label,
                 };
-                self.dispatch_translate(ctx, &run, request);
+                if !self.pick_saved(ctx, position, &run, &request) {
+                    self.dispatch_translate(ctx, &run, request);
+                }
             }
             pure::Intent::EnterCustom => {
                 // Checkbox value, or on when Shift was held.

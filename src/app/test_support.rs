@@ -613,6 +613,8 @@ pub(super) fn test_app(glossary_path: PathBuf) -> super::ClipApp {
         last_translation_at: None,
         size_confirm_seq: 0,
         review_window: None,
+        judged: None,
+        learning: None,
         reduced_motion: false,
         pending_preview: false,
         previous_app_pid: None,

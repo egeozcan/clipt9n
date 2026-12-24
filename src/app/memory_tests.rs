@@ -81,7 +81,8 @@ impl Rig {
         for entry in &mut entries {
             (entry.created, entry.used) = (now, now);
         }
-        self.memory().remember(entries, false, now);
+        self.memory()
+            .remember(entries, false, now, self.memory().deletions());
     }
 
     fn status(&self) -> Status {
@@ -366,7 +367,12 @@ fn turned_off_it_keeps_the_texts_until_they_are_deleted() {
     rig.push(SWITCH);
     assert_eq!(rig.status(), Status::Off { stored: 2 });
     // Something that still holds it finds nothing and stores nothing.
-    memory.remember(vec![corrected("Frist", "Notice")], false, memory::now());
+    memory.remember(
+        vec![corrected("Frist", "Notice")],
+        false,
+        memory::now(),
+        memory.deletions(),
+    );
     assert!(memory.is_empty());
     assert!(memory.close(LONG));
 
