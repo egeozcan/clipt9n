@@ -1,0 +1,6 @@
+[]
+New document	Ctrl+N
+Open recent	>»
+FA Save acopy...	Ctrl+Shift+S
+& Print	Ctrl+P
+Close window	Alt+F4

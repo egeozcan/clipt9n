@@ -55,6 +55,7 @@ fn install_menu_handler(ctx: &egui::Context) {
 /// in `app.rs::drain_tray_events` references them too — no string
 /// literal duplication.
 pub const ID_TRANSLATE: &str = "clipt9n.translate";
+pub const ID_SCREEN: &str = "clipt9n.screen";
 pub const ID_HISTORY: &str = "clipt9n.history";
 pub const ID_GLOSSARY_EDIT: &str = "clipt9n.glossary.edit";
 pub const ID_GLOSSARY_OPEN: &str = "clipt9n.glossary.open";
@@ -73,18 +74,14 @@ pub const ID_JOB_SHOW: &str = "clipt9n.job.show";
 pub const ID_JOB_CANCEL: &str = "clipt9n.job.cancel";
 /// "Held work (N)…": open the held-work list.
 pub const ID_HELD: &str = "clipt9n.held";
-/// "Copy last replaced text" (only after a replacement).
-pub const ID_REPLACED_COPY: &str = "clipt9n.replaced.copy";
 
 /// Live work the tray mirrors at the top of its menu (plan §5): a job in
-/// flight ("Translating… — Show" / "Cancel translation"), held work
-/// ("Held work (N)…") and the original of the last replacement.
+/// flight ("Translating… — Show" / "Cancel translation") and held work
+/// ("Held work (N)…").
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct TrayActivity {
     pub translating: bool,
     pub held: usize,
-    /// The text before the last replacement is still at hand.
-    pub replaced: bool,
 }
 
 impl TrayActivity {
@@ -98,9 +95,6 @@ impl TrayActivity {
         }
         if self.held > 0 {
             items.push((ID_HELD, format!("Held work ({})…", self.held)));
-        }
-        if self.replaced {
-            items.push((ID_REPLACED_COPY, "Copy last replaced text".to_string()));
         }
         items
     }
@@ -234,6 +228,13 @@ impl TrayHandle {
         menu.append(&MenuItem::with_id(
             ID_TRANSLATE,
             "Translate clipboard",
+            true,
+            None,
+        ))
+        .map_err(menu_err)?;
+        menu.append(&MenuItem::with_id(
+            ID_SCREEN,
+            crate::ui::screen_text::START,
             true,
             None,
         ))
@@ -546,7 +547,7 @@ mod tests {
         assert!(TrayActivity::default().items().is_empty());
         let running = TrayActivity {
             translating: true,
-            ..Default::default()
+            held: 0,
         };
         assert_eq!(
             running.items(),
@@ -556,31 +557,23 @@ mod tests {
             ]
         );
         let held = TrayActivity {
+            translating: false,
             held: 2,
-            ..Default::default()
         };
         assert_eq!(held.items(), vec![(ID_HELD, "Held work (2)…".to_string())]);
         let both = TrayActivity {
             translating: true,
             held: 1,
-            ..Default::default()
         };
         assert_eq!(both.items().len(), 3);
         assert_eq!(both.items()[2].0, ID_HELD);
-        let replaced = TrayActivity {
-            replaced: true,
-            ..Default::default()
-        };
-        assert_eq!(
-            replaced.items(),
-            vec![(ID_REPLACED_COPY, "Copy last replaced text".to_string())]
-        );
     }
 
     #[test]
     fn menu_ids_are_unique() {
         let ids = [
             ID_TRANSLATE,
+            ID_SCREEN,
             ID_HISTORY,
             ID_GLOSSARY_EDIT,
             ID_GLOSSARY_OPEN,
@@ -594,7 +587,6 @@ mod tests {
             ID_JOB_SHOW,
             ID_JOB_CANCEL,
             ID_HELD,
-            ID_REPLACED_COPY,
             ID_TEMPLATES_EDIT,
             ID_TEMPLATES_RELOAD,
         ];

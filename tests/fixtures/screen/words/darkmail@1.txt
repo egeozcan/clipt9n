@@ -1,0 +1,107 @@
+look Normal en de tr ja
+line
+G 14 24.5 51 34 Travel
+G 56 24.5 84.5 34 desk
+G 232 21 268 33 Your
+G 274.5 21 338 36.5 booking
+G 345 21 357.5 33 is
+G 364 21 444 33 confirmed
+line
+G 231.5 50.5 253.5 60 The
+G 258.5 51.5 283.5 60 train
+G 288.5 51.5 298.5 60 to
+G 304 50.5 342 60 Lisbon
+G 347.5 50.5 385 60 leaves
+G 390 51.5 400 60 at
+G 405 53 439.5 60 seven
+G 445 53 454 60 in
+G 459 50.5 476.5 60 the
+G 482 53 527 63 evening
+G 532.5 50.5 558 60 from
+G 564 50 610.5 62.5 platform
+line
+G 15 74 39.5 83 Ines
+G 44.5 74 84 83 Duarte
+G 232 73 259 80 nine.
+G 265 70.5 304.5 80 Please
+G 310 70.5 323 80 be
+G 328 70.5 358 80 there
+G 363 71.5 401 83 twenty
+G 406 72.5 452 80 minutes
+G 457 70.5 493.5 80 earlier
+G 498 70.5 520.5 80 with
+G 526 73 532.5 80 a
+G 537 70.5 563 80 valid
+G 569 71.5 622 82.5 passport.
+line
+G 245.5 110 279 120.5 Show
+G 282.5 110 314 120.5 ticket
+line
+G 14.5 123 58 135 Garage
+G 63.5 123 94 132 Holm
+unread 51
+look Local en de tr ja
+line
+G 14 24.5 51 34 Travel
+G 56 24.5 84.5 34 desk
+G 231.5 21 268 33 Your
+G 274 20.5 338.5 36.5 booking
+G 345 20.5 357.5 33 is
+G 363.5 20.5 444 33 confirmed
+line
+G 15 42 28 51 Your
+G 66.5 45 71.5 50.5 booking
+G 97 44 102 51 is
+G 118 42 162 50.5 confirmed
+B 275 50 276 51 ,
+B 311.5 50 312.5 51 :
+B 445 50 446 51 :
+B 511 50 512 51 ;
+line
+G 22 44 38.5 51 Sur
+B 52 44 88 53 booting
+G 94 44.5 95 51 is
+B 107 44 160 51 conmed
+G 231.5 50 254 60 The
+G 258.5 51.5 283.5 60 train
+G 288.5 51.5 299 60 to
+G 304 50 342 60 Lisbon
+G 347 50.5 385 60 leaves
+G 390 51 400.5 60 at
+G 405 53 439.5 60 seven
+G 445 53 454 60 in
+G 459 50 477 60 the
+G 481.5 53 527.5 63 evening
+G 532.5 50 558 60 from
+G 563.5 50 611 63 platform
+line
+G 15 74 39.5 83 Ines
+G 44 74 84.5 83 Duarte
+G 232 70 259 80 nine.
+G 265 70 305 80 Please
+G 310 70 323.5 80 be
+G 328 70.5 358 80 there
+G 362.5 71 401 83 twenty
+G 406 70 452 80 minutes
+G 457 70 493.5 80 earlier
+G 497.5 70 521 80 with
+G 526 73 532.5 80 a
+G 536.5 70 563.5 80 valid
+G 569 71.5 622.5 83 passport.
+line
+G 15 91 47 100 Notes
+G 52.5 91 76.5 100 from
+G 82 91 98 100 the
+G 103 91 158 102.5 workshop
+line
+G 246 110.5 278.5 120 Show
+G 283 110.5 313.5 120 ticket
+line
+G 14.5 123 58.5 135 Garage
+G 63 122.5 94 132 Holm
+line
+G 15 140 40 149 Your
+G 45 142 61 149 car
+G 66.5 142 74 149 is
+G 79.5 142 110 151.5 ready
+unread 0

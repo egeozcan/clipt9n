@@ -1,0 +1,80 @@
+look Normal en de tr ja
+line
+G 44 42 135 60 Feature
+line
+G 43 110 132 134 Storage
+line
+G 43 212 133 236 Support
+line
+G 43 313 130 338 Sharing
+line
+G 454 42 506 60 Free
+G 516 41 566 66 plan
+line
+G 454 109 500 128 Five
+G 509 109 619 134 gigabytes
+G 627 109 657 128 for
+G 666 109 719 128 each
+G 730 114 782 131 user,
+line
+G 453 143 530 162 shared
+G 539 143 583 162 with
+G 593 148 642 168 your
+G 652 143 696 162 mail
+line
+G 452 212 551 230 Answers
+G 559 211 609 230 from
+G 619 211 653 230 the
+G 663 211 787 236 community
+line
+G 452 245 517 264 forum
+G 527 245 573 270 only
+line
+G 454 314 484 338 Up
+G 493 315 513 332 to
+G 522 313 580 332 three
+G 589 313 665 338 people
+G 674 313 703 332 for
+G 712 313 766 332 each
+line
+G 453 347 566 366 document
+line
+G 862 42 926 60 Team
+G 937 41 987 66 plan
+line
+G 863 110 910 128 One
+G 919 109 1011 133 terabyte
+G 1020 109 1050 128 for
+G 1058 109 1112 128 each
+G 1122 114 1175 131 user,
+line
+G 862 143 907 162 with
+G 916 143 998 162 version
+G 1008 143 1083 168 history
+G 1091 143 1120 162 for
+G 1129 148 1142 162 a
+G 1150 148 1200 168 year
+line
+G 864 211 936 230 Phone
+G 946 211 986 230 and
+G 996 211 1044 230 chat
+G 1053 216 1079 230 on
+G 1088 211 1202 236 weekdays
+line
+G 862 245 912 264 from
+G 922 245 978 270 eight
+G 985 247 1005 264 to
+G 1015 245 1045 264 six
+line
+G 864 313 975 335 Unlimited,
+G 985 313 1029 332 with
+G 1039 318 1053 332 a
+G 1062 313 1170 338 password
+G 1180 313 1220 332 and
+line
+G 863 352 889 366 an
+G 899 347 940 366 end
+G 950 347 998 366 date
+G 1007 347 1037 366 for
+G 1046 347 1095 366 links
+unread 0

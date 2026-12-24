@@ -1,0 +1,46 @@
+look Normal en de tr ja
+line
+B 16 16 232 53 bl
+B 105 4 152 74 ell
+D 163 16 232 53 amas
+D 251 4 285 74 Gl]
+B 309 23 345 46 WU
+G 361 4 393 74 yo
+B 407 23 486 53 ali
+B 491 23 602 53 Gaius
+B 602 23 690 51 sille
+B 704 23 817 53 Slay]
+D 799 4 817 74 の
+line
+D 17 71 57 101 Lil]
+B 82 71 100 99 ご
+D 99 71 142 99 yls
+B 156 71 451 101 saza
+B 272 55 325 107 gl
+B 372 71 451 101 ul
+D 466 71 527 99 Lew.
+look Inside en de tr ja
+line
+D 22 23 40 47 a
+B 56 23 81 53 ls}
+D 95 23 143 53 ell
+G 158 30 232 47 amos
+D 246 23 285 53 |
+B 298 23 346 46 SE
+D 358 36 393 53 ye
+B 407 23 494 53 pul
+B 508 27 604 53 Syrien
+B 618 23 690 51 cll
+B 704 23 779 53 Jul
+D 792 37 812 53 a
+line
+D 22 71 57 96 ill
+B 83 71 96 94 ご
+B 95 71 142 94 ss
+B 156 71 235 95 yasll
+B 249 71 321 96 doll
+B 335 75 370 96 cad
+D 384 81 390 95 5
+B 403 71 451 96 bl
+D 466 71 527 96 Lew.
+unread 0

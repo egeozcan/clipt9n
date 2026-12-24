@@ -1,0 +1,25 @@
+look Normal en de tr ja
+line
+G 17 17 98 46 Twoje
+G 111 16 287 41 zamöwienie
+G 299 17 403 41 zostato
+G 416 17 543 46 wystane.
+G 558 18 683 41 Dostawa
+G 698 19 797 46 potrwa
+G 811 17 844 41 od
+line
+G 18 65 108 89 trzech
+G 122 65 156 89 do
+G 170 65 254 94 pieciu
+G 268 65 319 88 dni.
+G 330 64 389 94 Jesli
+G 404 65 503 94 paczka
+G 518 65 560 89 nie
+G 572 65 665 89 dotrze
+G 679 71 711 89 na
+G 725 71 796 92 czas,
+line
+G 20 113 112 142 napisz
+G 124 113 158 137 do
+G 172 119 229 137 nas.
+unread 0

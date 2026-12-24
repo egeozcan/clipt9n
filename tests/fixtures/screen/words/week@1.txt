@@ -1,0 +1,34 @@
+look Normal en de tr ja
+line
+G 16 15.5 37.5 24 Mon
+G 145.5 15 164 24 Tue
+G 276 15.5 298.5 24 Wed
+G 405.5 15 425 24 Thu
+G 536 15 548 24 Fri
+unread 57
+look Local en de tr ja
+line
+G 16 15 38 24.5 Mon
+G 145 15 164 24 Tue
+G 275 15 299 24 Wed
+G 405 15 425 24.5 Thu
+G 536 15 548 24 Fri
+line
+G 22 39 58 48.5 Dentist
+G 62 40 71 48.5 at
+G 75 39 97 48.5 nine
+G 151 39 180 48.5 Team
+G 184 39 212 48.5 lunch
+G 282 39 322 48.5 Parents
+G 325.5 39 366 51 evening
+G 411.5 39 466 51 Swimming
+G 541 39 567 48.5 Train
+G 570.5 40 580 48.5 to
+G 584 39 609.5 48.5 Graz
+line
+G 151.5 65 178.5 74.5 Send
+G 183 65 225 74.5 invoices
+G 542 65 567.5 74.5 Pack
+G 571 65 587 74.5 the
+G 591 66 610.5 74.5 tent
+unread 0

@@ -1,0 +1,50 @@
+look Normal en de tr ja
+line
+G 37 36 162 61 Season
+G 174 35 268 61 ticket
+G 279 35 347 61 sale
+G 360 35 441 61 ends
+G 453 35 574 69 tonight
+line
+G 38 135 143 154 Members
+G 153 140 205 154 save
+G 214 135 270 159 thirty
+G 279 137 364 159 percent
+G 372 140 398 154 on
+G 409 135 431 154 all
+G 442 135 531 159 regional
+G 542 135 599 154 lines.
+G 608 135 651 154 The
+G 661 135 711 154 offer
+G 720 135 800 159 applies
+G 809 137 829 154 to
+G 839 140 885 154 new
+G 893 137 1011 154 customers
+G 1020 135 1061 154 and
+G 1070 137 1090 154 to
+line
+G 37 178 120 197 anyone
+G 129 173 175 192 who
+G 185 173 273 192 extends
+G 283 178 309 192 an
+G 319 173 404 197 existing
+G 414 173 479 192 ticket.
+line
+G 56 253 130 271 Tickets
+G 139 253 211 276 bought
+G 219 253 281 271 online
+G 289 255 361 271 cannot
+G 369 253 393 271 be
+G 402 253 489 271 returned
+G 498 255 517 271 at
+G 524 253 556 271 the
+G 564 255 647 271 counter.
+line
+G 70 337 113 361 Buy
+G 114 332 126 366 a
+G 142 336 203 356 ticket
+G 211 341 258 356 now
+G 334 337 438 361 Compare
+G 447 336 471 355 all
+G 481 336 548 361 prices
+unread 0

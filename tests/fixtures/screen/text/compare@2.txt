@@ -1,0 +1,5 @@
+[]
+Feature	Free plan	Team plan
+Storage	Five gigabytes for each user, shared with your mail	One terabyte for each user, with version history for a year
+Support	Answers from the community forum only	Phone and chat on weekdays from eight to six
+Sharing	Up to three people for each document	Unlimited, with a password and an end date for links

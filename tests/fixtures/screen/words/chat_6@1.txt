@@ -1,0 +1,140 @@
+look Normal en de tr ja
+line
+G 21.5 20 51.5 32 Hast
+G 55.5 20 71.5 32 du
+G 76 20 100.5 32 den
+G 105.5 20 167.5 32 Schlüssel
+G 171.5 19.5 191 31.5 für
+G 194.5 20 219.5 32 den
+line
+G 21.5 39 108.5 51 Fahrradkeller
+G 112 38.5 182.5 53.5 gefunden?
+line
+G 21.5 187 63 201.5 Super,
+G 67.5 187 107.5 199 danke
+G 111.5 187 132.5 199 dir!
+line
+G 21.5 269 67 281 Kannst
+G 70.5 269 87.5 281 du
+G 92 271.5 142 283.5 morgen
+G 146.5 269 178.5 281 auch
+G 182.5 269 202.5 281 die
+G 207 269 280 281 Mülltonnen
+line
+G 21.5 288 100 300 rausstellen?
+G 104.5 288 123.5 300 Ich
+G 128.5 288 148 300 bin
+G 152.5 289 178 300 erst
+G 181.5 288 210.5 302.5 spät
+G 214.5 288 262.5 300 zurück.
+look Normal de en tr ja
+line
+G 21.5 20 51.5 32 Hast
+G 55.5 20 71.5 32 du
+G 76 20 100.5 32 den
+G 105.5 20 167.5 32 Schlüssel
+G 171.5 19.5 191 31.5 für
+G 194.5 20 219.5 32 den
+line
+G 21.5 39 108.5 51 Fahrradkeller
+G 112 38.5 182.5 53.5 gefunden?
+line
+G 21.5 187 63 201.5 Super,
+G 67.5 187 107.5 199 danke
+G 111.5 187 132.5 199 dir!
+line
+G 21.5 269 67 281 Kannst
+G 70.5 269 87.5 281 du
+G 92 271.5 142 283.5 morgen
+G 146.5 269 178.5 281 auch
+G 182.5 269 202.5 281 die
+G 207 269 280 281 Mülltonnen
+line
+G 21.5 288 100 300 rausstellen?
+G 104.5 288 123.5 300 Ich
+G 128.5 288 148 300 bin
+G 152.5 289 178 300 erst
+G 181.5 288 210.5 302.5 spät
+G 214.5 288 262.5 300 zurück.
+unread 146
+look Local de en tr ja
+line
+G 22 20.5 51 31.5 Hast
+G 56 20.5 71 31.5 du
+G 76.5 20.5 100 31.5 den
+G 105.5 20 167.5 31.5 Schlüssel
+G 172 20 191 31 für
+G 195 20.5 219 31.5 den
+line
+G 22 39.5 108 50.5 Fahrradkeller
+G 112.5 39 182 53 gefunden?
+line
+D 156 68 168 79.5 Ad
+B 308 66 430 78 Ui
+line
+G 181 84 206 93.5 Hast
+G 210 84 223 93 du
+G 227.5 84 248 93 den
+G 253 84 305.5 93.5 Schlüssel
+G 310 83.5 325 93 für
+G 329.5 84 349.5 93 den
+G 354.5 84 428 93.5 Fahrradkeller
+line
+G 180.5 99.5 240 112 gefunden?
+line
+G 169.5 127.5 188 140.5 Ja,
+G 193 130 206 138.5 er
+G 211 127.5 229 141 lag
+G 235 128 268 138.5 unter
+G 273 127.5 294 138.5 der
+G 299 127.5 347.5 141 Zeitung
+G 353 127.5 367 138 im
+G 373 127.5 399.5 138 Flur.
+G 405 127.5 423.5 138.5 Ich
+line
+G 170 146 210 160 hänge
+G 215 146 233 157 ihn
+G 238.5 146.5 283 157.5 wieder
+G 287.5 149 310 157.5 ans
+G 315.5 146.5 348.5 157.5 Brett.
+line
+B 154.5 154 169.5 179 a
+B 327 154 342 179 シシ
+B 342 154 365 179 ペペ
+B 408.5 154 451 179 パパ
+line
+G 21.5 187.5 62.5 201 Super,
+G 68 187.5 107 198.5 danke
+G 112 187 132 198.5 dir!
+line
+G 403 228.5 442.5 239.5 Gerne
+line
+G 22 269.5 67 280.5 Kannst
+G 71 269.5 87 280.5 du
+G 92 272 141.5 283 morgen
+G 146.5 269.5 178 280.5 auch
+G 183 269 202 280.5 die
+G 207.5 269.5 279.5 280.5 Mulltonnen
+line
+G 22 288.5 100 299.5 rausstellen?
+G 105 288.5 123 299.5 Ich
+G 129 288 147.5 299.5 bin
+G 153 289 177.5 299.5 erst
+G 182 288.5 210 302 spät
+G 214.5 288.5 262.5 299.5 zurück.
+line
+D 156 320 164 328.5 i
+B 298.5 313.5 446 330.5 XS
+line
+G 181 333 219 342.5 Kannst
+G 223 333 236.5 342.5 du
+G 241 335 283 345 morgen
+G 288 333 314.5 342.5 auch
+G 319 333 335 342.5 die
+G 340 333 401.5 342.5 Mülltonnen
+line
+G 181 349 247.5 358.5 rausstellen?
+line
+G 170 376.5 213.5 387.5 Mache
+G 219 376 240.5 387.5 ich.
+unread 0

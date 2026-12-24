@@ -1,0 +1,110 @@
+look Normal en de tr ja
+line
+G 8 8.5 50 26.5 Salt
+G 55.5 8.5 102 26.5 that
+G 108 8.5 237.5 26.5 remembers
+G 243.5 8.5 280 26.5 the
+G 286.5 13.5 381 26.5 summer
+line
+G 8.5 44 77 54 Researchers
+G 80.5 44 106 54 have
+G 110.5 44 142.5 54 found
+G 147 47 152.5 54 a
+G 156 47 179 57 way
+G 182.5 46 193 54 to
+G 196.5 46 224 54 store
+G 228 44 252 54 heat
+G 256 44 283 54 from
+line
+G 8 66 55.5 73 summer
+G 59 66 79 73 sun
+G 83 63 103.5 73 and
+G 108 63 147 73 release
+G 151 64 158.5 73 it
+G 162.5 63 205 73 months
+G 209 63 236 75 later,
+G 239 63 284 73 without
+line
+G 8.5 82 26 92 the
+G 30 82 62.5 92 losses
+G 66 82 89 92 that
+G 93 82 123.5 92 made
+G 127 82 164.5 92 earlier
+G 168 84 218 95 attempts
+G 221.5 82 274.5 95 pointless.
+line
+G 8 110 29.5 120 The
+G 33.5 110 80.5 120 material
+G 85 110 114 120 looks
+G 118 110 138 120 like
+G 141.5 113 177.5 120 coarse
+G 181 110 204 120 salt.
+G 207.5 110 240.5 120 When
+G 245 111 252.5 120 it
+G 256.5 110.5 265 120 is
+line
+G 8 129 37.5 139 dried
+G 42 130 49 139 it
+G 53.5 129 83.5 139 holds
+G 87 131 127 142 energy,
+G 130 129 151 139 and
+G 153 127 158 144 a
+G 165 129 191 139 little
+G 194 131 227 139 water
+G 230.5 129.5 239 139 is
+G 242.5 129 284.5 142 enough
+line
+G 319.5 46 330 54 to
+G 333.5 46 349 54 set
+G 353 44 376 54 that
+G 379 46 417.5 57 energy
+G 421.5 44 443 54 free
+G 446 44.5 479.5 57 again.
+line
+G 319 73 327 82 A
+G 331 74 351 82 test
+G 355 72 388 82 house
+G 391.5 75 417 82 near
+G 420.5 72 438.5 82 the
+G 442 74 471 82 coast
+G 474.5 72 494 82 has
+G 497.5 75 517.5 82 run
+G 521 75 535 82 on
+G 539.5 72.5 547 82 it
+G 550.5 72.5 579 82 since
+line
+G 319 91 364 101 October.
+G 368 91.5 382 101 Its
+G 386 94 427 101 owners
+G 430.5 94 449 104 say
+G 452.5 91 477 104 they
+G 481 91 513 104 forget
+G 517 91 540 101 that
+G 543.5 92 551 101 it
+G 555 91.5 564 101 is
+G 567.5 91 599 101 there.
+line
+G 648.5 19 676.5 28 Most
+G 679.5 19 705.5 28 read
+line
+G 648 46 672.5 58 Why
+G 676.5 46 705.5 55 bread
+G 708.5 48 735 55 went
+G 738 48 755.5 55 out
+G 759 46 769.5 55 of
+G 772.5 46 810.5 55 fashion
+line
+G 648 73 655.5 82 A
+G 659.5 73 692 85 bridge
+G 695.5 73 717 82 that
+G 720 73 746.5 85 sings
+G 750.5 73 760.5 82 in
+G 763.5 73 780.5 82 the
+G 783.5 73 810 82 wind
+line
+G 648.5 100 684.5 109 Letters
+G 688 100 713 109 from
+G 716 103 729 109 an
+G 732.5 102 765.5 112 empty
+G 769 100 798 109 office
+unread 0

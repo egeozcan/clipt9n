@@ -1,0 +1,60 @@
+look Normal en de tr ja
+line
+G 18 17 41 37 Hi
+G 52 18 118 41 Lena,
+line
+G 16 97 54 117 the
+G 64 97 151 117 second
+G 162 97 217 117 draft
+G 226 97 294 117 reads
+G 304 97 369 117 much
+G 380 97 454 117 better.
+G 467 98 470 117 |
+G 480 97 551 117 would
+G 562 97 612 123 only
+G 621 97 712 117 shorten
+G 721 97 759 117 the
+G 769 97 911 117 introduction
+G 921 97 965 117 and
+G 977 102 1042 117 move
+G 1051 97 1089 117 the
+G 1099 97 1157 123 price
+G 1168 97 1200 117 list
+line
+G 16 139 38 157 to
+G 48 137 85 157 the
+G 95 137 146 157 end.
+line
+G 18 218 72 237 Best
+G 80 217 165 237 wishes
+line
+G 17 257 90 277 Oskar
+line
+G 43 326 77 345 On
+G 90 325 186 351 Monday
+G 197 326 257 345 Lena
+G 265 327 338 345 wrote:
+line
+G 44 366 101 385 Here
+G 112 365 130 385 is
+G 139 365 176 385 the
+G 187 370 236 385 new
+G 245 365 333 385 version
+G 343 365 366 385 of
+G 374 365 411 385 the
+G 422 365 536 385 brochure.
+G 548 365 617 385 Could
+G 628 370 670 391 you
+G 682 365 739 385 have
+G 742 361 754 395 a
+G 774 365 823 385 look
+G 832 367 854 385 at
+G 864 365 876 385 it
+G 886 365 962 385 before
+G 972 365 1009 385 the
+G 1020 365 1097 391 printer
+G 1106 365 1183 385 closes
+line
+G 43 410 71 425 on
+G 81 405 212 431 Thursday?
+unread 0
