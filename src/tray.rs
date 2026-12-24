@@ -57,7 +57,6 @@ fn install_menu_handler(ctx: &egui::Context) {
 pub const ID_TRANSLATE: &str = "clipt9n.translate";
 pub const ID_SCREEN: &str = "clipt9n.screen";
 pub const ID_HISTORY: &str = "clipt9n.history";
-pub const ID_MEMORY: &str = "clipt9n.memory";
 pub const ID_GLOSSARY_EDIT: &str = "clipt9n.glossary.edit";
 pub const ID_GLOSSARY_OPEN: &str = "clipt9n.glossary.open";
 pub const ID_GLOSSARY_RELOAD: &str = "clipt9n.glossary.reload";
@@ -249,13 +248,6 @@ impl TrayHandle {
         .map_err(menu_err)?;
         menu.append(&MenuItem::with_id(ID_HISTORY, "Open history", true, None))
             .map_err(menu_err)?;
-        menu.append(&MenuItem::with_id(
-            ID_MEMORY,
-            "Translation memory…",
-            true,
-            None,
-        ))
-        .map_err(menu_err)?;
         menu.append(&PredefinedMenuItem::separator())
             .map_err(menu_err)?;
         menu.append(&MenuItem::with_id(
@@ -599,7 +591,6 @@ mod tests {
             ID_TRANSLATE,
             ID_SCREEN,
             ID_HISTORY,
-            ID_MEMORY,
             ID_GLOSSARY_EDIT,
             ID_GLOSSARY_OPEN,
             ID_GLOSSARY_RELOAD,

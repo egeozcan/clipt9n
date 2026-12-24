@@ -33,8 +33,6 @@ pub struct SizeConfirmModel {
     /// It was to replace the selection, but this window took the focus from
     /// there, so nothing is replaced.
     pub replaces: bool,
-    /// It is a result that the action changes, from wherever its source came.
-    pub refines: bool,
     /// Over the size threshold (the "Large …" banner). A retry whose
     /// origin changed asks even when it isn't.
     pub large: bool,
@@ -54,14 +52,6 @@ pub fn origin_change_text(previous: &str, now: &str) -> String {
     format!(
         "The provider connection changed. This request went to {previous}; Send retries it at \
          {now} (your text and API key go there)."
-    )
-}
-
-/// The same for a result that is to be changed.
-pub fn refine_origin_change_text(previous: &str, now: &str) -> String {
-    format!(
-        "The provider connection changed. This result came from {previous}; Send sends it to {now} \
-         (your text and API key go there)."
     )
 }
 
@@ -105,7 +95,6 @@ pub fn banner_text(model: &SizeConfirmModel) -> String {
     format!(
         "Large {} — {} characters{parts}",
         match model.source {
-            _ if model.refines => "text",
             SourceKind::Selection | SourceKind::LastHighlighted | SourceKind::MaybeUnselected => {
                 "selection"
             }
@@ -252,12 +241,7 @@ fn body(ui: &mut egui::Ui, model: &SizeConfirmModel) -> bool {
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = space::S + 2.0;
                     if let Some((previous, now)) = &model.origin_change {
-                        let text = if model.refines {
-                            refine_origin_change_text(previous, now)
-                        } else {
-                            origin_change_text(previous, now)
-                        };
-                        widgets::banner(ui, Tone::Warn, &text);
+                        widgets::banner(ui, Tone::Warn, &origin_change_text(previous, now));
                     }
                     if model.large {
                         widgets::banner(ui, Tone::Warn, &banner_text(model));
@@ -453,7 +437,6 @@ mod tests {
             review: false,
             source: SourceKind::Clipboard,
             replaces: false,
-            refines: false,
             large: true,
             parts: None,
             origin_change: None,

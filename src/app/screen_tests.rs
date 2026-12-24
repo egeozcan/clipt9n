@@ -9,7 +9,6 @@ use std::time::{Duration, Instant};
 use global_hotkey::{GlobalHotKeyEvent, HotKeyState};
 
 use super::channels::HotkeyAction;
-use super::draft::Draft;
 use super::flow_tests::{frame, frame_focus, held_kinds, key_event, native_close, new_app, tab_to};
 use super::held::{blur_action, BlurAction, ClipboardMark, HeldKind, HeldWork};
 use super::keys::KeyRest;
@@ -17,14 +16,12 @@ use super::screen::{goes_down, ReadPhase, ReadStep, ScreenState, PROGRESS_AFTER}
 use super::test_support::{FakeDesktop, FakeReader, FakeScreen};
 use super::translation::TranslationOutcome;
 use super::{AppState, ClipApp};
-use crate::checks::{Finding, Issue};
 use crate::desktop_io::ClipboardPrint;
 use crate::hotkeys::HotkeyEvent;
 use crate::platform::screen::SYSTEM;
 use crate::screen_text::{
     Install, ScreenAction, ScreenProblem, ScreenText, ScreenTextError, Stage, System,
 };
-use crate::translator::Translated;
 use crate::ui::prompt::{Caution, SourceKind};
 use crate::ui::result::CLIPBOARD_CHANGED;
 use crate::ui::size_confirm::SizeConfirmOutcome;
@@ -1438,9 +1435,9 @@ fn a_screen_text_survives_a_click_elsewhere() {
         job: job.clone(),
         kind: HeldKind::Result {
             text: "done".into(),
+            html: None,
             reason: None,
             findings: Vec::new(),
-            draft: Draft::default(),
         },
     };
     let retry = AppState::ConfirmingSize {
@@ -1626,72 +1623,6 @@ fn a_copy_made_later_wins() {
     finish(&mut t);
     assert_eq!(t.desktop.lock().unwrap().writes.len(), 1);
     assert_eq!(t.app.activated_pids, [USERS_APP]);
-}
-
-/// From here on it is a result like any other: the picker keeps only what
-/// concerns the source.
-#[test]
-fn a_result_with_a_warning_is_reviewed_like_any_other() {
-    let mut t = Test::with_text(TEXT);
-    t.app.dispatch(&ctx(IN_FRONT), 1);
-    let answer = |t: &mut Test, text: &str, findings: Vec<Finding>| {
-        let AppState::Translating { gen, job, .. } = &t.app.app_state else {
-            panic!("{}", t.state());
-        };
-        let outcome = TranslationOutcome {
-            result: Ok(Translated {
-                findings,
-                ..text.into()
-            }),
-            gen: *gen,
-            job: job.clone(),
-            target: None,
-        };
-        t.app.handle_translation_done(outcome, &ctx(IN_FRONT));
-        t.look_for(Duration::from_millis(600));
-    };
-    let missing = Finding {
-        issue: Issue::Missing,
-        near: None,
-    };
-    answer(&mut t, "The lift is out of order.", vec![missing]);
-    assert_eq!(t.state(), "showing_result");
-    assert!(t.desktop.lock().unwrap().writes.is_empty());
-
-    // A click elsewhere holds it, with the text that was read.
-    t.blur();
-    assert_eq!(t.state(), "idle");
-    let item = t.app.held.remove(0);
-    assert_eq!(item.job.source_text, TEXT);
-    t.app.show_item(item, None);
-    t.look_for(Duration::from_millis(600));
-
-    // Edited, and changed by the service: the text on screen is sent, and
-    // cancelling that leads back here, not to the picker.
-    let text = |t: &Test| match &t.app.app_state {
-        AppState::ShowingResult { item, .. } => item.text().unwrap().to_string(),
-        other => panic!("{}", other.label()),
-    };
-    t.types("e");
-    t.types("x");
-    t.press(egui::Key::Escape);
-    let edited = "xThe lift is out of order.";
-    assert_eq!(text(&t), edited);
-    for cancel in [true, false] {
-        t.app.last_translation_at = None;
-        t.types("f");
-        assert_eq!(t.sent(), edited);
-        if cancel {
-            t.press(egui::Key::Escape);
-            assert_eq!(text(&t), edited);
-            t.look_for(Duration::from_millis(600));
-        }
-    }
-    answer(&mut t, "The elevator is currently unavailable.", Vec::new());
-    t.press(egui::Key::Enter);
-    let written = t.desktop.lock().unwrap().writes.clone();
-    assert_eq!(written, ["The elevator is currently unavailable."]);
-    assert_eq!(t.state(), "idle");
 }
 
 #[test]
@@ -2072,9 +2003,9 @@ fn held_result() -> HeldWork {
         job: super::flow_tests::job("something else", false),
         kind: HeldKind::Result {
             text: "done".into(),
+            html: None,
             reason: None,
             findings: Vec::new(),
-            draft: Draft::default(),
         },
     }
 }

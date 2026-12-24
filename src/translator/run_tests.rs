@@ -9,6 +9,7 @@ use crate::checks::{Finding, Issue};
 use crate::glossary::GlossaryEntry;
 use crate::llm::templates::render;
 use crate::llm::{ChatReply, ChatRequest, Learned, MaxWait, OnEvent, StreamEvent};
+use crate::markup::Template;
 
 /// What was sent.
 #[derive(Debug, Clone, PartialEq)]
@@ -176,6 +177,7 @@ struct Setup {
     templates: Templates,
     glossary: Glossary,
     quiet: QuietTerms,
+    markup: Option<Template>,
 }
 
 impl Default for Setup {
@@ -185,11 +187,18 @@ impl Default for Setup {
             templates: Templates::built_in(),
             glossary: Glossary::empty(),
             quiet: QuietTerms::new(),
+            markup: None,
         }
     }
 }
 
 impl Setup {
+    /// `html` is the formatting of `text`.
+    fn formatted(mut self, html: &str, text: &str) -> Self {
+        self.markup = Some(crate::markup::parse(html, text).unwrap());
+        self
+    }
+
     fn with_terms(entries: &[(&str, &str)]) -> Self {
         let entries = entries.iter().map(|(a, b)| entry(a, b)).collect();
         Self {
@@ -217,7 +226,7 @@ impl Setup {
         Translator::new(&self.config, provider, &self.templates, &self.glossary)
             .with_quiet_terms(self.quiet.clone())
             .with_pauses(Duration::from_millis(1))
-            .run(action, text, parts)
+            .run(action, text, self.markup.as_ref(), parts)
             .await
     }
 
@@ -1669,6 +1678,7 @@ async fn a_retry_sends_only_what_is_missing() {
             templates,
             glossary: setup.glossary.clone(),
             quiet: QuietTerms::new(),
+            markup: None,
         };
         let (provider, parts, text) = (&provider, &parts, &text);
         async move { setup.run_with(provider, &translate(), text, parts).await }
@@ -1852,6 +1862,229 @@ async fn sentences_are_joined_as_the_language_wants() {
 }
 
 // ===================================================================
+// Formatting
+// ===================================================================
+
+const REPORT: &str = "Please read the report by today.";
+const REPORT_HTML: &str = "<p>Please read the <a href=\"https://example.com/r?key=s3cret\">report\
+    </a> by <b>today</b>.</p>";
+const RULE: &str = "The text contains numbered tags such as <1>word</1>. Keep each tag exactly \
+    once, around the matching words. Keep one output line per input line.";
+
+#[tokio::test]
+async fn formatted_text_goes_out_with_tags_and_comes_back_formatted() {
+    // One entry goes across a tag.
+    let setup = Setup::with_terms(&[("read the report", "Bericht lesen")]);
+    let text = "Please read the report by today.\n";
+    let plain = Scripted::new([Text("Bitte bis heute den Bericht lesen.".into())]);
+    setup.run(&plain, text).await.unwrap();
+    let [plain] = &plain.sent()[..] else {
+        panic!("one request");
+    };
+    assert!(plain.system.contains("Bericht lesen"));
+
+    let setup = setup.formatted(REPORT_HTML, text);
+    let reply = "Bitte bis <2>heute</2> den <1>Bericht</1> lesen.";
+    let provider = Scripted::new([Text(reply.into())]);
+    let result = setup.run(&provider, text).await.unwrap();
+    assert_eq!(
+        provider.sent(),
+        [Sent {
+            system: format!("{}\n\n{RULE}", plain.system.trim_end()),
+            user: "Please read the <1>report</1> by <2>today</2>.\n".into(),
+            ..plain.clone()
+        }],
+        "the address stays here"
+    );
+    assert_eq!(result.text, "Bitte bis heute den Bericht lesen.");
+    assert_eq!(result.findings, []);
+    assert_eq!(
+        result.html.unwrap(),
+        "Bitte bis <b>heute</b> den <a href=\"https://example.com/r?key=s3cret\">Bericht</a> \
+         lesen."
+    );
+}
+
+#[tokio::test]
+async fn formatting_of_whole_lines_changes_nothing_in_the_request() {
+    let text = "Offer\n\nThe price is $40.\nIt is final.";
+    let html = "<h2>Offer</h2><ul><li>The price is $40.</li><li><b>It is final.</b></li></ul>";
+    let reply = "Angebot\n\nDer Preis ist $40.\nEr ist endgültig.";
+    let plain = Scripted::new([Text(reply.into())]);
+    let expected = Setup::default().run(&plain, text).await.unwrap();
+    let provider = Scripted::new([Text(reply.into())]);
+    let setup = Setup::default().formatted(html, text);
+    let result = setup.run(&provider, text).await.unwrap();
+    assert_eq!(provider.sent(), plain.sent());
+    assert_eq!((&result.text, &expected.html), (&expected.text, &None));
+    assert_eq!(
+        result.html.unwrap(),
+        "<h2>Angebot</h2><ul><li>Der Preis ist $40.</li><li><b>Er ist endgültig.</b></li></ul>"
+    );
+}
+
+/// It would be a second time to pay for.
+#[tokio::test]
+async fn lost_formatting_is_no_reason_to_ask_again() {
+    let setup = Setup::default().formatted(REPORT_HTML, REPORT);
+    for reply in [
+        "Bitte bis heute den Bericht lesen.",
+        "Bitte bis heute den <1>Bericht</1> lesen.",
+        "Bitte bis <2>heute den <1>Bericht</1></2> lesen.",
+        "Bitte bis <2>heute</2> den <1>Bericht</1> <1></1>lesen.",
+        "Bitte bis <2>heute</2> den <1>Bericht</3> lesen.",
+    ] {
+        let provider = Scripted::new([Text(reply.into())]);
+        let result = setup.run(&provider, REPORT).await.unwrap();
+        assert_eq!(result.text, "Bitte bis heute den Bericht lesen.", "{reply}");
+        assert_eq!((result.html, result.findings), (None, vec![]), "{reply}");
+        assert_eq!(provider.sent().len(), 1, "{reply}");
+    }
+}
+
+/// Unlike whole tags, the rest of one can't be removed.
+#[tokio::test]
+async fn a_piece_of_a_tag_in_the_text_is_a_leftover() {
+    let setup = Setup::default().formatted(REPORT_HTML, REPORT);
+    let good = "Bitte bis <2>heute</2> den <1>Bericht</1> lesen.";
+    let bad = "Bitte bis <2>heute</2> den <1>Bericht</1 lesen.";
+    let provider = Scripted::new([Text(bad.into()), Text(good.into())]);
+    let result = setup.run(&provider, REPORT).await.unwrap();
+    assert_eq!(result.text, "Bitte bis heute den Bericht lesen.");
+    assert!(result.html.is_some());
+    assert_eq!(result.findings, []);
+    let sent = provider.sent();
+    assert_eq!(sent.len(), 2);
+    assert!(sent[1]
+        .system
+        .ends_with("\n- Write the numbered tags exactly like <1> and </1>."));
+
+    let provider = Scripted::new([Text(bad.into()), Text(bad.into())]);
+    let result = setup.run(&provider, REPORT).await.unwrap();
+    assert_eq!(result.text, "Bitte bis heute den Bericht</1 lesen.");
+    assert_eq!(result.html, None);
+    assert_eq!(issues(&result), [Issue::Marker("</1".into())]);
+
+    // Without tags in the request it is something else.
+    let provider = Scripted::new([Text("Bitte</1 lesen.".into())]);
+    let result = Setup::default().run(&provider, "Please read.").await;
+    assert_eq!(result.unwrap().findings, []);
+}
+
+#[tokio::test]
+async fn what_stands_around_a_reply_doesnt_cost_the_formatting() {
+    let setup = Setup::default().formatted(REPORT_HTML, REPORT);
+    let good = "Bitte bis <2>heute</2> den <1>Bericht</1> lesen.";
+    for reply in [
+        format!("<think>The user wants <1>report</1>.</think>\n{good}"),
+        format!("The report.\n</think>\n\n{good}"),
+        format!("Here is the translation:\n\n{good}"),
+        format!("```\n{good}\n```"),
+        format!("\"{good}\""),
+    ] {
+        let provider = Scripted::new([Text(reply.clone())]);
+        let result = setup.run(&provider, REPORT).await.unwrap();
+        assert_eq!(result.text, "Bitte bis heute den Bericht lesen.", "{reply}");
+        assert!(result
+            .html
+            .is_some_and(|html| html.contains("<b>heute</b>")));
+    }
+}
+
+/// The checks see the text without the numbered tags, so a real one counts.
+#[tokio::test]
+async fn formatted_text_is_checked_like_any_other() {
+    let text = "Dear {name}, please put <br> after the 30 words.";
+    let html =
+        "<div>Dear {name}, please put <code>&lt;br&gt;</code> after the <i>30 words</i>.</div>";
+    let setup = Setup::default().formatted(html, text);
+    let sent = "Dear {name}, please put <1><br></1> after the <2>30 words</2>.";
+    let good = "Hallo {name}, bitte <1><br></1> nach den <2>30 Wörtern</2> einfügen.";
+    let provider = Scripted::new([Text(good.into())]);
+    let expected = setup.run(&provider, text).await.unwrap();
+    assert_eq!(
+        expected.text,
+        "Hallo {name}, bitte <br> nach den 30 Wörtern einfügen."
+    );
+    assert_eq!(expected.findings, []);
+    let formatted = expected.html.as_deref();
+    assert!(formatted.is_some_and(|html| html.contains("<code>&lt;br&gt;</code>")));
+    let [first] = &provider.sent()[..] else {
+        panic!("one request");
+    };
+    assert_eq!(first.user, sent);
+
+    // Without the name, with another number and without the real tag.
+    for (bad, issue) in [
+        (good.replace(" {name}", ""), Issue::Span("{name}".into())),
+        (good.replace("<br>", "br"), Issue::Span("<br>".into())),
+        (good.replace("30", "40"), Issue::Number("30".into())),
+    ] {
+        let provider = Scripted::new([Text(bad.clone()), Text(good.into())]);
+        let result = setup.run(&provider, text).await.unwrap();
+        assert_eq!(result, expected, "{bad}");
+        let [_, second] = &provider.sent()[..] else {
+            panic!("asked again: {bad}");
+        };
+        assert_eq!(second.user, sent);
+        let system = format!(
+            "{}\n\nA previous attempt had these problems. Avoid them:\n- {}",
+            first.system,
+            issue.correction()
+        );
+        assert_eq!(second.system, system);
+
+        // It stays with its warning, and formatted.
+        let provider = Scripted::new([Text(bad.clone()), Text(bad.clone())]);
+        let result = setup.run(&provider, text).await.unwrap();
+        assert_eq!(issues(&result), [issue], "{bad}");
+        assert!(result.html.is_some(), "{bad}");
+    }
+}
+
+#[tokio::test]
+async fn a_text_in_several_parts_goes_out_without_its_formatting() {
+    let text = format!("{}\n\n{REPORT}", chapters(&FIVE[..2]));
+    let paragraphs = text.split("\n\n").map(|p| p.replace('\n', "<br>"));
+    let html: String = paragraphs.map(|p| format!("<p>{p}</p>")).collect();
+    let html = html.replace("today", "<b>today</b>");
+    let plain = Scripted::default();
+    let expected = Setup::default().run(&plain, &text).await.unwrap();
+    let plain = plain.sent();
+    assert!(plain.len() > 1);
+    let provider = Scripted::default();
+    let setup = Setup::default().formatted(&html, &text);
+    assert_eq!(setup.run(&provider, &text).await.unwrap(), expected);
+    assert_eq!(provider.sent(), plain);
+}
+
+#[tokio::test]
+async fn own_prompts_may_give_the_words_with_a_tag_up() {
+    let own = "Into {{ target_language }}, briefly.{{ glossary_block }}";
+    let custom = Action::Custom {
+        instruction: "Summarize it in three words".into(),
+    };
+    for action in [translate(), custom] {
+        let setup = Setup::with_template(TemplateKind::Translate, own);
+        let setup = setup.formatted(REPORT_HTML, REPORT);
+        let formatted = "Den <1>Bericht</1> bis <2>heute</2>.";
+        let provider = Scripted::new([Text(formatted.into()), Text("- <1>Bericht</1>".into())]);
+        let parts = JobParts::default();
+        let result = setup.run_with(&provider, &action, REPORT, &parts).await;
+        let result = result.unwrap();
+        assert_eq!(result.text, "Den Bericht bis heute.");
+        assert!(result.html.unwrap().contains(">Bericht</a>"));
+        let result = setup.run_with(&provider, &action, REPORT, &parts).await;
+        assert_eq!(result.unwrap(), "- Bericht".into());
+        let sent = provider.sent();
+        assert_eq!(sent.len(), 2);
+        assert!(sent[0].system.ends_with(
+            "Keep each tag exactly once, around the matching words, if the result still has them."
+        ));
+    }
+}
+
+// ===================================================================
 // Privacy
 // ===================================================================
 
@@ -1867,4 +2100,13 @@ async fn debug_output_holds_no_text() {
     assert!(shown.contains("done: 2"), "{shown}");
     assert!(shown.len() < 300, "{shown}");
     assert!(!shown.contains("river") && !shown.contains(&foreign("river")));
+
+    let setup = Setup::default().formatted(REPORT_HTML, REPORT);
+    let reply = "Bitte bis <2>heute</2> den <1>Bericht</1> lesen.";
+    let provider = Scripted::new([Text(reply.into())]);
+    let result = setup.run(&provider, REPORT).await.unwrap();
+    assert_eq!(
+        format!("{result:?}"),
+        "Translated { chars: 34, findings: 0, formatted: true }"
+    );
 }

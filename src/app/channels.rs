@@ -296,7 +296,6 @@ impl super::ClipApp {
             crate::tray::ID_TRANSLATE => self.summon_picker(ctx),
             crate::tray::ID_SCREEN => self.translate_from_screen(ctx, false),
             crate::tray::ID_HISTORY => self.summon_history(ctx),
-            crate::tray::ID_MEMORY => self.summon_memory(ctx),
             crate::tray::ID_GLOSSARY_EDIT => self.dispatch_edit_glossary(ctx),
             crate::tray::ID_GLOSSARY_OPEN => self.dispatch_open_glossary(),
             crate::tray::ID_GLOSSARY_RELOAD => self.dispatch_reload_glossary(),
