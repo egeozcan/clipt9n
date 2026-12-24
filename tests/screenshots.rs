@@ -20,6 +20,7 @@ use clipt9n::checks::{Finding, Issue};
 use clipt9n::config::Config;
 use clipt9n::glossary::GlossaryEntry;
 use clipt9n::history::store::HistoryEntry;
+use clipt9n::hotkeys::Runs;
 use clipt9n::ui;
 use clipt9n::ui::prompt::{GlossaryHit, PromptModel, SourceKind};
 use clipt9n::ui::theme::ThemePref;
@@ -128,6 +129,11 @@ fn screen_text_shots(mctx: &egui::Context) {
         ..screen(&long.join("\n"))
     };
     shoot("20_screen_text", screen(short), None);
+    let hinted = PromptModel {
+        screen_hint: true,
+        ..screen(short)
+    };
+    shoot("20h_screen_text_hint", hinted, None);
     shoot("20b_screen_text_note", noted.clone(), None);
     shoot("20c_screen_text_480", noted.clone(), Some(480.0));
     shoot("20d_screen_text_170", noted, Some(170.0));
@@ -1148,7 +1154,7 @@ fn render_actions_page() {
     shoot("32_actions_shortcut", keys.clone());
     let own = keys.actions.list().entry("own-8").unwrap();
     keys.actions.refused = vec![own.usable_hotkey().unwrap().native().unwrap()];
-    keys.actions.open_refused("own-8");
+    keys.actions.open_refused(&Runs::Action("own-8".into()));
     shoot("32b_actions_shortcut_refused", keys.clone());
     keys.actions.open_row(9);
     shoot("32c_actions_shortcut_clash", keys.clone());
@@ -1235,6 +1241,29 @@ fn render_settings_glossary_templates() {
             let _ = ui::settings::draw(ui, &mut m);
         },
     );
+    // The last card of that page, with everything it can say.
+    let mut m = settings_model(SettingsTab::Hotkeys);
+    let mut list = clipt9n::actions::Actions::standard();
+    let keys = clipt9n::actions::ActionHotkey::for_screen();
+    list.set_screen_hotkey(Some(keys.clone()));
+    m.actions = ui::settings::ActionsForm::new(clipt9n::actions::Loaded {
+        actions: list,
+        ..Default::default()
+    });
+    let tall = egui::vec2(ui::settings::SETTINGS_INNER_SIZE.x, 1000.0);
+    let shoot_card = |name: &str, m: &ui::settings::SettingsModel| {
+        let m = m.clone();
+        shoot_editor(name, tall, move |ui| {
+            let mut m = m.clone();
+            let _ = ui::settings::draw(ui, &mut m);
+        });
+    };
+    shoot_card("11_settings_5b_screen_on", &m);
+    m.actions.refused = vec![keys.native().unwrap()];
+    shoot_card("11_settings_5c_screen_refused", &m);
+    let mut m = settings_model(SettingsTab::Hotkeys);
+    m.actions.no_shortcuts = true;
+    shoot_card("11_settings_5d_screen_wayland", &m);
     let mut m = settings_model(SettingsTab::Provider);
     m.cfg.provider.base_url = "https://proxy.example.com/v1".into();
     m.has_stored_key = false;

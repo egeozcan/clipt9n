@@ -18,6 +18,8 @@ pub(super) enum HotkeyAction {
     History,
     Selection,
     Replace,
+    /// Translating from the screen.
+    Screen,
     /// The shortcut of an action, by the id of the registration.
     Action(u32),
     Unknown(u32),
@@ -29,6 +31,7 @@ struct HotkeyIds {
     history: Option<u32>,
     selection: Option<u32>,
     replace: Option<u32>,
+    screen: Option<u32>,
     actions: Vec<u32>,
 }
 
@@ -42,6 +45,8 @@ impl HotkeyIds {
             HotkeyAction::Selection
         } else if self.replace == Some(id) {
             HotkeyAction::Replace
+        } else if self.screen == Some(id) {
+            HotkeyAction::Screen
         } else if self.actions.contains(&id) {
             HotkeyAction::Action(id)
         } else {
@@ -91,6 +96,8 @@ impl super::ClipApp {
         // window may be in front, whose text nobody meant.
         let reads = match action {
             HotkeyAction::Selection | HotkeyAction::Replace | HotkeyAction::Action(_) => true,
+            // Nothing is read before the user drags over it.
+            HotkeyAction::Screen => false,
             HotkeyAction::Prompt | HotkeyAction::History | HotkeyAction::Unknown(_) => false,
         };
         if reads && self.captured_at.is_some_and(|end| at < end) {
@@ -127,6 +134,7 @@ impl super::ClipApp {
             history: self.history_hotkey_id,
             selection: self.selection_hotkey_id,
             replace: self.replace_hotkey_id,
+            screen: self.action_hotkeys.screen(),
             actions: self.action_hotkeys.ids(),
         }
     }
@@ -151,6 +159,7 @@ impl super::ClipApp {
                     app.replace_selection_inline(ctx);
                 }
             }),
+            HotkeyAction::Screen => self.translate_from_screen(ctx, true),
             HotkeyAction::Action(hotkey) => {
                 self.past_screen_text(ctx, |app| app.run_action_shortcut(ctx, hotkey));
             }
@@ -174,12 +183,13 @@ impl super::ClipApp {
         }
     }
 
-    fn letter_of(&self, action: HotkeyAction) -> Option<egui::Key> {
+    pub(super) fn letter_of(&self, action: HotkeyAction) -> Option<egui::Key> {
         let shortcuts = &self.startup_hotkeys;
         let letter = match action {
             HotkeyAction::Prompt => &shortcuts.key,
             HotkeyAction::History => &shortcuts.history.key,
             HotkeyAction::Selection => &shortcuts.selection.key,
+            HotkeyAction::Screen => &self.actions.usable_screen_hotkey()?.key,
             HotkeyAction::Action(hotkey) => {
                 let entry = self.actions.entry(self.action_hotkeys.action(hotkey)?)?;
                 &entry.usable_hotkey()?.key
@@ -446,10 +456,11 @@ mod tests {
             history: Some(11),
             selection: Some(12),
             replace: Some(13),
+            screen: Some(16),
             actions: vec![13, 14],
         };
         assert_eq!(
-            [10, 11, 12, 13, 14, 15].map(|id| ids.action(id)),
+            [10, 11, 12, 13, 14, 15, 16].map(|id| ids.action(id)),
             [
                 HotkeyAction::Prompt,
                 HotkeyAction::History,
@@ -457,6 +468,7 @@ mod tests {
                 HotkeyAction::Replace,
                 HotkeyAction::Action(14),
                 HotkeyAction::Unknown(15),
+                HotkeyAction::Screen,
             ]
         );
     }

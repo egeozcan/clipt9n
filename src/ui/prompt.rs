@@ -102,6 +102,8 @@ pub struct PromptModel {
     pub screen_problem: Option<ScreenProblem>,
     /// What to know about a screen text before sending it.
     pub source_note: Option<String>,
+    /// Say that this command can have a shortcut. Gives way to a note.
+    pub screen_hint: bool,
     /// The user has changed the screen text: from now on it is their work.
     pub source_edited: bool,
     /// The keys don't do what they always do.

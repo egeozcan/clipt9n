@@ -159,6 +159,21 @@ fn a_note_about_the_text_is_read_out() {
 }
 
 #[test]
+fn the_hint_about_a_shortcut_gives_way_to_a_note() {
+    let hint = "Turn on a shortcut for this in Settings.";
+    let note = "Some text may be missing.";
+    let mut model = PromptModel {
+        screen_hint: true,
+        ..screen_model("Außer Betrieb")
+    };
+    let (h, _) = picker(Config::default(), model.clone(), None);
+    assert!(has(&h, hint));
+    model.source_note = Some(note.into());
+    let (h, _) = picker(Config::default(), model, None);
+    assert!(has(&h, note) && !has(&h, hint));
+}
+
+#[test]
 fn every_message_has_its_text_and_buttons_in_the_window_it_asks_for() {
     for system in [System::MacOs, System::Windows, System::Linux] {
         for error in problems() {

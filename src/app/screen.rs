@@ -173,6 +173,7 @@ impl PromptModel {
     pub(super) fn forget_screen(&mut self) {
         self.screen_problem = None;
         self.source_note = None;
+        self.screen_hint = false;
         self.source_edited = false;
         if self.source_kind == SourceKind::Screen {
             self.source_kind = SourceKind::default();
@@ -454,6 +455,7 @@ impl super::ClipApp {
                 self.prompt_model.clipboard_text = read.text;
                 self.source_mark = mark;
                 self.refresh_actions();
+                self.hint_at_shortcut();
                 self.prepare_picker();
                 self.appear(ctx, moved_on);
             }
@@ -485,6 +487,23 @@ impl super::ClipApp {
                 self.prepare_picker();
                 self.appear(ctx, moved_on);
             }
+        }
+    }
+
+    /// Say once that there can be a shortcut for this, if one would work
+    /// and none is on.
+    fn hint_at_shortcut(&mut self) {
+        if self.state.screen_hint_shown
+            || self.prompt_model.source_note.is_some()
+            || !self.action_hotkeys.available()
+            || self.actions.screen_hotkey().is_some()
+        {
+            return;
+        }
+        self.prompt_model.screen_hint = true;
+        self.state.screen_hint_shown = true;
+        if let Err(e) = self.state.save(&self.state_path) {
+            tracing::warn!(error = %e, "state save failed");
         }
     }
 

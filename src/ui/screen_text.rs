@@ -18,6 +18,8 @@ use crate::ui::widgets::{self, Icon, Kind};
 
 /// The command that starts it, as in the tray menu.
 pub const START: &str = "Translate from screen…";
+/// Under the text, once.
+const HINT: &str = "Turn on a shortcut for this in Settings.";
 /// The button in the source card, and the title of its window.
 pub const EDIT: &str = "Edit text";
 
@@ -81,12 +83,19 @@ fn count_rows(ctx: &Context, text: String, style: Style, width: f32) -> usize {
     ctx.fonts_mut(|f| f.layout_job(job)).rows.len()
 }
 
+/// The note under the text and how far it is indented: for the warning sign,
+/// which a hint doesn't get.
+fn note_of(model: &PromptModel) -> Option<(&str, f32)> {
+    let warning = model.source_note.as_deref().map(|note| (note, NOTE_INDENT));
+    warning.or(model.screen_hint.then_some((HINT, 0.0)))
+}
+
 /// The lines a card of `width` shows when the text may have `max` of them.
 pub fn card_rows(ctx: &Context, model: &PromptModel, width: f32, max: usize) -> CardRows {
     let all = count_rows(ctx, compact(&model.clipboard_text), TEXT_STYLE, width).max(1);
     let text = all.min(max);
-    let note = model.source_note.as_ref().map_or(0, |note| {
-        count_rows(ctx, note.clone(), NOTE_STYLE, width - NOTE_INDENT).min(NOTE_MAX_ROWS)
+    let note = note_of(model).map_or(0, |(note, indent)| {
+        count_rows(ctx, note.to_string(), NOTE_STYLE, width - indent).min(NOTE_MAX_ROWS)
     });
     CardRows {
         text,
@@ -137,23 +146,25 @@ pub fn draw_rows(ui: &mut Ui, area: Rect, model: &PromptModel, rows: &CardRows) 
         label(ui, line, "more", &name);
         top = line.bottom();
     }
-    if let (true, Some(note)) = (rows.note > 0, &model.source_note) {
+    if let (true, Some((note, indent))) = (rows.note > 0, note_of(model)) {
         let height = rows.note as f32 * NOTE_LINE;
         let line = Rect::from_min_size(
             pos2(area.left(), top + NOTE_GAP),
             vec2(area.width(), height),
         );
-        let icon = Rect::from_center_size(
-            pos2(line.left() + 6.5, line.top() + NOTE_LINE / 2.0),
-            vec2(13.0, 13.0),
-        );
-        widgets::paint_icon(ui.painter(), Icon::Warning, icon, p.warn);
-        let width = line.width() - NOTE_INDENT;
-        let mut job = wrapped(note.clone(), NOTE_STYLE, p.warn, width);
+        let color = if indent > 0.0 { p.warn } else { p.ink_3 };
+        if indent > 0.0 {
+            let icon = Rect::from_center_size(
+                pos2(line.left() + 6.5, line.top() + NOTE_LINE / 2.0),
+                vec2(13.0, 13.0),
+            );
+            widgets::paint_icon(ui.painter(), Icon::Warning, icon, color);
+        }
+        let mut job = wrapped(note.to_string(), NOTE_STYLE, color, line.width() - indent);
         job.wrap.max_rows = rows.note;
         let galley = ui.painter().layout_job(job);
         ui.painter()
-            .galley(pos2(line.left() + NOTE_INDENT, line.top()), galley, p.warn);
+            .galley(pos2(line.left() + indent, line.top()), galley, color);
         label(ui, line, "note", note);
     }
 }

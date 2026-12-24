@@ -163,7 +163,8 @@ If reading takes longer than 800 ms, the small progress window appears: `Reading
 **Cancel** (Esc).
 
 After the first use from the tray, one line stands under the preview: `Turn on a shortcut for this in Settings.` Never again
-after that, and never on Wayland or when a shortcut is on. (`state.toml` gets `screen_hint_shown`; 0.2.0 ignores unknown
+after that, and never on Wayland or when a shortcut is on. If there is a note about the text, that stands there, and the line
+comes the next time. (`state.toml` gets `screen_hint_shown`; 0.2.0 ignores unknown
 keys there.)
 
 Cancelling the selection is silent and leaves focus where it was. If a picker with text was open, it comes back.
@@ -288,7 +289,7 @@ A fifth card, **Translate from the screen**, switched **off**: `Drag over an are
 then the picker opens. The tray menu has the same command.` It has the usual shortcut fields and starts with
 Cmd+Option+Shift+T (Ctrl+Alt+Shift+T). Under them: `Works right after Save.`, because the page says that its other
 shortcuts need a restart. This card is saved in actions.toml, the others in config.toml (§6). Refusals and clashes use
-the texts of the action shortcuts. On Wayland the card says that shortcuts aren't available there, as for the others.
+the texts of the action shortcuts, with the tray menu instead of the picker as the way that is left. On Wayland the card says that shortcuts aren't available there, as for the others.
 
 **Off for everyone, new or upgrading.** A default would take a key that apps use themselves (Cmd+Option+R is *Resume
 Program* in JetBrains), and macOS reports only clashes between global shortcuts, not with a key used inside an app.
@@ -682,7 +683,8 @@ hotkey = { modifier = "cmd", option = true, shift = true, key = "T" }     # no t
 ```
 
 - `Actions` (`src/actions.rs`) gains `screen: Option<Item<Screen>>` with `Screen { hotkey: Option<ActionHotkey>, extra }`, taken
-  out of the table in `parse` like `action` and `connection` and written by `to_toml`. Loading, the last good copy, conflict
+  out of the table in `parse` like `action` and `connection` and written by `to_toml`; a table without a shortcut or an unknown
+  name isn't kept. Loading, the last good copy, conflict
   check, backup and saving are that file's. An invalid entry (`Item::Broken`, or `ActionHotkey::problem()`) switches off only this
   shortcut, is shown at its card, and is kept and written back.
 - **Changing the card is an edit to actions.toml**, although it stands on the Hotkeys page: Save writes actions.toml, and
@@ -691,9 +693,10 @@ hotkey = { modifier = "cmd", option = true, shift = true, key = "T" }     # no t
 - Turning it on when there is no actions.toml writes the standard list with it, as every other save of that file does: eight
   references, with languages still in config.toml. So the rule "a file without any action is an error" stays as it is.
   **Restore standard actions** keeps `[screen]`.
-- `reconcile` (your-own-actions §3.5; not in the code yet when this was written, so check the name) puts it before the action
-  shortcuts. It is registered, moved and refused like them, right after Save, and the four existing shortcuts still win.
-  `HotkeyAction::Action(id)` carries the registered id; its lookup can now also answer "screen".
+- `reconcile` (your-own-actions §3.5) puts it before the action shortcuts. It is registered, moved and refused like them, right
+  after Save, and the four existing shortcuts still win. What a shortcut runs is `Runs::Screen` or `Runs::Action(id)`, because an
+  action can have the id `screen`; a press of it is `HotkeyAction::Screen`. If the system refuses it, Settings opens again on
+  the Hotkeys page, with the keyboard on its letter.
 - A build that has actions.toml but not this feature keeps `[screen]` in `extra` and says `actions.toml: "screen" is unknown
   and was ignored.` Nothing is lost.
 - `state.toml`: `screen_hint_shown` (§3.1). `history.db`, `glossary.toml` and templates: no change. History stores the text as
