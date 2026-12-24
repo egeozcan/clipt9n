@@ -66,6 +66,12 @@
 - Replacing a long selection (`[ui] confirm_size_threshold`, 2,000 characters)
   asks before anything is sent. Its result is copied.
 - White space around the selected text is kept when it is replaced.
+- **Formatting is kept.** In web pages and in apps built like them, a replaced
+  text keeps bold and italic words, links, lists and headings. If the
+  formatting is too complex or the model loses it, the result is pasted as
+  plain text as before, and a notification says so. The address behind a link
+  is not sent. Tested with common web editors, but not yet with Gmail, Slack or
+  Google Docs themselves. Please report problems.
 - Fixed: copy, cut and paste in clipt9n's own text fields didn't reach the
   system clipboard, so an API key, an instruction or a template couldn't be
   pasted, and no part of a result copied. An API key can be pasted but not

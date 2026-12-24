@@ -266,7 +266,12 @@ impl super::ClipApp {
                     let g_snapshot = crate::glossary::Glossary::read_shared(&glossary).clone();
                     Translator::new(&job.cfg, provider.as_ref(), &templates, &g_snapshot)
                         .with_quiet_terms(quiet)
-                        .run(&job.action, &job.source_text, &job.parts)
+                        .run(
+                            &job.action,
+                            &job.source_text,
+                            job.markup.as_deref(),
+                            &job.parts,
+                        )
                         .await
                 }
                 Err(e) => Err(e),
@@ -389,18 +394,13 @@ impl super::ClipApp {
     /// copy-and-hide. Hidden: copy + notify when safe, otherwise hold +
     /// notify.
     fn deliver_result(&mut self, ctx: &egui::Context, job: Job, result: Translated, visible: bool) {
-        let Translated { text, findings } = result;
-        let damaged = !findings.is_empty();
+        let damaged = !result.findings.is_empty();
         tracing::info!(slot = job.slot, damaged, "translation complete");
         if job.review || damaged {
             // Copy is the user's decision then, and without Review they
             // didn't expect to make one: say what it would replace.
             let newer = !job.review && !self.clipboard_unchanged(&job.clipboard_mark);
-            let kind = HeldKind::Result {
-                text,
-                reason: None,
-                findings,
-            };
+            let kind = HeldKind::result(result, None);
             let summary = if damaged {
                 "Check the result"
             } else {
@@ -411,22 +411,17 @@ impl super::ClipApp {
             self.present_or_hold(ctx, item, banner, visible, summary);
             return;
         }
-        match self.write_result_if_unchanged(&job.clipboard_mark, &text) {
+        match self.write_result_if_unchanged(&job.clipboard_mark, &result.text, &result.html) {
             Ok(()) => {
-                self.schedule_history_insert(&job, &text);
-                let label = &job.action_label;
-                if let Err(e) = crate::notify::result_copied(&job.action, label, &text) {
+                self.schedule_history_insert(&job, &result.text);
+                let label = job.copied_label(result.html.as_deref());
+                if let Err(e) = crate::notify::result_copied(&job.action, &label, &result.text) {
                     tracing::warn!(error = %e, "notification failed");
                 }
                 self.dismiss_to_idle(ctx);
             }
             Err(reason) => {
-                let kind = HeldKind::Result {
-                    text,
-                    reason: None,
-                    findings,
-                };
-                let item = self.held_item(job, kind);
+                let item = self.held_item(job, HeldKind::result(result, None));
                 self.present_or_hold(ctx, item, Some(reason), visible, "Result held");
             }
         }
@@ -442,12 +437,13 @@ impl super::ClipApp {
         &mut self,
         mark: &ClipboardMark,
         text: &str,
+        html: &Option<String>,
     ) -> Result<(), &'static str> {
         if !self.clipboard_unchanged(mark) {
             tracing::info!("clipboard changed since capture; result held");
             return Err(CLIPBOARD_CHANGED);
         }
-        if let Err(e) = self.desktop_io.write_clipboard(text) {
+        if let Err(e) = self.copy_formatted(text, html.as_deref()) {
             tracing::error!(error = %e, "clipboard write failed; result kept");
             return Err(COPY_FAILED);
         }
@@ -512,29 +508,26 @@ impl super::ClipApp {
         self.dismiss_to_idle(ctx);
         let TranslationOutcome { result, job, .. } = outcome;
         match result {
-            Ok(Translated { text, findings }) => {
+            Ok(result) => {
                 let slot = job.slot;
-                let outcome = if findings.is_empty() {
-                    self.deliver_replacement(job, text, &target)
+                let plain = job.has_lost_formatting(result.html.as_deref());
+                let outcome = if result.findings.is_empty() {
+                    self.deliver_replacement(job, result, &target)
                 } else {
                     // Nobody would see the damage before it is in place, and
                     // with it the only visible copy of the source is gone.
                     let action = job.action_label.clone();
-                    let kind = HeldKind::Result {
-                        text,
-                        reason: None,
-                        findings,
-                    };
-                    let item = self.held_item(job, kind);
+                    let item = self.held_item(job, HeldKind::result(result, None));
                     self.hold(item);
                     Replacement::Flagged { action }
                 };
                 tracing::info!(
                     slot,
                     outcome = outcome.name(),
+                    formatting_lost = plain,
                     "inline replacement finished"
                 );
-                if let Err(e) = crate::notify::replacement(&outcome) {
+                if let Err(e) = crate::notify::replacement(&outcome, plain) {
                     tracing::warn!(error = %e, "notification failed");
                 }
             }

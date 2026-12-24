@@ -113,7 +113,7 @@ impl<'a> Translator<'a> {
         clipboard_text: &str,
     ) -> Result<String, TranslateError> {
         let result = self
-            .run(action, clipboard_text, &JobParts::default())
+            .run(action, clipboard_text, None, &JobParts::default())
             .await?;
         if !result.findings.is_empty() {
             let findings = result.findings.len();
@@ -151,27 +151,6 @@ impl<'a> Translator<'a> {
         }
         Ok(inputs)
     }
-}
-
-/// White space, and what Unicode calls `Default_Ignorable_Code_Point`: spaces
-/// without a width, joiners, marks for the direction, fillers.
-fn shows_nothing(c: char) -> bool {
-    c.is_whitespace()
-        || c.is_control()
-        || matches!(c,
-            '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}'
-            | '\u{180b}'..='\u{180f}'
-            | '\u{200b}'..='\u{200f}'
-            | '\u{202a}'..='\u{202e}'
-            | '\u{2060}'..='\u{206f}'
-            | '\u{3164}'
-            | '\u{fe00}'..='\u{fe0f}'
-            | '\u{feff}' | '\u{ffa0}'
-            | '\u{fff0}'..='\u{fff8}'
-            | '\u{1bca0}'..='\u{1bca3}'
-            | '\u{1d173}'..='\u{1d17a}'
-            | '\u{e0000}'..='\u{e0fff}'
-        )
 }
 
 // ---------------------------------------------------------------------------

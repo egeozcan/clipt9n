@@ -18,8 +18,9 @@ use crate::config::{Config, GlossaryConfig};
 use crate::desktop_io::ClipboardPrint;
 use crate::error::TranslateError;
 use crate::llm::templates::Templates;
+use crate::markup::Template;
 use crate::platform::Platform;
-use crate::translator::{Action, JobParts, PartCount};
+use crate::translator::{Action, JobParts, PartCount, Translated};
 use crate::ui::held::{
     HeldItemView, HeldListModel, HeldListOutcome, ProblemModel, ProblemOutcome, ProblemPrimary,
     QuitModel, QuitOutcome,
@@ -81,6 +82,11 @@ pub(super) struct Job {
     /// What is finished of a long text. Every copy of the job shares it, so
     /// a retry sends only the rest.
     pub(super) parts: Arc<JobParts>,
+    /// The formatting of a selection that was to be replaced, if the source
+    /// has any that can come back.
+    pub(super) markup: Option<Arc<Template>>,
+    /// It has some that can't, and that the user will miss.
+    pub(super) misses_formatting: bool,
 }
 
 /// What a job sends, and what the windows call it.
@@ -127,6 +133,24 @@ impl Job {
             remember: !matches!(run.intent, Intent::EnterCustom),
             replaces: false,
             parts: Arc::default(),
+            markup: None,
+            misses_formatting: false,
+        }
+    }
+
+    /// Whether the selection had formatting that its result, with `html`,
+    /// is without.
+    pub(super) fn has_lost_formatting(&self, html: Option<&str>) -> bool {
+        (self.markup.is_some() || self.misses_formatting) && html.is_none()
+    }
+
+    /// What was copied, for the notification.
+    pub(super) fn copied_label(&self, html: Option<&str>) -> String {
+        let label = &self.action_label;
+        if self.has_lost_formatting(html) {
+            format!("{label} — formatting not kept")
+        } else {
+            label.clone()
         }
     }
 
@@ -287,6 +311,8 @@ pub(super) enum HeldKind {
     /// blur, clipboard changed meanwhile, copy failure, Later).
     Result {
         text: String,
+        /// The text with the formatting of the selection, if it has any.
+        html: Option<String>,
         /// Why it wasn't copied automatically (`CLIPBOARD_CHANGED`,
         /// `COPY_FAILED`), when there was a reason: Review shows it again
         /// as its banner whenever the result is reopened from Held work.
@@ -305,6 +331,22 @@ pub(super) enum HeldKind {
     /// The text before a replacement that the app didn't confirm: the
     /// job's source.
     Original,
+}
+
+impl HeldKind {
+    pub(super) fn result(result: Translated, reason: Option<&str>) -> Self {
+        let Translated {
+            text,
+            findings,
+            html,
+        } = result;
+        Self::Result {
+            text,
+            html,
+            reason: reason.map(String::from),
+            findings,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -340,6 +382,14 @@ impl HeldWork {
             HeldKind::Result { text, .. } => Some(text),
             HeldKind::Original => Some(&self.job.source_text),
             HeldKind::Problem { .. } => None,
+        }
+    }
+
+    /// The same with its formatting, if there is any.
+    fn html(&self) -> Option<&str> {
+        match &self.kind {
+            HeldKind::Result { html, .. } => html.as_deref(),
+            _ => None,
         }
     }
 
@@ -1161,7 +1211,7 @@ impl super::ClipApp {
         let Some(text) = item.text() else {
             return;
         };
-        match self.desktop_io.write_clipboard(text) {
+        match self.copy_formatted(text, item.html()) {
             Ok(()) => {
                 self.accept_terms(&item);
                 let job = &item.job;
@@ -1170,7 +1220,7 @@ impl super::ClipApp {
                 } else {
                     // History only after a successful copy.
                     self.schedule_history_insert(job, text);
-                    crate::notify::result_copied(&job.action, &job.action_label, text)
+                    crate::notify::result_copied(&job.action, &job.copied_label(item.html()), text)
                 };
                 if let Err(e) = notified {
                     tracing::warn!(error = %e, "notification failed");

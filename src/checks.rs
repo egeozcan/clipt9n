@@ -1088,6 +1088,12 @@ const MARKERS: [&str; 8] = [
     "<end_of_turn>",
 ];
 
+/// Whether a marker is from a model's chat format. The others are pieces of
+/// the numbered tags in a formatted text.
+pub(crate) fn is_of_chat(marker: &str) -> bool {
+    !markers(marker).is_empty()
+}
+
 fn markers(text: &str) -> Vec<&str> {
     let mut found: Vec<&str> = Vec::new();
     let starts = text.match_indices(['<', '[']);
@@ -1165,6 +1171,9 @@ impl Issue {
             }
             Self::Term { source, target } => {
                 format!("Use \"{}\" for \"{}\".", quoted(target), quoted(source))
+            }
+            Self::Marker(marker) if !is_of_chat(marker) => {
+                "Write the numbered tags exactly like <1> and </1>.".into()
             }
             Self::Long
             | Self::Refusal
