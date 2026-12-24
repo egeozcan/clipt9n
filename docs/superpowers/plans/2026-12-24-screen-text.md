@@ -739,7 +739,8 @@ There is no language setting, threshold, tool path or engine option: each would 
   tables with empty first cells or single digits, schedules, a log, hyphens in an address.
 
   In the repo: the HTML, Tesseract's word boxes for every look at 1x and 2x (one line per word, about 290 KB in all) and the
-  expected text, checked by eye. The replay fails if another look is asked for than the recorded one. Known mistakes stay
+  expected text, checked by eye, each in one file with a heading per picture. How many letters were missed is recorded too, so
+  a change to `picture.rs` shows only after recording again. The replay fails if another look is asked for than the recorded one. Known mistakes stay
   in the expected files, so a change is seen. Whether it is one for the better stands in `scores.txt`: the share of the page's
   words (`truth.txt`) that is found, and in order. `vision`, `windows` and `windows-ja` hold the same for some pages, as macOS 15 and Windows
   Server 2025 read them. The test fails if either drops, and if under 95 % come without a note and

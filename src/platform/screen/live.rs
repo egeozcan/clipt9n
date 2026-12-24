@@ -1,7 +1,7 @@
 //! For the tests that ask the text recogniser of the system: the pictures of
 //! the test pages and how close the answer comes to their text.
 
-use crate::screen_text::page_tests::fixtures;
+use crate::screen_text::page_tests::section;
 
 /// How much two texts have in common, from 0 to 1. Only letters and digits
 /// count, and their order does: two columns read across are not alike.
@@ -38,14 +38,13 @@ fn in_common(one: Vec<char>, other: Vec<char>) -> f32 {
 /// `@2`.
 pub(super) fn expected(name: &str) -> String {
     let page = name.split('@').next().unwrap_or_default();
-    let file = fixtures().join(format!("text/{page}@1.txt"));
-    let text = std::fs::read_to_string(file).unwrap();
+    let text = section("text.txt", &format!("{page}@1"));
     text.split_once('\n').unwrap().1.to_string()
 }
 
 #[cfg(any(target_os = "macos", windows))]
 mod asking {
-    use super::fixtures;
+    use crate::screen_text::page_tests::fixtures;
     use crate::screen_text::read::{read, Watch};
     use crate::screen_text::{Engine, Grey, ScreenText, ScreenTextError};
 

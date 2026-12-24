@@ -1,4 +1,0 @@
-[]
-Orders today	Open tickets	Average rating
-148	23	4.6
-12 more than yesterday	Oldest from Tuesday	Based on 310 reviews

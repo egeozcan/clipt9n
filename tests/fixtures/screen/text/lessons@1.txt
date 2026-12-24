@@ -1,7 +1,0 @@
-[]
-Monday	09:00	Maths	Room 12
-10:00	English	Room 4
-11:15	Art	Hall B
-Tuesday	09:00	Biology	Room 7
-10:00	History	Room 12
-Wednesday	09:00	Sports	Gym

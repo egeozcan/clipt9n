@@ -1,4 +1,4 @@
-use super::super::{OcrWord, Quality};
+use super::super::{page_tests, OcrWord, Quality};
 use super::*;
 
 fn drawn(w: usize, h: usize, background: u8, draw: impl FnOnce(&mut Grey)) -> Grey {
@@ -369,10 +369,7 @@ fn fixture(name: &str) -> Grey {
 
 /// The words Tesseract read at the first look, from the recorded page.
 fn first_look(name: &str) -> Vec<OcrLine> {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/screen/words")
-        .join(format!("{name}@1.txt"));
-    let recorded = std::fs::read_to_string(path).unwrap();
+    let recorded = page_tests::section("words.txt", &format!("{name}@1"));
     let look = recorded.split("look ").nth(1).unwrap();
     let words = look.lines().filter_map(|row| {
         let fields: Vec<&str> = row.splitn(6, ' ').collect();

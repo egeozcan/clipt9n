@@ -1,0 +1,229 @@
+=== agenda@2
+[]
+9 March	Board meeting in the harbour office	Tove
+Visit from the insurance company	Marit
+10 March	Inspection of the northern pier	Ivar
+Lunch with the new captain	Tove
+=== board@1
+[]
+Waiting	Working on it	Finished
+Order new door signs	Translate the visitor guide	Replace batteries in smoke alarms
+Office	Text	Safety
+Call the roofer about the leak	Repaint the bicycle stand
+Urgent	Outside
+=== chat@1
+[]
+Mara Lindqvist 09:41
+
+Hey, did you get the contract from the agency? They said they sent it yesterday evening.
+
+es, it arrived this morning. I still have to check aragraph four, because the dates look wrong.
+
+09:43 VV
+Mara Lindqvist 09:44
+Good catch!
+Can we call them at two?
+Sure de
+09:45 V V
+=== cols@2
+[]
+City council approves new tram line after long debate
+By Jonas Weber • 24 December • 4 min read
+
+The council voted on Tuesday to build the tram line that residents have been asking for since the bus service was cut three years ago. Work is due to start in spring.
+
+Opponents had argued that the project was too expensive and that the money should go to schools instead. A last-minute amendment was rejected.
+
+The mayor called the decision a turning point. Shop owners along the route are worried about two years of building sites in front of their doors.
+
+Compensation is planned, but the details will only be settled after the summer break, a spokeswoman said.
+=== columns3@1
+[]
+Morning at the pier	Bread and jam
+
+The harbour office opens at seven, but the ferry crew arrives long before that. They check the ropes, count the
+life jackets and write the weather into a small green
+book. Nobody has asked for the book in years, yet every page is filled in, because the captain believes that
+habits keep a ship afloat.
+
+On Fridays the café next to the pier sells the bread that was left over during the week. It is cut into thick slices, toasted twice and served with onion jam. Tourists think
+
+it is a local recipe, and the owner has stopped correcting them since the regional newspaper printed a whole column about it.
+=== darkmail@2
+[]
+Travel desk
+Your booking is confirmed
+
+Ines Duarte
+Notes from the workshop
+
+Garage Holm
+Your car is ready
+
+Your booking is confirmed
+
+The train to Lisbon leaves at seven in the evening from platform nine. Please be there twenty minutes earlier with a valid passport.
+
+Show ticket
+=== de@1
+[]
+Ihre Bestellung wurde versandt
+Sehr geehrte Frau Yildiz,
+
+vielen Dank für Ihre Bestellung vom 19. Dezember. Wir haben die Ware heute an den Paketdienst übergeben; die Zustellung dauert üblicherweise zwei bis drei Werktage. Größere Artikel werden getrennt verschickt.
+
+• Schreibtischlampe „Höhe" ', 2 Stück
+• Übergangsstück für Steckdosen
+
+Rückfragen? Schreiben Sie uns oder rufen Sie uns an: 030 23125 617.
+
+Mit freundlichen Grüßen
+Ihr Team vom Lichthaus Köln
+=== dialog@2
+[]
+Do you want to save the changes you made to Quarterly report.docx"?
+
+Your changes will be lost if you don't save them. A recovery copy is kept for seven days in the folder that you chose under Settings.
+
+• Don't ask me again
+
+Don't save	Cancel	Save
+=== docs@1
+[]
+Getting started
+Install
+First trip
+Tickets
+Refunds
+Timetables
+Contact
+
+Refunds
+
+The harbour office opens at seven, but the ferry crew arrives long before that. They check the ropes, count the life jackets and write the weather into a small green book. Nobody has asked for the book in years, yet every page is filled in, because the captain believes that habits keep a ship afloat.
+
+If a trip is cancelled by us, the full price is paid back within 14 days. A fee of 4.50 is kept if you cancel yourself.
+=== el@1
+[doubtful]
+H TOÇOYYENO OUS EXEL ANOOTAEL. H ЛOOCOO0N OLAQHEL TOEL ÉCC MÉVTE NHÉDEC. Av SEv btáogI eyxaiowc. уогте нас.
+=== fahrplan@1
+[]
+Nächste Abfahrten
+06:12	Hamburg Hbf	Regionalzug nach Lübeck	Gleis 7a
+06:25	Berlin Gesundbrunnen	Schnellzug über Wittenberge	Gleis 14
+06:41 Kiel	Fällt heute aus	Gleis 5
+07:03 Köln Messe/Deutz	Umleitung über Münster, etwa 40 Minuten später	Gleis 11
+=== jnews@2
+[]
+新しい橋が来月開通
+
+市は、川の両岸を結ぶ新しい橋が来月十日に開通すると発表した。工事は予定より三週間早く終わった。
+
+開通後は、駅から病院までの所要時間が半分になる見込みだ。自転車と歩行者のための専用の道も設けられる。
+=== lessons@1
+[]
+Monday	09:00	Maths	Room 12
+10:00	English	Room 4
+11:15	Art	Hall B
+Tuesday	09:00	Biology	Room 7
+10:00	History	Room 12
+Wednesday	09:00	Sports	Gym
+=== lyrics@1
+[]
+the tide went out and took the key
+the door was left for you and me
+we knocked and nobody was home
+so we went back across the foam
+=== marks@1
+[]
+Feature	Basic	Plus
+Offline maps	NO	Yes
+Traffic	Live
+Storage	2 GB	50 GB
+Devices	1	5
+Support	Email	Phone + email
+Price per month	0 €	4 €
+=== menu@1
+[doubtful]
+New document	CtrI+N
+Open recent
+I Save a copy...	Ctrl+Shift+S
+= Print	CtrI+P
+Close window	Alt+F4
+=== nested@2
+[]
+Salt that remembers the summer	Most read
+
+Researchers have found a way to store heat from summer sun and release it months later, without the losses that made earlier attempts pointless.
+
+The material looks like coarse salt. When it is dried it holds energy, and a little water is enough to set that energy free again.
+A test house near the coast has run on it since October. Its owners say they forget that it is there.
+
+Why bread went out of fashion
+A bridge that sings in the wind
+Letters from an empty office
+=== news@1
+[]
+Trains back on schedule
+After two days of delays, services are running normally again, the operator said.
+
+Storm warning lifted
+The coast guard has reopened the harbour. Ferries leave every hour from noon.
+
+Museum opens late
+Visitors can see the new exhibition until ten at night on Fridays.
+=== paper@1
+[]
+Flood waters recede after a week of heavy rain
+
+The river had been rising since the early hours, and by noon the lower meadow was under water. Farmers moved their animals to higher ground while volunteers filled sandbags near the old bridge.
+Nobody expected the rain to last for a whole week. The mayor asked residents to avoid the valley road until further notice.
+In the evening the sky finally cleared. Engineers inspected the dam and found no damage, although one of the pumps had stopped working during the night. Schools will open again on Monday. Buses follow the normal timetable, but the ferry stays closed for repairs.
+=== paper@2
+[]
+Flood waters recede after a week of heavy rain
+
+The river had been rising since the early hours, and by noon the lower meadow was under water. Farmers moved their animals to higher ground while volunteers filled sandbags near the old bridge.
+Nobody expected the rain to last for a whole week. The mayor asked residents to avoid the valley road until further notice.
+In the evening the sky finally cleared. Engineers inspected the dam and found no damage, although one of the pumps had stopped working during the night. Schools will open again on Monday. Buses follow the normal timetable, but the ferry stays closed for repairs.
+=== schedule@1
+[]
+08:30 - 09:15 Doors open and coffee
+09:15 - 10:00 How ropes are made
+10:15 - 11:00 Knots for beginners
+11:15 - 12:00 Boats that sank
+=== search@2
+[]
+lighthouse keeper jobs near me
+lighthouse for sale by owner
+lighthouse hotel with sauna
+lighthouse lamp replacement
+=== settings@1
+[]
+• General	General
+
+4 Notifications
+Privacy
+• Display
+i About
+
+Start when I log in
+The app opens hidden in the menu bar.
+
+Language Changes apply after a restart.	English (UK) ~
+
+Check for updates automatically
+ince a day, and only on unmetered connections.
+
+Storage used	1.4 GB of 5 GB
+=== table@1
+[]
+Date	Description of the transaction	Reference or booking text	Amount
+02.12.2026	Monthly rent for the apartment	Standing order, December 2026	-1,250.00
+05.12.2026	Supermarket on Hill Street	Card payment with contactless	-48.17
+15.12.2026	Salary from Tarnholt Limited	Transfer, reference TH-2212	3,410.00
+=== trnews@1
+[tr is not installed, doubtful]
+Bogazda vapur seferleri yeniden bagladi
+yoguasi nodeny turdon aneo eonr tatey onta enioesnagadl. коког,
+Aksam saatlerinde rüzgârin güçlenmesi bekleniyor. Bazi hatlarda gecikmeler yasanabilir.

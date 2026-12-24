@@ -1,7 +1,0 @@
-[]
-Engine	Power	81 kW
-Torque	240 Nm
-Fuel	Diesel
-Body	Length	4.31m
-Width	1.80 m
-Doors	5

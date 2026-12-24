@@ -1,14 +1,13 @@
 //! Whole pages, read from the recorded answers of the engines.
 //!
-//! `tests/fixtures/screen/pages` holds the pages, `words` what Tesseract
-//! answered to every look at their pictures, `text` what comes out. `vision`,
-//! `windows` and `windows-ja` hold the same for some pages, from GitHub's
-//! computers. The known mistakes are in the expected texts too, so that every
+//! `tests/fixtures/screen/pages` holds the pages, `words.txt` what Tesseract
+//! answered to every look at their pictures, `text.txt` what comes out.
+//! `vision`, `windows` and `windows-ja` hold the same for some pages, from
+//! GitHub's computers. The known mistakes are in the expected texts too, so that every
 //! change is seen. Whether it is one for the better or the worse stands in
 //! `scores.txt`: how much of what is on the page (`truth.txt`) is found, and in
 //! order.
-//! `scripts/record-screen-fixtures.sh` makes `words`, `text` and `scores.txt`
-//! again; with `CLIPT9N_UPDATE_SCREEN_TEXTS=1` the tests write the last two.
+//! `scripts/record-screen-fixtures.sh` makes all three again; with `CLIPT9N_UPDATE_SCREEN_TEXTS=1` the tests write the last two.
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -73,26 +72,25 @@ impl Computer {
         decide(eyes, &codes("en de"), &abilities, &watch)
     }
 
-    /// The recorded pictures, like `chat@2`.
-    fn pictures(&self) -> Vec<String> {
-        names(&format!("{}words", self.folder))
-    }
-
-    /// What clipt9n makes of what was recorded for a picture.
-    fn text_of(&self, name: &str) -> String {
-        let words = fixture(&format!("{}words/{name}.txt", self.folder));
-        let mut eyes = Recorded {
-            page: name,
-            rows: words.lines().peekable(),
+    /// The recorded pictures, like `chat@2`, and what clipt9n makes of what was
+    /// recorded for each.
+    fn texts(&self) -> Vec<(String, String)> {
+        let recorded = sections(&fixture(&format!("{}words.txt", self.folder)));
+        let text_of = |(name, words): (String, String)| {
+            let mut eyes = Recorded {
+                page: &name,
+                rows: words.lines().peekable(),
+            };
+            let text = written(&self.read(&mut eyes));
+            let next = eyes.rows.next();
+            assert_eq!(next, None, "{name}: a recorded look wasn't taken");
+            (name, text)
         };
-        let text = written(&self.read(&mut eyes));
-        let next = eyes.rows.next();
-        assert_eq!(next, None, "{name}: a recorded look wasn't taken");
-        text
+        recorded.into_iter().map(text_of).collect()
     }
 }
 
-/// The outcome as it stands in `text`: the notes on the first line, then the
+/// The outcome as it stands in `text.txt`: the notes on the first line, then the
 /// text.
 fn written(outcome: &Result<ScreenText, ScreenTextError>) -> String {
     match outcome {
@@ -177,20 +175,32 @@ fn word_from(row: &str) -> OcrWord {
     }
 }
 
-fn names(folder: &str) -> Vec<String> {
-    let mut names: Vec<String> = std::fs::read_dir(fixtures().join(folder))
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .map(|path| path.file_stem().unwrap().to_string_lossy().into_owned())
-        .collect();
-    names.sort();
-    names
-}
-
 /// A file of the fixtures. Git may have checked it out with Windows line ends.
 fn fixture(name: &str) -> String {
     let text = std::fs::read_to_string(fixtures().join(name));
     text.unwrap_or_default().replace("\r\n", "\n")
+}
+
+/// A file with many texts: `=== name` and then the text, again and again.
+fn sections(file: &str) -> Vec<(String, String)> {
+    let parts = file.strip_prefix("=== ").into_iter();
+    let parts = parts.flat_map(|rest| rest.split("\n=== "));
+    let section = |part: &str| {
+        let (name, text) = part.split_once('\n').unwrap_or((part, ""));
+        // The split took the end of the last line, but not from the last text.
+        (
+            name.to_string(),
+            format!("{}\n", text.trim_end_matches('\n')),
+        )
+    };
+    parts.map(section).collect()
+}
+
+/// The text of one picture in such a file.
+pub(crate) fn section(file: &str, picture: &str) -> String {
+    let mut sections = sections(&fixture(file)).into_iter();
+    let found = sections.find(|(name, _)| name == picture);
+    found.expect(picture).1
 }
 
 fn is_updating() -> bool {
@@ -199,19 +209,33 @@ fn is_updating() -> bool {
 
 #[test]
 fn recorded_pages_become_the_expected_texts() {
-    let mut wrong = Vec::new();
+    let mut other = Vec::new();
     for computer in COMPUTERS {
-        for name in computer.pictures() {
-            let text = computer.text_of(&name);
-            let file = format!("{}text/{name}.txt", computer.folder);
-            if is_updating() {
-                std::fs::write(fixtures().join(file), text).unwrap();
-            } else if fixture(&file) != text {
-                wrong.push(format!("--- {file}\n{text}"));
+        let file = format!("{}text.txt", computer.folder);
+        let texts = computer.texts();
+        if is_updating() {
+            let all = texts
+                .iter()
+                .map(|(name, text)| format!("=== {name}\n{text}"));
+            std::fs::write(fixtures().join(file), all.collect::<String>()).unwrap();
+            continue;
+        }
+        let expected: HashMap<String, String> = sections(&fixture(&file)).into_iter().collect();
+        for (name, text) in &texts {
+            if expected.get(name) != Some(text) {
+                other.push(format!("=== {name} in {file}\n{text}"));
             }
         }
+        assert_eq!(texts.len(), expected.len(), "pictures in {file}");
     }
-    assert!(wrong.is_empty(), "other texts:\n{}", wrong.join("\n"));
+    assert!(
+        other.is_empty(),
+        "{} texts differ from the recorded ones, for the better or the worse. If you meant to \
+         change how text is read, run this test with CLIPT9N_UPDATE_SCREEN_TEXTS=1, look at the \
+         difference in Git and commit it. Now they are:\n{}",
+        other.len(),
+        other.join("\n")
+    );
 }
 
 /// The words and numbers of a text as they are compared: without signs and
@@ -274,11 +298,7 @@ fn score(truth: &str, text: &str) -> [f64; 2] {
 
 /// What stands on every page, in the order in which it is read.
 fn truth() -> HashMap<String, String> {
-    let file = fixture("truth.txt");
-    file.split("=== ")
-        .filter_map(|page| page.split_once('\n'))
-        .map(|(name, text)| (name.to_string(), text.to_string()))
-        .collect()
+    sections(&fixture("truth.txt")).into_iter().collect()
 }
 
 /// A page from which more than one word in twenty is missing or wrong.
@@ -307,9 +327,8 @@ fn compare_scores(computer: &Computer) -> Vec<String> {
     let mut wrong = Vec::new();
     let mut out = String::new();
     let mut sums = [[0.0; 2]; 2];
-    let names = computer.pictures();
-    for name in &names {
-        let text = computer.text_of(name);
+    let texts = computer.texts();
+    for (name, text) in &texts {
         let (notes, text) = text.split_once('\n').unwrap();
         let (page, scale) = name.split_once('@').unwrap();
         let [found, order] = score(&truth[page], text);
@@ -333,7 +352,8 @@ fn compare_scores(computer: &Computer) -> Vec<String> {
         writeln!(out, "{name} {new}{separator}{reason}").unwrap();
     }
     for (scale, [found, order]) in ["1", "2"].iter().zip(sums) {
-        let pages = names.iter().filter(|name| name.ends_with(scale)).count() as f64;
+        let pages = texts.iter().filter(|(name, _)| name.ends_with(scale));
+        let pages = pages.count() as f64;
         println!(
             "{scores}, {scale}x: {:.1} % found, {:.1} % in order",
             found / pages,
@@ -362,7 +382,12 @@ fn scores_count_words_and_their_order() {
 
 #[test]
 fn every_page_is_recorded_at_both_scales() {
-    let pages = names("pages");
+    let mut pages: Vec<String> = std::fs::read_dir(fixtures().join("pages"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .map(|path| path.file_stem().unwrap().to_string_lossy().into_owned())
+        .collect();
+    pages.sort();
     assert_eq!(pages.len(), 94);
     let mut described: Vec<String> = truth().into_keys().collect();
     described.sort();
@@ -372,8 +397,15 @@ fn every_page_is_recorded_at_both_scales() {
         .flat_map(|page| [format!("{page}@1"), format!("{page}@2")])
         .collect();
     expected.sort();
-    assert_eq!(names("words"), expected);
-    assert_eq!(names("text"), expected);
+    // Another test may be writing the texts right now.
+    let files = ["words.txt", "text.txt"];
+    for file in &files[..files.len() - usize::from(is_updating())] {
+        let recorded: Vec<String> = sections(&fixture(file))
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect();
+        assert_eq!(recorded, expected, "{file}");
+    }
 }
 
 /// Passes looks on to the real engine and writes the answers down.
@@ -445,6 +477,7 @@ fn record_pages() {
         .map(|entry| entry.unwrap().path())
         .collect();
     files.sort();
+    let mut words = String::new();
     for file in files {
         let name = file.file_stem().unwrap().to_string_lossy().into_owned();
         let (page, scale) = name.split_once('@').unwrap();
@@ -487,9 +520,10 @@ fn record_pages() {
             out: String::new(),
         };
         let _ = TESSERACT.read(&mut recorder);
-        std::fs::write(to.join(format!("words/{name}.txt")), recorder.out).unwrap();
+        write!(words, "=== {name}\n{}", recorder.out).unwrap();
         println!("{name}");
     }
+    std::fs::write(to.join("words.txt"), words).unwrap();
 }
 
 /// What a user would drag over: everything that differs from the colour of the
