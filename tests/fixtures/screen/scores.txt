@@ -7,18 +7,18 @@ badges@2 61.5 61.5
 board@1 100.0 51.5 # blocks side by side are read row by row
 board@2 100.0 51.5 # blocks side by side are read row by row
 chat@1 98.1 98.1
-chat@2 98.1 98.1
+chat@2 100.0 100.0
 chat_2@1 96.3 96.3
-chat_2@2 98.1 98.1
+chat_2@2 100.0 100.0
 chat_3@1 94.4 94.4 # an I is read as a line, and a time as other letters
 chat_3@2 98.1 98.1
-chat_4@1 98.1 98.1
-chat_4@2 98.1 98.1
+chat_4@1 100.0 100.0
+chat_4@2 100.0 100.0
 chat_5@1 100.0 100.0
 chat_5@2 100.0 100.0
 chat_6@1 100.0 100.0
 chat_6@2 100.0 100.0
-chat_7@1 96.6 96.6
+chat_7@1 98.3 98.3
 chat_7@2 100.0 100.0
 code@1 100.0 100.0
 code@2 95.3 95.3
@@ -66,10 +66,10 @@ el@1 0.0 0.0
 el@2 0.0 0.0
 fahrplan@1 100.0 100.0
 fahrplan@2 100.0 100.0
-faq@1 98.5 98.5
+faq@1 100.0 100.0
 faq@2 100.0 100.0
-faq_arrows@1 89.3 89.3 # every I is read as a line
-faq_arrows@2 89.3 89.3 # every I is read as a line
+faq_arrows@1 92.9 92.9 # every I is read as a line
+faq_arrows@2 96.4 96.4
 faq_plus@1 100.0 100.0
 faq_plus@2 100.0 100.0
 film@1 0.0 0.0
@@ -142,8 +142,8 @@ playlist@1 100.0 100.0
 playlist@2 100.0 100.0
 promo@1 100.0 100.0
 promo@2 100.0 100.0
-quote@1 98.0 98.0
-quote@2 98.0 98.0
+quote@1 100.0 100.0
+quote@2 100.0 100.0
 ru@1 0.0 0.0
 ru@2 0.0 0.0
 schedule@1 100.0 100.0
@@ -154,7 +154,7 @@ sel@1 97.7 97.7
 sel@2 100.0 100.0
 server@1 100.0 100.0
 server@2 100.0 100.0
-settings@1 97.9 95.7
+settings@1 100.0 97.9
 settings@2 97.9 95.7
 sheet@1 92.1 92.1
 sheet@2 92.1 92.1
@@ -163,7 +163,7 @@ small@2 100.0 100.0
 spec@1 100.0 100.0
 spec@2 100.0 100.0
 subs@1 81.2 81.2
-subs@2 87.5 87.5 # the end of each line stands on a light part of the photo
+subs@2 93.8 93.8 # the end of each line stands on a light part of the photo
 table2@1 100.0 100.0
 table2@2 100.0 100.0
 table@1 100.0 100.0

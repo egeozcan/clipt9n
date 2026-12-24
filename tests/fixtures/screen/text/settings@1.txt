@@ -7,7 +7,7 @@
 E Display
 i About
 
-Start when | log in
+Start when I log in
 The app opens hidden in the menu bar.
 
 Language

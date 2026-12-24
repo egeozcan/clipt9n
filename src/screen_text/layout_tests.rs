@@ -684,6 +684,23 @@ fn clean_drops_only_what_the_engine_took_for_a_symbol() {
 /// A column of arrows or hearts comes as one "word" that is several rows high,
 /// and would make one line of all these rows.
 #[test]
+fn an_i_that_was_read_as_a_line_is_an_i() {
+    let read = |drawing: &str, height: f32| {
+        let mut lines = page(drawing);
+        let bars = lines.iter_mut().flat_map(|l| l.words.iter_mut());
+        for bar in bars.filter(|w| w.text == "|") {
+            bar.rect.t = bar.rect.b - height * EM;
+        }
+        text(&clean(lines))
+    };
+    let question = "Can | bring my bicycle?";
+    assert_eq!(read(question, 0.72), "Can I bring my bicycle?");
+    assert_eq!(read(question, 1.2), question);
+    let menu = "Terms | Privacy | Contact";
+    assert_eq!(read(menu, 0.72), menu);
+}
+
+#[test]
 fn icons_below_each_other_dont_join_the_rows() {
     let rows = "
      What does a season ticket cost?

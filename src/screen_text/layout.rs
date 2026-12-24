@@ -41,6 +41,8 @@ const WHOLE_LINE_TELLS: usize = 8;
 /// A lone `|` higher than this is the side of a frame. A lower one is a
 /// misread "I".
 const FRAME_SIDE: f64 = 1.4;
+/// Sure to be an "I" if a small letter follows. A real `|` is 1.2 em high.
+const LETTER_I: f64 = 1.0;
 /// Rows that one search for a strip looks ahead. A screen has fewer, so this
 /// only keeps absurd inputs from taking quadratic time.
 const MAX_STRIP_ROWS: usize = 300;
@@ -48,7 +50,8 @@ const MAX_STRIP_ROWS: usize = 300;
 const MAX_DEPTH: usize = 8;
 
 /// Drop what an engine makes of icons, bullets and lines: words it doesn't
-/// trust itself that contain neither a letter nor a digit, and stacks.
+/// trust itself that contain neither a letter nor a digit, and stacks. And read
+/// "Can | bring" as "Can I bring".
 pub fn clean(lines: Vec<OcrLine>) -> Vec<OcrLine> {
     let em = font_size(&lines).unwrap_or(f64::INFINITY);
     lines
@@ -59,6 +62,14 @@ pub fn clean(lines: Vec<OcrLine>) -> Vec<OcrLine> {
                     && (w.quality != Quality::Bad || has_content(w))
                     && !is_stack(w, em)
             });
+            for i in 1..line.words.len() {
+                let goes_on = line.words[i].text.starts_with(char::is_lowercase);
+                let word = &mut line.words[i - 1];
+                let height = f64::from(word.rect.b - word.rect.t);
+                if word.text == "|" && height < LETTER_I * em && goes_on {
+                    word.text = "I".into();
+                }
+            }
             (!line.words.is_empty()).then_some(line)
         })
         .collect()
@@ -725,7 +736,7 @@ impl Page {
         for band in bands {
             if let Some(row) = out.last_mut() {
                 let is_next_row =
-                    base(&band) - row.base >= 0.95 * row_step && self.starts_cells(&band);
+                    base(&band) - row.base >= 0.9 * row_step && self.starts_cells(&band);
                 if row.columns.len() > 1
                     && left(&band) >= row.columns[1].0 - self.em
                     && self.follows(row.base, top(&band), PITCH)
