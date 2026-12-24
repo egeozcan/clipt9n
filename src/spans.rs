@@ -144,13 +144,14 @@ fn fences(text: &str) -> Vec<Fence<'_>> {
         return Vec::new();
     }
     let lines = line_ranges(text);
-    // A fence in a list is indented.
+    // A fence in a list is indented, and in text from a web page with
+    // spaces of any kind.
     let marks: Vec<_> = lines
         .iter()
         .enumerate()
         .filter_map(|(i, line)| {
             let whole = &text[line.clone()];
-            let trimmed = whole.trim_start_matches([' ', '\t']);
+            let trimmed = whole.trim_start();
             let start = line.end - trimmed.len();
             fence_marks(trimmed).map(|(mark, count, rest)| (i, start, mark, count, rest))
         })
@@ -1291,5 +1292,18 @@ mod tests {
         }
         // The source has one itself.
         assert_eq!(without_fence(boxed, "~~~\nHello\n~~~"), boxed);
+    }
+
+    /// Text from a web page has no-break or ideographic spaces there. The
+    /// blocks must pair up the same way in both texts.
+    #[test]
+    fn any_white_space_may_stand_before_a_fence() {
+        let code = "```sh\ncargo run --release\n```";
+        for space in ["", "  ", "\t", "\u{a0}", "\u{3000}", "\u{2003}\u{202f}"] {
+            let source = format!("{space}{code}\n\nRun this first.\n\n{code}");
+            assert_eq!(fences(&source).len(), 2, "{space:?}");
+            let output = format!("{code}\n\nFühre das zuerst aus.\n\n{code}");
+            assert_eq!(repair(&source, &output), output, "{space:?}");
+        }
     }
 }
