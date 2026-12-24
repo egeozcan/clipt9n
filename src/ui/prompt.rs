@@ -1380,8 +1380,7 @@ fn earlier_line(ui: &mut Ui, model: &PromptModel, height: f32, out: &mut Option<
         if tick.changed() {
             *out = Some(PromptOutcome::UseEarlier(on));
         }
-        // An edited text from the screen would be lost.
-        if on && !model.source_edited {
+        if on {
             let show = widgets::button(ui, Kind::Ghost, "Show", None);
             show.widget_info(|| {
                 WidgetInfo::labeled(egui::Role::Button, true, "Show earlier translations")

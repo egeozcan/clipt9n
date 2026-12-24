@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use super::atomic::fnv1a;
-use super::draft::Draft;
+use super::draft::{Draft, Ticked};
 use super::held::{HeldKind, HeldWork, Job};
 use super::memory::{self, AppMemory};
 use super::AppState;
@@ -41,15 +41,24 @@ pub(super) struct Maker {
     /// It has the key that was used. Settings may have another one by the
     /// time the user copies the text. `None` until the request starts.
     pub(super) provider: Option<Arc<dyn LlmProvider>>,
+    /// Who made the parts that were finished before a retry.
+    pub(super) before: Option<Box<Maker>>,
 }
 
 impl Maker {
+    /// A text belongs to a service and a key only if all of it was sent there.
     fn recipient(&self, memory: &Memory) -> Recipient {
         let mark = self.provider.as_ref().map(|p| p.key_mark(memory));
-        Recipient {
+        let mut recipient = Recipient {
             connection: self.connection.clone(),
             key_mark: mark.unwrap_or(KeyMark::Unknown),
+        };
+        if let Some(before) = &self.before {
+            if !before.recipient(memory).same(&recipient) {
+                recipient.key_mark = KeyMark::Unknown;
+            }
         }
+        recipient
     }
 }
 
@@ -306,6 +315,29 @@ fn memory_row(
     }
 }
 
+/// What the user can see of the memory line once a pass is over.
+pub(super) struct Saw {
+    item: u64,
+    ticked: Option<Ticked>,
+    asked: bool,
+    suggested: Option<Suggestion>,
+}
+
+impl HeldWork {
+    pub(super) fn saw_memory(&mut self, saw: Saw) {
+        if self.id != saw.item {
+            return;
+        }
+        if let HeldKind::Result { draft, .. } = &mut self.kind {
+            draft.saw_tick(saw.ticked);
+            draft.asked |= saw.asked;
+            if let Some(one) = &saw.suggested {
+                draft.saw_suggestion(one);
+            }
+        }
+    }
+}
+
 impl super::ClipApp {
     /// Who will have translated what is sent with `connection` now.
     pub(super) fn maker(&self, connection: &ConnectionId) -> Maker {
@@ -313,6 +345,18 @@ impl super::ClipApp {
             connection: connection.clone(),
             template: template_id(&self.templates),
             provider: None,
+            before: None,
+        }
+    }
+
+    /// Who will have translated `job` when it is sent now. A retry doesn't
+    /// send the parts again that are finished.
+    pub(super) fn maker_of(&self, job: &Job) -> Maker {
+        let kept = job.parts.progress().finished > 0;
+        let before = job.maker.clone().filter(|_| kept).map(Box::new);
+        Maker {
+            before,
+            ..self.maker(&job.connection)
         }
     }
 
@@ -347,18 +391,29 @@ impl super::ClipApp {
         memory_row(&translation, draft, verdict, &status, suggested, may_ask)
     }
 
-    /// Note what the user could see of `row` in the last frame.
-    pub(super) fn saw_memory_row(&self, ctx: &egui::Context, item: &mut HeldWork, row: &MemoryRow) {
+    /// What of `row` was drawn with the text of `item` in this pass.
+    pub(super) fn saw_memory_row(
+        &self,
+        ctx: &egui::Context,
+        item: &HeldWork,
+        row: &MemoryRow,
+    ) -> Option<Saw> {
+        let HeldKind::Result { text, draft, .. } = &item.kind else {
+            return None;
+        };
         let seen = result::memory_seen(ctx);
-        if let HeldKind::Result { draft, .. } = &mut item.kind {
-            let is_ticked = seen.tick && row.tick == Some(true);
-            draft.ticked = self.memory.since().filter(|_| is_ticked);
-            match &row.says {
-                Some(Says::Ask) if seen.line => draft.asked = true,
-                Some(Says::Often(one)) if seen.line => draft.saw_suggestion(one),
-                _ => {}
-            }
-        }
+        let since = self.memory.since();
+        let since = since.filter(|_| seen.tick && row.tick == Some(true));
+        let says = row.says.as_ref().filter(|_| seen.line);
+        Some(Saw {
+            item: item.id,
+            ticked: since.map(|since| draft.tick(text, since)),
+            asked: matches!(says, Some(Says::Ask)),
+            suggested: match says {
+                Some(Says::Often(one)) => Some(one.clone()),
+                _ => None,
+            },
+        })
     }
 
     /// The user answered the question.
@@ -400,7 +455,7 @@ impl super::ClipApp {
 
     /// `item` was copied.
     pub(super) fn learn_from(&mut self, item: &HeldWork) {
-        let HeldKind::Result { draft, .. } = &item.kind else {
+        let HeldKind::Result { text, draft, .. } = &item.kind else {
             return;
         };
         if draft.asked {
@@ -415,7 +470,7 @@ impl super::ClipApp {
             self.used_saved(&item.job);
             return;
         }
-        if draft.ticked != Some(since) {
+        if !draft.is_ticked(text, since) {
             return;
         }
         let (memory, to_learn) = (Arc::clone(memory), translation.to_learn());

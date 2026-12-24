@@ -67,8 +67,9 @@ pub struct Lesson {
     pub source: String,
     pub target: String,
     /// Which wording the user replaced by which. Empty in a corrected entry
-    /// if the user changed more than the wording: then it is right for this
-    /// very text, and an example for no other.
+    /// if the user changed more than the wording anywhere in it, maybe a
+    /// name: then it is right for this very text, and an example for no
+    /// other.
     pub replaced: Vec<(String, String)>,
 }
 
@@ -114,6 +115,9 @@ impl<'a> Copied<'a> {
         }
         let units = Units::of(self);
         let corrected: Vec<Unit> = units.corrected().collect();
+        let is_only_wording = corrected.len() == units.changed().count();
+        let replaced = corrected.iter().filter(|_| is_only_wording);
+        let replaced = replaced.flat_map(Unit::replaced).collect();
         let mut lessons = Vec::new();
         let all = self.unit();
         if self.is_short_enough() && !all.any(secret::has_private_data) {
@@ -122,7 +126,7 @@ impl<'a> Copied<'a> {
                 corrected: !looks_same(self.offered, self.copied),
                 source: self.source.to_string(),
                 target: self.copied.to_string(),
-                replaced: corrected.iter().flat_map(Unit::replaced).collect(),
+                replaced,
             });
         }
         let mut seen = HashSet::new();
@@ -200,6 +204,12 @@ impl<'a> Units<'a> {
             units.offered.add(id, unit.offered);
         }
         units
+    }
+
+    /// Those in which the user changed anything.
+    fn changed(&self) -> impl Iterator<Item = &Unit<'a>> + '_ {
+        let units = self.units.iter();
+        units.filter(|unit| !looks_same(unit.offered, unit.copied))
     }
 
     /// Those in which the user corrected the wording.

@@ -119,7 +119,7 @@ impl Rig {
 
     fn model(&self) -> &MemoryModel {
         match &self.app.app_state {
-            AppState::ShowingMemory { model } => model,
+            AppState::ShowingMemory { model, .. } => model,
             other => panic!("the window is closed: {}", other.label()),
         }
     }

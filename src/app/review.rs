@@ -422,7 +422,7 @@ impl super::ClipApp {
         // The question has all keys.
         let early = (!asks).then(|| early_key(ctx, editing)).flatten();
         let click = result::draw(ui, &mut model);
-        self.saw_memory_row(ctx, &mut item, &model.memory);
+        let saw = self.saw_memory_row(ctx, &item, &model.memory);
         // Before the outcome: what was typed in the same pass belongs to it.
         item.edit(&model.result_text, now);
         if let Some(left) = item.check_due(now) {
@@ -459,6 +459,11 @@ impl super::ClipApp {
         }
         if let Some(outcome) = outcome.filter(|_| self.execute(ctx)) {
             self.apply_result_outcome(ctx, outcome);
+        }
+        // After it: nobody could see what this pass drew when they pressed
+        // the key that came with it.
+        if let (AppState::ShowingResult { item, .. }, Some(saw)) = (&mut self.app_state, saw) {
+            item.saw_memory(saw);
         }
     }
 

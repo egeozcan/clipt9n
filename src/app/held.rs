@@ -373,13 +373,19 @@ impl HeldWork {
         matches!(&self.kind, HeldKind::Result { draft, .. } if draft.editing)
     }
 
+    /// The user turned the memory on here and hasn't seen what became of it.
+    pub(super) fn waits_for_memory(&self) -> bool {
+        matches!(
+            &self.kind,
+            HeldKind::Result { draft, .. } if draft.asking == Some(Asking::TurningOn)
+        )
+    }
+
     /// The memory is on after the question, or `refused` says why not.
     pub(super) fn answered(&mut self, refused: Option<String>) {
         if let HeldKind::Result { draft, .. } = &mut self.kind {
-            if draft.asking == Some(Asking::TurningOn) {
-                draft.asking = None;
-                draft.failure = refused;
-            }
+            draft.asking = None;
+            draft.failure = refused;
         }
     }
 
@@ -711,7 +717,8 @@ impl super::ClipApp {
         self.finish_check(&mut item);
         if let HeldKind::Result { text, draft, .. } = &mut item.kind {
             draft.close_editor(text);
-            draft.asking = None;
+            // What becomes of a yes is still to be said.
+            draft.asking = draft.asking.filter(|asking| *asking != Asking::Open);
         }
         if let Some(existing) = self.held.iter_mut().find(|h| h.id == item.id) {
             *existing = item;

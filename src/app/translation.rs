@@ -199,7 +199,7 @@ impl super::ClipApp {
         // size-confirm.
         self.record_use(&job);
         let job = Job {
-            maker: Some(self.maker(&job.connection)),
+            maker: Some(self.maker_of(&job)),
             ..job
         };
         self.dispatch_gen = pure::next_gen(self.dispatch_gen);
@@ -322,7 +322,7 @@ impl super::ClipApp {
         target: DesktopTarget,
     ) {
         let job = Job {
-            maker: Some(self.maker(&job.connection)),
+            maker: Some(self.maker_of(&job)),
             ..job
         };
         self.dispatch_gen = pure::next_gen(self.dispatch_gen);

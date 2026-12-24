@@ -163,8 +163,10 @@ One line, first match wins:
 
 **Nothing is stored without a visible tick.** When another line has the place and this copy would be remembered, a short
 `☑ Remember` stands in the Source row, also when a small screen hides the line. It never stands beside
-`Not remembered: …`. A copy from the held list is stored only if the tick was on in Review, and only if the user has not
-deleted anything or turned the memory off since: nothing that was deleted comes back that way.
+`Not remembered: …`. The tick belongs to the very text that it was shown with: each new version (an edit, a refinement,
+`Translate again`, `B`) starts without one until it was on screen, and Enter in the frame that first draws the tick only copies.
+So a copy from the held list is stored only if this text had its tick in Review, and only if the user has not deleted anything or
+turned the memory off since: nothing that was deleted comes back that way.
 
 While the text is edited, the line takes only what everything above the text leaves over, and nothing moves when it comes or
 goes: a password can appear with any key.
@@ -200,7 +202,7 @@ It comes when the user has just corrected a translation; Enter still copies. `Ho
 - For the first 0.5 s, and while a key is held, it takes no answer: a double click on `How it works…` is none.
 - `Turn on` also counts for the text in Review: it gets its tick as soon as the memory is open.
 - Keychain not available: `Your system's keychain isn't available, so translations can't be stored encrypted. Memory stays
-  off.` There is no unencrypted fallback.
+  off.` If the result is in Held work by then, it says so when it is back. There is no unencrypted fallback.
 - Nothing is imported from History. Not asked when History is off or stores no text.
 
 ### 3.3 Translation memory window
@@ -258,9 +260,10 @@ Settings while memory is on, a line there says `Translation memory is still on (
 | Problem, retry line | – | `Retry Translate to Deutsch, sends to api.anthropic.com, with 2 earlier corrections` |
 
 The picker line replaces the glossary line, which folds into its `Glossary 3` pill; in a window that is too short it goes, the
-marks stay. A `Saved` row copies at once, with today's clipboard check, History entry and notification; with Shift it opens
-Review, and also if the entry is corrected but without `replaced`: then the user changed more than the wording, maybe a name or
-a number that was right on that day only. If the entry is deleted before the row is picked, nothing is sent and the picker says
+marks stay. `Show` opens the window of 3.3 on the saved translation. With a text from the screen, edited or not, closing it leads
+back to the picker, because that text is nowhere else; the window has no glossary suggestions then. A `Saved` row copies at once, with today's clipboard check, History entry and notification; with Shift it opens
+Review, and also if the entry is corrected but without `replaced`: then the user changed more than the wording anywhere in it,
+maybe a name or a number that was right on that day only. If the entry is deleted before the row is picked, nothing is sent and the picker says
 so. With a `Saved` row the footer says `run now` and `runs focused`, not `send now`, and while the focus is on that row `Enter
 uses your earlier text, sends nothing`. Replace-in-place, action shortcuts and
 the command line use neither, because they show nothing beforehand.
@@ -283,7 +286,8 @@ place of the key (`config.rs:289`): replace a private key by a company key in th
 The mark is Argon2id over the API key, salted with the memory key, 16 bytes, stored only in the encrypted entry. Minimal
 settings are enough (8 KiB, one pass), because API keys are random and the salt is secret. The provider that made the
 translation computes it (`LlmProvider::key_mark`), and Review keeps that provider until the text is copied: Settings may have
-another key by then. An unknown mark matches nothing, not even another unknown one: then only examples are missing. A service
+another key by then. An unknown mark matches nothing, not even another unknown one: then only examples are missing. After a retry
+that keeps finished parts, the mark is known only if they were made with the same connection and key. A service
 without a key gets the mark of an empty key.
 
 | Entry made with | New request to | Sent? |
@@ -553,8 +557,8 @@ pub fn spoken(diff: &Diff<'_>) -> String;    // without the heading, which the v
 pub struct Draft { pub newer: Vec<Version>, pub shown: usize, left: Option<usize>, pub changes: bool, pub editing: bool,
                    session: EditorSession }
 // `newer` only grows, except that an edit that was taken back leaves no version; 0 = the first result. Part B adds
-// `unticked: bool`, `ticked: Option<Since>` (the tick was on, and on screen; `Since` is another one after deleting, turning off
-// or opening the memory), `asked: bool` and `asking: Option<Asking>` for the question, `suggested: Option<u64>` (which one was on screen, without its text); `Version` gains `translated: Option<Maker>`
+// `unticked: bool`, `ticked: Option<Ticked>` (the version and the text that was on screen with its tick on, and when: `Since` is another
+// one after deleting, turning off or opening the memory), `asked: bool` and `asking: Option<Asking>` for the question, `suggested: Option<u64>` (which one was on screen, without its text); `Version` gains `translated: Option<Maker>`
 pub struct Version { pub text: String, pub made_from: usize, pub refined: Option<String>, findings: Option<Vec<Finding>> }
 // findings: None = those of `made_from`. With native-selection also html.
 // src/app/recheck.rs: which findings about a text are still true after a change by the user or by the service

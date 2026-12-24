@@ -14,6 +14,8 @@ use crate::config::Config;
 use crate::glossary::Glossary;
 use crate::memory::{Entry, Found, KeyMark, Recipient, Row};
 use crate::translator::{Action, Translated};
+use crate::ui::memory::MemoryModel;
+use crate::ui::prompt::SourceKind;
 
 /// A row of the picker that translates.
 struct Asked {
@@ -119,12 +121,16 @@ impl super::ClipApp {
 
     /// Open the memory's window on what the picker's marks stand for.
     pub(super) fn show_earlier(&mut self, ctx: &egui::Context) {
-        let first = self.prompt_model.saved.first().copied();
-        self.summon_memory(ctx);
-        if let (AppState::ShowingMemory { model }, Some(id)) = (&mut self.app_state, first) {
-            self.memory.show_in(model, std::time::Instant::now());
-            model.select(id);
+        let mut model = MemoryModel::default();
+        self.memory.show_in(&mut model, std::time::Instant::now());
+        if let Some(id) = self.prompt_model.saved.first() {
+            model.select(*id);
         }
+        self.app_state = AppState::ShowingMemory {
+            model,
+            over_picker: self.prompt_model.source_kind == SourceKind::Screen,
+        };
+        self.show_memory_window(ctx);
     }
 
     /// Row `position` was picked. If it is marked, its saved translation is

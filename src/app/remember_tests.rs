@@ -86,6 +86,7 @@ pub(super) fn made(source: &str) -> Job {
         connection: job.connection.clone(),
         template: "built-in".into(),
         provider: None,
+        before: None,
     };
     Job {
         maker: Some(maker),
@@ -372,6 +373,92 @@ fn what_belongs_to_a_person_is_never_remembered_and_the_user_is_told() {
     }
 }
 
+/// The user corrected a saved text and had it translated again. The answer
+/// came while the window was gone, so nobody saw it.
+#[test]
+fn a_translation_that_nobody_saw_is_not_remembered() {
+    let mut review = review_of_saved();
+    let ctx = review.ctx.clone();
+    correct(&mut review);
+    assert!(has(&mut review, TICK));
+    review.app.last_translation_at = None;
+    review.click("Translate again");
+    blur(&mut review.app);
+    let AppState::Translating { gen, job, .. } = &review.app.app_state else {
+        panic!("nothing was sent");
+    };
+    let outcome = super::translation::TranslationOutcome {
+        result: Ok("The lease begins in May.".into()),
+        gen: *gen,
+        job: job.clone(),
+        target: None,
+    };
+    review.app.handle_translation_done(outcome, &ctx);
+    copy_held(&mut review);
+    assert_eq!(review.copied(), ["The lease begins in May."]);
+    assert_eq!(texts(&mut review.app), [(OFFERED.to_string(), false)]);
+}
+
+/// The click on the tick, and the window is gone before the next frame.
+#[test]
+fn unticked_at_the_last_moment_it_is_not_remembered() {
+    let mut review = review();
+    review.click(TICK);
+    blur(&mut review.app);
+    copy_held(&mut review);
+    assert_eq!(review.copied(), [OFFERED]);
+    assert!(stored(&mut review.app).is_empty());
+}
+
+/// Nobody has seen the tick when they press Enter in the very frame that
+/// brings it: when the text appears, and when the memory opens.
+#[test]
+fn enter_that_comes_with_the_tick_only_copies() {
+    let mut new = review();
+    translating(&mut new.app, made(LETTER), true);
+    finish(&mut new.app, Ok(OFFERED.into()));
+    let mut off = off(OFFERED);
+    off.pause(500);
+    turn_on(&mut off.app);
+    for mut review in [new, off] {
+        review.app.key_arming.let_pass(Duration::from_millis(1000));
+        review.press(Key::Enter, "");
+        assert_eq!(review.copied(), [OFFERED]);
+        assert!(stored(&mut review.app).is_empty());
+    }
+}
+
+/// "Dear Tom" was right on that day only, whatever else was changed.
+#[test]
+fn a_changed_name_is_never_copied_without_review() {
+    let source = "Liebe Anna,\nbitte senden Sie die Unterlagen.";
+    let offered = "Dear Anna,\nplease send the documents.";
+    for (copied, opens) in [
+        ("Dear Anna,\nplease send the papers.", false),
+        ("Dear Maria,\nplease send the papers.", true),
+        ("Dear Maria,\nplease send the documents.", true),
+    ] {
+        let mut review = Review::of_job(made(source), offered);
+        give_memory(&mut review.app);
+        turn_on(&mut review.app);
+        review.pause(500);
+        review.letter('e');
+        replace(&mut review, offered, copied);
+        review.command_enter();
+        assert!(stored(&mut review.app).len() > usize::from(!opens));
+
+        let ctx = review.ctx.clone();
+        review.desktop.lock().unwrap().external_copy(source);
+        review.app.on_hotkey(&ctx, HotkeyAction::Prompt);
+        let rows = &review.app.prompt_model.actions;
+        let row = rows.iter().position(|row| row.saved).expect("a saved row");
+        assert_eq!(rows[row].review, opens, "{copied}");
+        review.app.dispatch(&ctx, row as u8 + 1);
+        let state = review.app.app_state.label();
+        assert_eq!(state == "showing_result", opens, "{copied}: {state}");
+    }
+}
+
 /// Work on the memory that lasts until the sender is dropped.
 fn hold(app: &mut ClipApp) -> std::sync::mpsc::Sender<()> {
     let (gate, wait) = std::sync::mpsc::channel::<()>();
@@ -611,6 +698,34 @@ fn without_a_keychain_the_user_is_told_and_the_text_stays() {
     assert_eq!(review.copied(), [OFFERED.replace("contract", "agreement")]);
 }
 
+/// The keychain asks the user something, and the window is gone when the
+/// answer comes.
+#[test]
+fn why_it_stays_off_is_said_when_the_result_is_back() {
+    let mut review = Review::of_job(made(LETTER), OFFERED);
+    let keys = give_memory(&mut review.app);
+    keys.lock();
+    correct(&mut review);
+    review.escape();
+    review.click("How it works…");
+    read_question(&mut review);
+    review.click("Turn on");
+    let ctx = review.ctx.clone();
+    review.app.later(&ctx);
+    settle(&mut review.app);
+    review.app.drain_memory();
+    let item = review.app.held.remove(0);
+    review.app.show_item(item, None);
+    review.app.drain_memory();
+    let told = "Your system's keychain isn't available";
+    let is_told = |review: &mut Review| review.labels().iter().any(|l| l.contains(told));
+    assert!(is_told(&mut review));
+    review.click("Close message");
+    review.app.drain_memory();
+    assert!(!is_told(&mut review));
+    assert!(review.app.memory.notice().is_none());
+}
+
 // ---------------------------------------------------------------------
 // The key
 // ---------------------------------------------------------------------
@@ -639,6 +754,50 @@ fn an_entry_has_the_mark_of_the_key_that_was_used() {
     assert_eq!(entry.made_by.connection, connection);
     assert!(entry.made_by.key_mark.same(&memory.mark("sk-first")));
     assert!(!entry.made_by.key_mark.same(&memory.mark("sk-second")));
+}
+
+/// The first part of a long text was made with one key and the rest with
+/// another, after a retry: nobody else than both may see it again.
+#[test]
+fn parts_of_two_makers_belong_to_neither() {
+    let mut review = review();
+    let key = |key: &str| {
+        let key = zeroize::Zeroizing::new(key.to_string());
+        crate::llm::factory::build_provider(&crate::config::Config::default(), key, None).unwrap()
+    };
+    let memory = memory(&review.app);
+    for (before, kept, mark) in [
+        ("sk-first", 0, Some("sk-second")),
+        ("sk-first", 1, None),
+        ("sk-second", 1, Some("sk-second")),
+    ] {
+        let mut job = made(LETTER);
+        job.maker.as_mut().unwrap().provider = Some(key(before));
+        job.parts.update(|progress| {
+            progress.parts = 2;
+            progress.finished = kept;
+        });
+        let mut maker = review.app.maker_of(&job);
+        assert!(maker.provider.is_none(), "the worker knows it");
+        maker.provider = Some(key("sk-second"));
+        job.maker = Some(maker);
+        // Once more, with the same key.
+        job.maker = Some(Maker {
+            provider: Some(key("sk-second")),
+            ..review.app.maker_of(&job)
+        });
+        translating(&mut review.app, job, true);
+        finish(&mut review.app, Ok(OFFERED.into()));
+        review.pause(500);
+        review.pause(500);
+        review.press(Key::Enter, "");
+        let entry = stored(&mut review.app).pop().unwrap();
+        for key in ["sk-first", "sk-second"] {
+            let is_marked = entry.made_by.key_mark.same(&memory.mark(key));
+            assert_eq!(is_marked, mark == Some(key), "{before}, {kept}, {key}");
+        }
+        memory.delete_all();
+    }
 }
 
 /// The worker is the one that knows the provider.
@@ -827,7 +986,7 @@ fn show_opens_the_memory_on_the_translation() {
     put(&f.app, vec![confirmed("Neuer.", "Newer.")]);
     f.app.show_earlier(&ctx);
     frame(&mut f.app, &ctx, vec![]);
-    let AppState::ShowingMemory { model } = &f.app.app_state else {
+    let AppState::ShowingMemory { model, .. } = &f.app.app_state else {
         panic!("{}", f.app.app_state.label());
     };
     let (_, entry) = model.selected().unwrap();

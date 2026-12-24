@@ -62,6 +62,16 @@ pub(super) struct Since {
     pub(super) deletions: u64,
 }
 
+#[cfg(test)]
+impl Since {
+    pub(super) fn for_test(deletions: u64) -> Self {
+        Self {
+            round: 1,
+            deletions,
+        }
+    }
+}
+
 /// What Undo brings back.
 struct Deleted {
     entries: Vec<(i64, Arc<Entry>)>,
@@ -476,15 +486,25 @@ impl super::ClipApp {
         }
         // Undo is offered only in the window.
         self.memory.deleted = None;
-        let notice = self.memory.notice.take();
-        if let AppState::ShowingResult { item, .. } = &mut self.app_state {
-            let status = self.memory.status();
-            let refused = match &status {
-                Status::Opening => return,
-                Status::Paused(why) => Some(view::paused(why).to_owned()),
-                _ => notice.map(|notice| view::notice(&notice).1),
-            };
-            item.answered(refused);
+        let status = self.memory.status();
+        let waits = self.held.iter().any(|item| item.waits_for_memory());
+        match &mut self.app_state {
+            AppState::ShowingResult { item, .. } if item.waits_for_memory() => {
+                let notice = self.memory.notice.take();
+                let refused = match &status {
+                    Status::Opening => return,
+                    Status::Paused(why) => Some(view::paused(why).to_owned()),
+                    _ => notice.map(|notice| view::notice(&notice).1),
+                };
+                item.answered(refused);
+            }
+            // It says so when it is on screen again.
+            _ if waits => {}
+            AppState::Translating {
+                retry_of: Some(item),
+                ..
+            } if item.waits_for_memory() => {}
+            _ => self.memory.notice = None,
         }
     }
 
@@ -494,21 +514,45 @@ impl super::ClipApp {
             if self.guard_open_work(ctx, "translation memory") {
                 return;
             }
-            // State first: showing the window applies its chrome and size.
             self.app_state = AppState::ShowingMemory {
                 model: MemoryModel::default(),
+                over_picker: false,
             };
         }
+        self.show_memory_window(ctx);
+    }
+
+    /// The state is set: showing the window applies its chrome and size.
+    pub(super) fn show_memory_window(&mut self, ctx: &egui::Context) {
         pure::reset_focus_loss_latch(&mut self.has_been_focused);
         self.set_window_visible(ctx, true);
         ctx.send_viewport_cmd(ViewportCommand::Focus);
         crate::platform::current().activate_app();
     }
 
-    pub(super) fn update_showing_memory(&mut self, ui: &mut egui::Ui, mut model: MemoryModel) {
+    fn close_memory(&mut self, ctx: &egui::Context, over_picker: bool) {
+        if over_picker {
+            // What it has for the text may be deleted by now.
+            self.fill_picker_rows();
+            self.show_picker_again(ctx);
+        } else {
+            self.dismiss_history_to_idle(ctx);
+        }
+    }
+
+    pub(super) fn update_showing_memory(
+        &mut self,
+        ui: &mut egui::Ui,
+        mut model: MemoryModel,
+        over_picker: bool,
+    ) {
         let ctx = &ui.ctx().clone();
         let now = Instant::now();
         self.memory.show_in(&mut model, now);
+        if over_picker {
+            // The glossary editor doesn't lead back to the picker.
+            model.suggestions.clear();
+        }
         if let Some(deleted) = &self.memory.deleted {
             ctx.request_repaint_after(deleted.until.saturating_duration_since(now));
         }
@@ -534,7 +578,7 @@ impl super::ClipApp {
         }
         let outcome = outcome.filter(|_| self.execute(ctx));
         match outcome {
-            Some(MemoryOutcome::Close) => return self.dismiss_history_to_idle(ctx),
+            Some(MemoryOutcome::Close) => return self.close_memory(ctx, over_picker),
             Some(MemoryOutcome::TurnOn) => self.answer_memory_question(true),
             Some(MemoryOutcome::TurnOff) => {
                 self.answer_memory_question(false);
@@ -561,11 +605,11 @@ impl super::ClipApp {
                 }
             }
             None => {
-                self.app_state = AppState::ShowingMemory { model };
+                self.app_state = AppState::ShowingMemory { model, over_picker };
                 return;
             }
         }
-        self.app_state = AppState::ShowingMemory { model };
+        self.app_state = AppState::ShowingMemory { model, over_picker };
         ctx.request_repaint();
     }
 }

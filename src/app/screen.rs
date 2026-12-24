@@ -737,6 +737,10 @@ impl super::ClipApp {
                         from_picker: true,
                         ..
                     }
+                    | AppState::ShowingMemory {
+                        over_picker: true,
+                        ..
+                    }
             )
     }
 
@@ -754,6 +758,9 @@ impl super::ClipApp {
                 | AppState::ConfirmingSize { retry_of: None, .. }
                 | AppState::ShowingHeld {
                     from_picker: true, ..
+                }
+                | AppState::ShowingMemory {
+                    over_picker: true, ..
                 } => self.prompt_model.source_edited,
                 _ => false,
             }
@@ -847,6 +854,12 @@ impl super::ClipApp {
     /// Quit and Alt+F4 don't close an edited text. It is not plain to see that
     /// it was edited, so say why nothing happens.
     pub(super) fn say_that_edits_are_open(&mut self) {
+        if self.screen_work_is_open() && matches!(self.app_state, AppState::ShowingMemory { .. }) {
+            // It is said beside the text.
+            self.fill_picker_rows();
+            self.initial_focus_pending = true;
+            self.app_state = AppState::Showing;
+        }
         match &mut self.app_state {
             AppState::Showing if self.prompt_model.source_edited => {
                 self.prompt_model.notice =

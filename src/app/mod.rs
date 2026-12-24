@@ -190,9 +190,12 @@ enum AppState {
         model: crate::ui::history::HistoryModel,
     },
     /// The Translation memory window is open. What it shows is the app's;
-    /// the model holds the search and the selection.
+    /// the model holds the search and the selection. `over_picker`: closing
+    /// it leads back to the picker and its text from the screen, which is
+    /// nowhere else.
     ShowingMemory {
         model: crate::ui::memory::MemoryModel,
+        over_picker: bool,
     },
     /// Structured glossary editor is open. The model holds a working
     /// copy of the entries; nothing reaches `self.glossary` or disk
@@ -243,7 +246,7 @@ impl AppState {
             AppState::Settings { model } => model.has_modal(),
             AppState::SetupWizard { model } => model.has_modal(),
             AppState::ShowingHistory { model } => model.has_modal(),
-            AppState::ShowingMemory { model } => model.has_modal(),
+            AppState::ShowingMemory { model, .. } => model.has_modal(),
             AppState::ConfirmingQuit { .. } | AppState::ConfirmingTrayHide { .. } => true,
             _ => false,
         }
@@ -1059,7 +1062,10 @@ fn owns_previous_app(state: &AppState) -> bool {
         state,
         AppState::TranslatingInline { .. }
             | AppState::ShowingHistory { .. }
-            | AppState::ShowingMemory { .. }
+            | AppState::ShowingMemory {
+                over_picker: false,
+                ..
+            }
             | AppState::ShowingGlossary { .. }
             | AppState::ShowingTemplates { .. }
             | AppState::SetupWizard { .. }
@@ -1191,7 +1197,7 @@ impl ClipApp {
         self.key_arming.typing.set_in_field(in_field);
         self.last_focus = match &self.app_state {
             AppState::ShowingHistory { model } => keys::FocusKind::History(model.focus),
-            AppState::ShowingMemory { model } => keys::FocusKind::History(model.focus),
+            AppState::ShowingMemory { model, .. } => keys::FocusKind::History(model.focus),
             AppState::Showing
                 if crate::ui::prompt::searchable(&self.prompt_model)
                     && self.prompt_model.is_armed() =>
@@ -1270,7 +1276,9 @@ impl ClipApp {
                 self.update_translating(ui, gen, job, started_at, visible, retry_of);
             }
             AppState::ShowingHistory { model } => self.update_showing_history(ui, model),
-            AppState::ShowingMemory { model } => self.update_showing_memory(ui, model),
+            AppState::ShowingMemory { model, over_picker } => {
+                self.update_showing_memory(ui, model, over_picker)
+            }
             AppState::ShowingGlossary { model } => self.update_showing_glossary(ui, model),
             AppState::ShowingTemplates { model } => self.update_showing_templates(ui, model),
             AppState::SetupWizard { model } => self.update_setup_wizard(ui, model),
@@ -1325,6 +1333,7 @@ mod focus_dismiss_tests {
         };
         let memory = AppState::ShowingMemory {
             model: crate::ui::memory::MemoryModel::default(),
+            over_picker: false,
         };
         for state in [&setup, &settings, &glossary, &templates, &history, &memory] {
             let action = blur_action(state, SourceKind::Clipboard);

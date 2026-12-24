@@ -1734,10 +1734,69 @@ fn the_log_says_nothing_about_the_text() {
 // ---------------------------------------------------------------------
 
 /// Each kind of view a screen text can rest in.
-fn resting() -> [Test; 3] {
+fn resting() -> [Test; 4] {
     let mut held = Test::with_text(TEXT);
     held.app.open_held_list(true);
-    [Test::with_text(TEXT), Test::with_size_question(), held]
+    let mut memory = Test::with_text(TEXT);
+    memory.app.show_earlier(&ctx(IN_FRONT));
+    let picker = Test::with_text(TEXT);
+    [picker, Test::with_size_question(), held, memory]
+}
+
+/// The window of the memory opens from the picker and leads back to it.
+#[test]
+fn a_screen_text_waits_behind_the_memory() {
+    for edited in [false, true] {
+        let open = || {
+            let mut t = Test::with_text(TEXT);
+            t.app.prompt_model.source_edited = edited;
+            t.app.show_earlier(&t.window.clone());
+            frame(&mut t.app, &t.window.clone(), vec![]);
+            assert_eq!(t.state(), "showing_memory");
+            t
+        };
+        let mut t = open();
+        t.blur();
+        assert_eq!(t.state(), "showing_memory");
+        t.press(egui::Key::Escape);
+        t.assert_text(TEXT);
+        assert_eq!(t.app.prompt_model.source_edited, edited);
+        assert_eq!(t.app.last_sent_visible, Some(true));
+        // What it leads to is as ever, back to the user's app.
+        t.app.last_translation_at = None;
+        t.press(egui::Key::Num1);
+        assert_eq!(t.state(), "translating");
+        assert_eq!(t.app.previous_app_pid, Some(USERS_APP));
+
+        let mut t = open();
+        native_close(&mut t.app, &ctx(IN_FRONT));
+        frame(&mut t.app, &t.window.clone(), vec![]);
+        t.assert_text(TEXT);
+    }
+    // An edited text doesn't make way.
+    let mut t = Test::with_text(TEXT);
+    t.app.prompt_model.source_edited = true;
+    t.app.show_earlier(&ctx(IN_FRONT));
+    t.app.summon_history(&ctx(IN_FRONT));
+    assert_eq!(t.state(), "showing_memory");
+    t.copy("just copied");
+    t.app.on_hotkey(&ctx(BEHIND), HotkeyAction::Prompt);
+    assert_eq!(t.state(), "showing_memory");
+    t.app.request_quit(&ctx(BEHIND));
+    t.assert_text(TEXT);
+    let notice = t.app.prompt_model.notice.as_deref();
+    assert_eq!(
+        notice,
+        Some("Your edited text is still open. Esc closes it.")
+    );
+
+    // A text from the clipboard is still there, so the window just closes.
+    let mut t = Test::new();
+    t.app.on_hotkey(&ctx(BEHIND), HotkeyAction::Prompt);
+    t.app.show_earlier(&t.window.clone());
+    frame(&mut t.app, &t.window.clone(), vec![]);
+    t.press(egui::Key::Escape);
+    assert_eq!(t.state(), "idle");
 }
 
 #[test]

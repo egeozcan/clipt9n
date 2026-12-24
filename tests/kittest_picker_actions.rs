@@ -230,12 +230,12 @@ fn rows_with_a_saved_translation_say_so() {
         assert_eq!(tick.accesskit_node().toggled(), Some(Toggled::False));
         assert!(h.query_by_label("Show earlier translations").is_none());
 
-        // The text was edited: it would be lost behind another window.
+        // The picker with an edited text comes back after the other window.
         model.earlier = Some(true);
         model.source_edited = true;
         let (h, _) = searching(cfg, model, natural);
         h.get_by_label("Use earlier translations");
-        assert!(h.query_by_label("Show earlier translations").is_none());
+        h.get_by_label("Show earlier translations");
     }
 }
 
