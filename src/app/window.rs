@@ -629,8 +629,7 @@ impl super::ClipApp {
         use super::held::{blur_action, BlurAction};
         match self.app_state {
             AppState::ConfirmingQuit { .. } | AppState::ConfirmingTrayHide { .. } => {
-                // Same as the modal's Cancel.
-                self.dismiss_modal_to_idle(ctx);
+                self.cancel_modal(ctx);
             }
             _ => match blur_action(&self.app_state) {
                 // Custom (and its size-confirm) keep the draft on screen.

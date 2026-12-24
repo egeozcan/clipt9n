@@ -534,6 +534,7 @@ fn render_transient_windows() {
         replaces: false,
         selection: false,
         large: true,
+        parts: None,
         origin_change: None,
         confirm_id: 0,
     };

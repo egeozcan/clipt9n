@@ -10,7 +10,7 @@ use crate::desktop_io::{CapturePurpose, SelectionSnapshot};
 use crate::translator::Action;
 use crate::ui::{custom_prompt as prompt_custom, prompt, result, size_confirm, translating};
 
-use super::held::{HeldWork, Job, Request};
+use super::held::{HeldKind, HeldWork, Job, ProblemCause, Request};
 use super::keys::{Command, PickerKey};
 use super::pure;
 use super::AppState;
@@ -494,18 +494,21 @@ impl super::ClipApp {
         self.app_state = AppState::EnteringCustom { model };
     }
 
-    pub(super) fn update_confirming_size(
-        &mut self,
-        ui: &mut egui::Ui,
-        job: Job,
-        char_count: usize,
-        preview: String,
-        custom_draft: Option<prompt_custom::CustomPromptModel>,
-        retry_of: Option<Box<HeldWork>>,
-    ) {
+    pub(super) fn update_confirming_size(&mut self, ui: &mut egui::Ui) {
         let ctx = &ui.ctx().clone();
-        let model = size_confirm::SizeConfirmModel {
+        let AppState::ConfirmingSize {
+            job,
             char_count,
+            preview,
+            parts,
+            retry_of,
+            ..
+        } = &self.app_state
+        else {
+            return;
+        };
+        let model = size_confirm::SizeConfirmModel {
+            char_count: *char_count,
             preview: preview.clone(),
             action_label: job.action_label.clone(),
             // Destination stated up front, for fresh sends and retries.
@@ -514,7 +517,8 @@ impl super::ClipApp {
             replaces: job.replaces,
             selection: self.prompt_model.source_kind != prompt::SourceKind::Clipboard,
             large: pure::requires_size_confirm(&job.source_text, &self.cfg),
-            origin_change: retry_origin_change(&job, retry_of.as_deref()),
+            parts: *parts,
+            origin_change: retry_origin_change(job, retry_of.as_deref()),
             confirm_id: self.size_confirm_seq,
         };
         // Click takes priority over key: when a button is Tab-focused and
@@ -532,13 +536,6 @@ impl super::ClipApp {
             Some(size_confirm::SizeConfirmOutcome::Confirm)
         } else {
             None
-        };
-        self.app_state = AppState::ConfirmingSize {
-            job,
-            char_count,
-            preview,
-            custom_draft,
-            retry_of,
         };
         if let Some(outcome) = click.or(key).filter(|_| self.execute(ctx)) {
             self.apply_size_confirm(ctx, outcome);
@@ -621,13 +618,11 @@ impl super::ClipApp {
 
     /// A running inline replacement, summoned into view: progress and
     /// Cancel. Nothing here touches its paste target.
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn update_translating_inline(
         &mut self,
         ui: &mut egui::Ui,
         gen: u64,
-        action_label: String,
-        provider_model: String,
+        job: Job,
         started_at: std::time::Instant,
         target: crate::desktop_io::DesktopTarget,
         visible: bool,
@@ -635,8 +630,8 @@ impl super::ClipApp {
         let ctx = &ui.ctx().clone();
         ctx.request_repaint_after(translating_repaint_interval(self.reduced_motion));
         let model = translating::TranslatingModel {
-            overlay_label: action_label.clone(),
-            provider_model: provider_model.clone(),
+            overlay_label: job.action_label.clone(),
+            provider_model: provider_model(&job.cfg),
             elapsed: started_at.elapsed(),
             reduced_motion: self.reduced_motion,
         };
@@ -644,8 +639,7 @@ impl super::ClipApp {
         let cancelled_by_key = ctx.input(|i| i.key_pressed(Key::Escape));
         self.app_state = AppState::TranslatingInline {
             gen,
-            action_label,
-            provider_model,
+            job,
             started_at,
             target,
             visible,
@@ -658,12 +652,25 @@ impl super::ClipApp {
     }
 
     /// Cancel the running job (picker or inline). Bumping the generation
-    /// drops its outcome on arrival; a retried Problem goes back to held
-    /// work untouched.
+    /// drops its outcome on arrival. A retried Problem goes back to held
+    /// work; any other job becomes one if parts of it are finished, because
+    /// these are paid for.
     pub(super) fn cancel_translation(&mut self, ctx: &egui::Context) {
-        let (gen, retry_of) = match std::mem::replace(&mut self.app_state, AppState::Idle) {
-            AppState::Translating { gen, retry_of, .. } => (gen, retry_of),
-            AppState::TranslatingInline { gen, .. } => (gen, None),
+        let state = std::mem::replace(&mut self.app_state, AppState::Idle);
+        let (gen, job, visible, retry_of) = match state {
+            AppState::Translating {
+                gen,
+                job,
+                visible,
+                retry_of,
+                ..
+            } => (gen, job, visible, retry_of),
+            AppState::TranslatingInline {
+                gen, job, visible, ..
+            } => {
+                let replaces = true;
+                (gen, Job { replaces, ..job }, visible, None)
+            }
             other => {
                 self.app_state = other;
                 return;
@@ -680,6 +687,14 @@ impl super::ClipApp {
         );
         if let Some(item) = retry_of {
             self.hold(*item);
+        } else if job.finished_parts().is_some() {
+            let kind = HeldKind::Problem {
+                cause: ProblemCause::Stopped,
+                repair_only: false,
+            };
+            let item = self.held_item(job, kind);
+            self.present_or_hold(ctx, item, None, visible, "Stopped");
+            return;
         }
         self.dismiss_to_idle(ctx);
     }
@@ -696,7 +711,7 @@ impl super::ClipApp {
             return;
         };
         let model = result::ResultModel {
-            original: matches!(item.kind, super::held::HeldKind::Original),
+            original: matches!(item.kind, HeldKind::Original),
             result_text: text.to_string(),
             action_label: item.job.action_label.clone(),
             source_char_count: item.job.source_text.chars().count(),

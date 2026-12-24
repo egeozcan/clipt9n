@@ -44,6 +44,7 @@ pub(super) fn job(source: &str, review: bool) -> Job {
         cfg: Arc::default(),
         remember: true,
         replaces: false,
+        parts: Arc::default(),
     }
 }
 
@@ -93,7 +94,7 @@ fn finish(app: &mut ClipApp, result: Result<String, TranslateError>) {
         panic!("not translating: {}", app.app_state.label());
     };
     let outcome = TranslationOutcome {
-        result,
+        result: result.map(Into::into),
         gen: GEN,
         job: job.clone(),
         target: None,
@@ -119,7 +120,7 @@ fn focus(app: &mut ClipApp, focused: bool) {
     output.textures_delta.clear();
 }
 
-fn blur(app: &mut ClipApp) {
+pub(super) fn blur(app: &mut ClipApp) {
     focus(app, true);
     focus(app, false);
 }
@@ -205,7 +206,7 @@ fn a_custom_send_never_becomes_the_inline_target() {
     app.app_state = AppState::Idle;
     desktop.lock().unwrap().selection = Some("Hallo".into());
     app.on_hotkey(&ctx(), HotkeyAction::Replace);
-    let AppState::TranslatingInline { action_label, .. } = &app.app_state else {
+    let AppState::TranslatingInline { job, .. } = &app.app_state else {
         panic!("inline hotkey refused: {}", app.app_state.label());
     };
     let default_slot = app.cfg.hotkey.replace.default_slot;
@@ -216,7 +217,7 @@ fn a_custom_send_never_becomes_the_inline_target() {
     else {
         panic!("default inline slot must be inlineable");
     };
-    assert_eq!(action_label, &expected);
+    assert_eq!(job.action_label, expected);
 }
 
 // ---------------------------------------------------------------------
@@ -281,6 +282,7 @@ fn blur_state_table() {
         char_count: 1,
         preview: "x".into(),
         custom_draft,
+        parts: None,
         retry_of: None,
     };
     assert_eq!(blur_action(&confirm(None)), BlurAction::Dismiss);
@@ -1074,8 +1076,7 @@ fn after_an_inline_401_the_next_hotkey_works() {
     app.dispatch_gen = GEN;
     app.app_state = AppState::TranslatingInline {
         gen: GEN,
-        action_label: "Translate to English".into(),
-        provider_model: String::new(),
+        job: job("Hallo", false),
         started_at: std::time::Instant::now(),
         target: target.clone(),
         visible: false,
@@ -1115,8 +1116,7 @@ fn inline_success_writes_and_pastes() {
     app.dispatch_gen = GEN;
     app.app_state = AppState::TranslatingInline {
         gen: GEN,
-        action_label: "Translate to English".into(),
-        provider_model: String::new(),
+        job: job("Hallo", false),
         started_at: std::time::Instant::now(),
         target: target.clone(),
         visible: false,
@@ -1149,6 +1149,7 @@ fn custom_size_confirm(app: &mut ClipApp) {
             instruction: "draft".into(),
             ..Default::default()
         }),
+        parts: None,
         retry_of: None,
     };
 }
@@ -2642,6 +2643,7 @@ fn quitting_commits_the_pending_delete_including_quit_and_discard() {
         kind: HeldKind::Result {
             text: "Hello".into(),
             reason: None,
+            findings: Vec::new(),
         },
     });
     delete_selected(&mut app);

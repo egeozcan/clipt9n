@@ -190,6 +190,20 @@ impl Translator<'_> {
         Ok(join(text, &pieces, results.into_iter().flatten().collect()))
     }
 
+    /// How many parts [`Self::run`] would send, and how many the text has.
+    pub fn count_parts(
+        &self,
+        action: &Action,
+        text: &str,
+        parts: &JobParts,
+    ) -> Result<(usize, usize), TranslateError> {
+        let pieces = self.pieces(action, text)?;
+        let missing = pieces
+            .iter()
+            .filter(|piece| parts.find(&piece.system, piece.source).is_none());
+        Ok((missing.count(), pieces.len()))
+    }
+
     /// The parts of the text, each with its prompt: a mistake in a
     /// template shows before anything is sent.
     fn pieces<'p>(

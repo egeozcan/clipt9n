@@ -94,7 +94,17 @@ not checked again until the glossary changes or the app quits. The terms still g
 Service failures (network, silence, 5xx, 429, 4xx) end the job in the existing Problem view. If parts are done, one line is
 added above the retry line: `6 of 12 parts are done and kept. Retry continues from there.` Finished parts live in memory with
 the held item, exactly as long as it. An inline job with finished parts is held the same way as `KeyMissing` is today
-(`repair_only: false`); its Retry copies the result and never pastes.
+(`repair_only: false`); its Retry copies the result and never pastes. Its notification, like that of every hidden job, adds
+`6 of 12 parts are kept in Held work.`
+
+**Cancel** with finished parts opens the same view, titled `Stopped`: the parts are paid for, and only the user knows whether
+they are still wanted. Retry goes on, Esc again keeps it for later, Discard drops it. Cancelled from the tray menu while the
+window is hidden, it is held with a notification instead. Without finished parts Cancel leaves nothing behind, as today.
+
+**Quit** while a job runs used to show its progress and nothing else. Now it asks: `Quit and stop Translate to Deutsch? It isn't
+finished yet.`, with held work `Quit, stop Translate to Deutsch and discard 2 held results or failed requests?` The job goes on
+behind the question. Cancel, Esc, a click elsewhere and every other entry point lead back to it, hidden if it was hidden; an
+outcome that comes meanwhile takes the place of the question.
 
 New cause text when the provider accepted the request and then stayed silent (today "Couldn't reach …", which is wrong):
 `api.openai.com sent nothing for 30 s. If this model needs longer, raise Timeout in Settings.` Notification: `the provider sent
@@ -104,7 +114,10 @@ nothing for 30 s`. Held list: `No reply`.
 
 - One confirmation covers the whole job, including second attempts. When there will be several parts the banner says so:
   `Large clipboard — 40,000 characters in 12 parts`; on a retry `Large clipboard — 40,000 characters, 6 of 12 parts left`.
-  When inline replacement asks, and what it says then, is native-selection's (`SizeConfirmModel.replace`); unchanged here.
+  The sentence with the destination counts the requests: `Translate to Deutsch sends this text to api.openai.com in at least 12
+  requests.`, on a retry `… sends the rest of this text to api.openai.com in at least 6 requests.` "At least", because of second
+  attempts. When inline replacement asks, and what it says then, is native-selection's (`SizeConfirmModel.replaces`); unchanged
+  here.
 - No new setting. The Timeout row gets help text: `Gives up when the provider sends nothing for this long.`
 - The Templates editor shows on a customized Translate, Fix grammar or Rewrite template: `With an edited template, clipt9n doesn't
   look for missing paragraphs, changed numbers or unused glossary terms, and it sends long text in one piece.` It names only what
@@ -706,8 +719,8 @@ prompt and source piece are identical (an edited glossary or template redoes the
 (`Job::route_over`) still reuses them: they passed the checks, and the retry already states both origins. Parts left in the source
 language are not stored, so a retry tries them again.
 
-- **Cancel** aborts the task as today, which drops the response and closes the connection. A fresh job is discarded (explicit
-  choice, as today); a cancelled retry returns to its held Problem with every part finished so far.
+- **Cancel** aborts the task as today, which drops the response and closes the connection. A cancelled retry returns to its held
+  Problem with every part finished so far; a fresh job with finished parts becomes a Problem of its own (2.3).
 - **Runaway limit** `max_reply_chars`: `max(20_000, 4 × weight)` with a built-in template; 200,000 for own templates and Custom.
   The floor leaves room for thoughts that nothing marks until they end. Its price: a runaway reply to a short text is stopped after
   about 5,000 tokens instead of 500.
@@ -717,14 +730,19 @@ language are not stored, so a retry tries them again.
 
 ### 3.7 App and UI
 
-- `Job` gains `parts: Arc<JobParts>` (`Job::new`: empty). `ClipApp` gains `job_parts`, set in `spawn_worker` next to `job_abort`;
-  both overlays read it on their existing 80 ms / 1 s tick, so no new repaint channel.
+- `Job` gains `parts: Arc<JobParts>` (`Job::new`: empty). `TranslatingInline` holds its `Job` instead of two labels, so that
+  Cancel has something to keep. Both overlays read the job's parts on their existing 80 ms / 1 s tick, so no new repaint channel.
 - `TranslationOutcome.result: Result<Translated, TranslateError>`; `spawn_worker` calls `run` with `&job.parts`.
 - `HeldKind::Result` gains `findings: Vec<Finding>`, separate from `reason`, which `with_reason` overwrites (after a failed copy
   the warning must stay).
 - `deliver_result`: `if job.review || !findings.is_empty()` → `present_or_hold`. `finish_inline`: findings → hold and
   `notify::Replacement::Flagged { action }`, before `deliver_replacement`, so neither selection nor clipboard is touched; on
   failure, finished parts turn it into a held Problem (`repair_only` only for a rejected key with no finished parts, as today).
+- A damaged result of an action that would have copied it also names a newer clipboard (`CLIPBOARD_CHANGED`), which Copy would
+  replace.
+- `ProblemCause::Stopped`. `ConfirmingQuit` gains `running: Option<Box<AppState>>`, the state of the job behind the question;
+  `resume_job` puts it back.
+- `Translator::count_parts(action, text, &JobParts) -> (missing, parts)` for the size question, asked once when it opens.
 - **Quiet terms.** `ClipApp.quiet_terms: QuietTerms` (`HashSet<(String, String)>`; a term in it is quiet with every translation,
   else a second entry for it would bring the same warning again), filled when Copy is used on a result whose findings are all
   `Term`, cleared where the shared glossary is replaced. Never written to disk.
@@ -836,7 +854,9 @@ mid-stream → `NoReply`, one request; close mid-stream → `Network`; runaway �
 hidden → held, notification without source or result text; flagged inline → no selection or clipboard write, no paste; clipboard
 changed + flagged → both messages survive; copying a glossary-only result silences that term until the glossary changes, any other
 finding prevents that; Retry after partial failure reuses parts, also over another connection; cancelled retry returns with its
-parts; own action with its own connection → same.
+parts; own action with its own connection → same, also for second attempts and after the main connection changed. Cancel, a crash
+and a failed or cancelled inline replacement keep the finished parts, Cancel before the first one leaves nothing. Quit during a job:
+the question, every way back from it, and an outcome that comes meanwhile.
 
 **kittest:** progress window per row of 2.1 (roles, names, reduced motion, no overflow at 520×176); flagged Review at 520×380 with
 three longest lines, a second banner and Source open → Copy enabled, all reachable by keyboard, full text as tooltip; Problem with
@@ -856,9 +876,9 @@ A result without findings: no text in the window, notification or held list diff
 6. **`Translator::run`**, `Translated`, `JobParts`, `EmptyReply`, quiet terms, the `KeepLines` switch; `execute` delegates.
    Scripted-provider tests.
 7. **App wiring:** outcome type, `Job.parts`, `deliver_result`, `finish_inline` with `Replacement::Flagged`, held items, retry,
-   quiet terms. Flow tests.
-8. **UI:** progress, warning banner within the present window size, `kept_line`, `SizeConfirmModel.parts`, Settings help, Templates
-   note. kittest, screenshots.
+   Cancel, Quit, the requests in the size question, quiet terms. Flow tests.
+8. **UI:** progress, warning banner within the present window size, `kept_line`, held list, Settings help, Templates note.
+   kittest, screenshots.
 9. **CLI** warning, smoke test. **Docs:** README, CHANGELOG, TESTING. README: long text; what is not compared for own templates
    and Custom; `timeout_seconds`; and in these words what the check can do: "Before clipt9n copies a result, it compares it with
    your text. It notices most changed numbers, links, @names and placeholders, and most lost paragraphs (not in Rewrite, which may

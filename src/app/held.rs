@@ -13,11 +13,12 @@ use std::sync::Arc;
 use egui::ViewportCommand;
 
 use crate::actions::{Actions, Intent, Prepared};
+use crate::checks::{Finding, Issue};
 use crate::config::Config;
 use crate::desktop_io::ClipboardPrint;
 use crate::error::TranslateError;
 use crate::platform::Platform;
-use crate::translator::Action;
+use crate::translator::{Action, JobParts};
 use crate::ui::held::{
     HeldItemView, HeldListModel, HeldListOutcome, ProblemModel, ProblemOutcome, ProblemPrimary,
     QuitModel, QuitOutcome,
@@ -75,6 +76,9 @@ pub(super) struct Job {
     /// It was to replace the selection: said when it is asked about, since
     /// the result is copied then.
     pub(super) replaces: bool,
+    /// What is finished of a long text. Every copy of the job shares it, so
+    /// a retry sends only the rest.
+    pub(super) parts: Arc<JobParts>,
 }
 
 /// What a job sends, and what the windows call it.
@@ -120,7 +124,15 @@ impl Job {
             // An action that asks is never a repeatable default.
             remember: !matches!(run.intent, Intent::EnterCustom),
             replaces: false,
+            parts: Arc::default(),
         }
+    }
+
+    /// "6 of 12": what is finished of a text with several parts, if
+    /// anything is.
+    pub(super) fn finished_parts(&self) -> Option<String> {
+        let progress = self.parts.progress();
+        (progress.finished > 0).then(|| format!("{} of {}", progress.finished, progress.parts))
     }
 
     /// Send over `cfg`'s connection from now on.
@@ -146,6 +158,8 @@ pub(super) enum ProblemCause {
     Unreachable,
     /// The provider took the request and stayed silent.
     NoReply { seconds: u64 },
+    /// The user cancelled it when some of its parts were finished.
+    Stopped,
     /// Anything else (template, internal, …). `message` is display-safe
     /// for the in-app Problem view; `category` is the fixed, content-free
     /// text used for anything that leaves the window (OS notifications).
@@ -188,6 +202,7 @@ impl ProblemCause {
                 "{} sent nothing for {seconds} s. If this model needs longer, raise Timeout in Settings.",
                 origin.trim_start_matches("https://")
             ),
+            Self::Stopped => "Cancelled before it was finished".into(),
             Self::Other { message, .. } => format!("The request failed: {message}"),
         }
     }
@@ -202,6 +217,7 @@ impl ProblemCause {
             Self::RateLimited => "rate limited or out of credits".into(),
             Self::Unreachable => "the provider couldn't be reached".into(),
             Self::NoReply { seconds } => format!("the provider sent nothing for {seconds} s"),
+            Self::Stopped => "cancelled".into(),
             Self::Other { category, .. } => category.clone(),
         }
     }
@@ -214,6 +230,7 @@ impl ProblemCause {
             Self::NotFound => "Model not found",
             Self::RateLimited => "Rate limited",
             Self::NoReply { .. } => "No reply",
+            Self::Stopped => "Stopped",
             Self::Unreachable | Self::Other { .. } => "Request failed",
         }
     }
@@ -221,9 +238,11 @@ impl ProblemCause {
     pub(super) fn primary(&self) -> ProblemPrimary {
         match self {
             Self::KeyRejected | Self::KeyMissing | Self::NotFound => ProblemPrimary::OpenSettings,
-            Self::RateLimited | Self::Unreachable | Self::NoReply { .. } | Self::Other { .. } => {
-                ProblemPrimary::Retry
-            }
+            Self::RateLimited
+            | Self::Unreachable
+            | Self::NoReply { .. }
+            | Self::Stopped
+            | Self::Other { .. } => ProblemPrimary::Retry,
         }
     }
 
@@ -242,6 +261,9 @@ pub(super) enum HeldKind {
         /// `COPY_FAILED`), when there was a reason: Review shows it again
         /// as its banner whenever the result is reopened from Held work.
         reason: Option<String>,
+        /// What looks damaged in it. The user sees that before the text goes
+        /// anywhere, and `reason` doesn't replace it.
+        findings: Vec<Finding>,
     },
     /// A failed request with its original source.
     Problem {
@@ -265,6 +287,7 @@ pub(super) struct HeldWork {
 impl HeldWork {
     pub(super) fn status(&self) -> &'static str {
         match &self.kind {
+            HeldKind::Result { findings, .. } if !findings.is_empty() => "Check result",
             HeldKind::Result { .. } => "Result ready",
             HeldKind::Problem { cause, .. } => cause.status(),
             HeldKind::Original => "Original text",
@@ -313,6 +336,20 @@ fn snippet(text: &str) -> String {
     }
 }
 
+/// `running`: the action of the job that is stopped by it.
+fn quit_question(running: Option<&str>, held: usize) -> String {
+    let held = match held {
+        0 => None,
+        1 => Some("discard 1 held result or failed request".to_string()),
+        n => Some(format!("discard {n} held results or failed requests")),
+    };
+    match (running, held) {
+        (Some(action), None) => format!("Quit and stop {action}? It isn't finished yet."),
+        (Some(action), Some(held)) => format!("Quit, stop {action} and {held}?"),
+        (None, held) => format!("Quit and {}?", held.unwrap_or_default()),
+    }
+}
+
 /// What a blur does to the current state (plan §5 state table).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum BlurAction {
@@ -345,7 +382,10 @@ pub(super) fn blur_action(state: &AppState) -> BlurAction {
         | AppState::ShowingResult { .. }
         | AppState::ShowingProblem { .. } => BlurAction::Later,
         AppState::Translating { visible: true, .. }
-        | AppState::TranslatingInline { visible: true, .. } => BlurAction::HideJob,
+        | AppState::TranslatingInline { visible: true, .. }
+        | AppState::ConfirmingQuit {
+            running: Some(_), ..
+        } => BlurAction::HideJob,
         AppState::Translating { visible: false, .. }
         | AppState::Idle
         | AppState::TranslatingInline { visible: false, .. } => BlurAction::Stay,
@@ -587,6 +627,7 @@ impl super::ClipApp {
     /// Hide a running job's window; the job keeps going (blur, native
     /// close). The app it was summoned from is forgotten.
     pub(super) fn hide_job(&mut self, ctx: &egui::Context) {
+        self.resume_job();
         self.previous_app_pid = None;
         match &mut self.app_state {
             AppState::Translating { visible, .. } | AppState::TranslatingInline { visible, .. } => {
@@ -646,6 +687,7 @@ impl super::ClipApp {
     /// still the user's draft. Held (hidden) work never blocks; a visible
     /// Problem view is moved to held work so the caller can replace it.
     pub(super) fn guard_open_work(&mut self, ctx: &egui::Context, entry: &'static str) -> bool {
+        self.resume_job();
         let owner = match &self.app_state {
             AppState::Translating { .. } | AppState::TranslatingInline { .. } => {
                 Some("a translation is in flight")
@@ -701,8 +743,8 @@ impl super::ClipApp {
     // Quit
     // ------------------------------------------------------------------
 
-    /// Tray Quit. Open work is focused instead (guard); with held work the
-    /// user is asked once; otherwise the app quits.
+    /// Tray Quit. Open work is focused instead (guard); with held work or a
+    /// running job the user is asked once; otherwise the app quits.
     pub(super) fn request_quit(&mut self, ctx: &egui::Context) {
         if matches!(self.app_state, AppState::ConfirmingQuit { .. }) {
             // The question is already up: bring it back. Only its own
@@ -714,19 +756,20 @@ impl super::ClipApp {
             crate::platform::current().activate_app();
             return;
         }
-        if self.guard_open_work(ctx, "quit") {
+        let running = match &self.app_state {
+            AppState::Translating { job, .. } | AppState::TranslatingInline { job, .. } => {
+                Some(job.action_label.clone())
+            }
+            _ => None,
+        };
+        if running.is_none() && self.guard_open_work(ctx, "quit") {
             return;
         }
-        if self.held.is_empty() {
+        if running.is_none() && self.held.is_empty() {
             self.quit_now(ctx);
             return;
         }
-        let n = self.held.len();
-        let body = if n == 1 {
-            "Quit and discard 1 held result or failed request?".to_string()
-        } else {
-            format!("Quit and discard {n} held results or failed requests?")
-        };
+        let body = quit_question(running.as_deref(), self.held.len());
         ctx.send_viewport_cmd(ViewportCommand::InnerSize(
             crate::ui::tray_modal::TRAY_HIDE_MODAL_SIZE,
         ));
@@ -734,26 +777,56 @@ impl super::ClipApp {
         self.set_window_visible(ctx, true);
         ctx.send_viewport_cmd(ViewportCommand::Focus);
         crate::platform::current().activate_app();
+        let before = std::mem::replace(&mut self.app_state, AppState::Idle);
         self.app_state = AppState::ConfirmingQuit {
             model: QuitModel { body },
+            running: running.map(|_| Box::new(before)),
         };
     }
 
-    pub(super) fn update_confirming_quit(&mut self, ui: &mut egui::Ui, model: QuitModel) {
+    /// Put the running job back in place of the question whether to quit.
+    pub(super) fn resume_job(&mut self) {
+        if let AppState::ConfirmingQuit { running, .. } = &mut self.app_state {
+            if let Some(job) = running.take() {
+                self.app_state = *job;
+            }
+        }
+    }
+
+    pub(super) fn update_confirming_quit(
+        &mut self,
+        ui: &mut egui::Ui,
+        model: QuitModel,
+        running: Option<Box<AppState>>,
+    ) {
         let ctx = &ui.ctx().clone();
         let click = crate::ui::held::draw_quit(ui, &model);
         let esc = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+        self.app_state = AppState::ConfirmingQuit { model, running };
         match click
             .or(esc.then_some(QuitOutcome::Cancel))
             .filter(|_| self.execute(ctx))
         {
             Some(QuitOutcome::Quit) => self.quit_now(ctx),
-            Some(QuitOutcome::Cancel) => self.dismiss_modal_to_idle(ctx),
-            None => self.app_state = AppState::ConfirmingQuit { model },
+            Some(QuitOutcome::Cancel) => self.cancel_modal(ctx),
+            None => {}
         }
     }
 
-    pub(super) fn dismiss_modal_to_idle(&mut self, ctx: &egui::Context) {
+    /// Cancel in a modal: hide, or go back to the job that runs behind it.
+    pub(super) fn cancel_modal(&mut self, ctx: &egui::Context) {
+        if matches!(
+            self.app_state,
+            AppState::ConfirmingQuit {
+                running: Some(_),
+                ..
+            }
+        ) {
+            self.resume_job();
+            let visible = super::wants_window(&self.app_state);
+            self.set_window_visible(ctx, visible);
+            return;
+        }
         ctx.send_viewport_cmd(ViewportCommand::InnerSize(
             crate::ui::prompt_default_inner_size(&self.cfg.ui),
         ));
@@ -943,6 +1016,7 @@ impl super::ClipApp {
         };
         match self.desktop_io.write_clipboard(text) {
             Ok(()) => {
+                self.accept_terms(&item);
                 let job = &item.job;
                 let notified = if matches!(item.kind, HeldKind::Original) {
                     crate::notify::original_copied(&job.action_label)
@@ -965,6 +1039,21 @@ impl super::ClipApp {
                 pure::reset_focus_loss_latch(&mut self.has_been_focused);
                 self.set_window_visible(ctx, true);
             }
+        }
+    }
+
+    /// A result was used although it only lacked glossary terms: the user
+    /// doesn't want these here, so they are no reason to warn again.
+    fn accept_terms(&mut self, item: &HeldWork) {
+        let HeldKind::Result { findings, .. } = &item.kind else {
+            return;
+        };
+        let terms = findings.iter().map(|finding| match &finding.issue {
+            Issue::Term { source, target } => Some((source.clone(), target.clone())),
+            _ => None,
+        });
+        if let Some(terms) = terms.collect::<Option<Vec<_>>>() {
+            self.quiet_terms.extend(terms);
         }
     }
 

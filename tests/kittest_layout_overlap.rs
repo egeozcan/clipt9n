@@ -273,6 +273,7 @@ fn other_transient_views_never_overlap() {
             replaces: replace,
             selection: true,
             large: true,
+            parts: None,
             origin_change,
             confirm_id: 0,
         };
