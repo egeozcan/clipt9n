@@ -715,7 +715,9 @@ There is no language setting, threshold, tool path or engine option: each would 
   text without saying so, for example highlighted words inside a paragraph, struck-through prices and very small speech
   bubbles. Boxes side by side are read row by row, so select one of them. Compare before you send something important. On
   Windows there is no note about words that were hard to read, because Windows doesn't tell how sure it is.` And: `Japanese
-  and Chinese are only read in lines from left to right.`
+  and Chinese are only read in lines from left to right.` And, because Vision gives one box for a whole line and the number check
+  of §5.5 needs one for each word: `Numbers can be misread. On Windows and Linux clipt9n compares them with the picture and
+  notices many mistakes, on macOS none.`
 
   | | Tesseract | Language, e.g. German |
   |---|---|---|
@@ -833,7 +835,9 @@ same X server. On Windows they are a run of their own, because their overlay tak
 No existing assertion changes, except that tests constructing `SizeConfirmModel { selection }` or calling `blur_action`
 use the new form. `blur_action(Showing)` for a clipboard text stays `Dismiss`.
 
-### 9.4 Manual script (`TESTING.md`), about 5 minutes per OS
+### 9.4 Manual script, about 5 minutes per OS
+
+`TESTING.md`, *Text on the screen matrix*, has the script. These were its first rows:
 
 | # | Do | Expect |
 |---|---|---|

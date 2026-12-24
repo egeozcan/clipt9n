@@ -231,6 +231,37 @@ About 5 minutes. Select the text and press Replace.
 | 2 | Remmina or a virtual machine: select text inside, Replace | `Result copied`, nothing is typed | [ ] |
 | 3 | A Qt app (qBittorrent, KeePassXC): select part of a one-line field, Replace | Replaced | [ ] |
 
+## Text on the screen matrix
+
+About 5 minutes on each system. "Start it" is **Translate from screen…** in the tray menu. No row should send anything before you choose an action.
+
+| # | OS | Do | Expected | Result |
+|---|----|----|----------|--------|
+| 1 | Any | Start it, drag over a paragraph of a web page, press a digit | The picker shows the paragraph without its line breaks, the menu isn't in the picture, and a line about the shortcut is there only this time; the translation is copied | [ ] |
+| 2 | macOS, Windows, X11 | Settings › Hotkeys, turn on the shortcut, Save, press it. Again with a shortcut that another app has | Works without a restart. The second time Settings stays open on the card and says so | [ ] |
+| 3 | Any | Start it, press Esc | Nothing happens, and the app you were in has the focus | [ ] |
+| 4 | Any | Drag over a photo; over an empty area | `No text found`, and Try again works | [ ] |
+| 5 | Any | A dark chat with your own messages; a dialog with buttons; one button with some space around it; a board with small coloured labels | Everything you see is in the text | [ ] |
+| 6 | Any | Two columns; a menu; a table; a settings page with a sidebar | One column after the other; one menu item or table row per line | [ ] |
+| 7 | Any | A price list with numbers such as `2.5 %`, `6.1 g` and `1,299.00`, small and large | The numbers are right. Windows, Linux: if one is wrong, there is a note; write down those without. macOS: known limit, there is no note about a wrong number, because Vision reports only whole lines. Write down how often it happens | [ ] |
+| 8 | Any | A second monitor with another scale | The area is the one you dragged over | [ ] |
+| 9 | Any | Click the original window while the picker is open and press the picker's shortcut; click away again, copy something, press it again | First the screen text is still there; then the picker shows what you copied | [ ] |
+| 10 | Any | Edit text, change a word, Esc, digit | The changed text is translated | [ ] |
+| 11 | Any | Copy something while the picker is open, then choose an action | Your copy stays; the result is held | [ ] |
+| 12 | Any | Drag, go straight on typing sentences with numbers and Enter in another app, and in the picker once it has the focus. Again with more than nine actions | Nothing is sent. The picker says `Typing was ignored. Choose with ↑ ↓ or the mouse.`, or takes what you type as a search; `↓` and Enter run the action | [ ] |
+| 13 | macOS, Linux | After a few tries look in the temporary folder (`open $TMPDIR`, `$XDG_RUNTIME_DIR`) | No folder `clipt9n-screen-…` | [ ] |
+| 14 | macOS | The first use without the permission | clipt9n's text, then the dialog of macOS; after allowing it, and reopening the app if asked, row 1 works | [ ] |
+| 15 | macOS | Japanese or Chinese text; Turkish text | Read without setting anything; for Turkish there may be a note | [ ] |
+| 16 | macOS | Row 12 without the Accessibility permission; and start it from an app in full screen | Nothing is sent; the picker opens above the app, in the same space | [ ] |
+| 17 | Windows | German text with English and German installed; French text without French; no language with character recognition at all | Umlauts are right; a note that French isn't installed; the message, and its button opens the settings page | [ ] |
+| 18 | Windows | Start it, drag, and go on in another window at once | The picker opens above it without taking the focus | [ ] |
+| 19 | Linux | Remove `tesseract`; start it; install it | The message names the right package; Try again works without a restart | [ ] |
+| 20 | Linux | Row 18 in GNOME, KDE Plasma and Xfce | The same. Some window managers may give the picker the focus; row 12 must hold there too | [ ] |
+| 21 | Wayland | Start it in Sway and in KDE Plasma; open Settings › Hotkeys | Works, or names the missing tool; the card says that shortcuts don't work | [ ] |
+| 22 | macOS, Windows | Rows 1, 4 and 12 with VoiceOver and Narrator | The text, the notes and why nothing was sent are read out | [ ] |
+
+After a full run on Windows, remove `On Windows, reading from the screen has only been tested automatically so far.` from the README and the changelog.
+
 ## Accessibility matrix
 
 | Surface | Check | Result |
