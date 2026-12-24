@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 use async_trait::async_trait;
 
 use crate::error::TranslateError;
+use crate::memory::{KeyMark, Memory};
 
 /// System prompt of the setup wizard's one test request.
 pub const VERIFY_SYSTEM: &str = "You are checking that an API connection works.";
@@ -173,6 +174,12 @@ pub trait LlmProvider: Send + Sync {
 
     fn learned(&self) -> Option<&Learned> {
         None
+    }
+
+    /// What tells its API key from others in the translation memory. The key
+    /// itself stays here.
+    fn key_mark(&self, _memory: &Memory) -> KeyMark {
+        KeyMark::Unknown
     }
 
     /// The setup wizard's single test request (plan §4.7): fixed built-in

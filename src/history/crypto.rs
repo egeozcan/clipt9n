@@ -22,7 +22,7 @@ use crate::error::TranslateError;
 const ARGON2_SALT: &[u8; 16] = b"clipt9n-history\0";
 
 /// Fill `buf` from the OS generator; panics if it fails, as `OsRng` did.
-fn os_random(buf: &mut [u8]) {
+pub(crate) fn os_random(buf: &mut [u8]) {
     SysRng
         .try_fill_bytes(buf)
         .expect("OS random number generator failed");

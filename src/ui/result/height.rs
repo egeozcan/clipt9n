@@ -7,7 +7,7 @@
 use egui::{Context, Id};
 
 use super::tools::Shown;
-use super::ResultModel;
+use super::{MemoryRow, ResultModel};
 use crate::ui::check::{self, CheckView};
 use crate::ui::theme::{self, size, space};
 use crate::ui::widgets;
@@ -57,6 +57,8 @@ pub(super) struct Rows {
     pub(super) source_row: bool,
     /// The Source block, if it is open.
     pub(super) source: f32,
+    /// Whether there is room for the line about the memory.
+    pub(super) memory: bool,
 }
 
 /// Heights of the rows around the card, each with the space below it.
@@ -70,6 +72,8 @@ struct Fixed {
     tools: Option<[f32; 2]>,
     /// The row with the button for the source. An original has none.
     source_row: Option<f32>,
+    /// The line about the memory, if there is one.
+    memory: f32,
 }
 
 /// Measure them for a window of `width`.
@@ -96,6 +100,10 @@ fn fixed(ctx: &Context, model: &ResultModel, width: f32) -> Fixed {
         notice,
         tools,
         source_row: (!model.original).then(|| below(theme::control_height(ctx))),
+        memory: match model.memory.has_line() {
+            true => below(MemoryRow::height(ctx)),
+            false => 0.0,
+        },
     }
 }
 
@@ -140,8 +148,15 @@ pub(super) fn keep_height(ctx: &Context, model: &ResultModel, rows: Rows) {
 }
 
 /// Divide the body's `height`. If it is not enough, the Source block gets
-/// smaller first, then the warning, then the tools go. Where only the tools
-/// or the closed Source row fit, the tools get the place: they do more.
+/// smaller first, then the warning, then the tools go, then the line about
+/// the memory. Where only the tools or the closed Source row fit, the tools
+/// get the place: they do more, and the memory's tick gets the line then.
+///
+/// While the text is edited, the line about the memory takes what everything
+/// above the text leaves: it can come and go with each key, and nothing may
+/// move then. A tick alone does so, too, because there is a place for it
+/// beside the source.
+///
 /// Without room for the warnings and the result, Copy would be off, so in
 /// the end the notice has one line only.
 pub(super) fn divide(ctx: &Context, model: &ResultModel, width: f32, height: f32) -> Rows {
@@ -159,8 +174,26 @@ pub(super) fn divide(ctx: &Context, model: &ResultModel, width: f32, height: f32
     let short_notice = left - notice < check + CARD_MIN;
     left -= if short_notice { line } else { notice };
 
+    let editing = model.tools.as_ref().is_some_and(|t| t.editing.is_some());
+    let is_last = editing || model.memory.has_long_tick();
+    let fits = |left: f32, height: f32| left - height >= check + CARD_MIN;
+    let wants_open = source_open(ctx);
+    let source_row = fixed
+        .source_row
+        // With room for a line of the source, or its button would go when
+        // it is pressed.
+        .filter(|row| fits(left, row + space::S + SOURCE_BLOCK_MIN));
+    let source_wanted = |row: Option<f32>| match row {
+        Some(row) if wants_open => row + space::S + SOURCE_BLOCK_WANTED,
+        row => row.unwrap_or(0.0),
+    };
+    let mut memory =
+        fixed.memory > 0.0 && !is_last && fits(left, source_wanted(source_row) + fixed.memory);
+    if memory {
+        left -= fixed.memory;
+    }
+
     let width = width - 2.0 * space::L;
-    let fits = |height| left - height >= check + CARD_MIN;
     // Next to the Source row, which has room for the address, and without it.
     let tools = model.tools.as_ref().zip(fixed.tools);
     let tools = tools.map(|(tools, [all, local])| {
@@ -170,15 +203,10 @@ pub(super) fn divide(ctx: &Context, model: &ResultModel, width: f32, height: f32
         };
         [(Shown::All, all), alone]
     });
-    let source_row = fixed
-        .source_row
-        // With room for a line of the source, or its button would go when
-        // it is pressed.
-        .filter(|row| fits(row + space::S + SOURCE_BLOCK_MIN))
-        .filter(|row| {
-            tools.is_none_or(|[(_, beside), (_, alone)]| fits(row + beside) || !fits(alone))
-        });
-    let open = source_row.is_some() && source_open(ctx);
+    let source_row = source_row.filter(|row| {
+        tools.is_none_or(|[(_, beside), (_, alone)]| fits(left, row + beside) || !fits(left, alone))
+    });
+    let open = source_row.is_some() && wants_open;
     left -= source_row.unwrap_or(0.0) + if open { space::S } else { 0.0 };
     let source_wanted = if open { SOURCE_BLOCK_WANTED } else { 0.0 };
 
@@ -186,11 +214,10 @@ pub(super) fn divide(ctx: &Context, model: &ResultModel, width: f32, height: f32
         Some(_) => beside,
         None => alone,
     });
-    let tools = tools.filter(|(_, height)| left - height >= check + CARD_MIN + source_wanted);
+    let tools = tools.filter(|(_, height)| fits(left, height + source_wanted));
     let (tools, tools_height) = tools.unwrap_or_default();
     left -= tools_height;
 
-    let editing = model.tools.as_ref().is_some_and(|t| t.editing.is_some());
     let card = if editing {
         CARD_EDITED
     } else if check::is_open(ctx, model.item_id) {
@@ -210,6 +237,15 @@ pub(super) fn divide(ctx: &Context, model: &ResultModel, width: f32, height: f32
     if has_check {
         left -= check + space::S;
     }
+    // Without the place beside the source, it is needed more.
+    let least = match source_row {
+        None if !editing => CARD_MIN,
+        _ => CARD_EDITED + source_wanted,
+    };
+    if fixed.memory > 0.0 && is_last && left - fixed.memory >= least {
+        memory = true;
+        left -= fixed.memory;
+    }
 
     let source = if open {
         let source = (left - CARD_WANTED).clamp(SOURCE_BLOCK_WANTED, SOURCE_BLOCK);
@@ -224,6 +260,7 @@ pub(super) fn divide(ctx: &Context, model: &ResultModel, width: f32, height: f32
         card: (left - source).max(CARD_MIN),
         source_row: source_row.is_some(),
         source,
+        memory,
     }
 }
 
@@ -241,7 +278,7 @@ pub fn wanted_height(ctx: &Context, model: &ResultModel, source: bool) -> f32 {
         check::usual_height(ctx, view, WIDTH - 2.0 * space::L) + space::S
     });
     let tools = fixed.tools.map_or(0.0, |[all, _]| all);
-    let around = fixed.around + fixed.notice[0] + check + tools;
+    let around = fixed.around + fixed.notice[0] + check + tools + fixed.memory;
     let rows = around + fixed.source_row.unwrap_or(0.0) + source + CARD_FRAME + TEXT;
     let window = widgets::HEADER_HEIGHT + rows + widgets::footer_height(ctx);
     window.max(MIN_HEIGHT).ceil()
@@ -249,7 +286,8 @@ pub fn wanted_height(ctx: &Context, model: &ResultModel, source: bool) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{copy_enabled, draw, Next, Refine, Tools, COPY_FAILED};
+    use super::super::COPY_FAILED;
+    use super::super::{copy_enabled, draw, memory_seen, Next, Refine, Says, Seen, Tools};
     use super::*;
     use crate::checks::{Finding, Issue};
     use crate::ui::check::CheckView;
@@ -385,6 +423,7 @@ mod tests {
             check: None,
             item_id: 1,
             original: false,
+            memory: MemoryRow::default(),
             tools: Some(Tools {
                 changes: Some(super::super::Changes {
                     from: "Something else".into(),
@@ -398,6 +437,37 @@ mod tests {
                 ..Default::default()
             }),
         }
+    }
+
+    fn suggestion() -> crate::memory::Suggestion {
+        crate::memory::Suggestion {
+            lang: "de".into(),
+            code: "en".into(),
+            source: "Datenschutz-Grundverordnung".into(),
+            target: "General Data Protection Regulation".into(),
+            instead: "Basic Data Protection Ordinance".into(),
+            count: 3,
+        }
+    }
+
+    /// A tick alone, what is said without one, and both: there the tick
+    /// stands in the row of the source. The last has the most buttons.
+    fn memory_rows() -> [MemoryRow; 4] {
+        let says = |says, tick| MemoryRow {
+            says: Some(says),
+            tick,
+            question: false,
+        };
+        let (stored, is_on) = ("12 months ago".into(), true);
+        [
+            MemoryRow {
+                tick: Some(true),
+                ..MemoryRow::default()
+            },
+            says(Says::Ask, None),
+            says(Says::Saved { stored, is_on }, Some(true)),
+            says(Says::Often(suggestion()), Some(true)),
+        ]
     }
 
     fn set_source_open(ctx: &Context, open: bool) {
@@ -474,6 +544,179 @@ mod tests {
         assert!(hidden > 20, "{hidden}: and the rows do give way");
     }
 
+    /// Only the tools give way to the memory, or the Source row in their
+    /// place. Copy is on as without it. A tick counts as seen only where it is,
+    /// and wherever there is a place for one, it is there.
+    #[test]
+    fn the_memory_only_takes_what_is_left() {
+        let (mut lines, mut ticks, mut none) = (0, 0, 0);
+        let heights = || (200..=520).step_by(20).map(|height| height as f32);
+        for (width, banner, found) in [
+            (416.0, None, 0),
+            (416.0, Some(COPY_FAILED), 3),
+            (520.0, None, 0),
+            (520.0, None, 1),
+            (520.0, Some(COPY_FAILED), 20),
+        ] {
+            for (editing, source) in [(false, false), (false, true), (true, false)] {
+                let mut without = ResultModel {
+                    check: CheckView::new(&findings(found), false),
+                    ..model(banner)
+                };
+                without.tools.as_mut().unwrap().editing = editing.then(|| Id::unique("a"));
+                let at = |view: &mut View<'_>, height| {
+                    let size = vec2(width, height);
+                    set_source_open(&view.ctx, source);
+                    view.set_size(size + AROUND);
+                    view.run_steps(2);
+                    (copy_enabled(&view.ctx), rows(view, size))
+                };
+                let any = vec2(width, 300.0);
+                let mut plain = view(without.clone(), any);
+                let before: Vec<_> = heights().map(|h| at(&mut plain, h)).collect();
+                assert_eq!(memory_seen(&plain.ctx), Seen::default());
+                for memory in memory_rows() {
+                    let with = ResultModel {
+                        memory: memory.clone(),
+                        ..without.clone()
+                    };
+                    let mut with = view(with, any);
+                    for (height, (could_copy, then)) in heights().zip(&before) {
+                        let (can_copy, now) = at(&mut with, height);
+                        let case = format!(
+                            "{width} x {height}, {banner:?}, {found} findings, \
+                             editing {editing}, source {source}, {memory:?}"
+                        );
+                        assert_eq!(can_copy, *could_copy, "{case}");
+                        if editing || !now.memory {
+                            assert_eq!(now.source_row, then.source_row, "{case}");
+                        } else if now.source_row != then.source_row {
+                            // One of the two is there, as before.
+                            assert_eq!(now.source_row, now.tools == Shown::None, "{case}");
+                        }
+                        assert!(!editing || now.tools == then.tools, "{case}");
+                        assert!(!editing || now.check == then.check, "{case}");
+
+                        let seen = memory_seen(&with.ctx);
+                        assert_eq!(seen.line, now.memory, "{case}");
+                        let tick = with.query_by_label("Remember this translation");
+                        assert_eq!(tick.is_some(), seen.tick, "{case}");
+                        let has_place = now.source_row || now.memory;
+                        assert_eq!(seen.tick, has_place && memory.tick.is_some(), "{case}");
+                        if !editing && !has_place {
+                            let line = MemoryRow::height(&with.ctx) + space::S;
+                            assert!(now.card < CARD_MIN + line, "{case}: {}", now.card);
+                        }
+                        if let Some(tick) = tick {
+                            assert!(tick.rect().right() <= width + 8.0 - space::L, "{case}");
+                        }
+                        lines += usize::from(seen.line);
+                        ticks += usize::from(seen.tick);
+                        none += usize::from(can_copy && seen == Seen::default());
+                    }
+                }
+            }
+        }
+        assert!(
+            lines > 300 && ticks > 300 && none > 20,
+            "{lines}, {ticks}, {none}"
+        );
+    }
+
+    /// In the smallest windows, the buttons and the tick both have a place,
+    /// also where the Source row had to go for the buttons. A warning takes the
+    /// tick's, but then there is none. It is there when the warning is solved
+    /// and the editor closed.
+    #[test]
+    fn a_small_window_has_the_tools_and_the_tick() {
+        for size in [vec2(480.0, 300.0), vec2(464.0, 308.0)] {
+            for (few, memory) in [true, false]
+                .into_iter()
+                .flat_map(|few| memory_rows().map(|memory| (few, memory)))
+            {
+                let mut model = model(None);
+                if few {
+                    let tools = model.tools.as_mut().unwrap();
+                    (tools.previous, tools.next, tools.changes) = (None, None, None);
+                }
+                let case = format!("{size}, few {few}, {memory:?}");
+                let mut view = view(model, size);
+                let check = |view: &View<'_>, tick: Option<bool>| {
+                    let shown = rows(view, size);
+                    assert!(copy_enabled(&view.ctx), "{case}");
+                    // Two lines of them may not fit below a warning.
+                    let may_go = !few && shown.check > 0.0;
+                    assert!(may_go || shown.tools == Shown::All, "{case}");
+                    assert_eq!(memory_seen(&view.ctx).tick, tick.is_some(), "{case}");
+                    shown
+                };
+                set_findings(&mut view, 1);
+                let warned = check(&view, None);
+                set_editing(&mut view, Some("a"));
+                assert_eq!(check(&view, None), warned, "{case}");
+                set_findings(&mut view, 0);
+                assert_eq!(check(&view, None), warned, "{case}");
+                set_editing(&mut view, None);
+                view.state_mut().memory = memory.clone();
+                view.run();
+                check(&view, memory.tick);
+            }
+        }
+    }
+
+    /// A line of its own for the tick would cost the result a line, and
+    /// beside the source there is a place for it.
+    #[test]
+    fn the_tick_takes_no_line_from_a_short_result() {
+        let [tick, ..] = memory_rows();
+        for width in [416.0, 480.0, 520.0] {
+            let mut beside = 0;
+            for height in (240..=520).step_by(10) {
+                let size = vec2(width, height as f32);
+                let mut view = view(model(None), size);
+                let card = rows(&view, size).card;
+                view.state_mut().memory = tick.clone();
+                view.run();
+                let now = rows(&view, size);
+                let case = format!("{size}");
+                assert!(now.card >= card.min(CARD_EDITED), "{case}: {}", now.card);
+                assert_eq!(memory_seen(&view.ctx).tick, now.source_row, "{case}");
+                beside += usize::from(now.source_row && !now.memory);
+            }
+            assert!(beside > 2, "{width}: {beside}");
+        }
+    }
+
+    /// It comes and goes with each key while the user writes: a password can
+    /// be on its way.
+    #[test]
+    fn the_editor_keeps_its_place_when_the_memory_says_something() {
+        for size in [
+            (520.0, 520.0),
+            (416.0, 420.0),
+            (480.0, 300.0),
+            (464.0, 308.0),
+        ] {
+            let size = egui::Vec2::from(size);
+            for found in [0, 3] {
+                let mut view = view(model(None), size);
+                set_findings(&mut view, found);
+                set_editing(&mut view, Some("a"));
+                let editor = |view: &View<'_>| view.get_by_label("Result").rect().left_top();
+                let place = editor(&view);
+                let source = view.query_by_label("Source").map(|s| s.rect().left_top());
+                for memory in memory_rows().into_iter().chain([MemoryRow::default()]) {
+                    view.state_mut().memory = memory.clone();
+                    view.run();
+                    assert_eq!(editor(&view), place, "{size}, {found}, {memory:?}");
+                    assert!(copy_enabled(&view.ctx));
+                    let now = view.query_by_label("Source").map(|s| s.rect().left_top());
+                    assert_eq!(now, source, "{size}, {found}, {memory:?}");
+                }
+            }
+        }
+    }
+
     /// At the height it asks for, everything is there and the text has its
     /// room. Opening the source later leaves enough of it.
     #[test]
@@ -489,10 +732,13 @@ mod tests {
             (Some(COPY_FAILED), true, 3),
             (None, false, 20),
         ] {
-            for source in [false, true] {
+            let memory = memory_rows().into_iter().chain([MemoryRow::default()]);
+            for (memory, source) in memory.flat_map(|m| [(m.clone(), false), (m, true)]) {
+                let has_line = memory.has_line();
                 let model = ResultModel {
                     can_close_banner,
                     check: CheckView::new(&findings(found), false),
+                    memory,
                     ..model(banner)
                 };
                 let mut view = Harness::builder()
@@ -512,8 +758,8 @@ mod tests {
                 let case = format!("{banner:?}, {found}, source {source}: {height}, {rows:?}");
                 assert!(copy_enabled(&view.ctx), "{case}");
                 assert_eq!(
-                    (rows.tools, rows.short_notice),
-                    (Shown::All, false),
+                    (rows.tools, rows.short_notice, rows.memory),
+                    (Shown::All, false, has_line),
                     "{case}"
                 );
                 assert!(rows.card - CARD_FRAME >= TEXT, "{case}");
@@ -525,8 +771,8 @@ mod tests {
                 let rows = divide(&view.ctx, &model, WIDTH, body);
                 assert!(copy_enabled(&view.ctx), "{case}");
                 assert_eq!(
-                    (rows.tools, rows.source),
-                    (Shown::All, SOURCE_BLOCK),
+                    (rows.tools, rows.source, rows.memory),
+                    (Shown::All, SOURCE_BLOCK, has_line),
                     "{case}"
                 );
             }

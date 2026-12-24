@@ -6,6 +6,7 @@ use egui::{Event, Key};
 
 use super::draft::editable;
 use super::held::{with_reason, HeldKind, HeldWork, Job, ProblemCause};
+use super::remember::Asking;
 use super::translation::result_summary;
 use super::AppState;
 use crate::actions;
@@ -16,7 +17,8 @@ use crate::split;
 use crate::translator::{Action, JobParts, Translated};
 use crate::ui::check::CheckView;
 use crate::ui::result::{
-    self, Changes, Next, Refine, Refinement, ResultModel, ResultOutcome, Tools, Typed, COPY_FAILED,
+    self, Changes, MemoryRow, Next, Refine, Refinement, ResultModel, ResultOutcome, Tools, Typed,
+    COPY_FAILED,
 };
 use crate::ui::widgets;
 
@@ -40,6 +42,7 @@ fn result_model(
     item: &HeldWork,
     banner: Option<String>,
     refine: Refine,
+    memory: MemoryRow,
     [waits, enter_waits]: [bool; 2],
 ) -> Option<ResultModel> {
     let tools = match &item.kind {
@@ -92,6 +95,7 @@ fn result_model(
         check: CheckView::new(item.findings(), edited),
         item_id: item.id,
         tools,
+        memory,
     })
 }
 
@@ -178,14 +182,31 @@ fn refine_job(
         misses_formatting: false,
         // What is finished of the other request isn't a part of this one.
         parts: Arc::new(JobParts::default()),
+        saved: None,
+        again: false,
         ..item.job.clone()
     };
     job.route_over(Arc::new(cfg));
     Some(job)
 }
 
-/// Why the service didn't change the text. Never holds any of it.
-fn failure_text(cause: &ProblemCause, origin: &str) -> String {
+/// The job that translates the source of `item`, a saved translation, over
+/// the connection of `cfg`.
+fn job_again(item: &HeldWork, cfg: Arc<Config>) -> Job {
+    let mut job = Job {
+        review: true,
+        held_id: Some(item.id),
+        saved: None,
+        again: true,
+        ..item.job.clone()
+    };
+    job.route_over(cfg);
+    job
+}
+
+/// Why the service didn't change the text, or translate its source `again`.
+/// Never holds any of it.
+fn failure_text(cause: &ProblemCause, origin: &str, again: bool) -> String {
     let why = match cause {
         ProblemCause::ConnectionFailed => format!("the connection to {origin} failed"),
         ProblemCause::ServerError { status } => format!("{origin} had a server error ({status})"),
@@ -197,7 +218,12 @@ fn failure_text(cause: &ProblemCause, origin: &str) -> String {
         ProblemCause::RateLimited => "rate limited or out of credits".into(),
         ProblemCause::Other { category, .. } => category.clone(),
     };
-    format!("Couldn't change the text: {why}. Your text is unchanged.")
+    let what = if again {
+        "translate it again"
+    } else {
+        "change the text"
+    };
+    format!("Couldn't {what}: {why}. Your text is unchanged.")
 }
 
 impl super::ClipApp {
@@ -211,6 +237,12 @@ impl super::ClipApp {
         if split::weight(text) > MAX_REFINED {
             return Err("Too long to change in one step".into());
         }
+        self.config_for(item)
+    }
+
+    /// The config that a request about `item` runs with, or why there can't
+    /// be one now.
+    fn config_for(&self, item: &HeldWork) -> Result<Arc<Config>, String> {
         let cfg = self.retry_config(&item.job)?;
         if cfg.provider == self.cfg.provider && self.provider.is_none() {
             return Err("No provider is set up".into());
@@ -221,9 +253,29 @@ impl super::ClipApp {
     /// Send the text on screen to be changed. What is on screen now comes
     /// back whatever happens.
     fn refine(&mut self, ctx: &egui::Context, refinement: Refinement) {
+        self.send_from_review(ctx, |app, item| {
+            let cfg = app.refine_config(item).ok()?;
+            let glossary = Glossary::read_shared(&app.glossary);
+            let terms = terms_to_keep(item, &glossary, &app.cfg.glossary);
+            refine_job(item, refinement, &cfg, &terms)
+        });
+    }
+
+    /// Send the source of a saved translation. The saved one stays, too.
+    fn translate_again(&mut self, ctx: &egui::Context) {
+        self.send_from_review(ctx, |app, item| {
+            Some(job_again(item, app.config_for(item).ok()?))
+        });
+    }
+
+    fn send_from_review(
+        &mut self,
+        ctx: &egui::Context,
+        job: impl FnOnce(&Self, &HeldWork) -> Option<Job>,
+    ) {
         // The second half of a double press: the first one was sent.
         if self.sent_just_now() {
-            tracing::info!("refinement rate-limited");
+            tracing::info!("request from Review rate-limited");
             return;
         }
         // Another copy of the app may have saved another address.
@@ -232,14 +284,7 @@ impl super::ClipApp {
         let AppState::ShowingResult { item, .. } = &self.app_state else {
             return;
         };
-        let item = item.clone();
-        let Ok(cfg) = self.refine_config(&item) else {
-            return;
-        };
-        let glossary = Glossary::read_shared(&self.glossary);
-        let terms = terms_to_keep(&item, &glossary, &self.cfg.glossary);
-        drop(glossary);
-        let Some(job) = refine_job(&item, refinement, &cfg, &terms) else {
+        let Some(job) = job(self, item) else {
             return;
         };
         if let AppState::ShowingResult { item, banner } =
@@ -258,7 +303,8 @@ impl super::ClipApp {
         }
     }
 
-    /// The service answered `job`, which was to change the text of `item`.
+    /// The service answered `job`, which was to change the text of `item` or
+    /// to translate its source again.
     pub(super) fn finish_refinement(
         &mut self,
         ctx: &egui::Context,
@@ -267,8 +313,15 @@ impl super::ClipApp {
         result: Result<Translated, TranslateError>,
         visible: bool,
     ) {
+        let maker = job.again.then(|| {
+            let maker = job.maker.clone();
+            maker.unwrap_or_else(|| self.maker(&job.connection))
+        });
         let result = result.map(|Translated { text, findings, .. }| {
-            let findings = self.findings_after_refining(&item, &text, findings);
+            let findings = match maker {
+                Some(_) => findings,
+                None => self.findings_after_refining(&item, &text, findings),
+            };
             (text, findings)
         });
         let HeldKind::Result { draft, reason, .. } = &mut item.kind else {
@@ -278,7 +331,10 @@ impl super::ClipApp {
             Ok((text, findings)) => {
                 let damaged = !findings.is_empty();
                 tracing::info!(damaged, "result changed");
-                draft.refined(text, &job.action_label, findings);
+                match maker {
+                    Some(maker) => draft.translated(text, maker, findings),
+                    None => draft.refined(text, &job.action_label, findings),
+                }
                 // Nobody tried to copy the new text.
                 reason.take_if(|why| why == COPY_FAILED);
                 // The user agreed to send it there: not asked again.
@@ -290,7 +346,7 @@ impl super::ClipApp {
                 tracing::debug!(error = %e, "result change failure detail");
                 let cause = ProblemCause::from_error(&e);
                 let origin = actions::origin_label(&job.cfg.provider);
-                draft.failure = Some(failure_text(&cause, &origin));
+                draft.failure = Some(failure_text(&cause, &origin, job.again));
                 if visible {
                     self.show_item(item, None);
                     return;
@@ -310,20 +366,32 @@ impl super::ClipApp {
     /// notice is added and never shrinks while it is open, so nothing jumps
     /// away from the pointer.
     pub(super) fn measure_review(&mut self, ctx: &egui::Context) {
-        let AppState::ShowingResult { item, banner } = &self.app_state else {
+        let state = std::mem::replace(&mut self.app_state, AppState::Idle);
+        let shown = match &state {
+            AppState::ShowingResult { item, banner } => {
+                let memory = self.memory_row(item);
+                let refine = Refine::default();
+                let model = result_model(item, banner.clone(), refine, memory, [false; 2]);
+                Some((item.id, model))
+            }
+            _ => None,
+        };
+        self.app_state = state;
+        let Some((item_id, model)) = shown else {
             self.review_window = None;
+            (self.judged, self.fits) = (None, None);
             return;
         };
-        let Some(model) = result_model(item, banner.clone(), Refine::default(), [false; 2]) else {
+        let Some(model) = model else {
             return;
         };
-        let open = self.review_window.filter(|open| open.item_id == item.id);
+        let open = self.review_window.filter(|open| open.item_id == item_id);
         let (source, before) = match open {
             Some(open) => (open.source, open.height),
             None => (result::source_open(ctx), 0.0),
         };
         self.review_window = Some(ReviewWindow {
-            item_id: item.id,
+            item_id,
             source,
             height: result::wanted_height(ctx, &model, source).max(before),
         });
@@ -348,17 +416,22 @@ impl super::ClipApp {
         if let Some(left) = waits {
             ctx.request_repaint_after(left);
         }
+        let memory = self.memory_row(&item);
+        let asks = memory.question;
         let warned = !item.findings().is_empty();
         let enter_waits = warned || self.key_arming.typing.is_enter_held_back();
         let waits = [waits.is_some(), waits.is_some() && enter_waits];
-        let Some(mut model) = result_model(&item, banner.clone(), refine, waits) else {
+        let model = result_model(&item, banner.clone(), refine, memory, waits);
+        let Some(mut model) = model else {
             self.show_item(item, banner);
             return;
         };
         let editing = item.is_edited_now();
         self.key_arming.typing.text_on_screen(now);
-        let early = early_key(ctx, editing);
+        // The question has all keys.
+        let early = (!asks).then(|| early_key(ctx, editing)).flatten();
         let click = result::draw(ui, &mut model);
+        let saw = self.saw_memory_row(ctx, &item, &model.memory);
         // Before the outcome: what was typed in the same pass belongs to it.
         item.edit(&model.result_text, now);
         if let Some(left) = item.check_due(now) {
@@ -367,7 +440,7 @@ impl super::ClipApp {
 
         // Copy only once the result is actually visible. Enter copies only
         // when nothing with the focus owns it: a button, or the editor.
-        let copies = result::copy_enabled(ctx);
+        let copies = result::copy_enabled(ctx) && !asks;
         let key = match early {
             Some(ResultOutcome::Copy) => copies.then_some(ResultOutcome::Copy),
             None if copies && widgets::unowned_enter(ctx) => {
@@ -381,7 +454,7 @@ impl super::ClipApp {
         // `execute` even when the view stays (a failed Copy, the editor
         // that opens): the key is disarmed, so holding it doesn't do more.
         let mut outcome = click.or(key);
-        if outcome.is_none() {
+        if outcome.is_none() && !asks {
             if let Some(typed) = result::typed(ctx, &model) {
                 let typing = &mut self.key_arming.typing;
                 match typed {
@@ -395,6 +468,11 @@ impl super::ClipApp {
         }
         if let Some(outcome) = outcome.filter(|_| self.execute(ctx)) {
             self.apply_result_outcome(ctx, outcome);
+        }
+        // After it: nobody could see what this pass drew when they pressed
+        // the key that came with it.
+        if let (AppState::ShowingResult { item, .. }, Some(saw)) = (&mut self.app_state, saw) {
+            item.saw_memory(saw);
         }
     }
 
@@ -461,12 +539,28 @@ impl super::ClipApp {
             }
             ResultOutcome::CloseNotice => self.change_draft(ctx, |_, _| {}),
             ResultOutcome::Refine(refinement) => self.refine(ctx, refinement),
+            ResultOutcome::TranslateAgain => self.translate_again(ctx),
+            ResultOutcome::AddToGlossary => self.add_from_review(ctx),
+            ResultOutcome::DismissSuggestion => self.dismiss_in_review(),
+            ResultOutcome::Remember(on) => self.change_draft(ctx, |draft, _| draft.unticked = !on),
+            ResultOutcome::AskAboutMemory => self.change_draft(ctx, |draft, _| {
+                draft.asking = Some(Asking::Open);
+            }),
+            ResultOutcome::CloseQuestion => self.change_draft(ctx, |draft, _| draft.asking = None),
+            ResultOutcome::Forget => self.forget_saved(ctx),
+            ResultOutcome::TurnMemoryOn(on) => {
+                self.answer_memory_question(on);
+                self.change_draft(ctx, |draft, _| {
+                    draft.asking = on.then_some(Asking::TurningOn);
+                    draft.asked = false;
+                });
+            }
         }
     }
 
     /// Change the versions of the result on screen; `change` also gets the
     /// first one.
-    fn change_draft(
+    pub(super) fn change_draft(
         &mut self,
         ctx: &egui::Context,
         change: impl FnOnce(&mut super::draft::Draft, &str),

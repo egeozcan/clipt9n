@@ -264,7 +264,7 @@ impl Templates {
         self.source(kind) == kind.built_in_source()
     }
 
-    fn source(&self, kind: TemplateKind) -> &str {
+    pub(crate) fn source(&self, kind: TemplateKind) -> &str {
         match kind {
             TemplateKind::Translate => &self.translate,
             TemplateKind::FixGrammar => &self.fix_grammar,

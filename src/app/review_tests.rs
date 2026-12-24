@@ -35,7 +35,7 @@ impl Review {
         Self::of_reply(job, result.to_string().into())
     }
 
-    fn of_reply(job: super::held::Job, reply: Translated) -> Self {
+    pub(super) fn of_reply(job: super::held::Job, reply: Translated) -> Self {
         let (dir, mut app, desktop) = new_app();
         translating(&mut app, job, true);
         finish_with(&mut app, Ok(reply));

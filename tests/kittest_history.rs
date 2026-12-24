@@ -646,3 +646,19 @@ fn the_undo_toast_never_overlaps_footer_controls_at_the_minimum_size() {
         assert!(!toast.intersects(harness.get_by_label("Close").rect()));
     }
 }
+
+#[test]
+fn clear_all_says_that_the_translation_memory_is_kept() {
+    let question = "2 entries will be permanently removed. The encryption key stays in place.";
+    let kept = " Your translation memory (124) is separate and is kept.";
+    for (in_memory, says) in [(0, question.to_owned()), (124, format!("{question}{kept}"))] {
+        let (mut harness, ..) = rig(HistoryModel {
+            entries: entries(2),
+            confirm_clear: true,
+            in_memory,
+            ..Default::default()
+        });
+        harness.run();
+        harness.get_by_label(&says);
+    }
+}

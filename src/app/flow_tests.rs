@@ -46,6 +46,9 @@ pub(super) fn job(source: &str, review: bool) -> Job {
         remember: true,
         replaces: false,
         parts: Arc::default(),
+        maker: None,
+        saved: None,
+        again: false,
         markup: None,
         misses_formatting: false,
     }

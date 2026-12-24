@@ -187,6 +187,17 @@ pub fn blank_entry() -> GlossaryEntry {
     }
 }
 
+/// Add a row and open it in the edit panel. Returns the field to begin in.
+pub fn add_entry(model: &mut GlossaryModel, entry: GlossaryEntry) -> egui::Id {
+    // A blank row matches no non-empty query, so clear the
+    // filter — otherwise Add appears to do nothing.
+    model.query.clear();
+    model.entries.push(entry);
+    let index = model.entries.len() - 1;
+    begin_editing(model, index);
+    model.field_id(index, "Source")
+}
+
 /// Point the edit panel at `index`, refilling the text buffers from
 /// that entry. Call this on every selection change — the buffers are
 /// per-row state, and reusing a stale one would copy one row's
@@ -596,12 +607,7 @@ fn draw_toolbar(ui: &mut egui::Ui, model: &mut GlossaryModel) {
         let add = widgets::button(ui, Kind::Secondary, "Add entry", Some(Icon::Plus))
             .accessible_name("+ Add entry");
         if add.clicked() {
-            // A blank row matches no non-empty query, so clear the
-            // filter — otherwise Add appears to do nothing.
-            model.query.clear();
-            model.entries.push(blank_entry());
-            begin_editing(model, model.entries.len() - 1);
-            let source = model.field_id(model.entries.len() - 1, "Source");
+            let source = add_entry(model, blank_entry());
             ui.memory_mut(|m| m.request_focus(source));
         }
         ui.add_space(space::XS);

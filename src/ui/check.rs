@@ -2,7 +2,7 @@
 //! each. Three lines are shown at most, or as many as there is room for; a
 //! button shows all of them, in a list that scrolls.
 
-use egui::{pos2, vec2, Align, Context, FontId, Id, Key, Layout, Rect, Sense, UiBuilder};
+use egui::{pos2, vec2, Align, Context, FontId, Id, Layout, Rect, Sense, UiBuilder};
 
 use crate::checks::{Finding, Issue};
 use crate::ui::theme::{self, size, space, text};
@@ -270,7 +270,7 @@ fn list(ui: &mut egui::Ui, view: &CheckView, item: u64, rect: Rect, lines: &str,
         let name = format!("{} possible problems", view.lines.len());
         list.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ScrollView, true, &name));
         if list.has_focus() {
-            delta = scrolled_by_keys(ui.ctx(), id, rect.height());
+            delta = widgets::scrolled_by_keys(ui.ctx(), id, rect.height());
         }
         widgets::focus_ring(ui, &list);
     }
@@ -295,30 +295,6 @@ fn list(ui: &mut egui::Ui, view: &CheckView, item: u64, rect: Rect, lines: &str,
             ui.add(lines.wrap().selectable(true));
         });
     });
-}
-
-/// How far the keys of this pass move the text of a list of `height`.
-fn scrolled_by_keys(ctx: &Context, id: Id, height: f32) -> f32 {
-    let keep_arrows = egui::EventFilter {
-        vertical_arrows: true,
-        ..Default::default()
-    };
-    ctx.memory_mut(|memory| memory.set_focus_lock_filter(id, keep_arrows));
-    // A page keeps a row of the one before.
-    let row = 18.0;
-    let page = (height - row).max(row);
-    ctx.input(|input| {
-        let steps = [
-            (Key::ArrowDown, -row),
-            (Key::ArrowUp, row),
-            (Key::PageDown, -page),
-            (Key::PageUp, page),
-            (Key::End, -1e6),
-            (Key::Home, 1e6),
-        ];
-        let pressed = steps.iter().filter(|(key, _)| input.key_pressed(*key));
-        pressed.map(|(_, step)| step).sum()
-    })
 }
 
 fn line(finding: &Finding, edited: bool) -> Line {

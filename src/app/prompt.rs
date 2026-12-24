@@ -296,6 +296,7 @@ impl super::ClipApp {
     pub(super) fn prepare_picker(&mut self) {
         self.pending_preview = false;
         self.prompt_model.empty_hint = Some(self.empty_hint());
+        self.prompt_model.earlier = None;
         self.fill_picker_rows();
 
         // Compute pair-agnostic glossary hits for the chip strip preview.
@@ -485,6 +486,14 @@ impl super::ClipApp {
                 self.on_screen_action(ctx, action);
             }
             Some(prompt::PromptOutcome::EditSource) => self.edit_screen_text(),
+            Some(prompt::PromptOutcome::UseEarlier(on)) => {
+                self.app_state = AppState::Showing;
+                self.use_earlier(on);
+            }
+            Some(prompt::PromptOutcome::ShowEarlier) => {
+                self.app_state = AppState::Showing;
+                self.show_earlier(ctx);
+            }
             Some(prompt::PromptOutcome::SetReview(on)) => {
                 self.prompt_model.review = on;
                 self.app_state = AppState::Showing;

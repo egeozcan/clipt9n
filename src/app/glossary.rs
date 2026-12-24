@@ -24,6 +24,7 @@ impl super::ClipApp {
 
         let model = self.build_glossary_model();
 
+        self.after_glossary = None;
         self.app_state = super::AppState::ShowingGlossary { model };
         self.bring_to_front(ctx);
         crate::platform::current().activate_app();
@@ -246,7 +247,9 @@ impl super::ClipApp {
         // hidden; the next transient state sends its own size and chrome
         // (`app/window.rs`).
         self.app_state = super::AppState::Idle;
-        self.set_window_visible(ctx, false);
+        if !self.go_on_after_glossary(ctx) {
+            self.set_window_visible(ctx, false);
+        }
     }
 }
 
