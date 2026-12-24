@@ -685,6 +685,115 @@ fn nothing_comes_back_after_deleting() {
     assert_eq!(memory.deletions(), deletions, "storing isn't deleting");
 }
 
+/// The user made the same correction in three texts.
+fn lease() -> Vec<Entry> {
+    let entry = |source: &str, target: &str| {
+        let mut entry = corrected(source, target);
+        entry.replaced = vec![("lease".into(), "tenancy agreement".into())];
+        entry
+    };
+    vec![
+        entry(
+            "Der Mietvertrag endet im Mai.",
+            "The tenancy agreement ends in May.",
+        ),
+        entry(
+            "Wir schicken Ihnen den Mietvertrag.",
+            "We will send you the tenancy agreement.",
+        ),
+        entry(
+            "Bitte lesen Sie den Mietvertrag.",
+            "Please read the tenancy agreement.",
+        ),
+    ]
+}
+
+fn suggested(memory: &Memory) -> Vec<String> {
+    let found = memory.terms().suggest(&Glossary::empty()).into_iter();
+    found
+        .map(|one| format!("{} {} {}", one.pair(), one.source, one.target))
+        .collect()
+}
+
+const LEASE: &str = "de->en Mietvertrag tenancy agreement";
+
+#[test]
+fn a_dismissed_term_comes_back_only_after_delete_all() {
+    let folder = Folder::with(lease());
+    let (memory, _) = folder.opened();
+    assert_eq!(suggested(&memory), [LEASE]);
+    let revision = memory.revision();
+    memory.dismiss(&memory.terms().suggest(&Glossary::empty())[0]);
+    assert!(suggested(&memory).is_empty(), "from the click on");
+    assert_ne!(memory.revision(), revision);
+    assert_eq!(memory.len(), 3);
+    close(&memory);
+
+    let file = String::from_utf8_lossy(&folder.bytes()).to_lowercase();
+    for word in ["mietvertrag", "tenancy", "dismissed\":"] {
+        assert!(!file.contains(word), "{word}");
+    }
+    let (memory, events) = folder.opened();
+    assert!(suggested(&memory).is_empty(), "also after a restart");
+    // Another dismissal keeps this one.
+    let other = Suggestion {
+        lang: "de".into(),
+        code: "en".into(),
+        source: "Vorgang".into(),
+        target: "case".into(),
+        instead: "process".into(),
+        count: 3,
+    };
+    memory.dismiss(&other);
+    memory.turn_off();
+    assert_eq!(events.recv_timeout(LONG), Ok(Event::Off { stored: 3 }));
+    let (memory, events) = folder.turn_on();
+    assert!(suggested(&memory).is_empty(), "also after turning it off");
+
+    memory.delete_all();
+    assert_eq!(events.recv_timeout(LONG), Ok(Event::AllDeleted));
+    memory.remember(lease(), false, NOW, memory.deletions());
+    assert_eq!(suggested(&memory), [LEASE]);
+    close(&memory);
+    let (memory, _) = folder.opened();
+    assert_eq!(suggested(&memory), [LEASE]);
+    close(&memory);
+}
+
+/// Without them the user is only asked again.
+#[test]
+fn unreadable_dismissed_terms_harm_nothing() {
+    let folder = Folder::with(lease());
+    let (memory, _) = folder.opened();
+    memory.dismiss(&memory.terms().suggest(&Glossary::empty())[0]);
+    close(&memory);
+    folder.sql("UPDATE sealed SET data = zeroblob(272) WHERE name = 'dismissed'");
+    let (memory, _) = folder.opened();
+    assert_eq!(memory.len(), 3);
+    assert_eq!(suggested(&memory), [LEASE]);
+    close(&memory);
+}
+
+/// The glossary has pairs of two letters only.
+#[test]
+fn only_pairs_of_the_glossary_are_suggested() {
+    for (lang, code, count) in [
+        (Some("de"), "en", 1),
+        (None, "en", 0),
+        (Some("de"), "en-GB", 0),
+    ] {
+        let mut entries = lease();
+        for entry in &mut entries {
+            entry.lang = lang.map(str::to_string);
+            entry.code = code.into();
+        }
+        let folder = Folder::with(entries);
+        let (memory, _) = folder.opened();
+        assert_eq!(suggested(&memory).len(), count, "{lang:?} {code}");
+        close(&memory);
+    }
+}
+
 #[test]
 fn delete_all_takes_the_key_along() {
     let folder = Folder::with(contract());

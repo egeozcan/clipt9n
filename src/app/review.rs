@@ -373,7 +373,7 @@ impl super::ClipApp {
         self.app_state = state;
         let Some((item_id, model)) = shown else {
             self.review_window = None;
-            self.judged = None;
+            (self.judged, self.fits) = (None, None);
             return;
         };
         let Some(model) = model else {
@@ -523,6 +523,8 @@ impl super::ClipApp {
             ResultOutcome::CloseNotice => self.change_draft(ctx, |_, _| {}),
             ResultOutcome::Refine(refinement) => self.refine(ctx, refinement),
             ResultOutcome::TranslateAgain => self.translate_again(ctx),
+            ResultOutcome::AddToGlossary => self.add_from_review(ctx),
+            ResultOutcome::DismissSuggestion => self.dismiss_in_review(),
             ResultOutcome::Remember(on) => self.change_draft(ctx, |draft, _| draft.unticked = !on),
             ResultOutcome::AskAboutMemory => self.change_draft(ctx, |draft, _| {
                 draft.asking = Some(Asking::Open);

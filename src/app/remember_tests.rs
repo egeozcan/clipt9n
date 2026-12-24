@@ -34,7 +34,7 @@ const ASKS: &str = "Remember the texts you copy here?";
 // ---------------------------------------------------------------------
 
 /// A memory of its own for `app`, turned off.
-fn give_memory(app: &mut ClipApp) -> Arc<Keys> {
+pub(super) fn give_memory(app: &mut ClipApp) -> Arc<Keys> {
     let keys = Keys::beside(&app.cfg_path.with_file_name("memory.db"));
     app.memory = AppMemory::new(&app.cfg_path, Arc::clone(&keys) as _, &app.repaint_ctx);
     keys
@@ -49,17 +49,17 @@ fn settle(app: &mut ClipApp) {
     }
 }
 
-fn turn_on(app: &mut ClipApp) {
+pub(super) fn turn_on(app: &mut ClipApp) {
     app.memory.turn_on();
     settle(app);
 }
 
-fn memory(app: &ClipApp) -> Arc<Memory> {
+pub(super) fn memory(app: &ClipApp) -> Arc<Memory> {
     Arc::clone(app.memory.get().expect("the memory is on").0)
 }
 
 /// What is stored, the oldest first, once the last copy is learned.
-fn stored(app: &mut ClipApp) -> Vec<Arc<Entry>> {
+pub(super) fn stored(app: &mut ClipApp) -> Vec<Arc<Entry>> {
     app.finish_learning();
     let entries = memory(app).entries().into_iter().rev();
     entries.map(|(_, entry)| entry).collect()
@@ -71,7 +71,7 @@ fn texts(app: &mut ClipApp) -> Vec<(String, bool)> {
 }
 
 /// Store `entries` as if they were copied now.
-fn put(app: &ClipApp, mut entries: Vec<Entry>) {
+pub(super) fn put(app: &ClipApp, mut entries: Vec<Entry>) {
     let now = super::memory::now();
     for entry in &mut entries {
         (entry.created, entry.used) = (now, now);
@@ -80,7 +80,7 @@ fn put(app: &ClipApp, mut entries: Vec<Entry>) {
     memory.remember(entries, false, now, memory.deletions());
 }
 
-fn made(source: &str) -> Job {
+pub(super) fn made(source: &str) -> Job {
     let job = job(source, true);
     let maker = Maker {
         connection: job.connection.clone(),
@@ -130,7 +130,7 @@ fn replace(review: &mut Review, old: &str, new: &str) {
     review.pause(500);
 }
 
-fn has(review: &mut Review, label: &str) -> bool {
+pub(super) fn has(review: &mut Review, label: &str) -> bool {
     review.labels().iter().any(|shown| shown == label)
 }
 

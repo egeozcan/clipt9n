@@ -232,6 +232,7 @@ impl super::ClipApp {
         *crate::glossary::Glossary::write_shared(&self.glossary) = glossary;
         self.quiet_terms.clear();
         self.counted.get_mut().clear();
+        self.glossary_changed();
         self.glossary_path = path;
         self.set_glossary_malformed(false);
         tracing::info!(
@@ -251,6 +252,7 @@ impl super::ClipApp {
                 *crate::glossary::Glossary::write_shared(&self.glossary) = g;
                 self.quiet_terms.clear();
                 self.counted.get_mut().clear();
+                self.glossary_changed();
                 tracing::info!(
                     path = %self.glossary_path.display(),
                     entries = entry_count,

@@ -39,6 +39,7 @@ use crate::config::{ConnectionId, GlossaryConfig};
 
 pub use handle::{Event, Memory, Notify, Opened};
 pub use keys::{KeyStore, Keychain};
+pub use suggest::Suggestion;
 
 /// What an entry holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -158,32 +159,6 @@ pub enum Found {
     Examples(Vec<i64>),
 }
 
-/// A correction the user keeps making.
-#[derive(Clone, PartialEq, Eq)]
-pub struct Suggestion {
-    /// The term in the source, for the glossary.
-    pub term: String,
-    /// What the user writes for it.
-    pub target: String,
-    /// What the service wrote.
-    pub instead_of: String,
-    /// Two letters, as in the glossary's pairs.
-    pub lang: String,
-    pub code: String,
-    /// In how many different texts.
-    pub corrections: usize,
-}
-
-impl std::fmt::Debug for Suggestion {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Suggestion")
-            .field("lang", &self.lang)
-            .field("code", &self.code)
-            .field("corrections", &self.corrections)
-            .finish_non_exhaustive()
-    }
-}
-
 /// A corrected sentence as it goes along with a request.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Example {
@@ -262,12 +237,12 @@ mod tests {
     fn debugging_output_has_no_text_of_the_user() {
         let one = entry("Mietvertrag", "Tenancy agreement");
         let suggestion = Suggestion {
-            term: "Mietvertrag".into(),
-            target: "tenancy agreement".into(),
-            instead_of: "lease".into(),
             lang: "de".into(),
             code: "en".into(),
-            corrections: 3,
+            source: "Mietvertrag".into(),
+            target: "tenancy agreement".into(),
+            instead: "lease".into(),
+            count: 3,
         };
         let shown = format!("{one:?} {suggestion:?}").to_lowercase();
         for word in ["mietvertrag", "tenancy", "lease"] {

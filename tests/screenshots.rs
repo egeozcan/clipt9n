@@ -390,6 +390,22 @@ fn memory(model: ui::memory::MemoryModel) -> impl FnMut(&mut egui::Ui) + Clone +
 }
 
 /// The Translation memory window.
+fn suggestion(
+    source: &str,
+    target: &str,
+    instead: &str,
+    count: usize,
+) -> clipt9n::memory::Suggestion {
+    clipt9n::memory::Suggestion {
+        lang: "de".into(),
+        code: "en".into(),
+        source: source.into(),
+        target: target.into(),
+        instead: instead.into(),
+        count,
+    }
+}
+
 fn render_memory() {
     use clipt9n::memory::MemoryError;
     use ui::memory::{Attempt, MemoryModel, Notice, Status};
@@ -421,9 +437,26 @@ fn render_memory() {
     ];
     let stored = memory_entries::stored(&texts);
     shoot_themed("09_memory", size, memory(stored.clone()));
+    let small = Vec2::new(480.0, 420.0);
+    let mut suggesting = stored.clone();
+    suggesting.suggestions = [
+        ("Vorgang", "case", 5),
+        (
+            "Datenschutz-Grundverordnung",
+            "General Data Protection Regulation",
+            4,
+        ),
+        ("Mietvertrag", "tenancy agreement", 3),
+        ("Rechnung", "invoice", 3),
+    ]
+    .map(|(source, target, count)| suggestion(source, target, "process", count))
+    .to_vec();
+    for (name, size) in [("", size), ("_small", small)] {
+        let model = memory(suggesting.clone());
+        shoot_themed(&format!("09_memory_suggestions{name}"), size, model);
+    }
     let mut deleted = stored;
     deleted.deleted = 2;
-    let small = Vec2::new(480.0, 420.0);
     shoot_themed("09_memory_small", small, memory(deleted.clone()));
     deleted.question = Some(ui::memory::Question::DeleteAll);
     shoot_themed("09_memory_question", size, memory(deleted));
@@ -1683,6 +1716,8 @@ fn render_review() {
     };
     let stored = "2 d ago".into();
     let saved = ui::result::Says::Saved { stored };
+    let often = suggestion("Rechnung", "invoice", "bill", 3);
+    let often = ui::result::Says::Often(often);
     for (name, memory) in [
         ("51_remember", remembers(None, Some(true), false)),
         ("52_saved", remembers(Some(saved.clone()), None, false)),
@@ -1699,6 +1734,7 @@ fn render_review() {
             "56_question",
             remembers(Some(ui::result::Says::Ask), None, true),
         ),
+        ("57_suggests", remembers(Some(often), Some(true), false)),
     ] {
         for (narrow, width) in [("", 520.0), ("_416", 416.0)] {
             let model = ResultModel {

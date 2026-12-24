@@ -5,6 +5,7 @@ use std::hash::{BuildHasher, RandomState};
 use std::sync::Arc;
 
 use super::learn::key_of;
+use super::suggest::{Dismissed, Suggestion};
 use super::{Entry, Kind};
 
 /// Without use for this long, an entry is deleted.
@@ -63,12 +64,19 @@ pub(super) struct Index {
     revision: u64,
     /// See [`Index::deletions`].
     deletions: u64,
+    /// Terms that aren't suggested any more.
+    dismissed: Vec<Dismissed>,
 }
 
 impl Index {
-    pub fn new(entries: impl IntoIterator<Item = (i64, Entry)>, next_id: i64) -> Self {
+    pub fn new(
+        entries: impl IntoIterator<Item = (i64, Entry)>,
+        next_id: i64,
+        dismissed: Vec<Dismissed>,
+    ) -> Self {
         let mut index = Self {
             next_id,
+            dismissed,
             ..Self::default()
         };
         for (id, entry) in entries {
@@ -222,6 +230,16 @@ impl Index {
         self.deletions += 1;
         self.entries.clear();
         self.asked.clear();
+        self.dismissed.clear();
+    }
+
+    pub fn dismissed(&self) -> &[Dismissed] {
+        &self.dismissed
+    }
+
+    pub fn dismiss(&mut self, suggestion: &Suggestion) {
+        self.revision += 1;
+        self.dismissed.push(suggestion.into());
     }
 
     /// Forget everything and take nothing new: there is no file any more.
@@ -268,7 +286,7 @@ mod tests {
     use super::*;
 
     fn with(entries: Vec<Entry>) -> Index {
-        let mut index = Index::new([], 1);
+        let mut index = Index::new([], 1, Vec::new());
         index.remember(entries, false);
         index
     }

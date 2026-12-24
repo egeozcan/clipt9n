@@ -419,9 +419,20 @@ mod tests {
         }
     }
 
-    /// A tick alone, what is said without one, and both. The last is the
-    /// widest: there the tick stands in the row of the source.
-    fn memory_rows() -> [MemoryRow; 3] {
+    fn suggestion() -> crate::memory::Suggestion {
+        crate::memory::Suggestion {
+            lang: "de".into(),
+            code: "en".into(),
+            source: "Datenschutz-Grundverordnung".into(),
+            target: "General Data Protection Regulation".into(),
+            instead: "Basic Data Protection Ordinance".into(),
+            count: 3,
+        }
+    }
+
+    /// A tick alone, what is said without one, and both: there the tick
+    /// stands in the row of the source. The last has the most buttons.
+    fn memory_rows() -> [MemoryRow; 4] {
         let says = |says, tick| MemoryRow {
             says: Some(says),
             tick,
@@ -435,6 +446,7 @@ mod tests {
             },
             says(Says::Ask, None),
             says(Says::Saved { stored }, Some(true)),
+            says(Says::Often(suggestion()), Some(true)),
         ]
     }
 
@@ -517,50 +529,50 @@ mod tests {
     #[test]
     fn the_memory_only_takes_what_is_left() {
         let (mut lines, mut ticks, mut none) = (0, 0, 0);
-        for memory in memory_rows() {
-            for (width, banner, found) in [
-                (416.0, None, 0),
-                (416.0, Some(COPY_FAILED), 3),
-                (520.0, None, 0),
-                (520.0, None, 1),
-                (520.0, Some(COPY_FAILED), 20),
-            ] {
-                for (editing, source) in [(false, false), (false, true), (true, false)] {
-                    let mut without = ResultModel {
-                        check: CheckView::new(&findings(found), false),
-                        ..model(banner)
-                    };
-                    without.tools.as_mut().unwrap().editing = editing.then(|| Id::unique("a"));
+        let heights = || (200..=520).step_by(20).map(|height| height as f32);
+        for (width, banner, found) in [
+            (416.0, None, 0),
+            (416.0, Some(COPY_FAILED), 3),
+            (520.0, None, 0),
+            (520.0, None, 1),
+            (520.0, Some(COPY_FAILED), 20),
+        ] {
+            for (editing, source) in [(false, false), (false, true), (true, false)] {
+                let mut without = ResultModel {
+                    check: CheckView::new(&findings(found), false),
+                    ..model(banner)
+                };
+                without.tools.as_mut().unwrap().editing = editing.then(|| Id::unique("a"));
+                let at = |view: &mut View<'_>, height| {
+                    let size = vec2(width, height);
+                    set_source_open(&view.ctx, source);
+                    view.set_size(size + AROUND);
+                    view.run_steps(2);
+                    (copy_enabled(&view.ctx), rows(view, size))
+                };
+                let any = vec2(width, 300.0);
+                let mut plain = view(without.clone(), any);
+                let before: Vec<_> = heights().map(|h| at(&mut plain, h)).collect();
+                assert_eq!(memory_seen(&plain.ctx), Seen::default());
+                for memory in memory_rows() {
                     let with = ResultModel {
                         memory: memory.clone(),
                         ..without.clone()
                     };
-                    let any = vec2(width, 300.0);
-                    let (mut with, mut without) = (view(with, any), view(without, any));
-                    for height in (200..=520).step_by(20) {
-                        let size = vec2(width, height as f32);
-                        for view in [&mut with, &mut without] {
-                            set_source_open(&view.ctx, source);
-                            view.set_size(size + AROUND);
-                            view.run_steps(2);
-                        }
+                    let mut with = view(with, any);
+                    for (height, (could_copy, then)) in heights().zip(&before) {
+                        let (can_copy, now) = at(&mut with, height);
                         let case = format!(
-                            "{size}, {banner:?}, {found} findings, editing {editing}, \
-                             source {source}, {memory:?}"
+                            "{width} x {height}, {banner:?}, {found} findings, \
+                             editing {editing}, source {source}, {memory:?}"
                         );
-                        assert_eq!(
-                            copy_enabled(&with.ctx),
-                            copy_enabled(&without.ctx),
-                            "{case}"
-                        );
-                        let (now, then) = (rows(&with, size), rows(&without, size));
+                        assert_eq!(can_copy, *could_copy, "{case}");
                         assert_eq!(now.source_row, then.source_row, "{case}");
                         assert!(!editing || now.tools == then.tools, "{case}");
                         assert!(!editing || now.check == then.check, "{case}");
 
                         let seen = memory_seen(&with.ctx);
                         assert_eq!(seen.line, now.memory, "{case}");
-                        assert_eq!(memory_seen(&without.ctx), Seen::default());
                         let tick = with.query_by_label("Remember this translation");
                         assert_eq!(tick.is_some(), seen.tick, "{case}");
                         if let Some(tick) = tick {
@@ -568,7 +580,7 @@ mod tests {
                         }
                         lines += usize::from(seen.line);
                         ticks += usize::from(seen.tick);
-                        none += usize::from(copy_enabled(&with.ctx) && seen == Seen::default());
+                        none += usize::from(can_copy && seen == Seen::default());
                     }
                 }
             }

@@ -7,6 +7,7 @@
 use egui::{vec2, Align, Context, FontId, Id, Label, Layout, Role, Ui, UiBuilder, WidgetInfo};
 
 use super::ResultOutcome;
+use crate::memory::Suggestion;
 use crate::ui::theme::{self, size, space, text};
 use crate::ui::widgets::{self, Confirm, ConfirmOutcome, Kind};
 
@@ -29,6 +30,8 @@ pub enum Says {
     },
     /// It may hold a password or a key.
     Secret,
+    /// The user often changed something in the same way, in texts like this.
+    Often(Suggestion),
     /// The memory is off, and the user just corrected something.
     Ask,
     TurningOn,
@@ -58,6 +61,8 @@ const TICK: &str = "Remember this translation";
 const SHORT_TICK: &str = "Remember";
 const AGAIN: &str = "Translate again";
 const HOW: &str = "How it works…";
+pub(crate) const ADD: &str = "Add to glossary…";
+pub(crate) const DISMISS: &str = "Dismiss";
 
 fn text_width(ctx: &Context, text: &str, size: f32) -> f32 {
     let (font, color) = (FontId::proportional(size), egui::Color32::WHITE);
@@ -111,41 +116,45 @@ impl MemoryRow {
                 clicked = self.tick(ui, TICK);
                 return;
             };
-            let button = match says {
-                Says::Saved { .. } => address.map(|_| (AGAIN, ResultOutcome::TranslateAgain)),
-                Says::Ask => Some((HOW, ResultOutcome::AskAboutMemory)),
-                Says::Secret | Says::TurningOn => None,
-            };
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if let Some((label, outcome)) = button {
-                    let mut button = widgets::button(ui, Kind::Ghost, label, None);
-                    if let (Says::Saved { .. }, Some(address)) = (says, address) {
-                        let about = format!("Sends the source to {address}");
-                        ui.ctx().accesskit_node_builder(button.id, |node| {
-                            node.set_description(about.clone());
-                        });
-                        button = button.on_hover_text(about);
-                    }
-                    if button.clicked() {
-                        clicked = Some(outcome);
-                    }
+            let buttons: &[(&str, ResultOutcome)] = match says {
+                Says::Saved { .. } if address.is_some() => {
+                    &[(AGAIN, ResultOutcome::TranslateAgain)]
                 }
-                let width = ui.available_width();
-                let (long, short) = says.texts();
+                Says::Often(_) => &[
+                    (ADD, ResultOutcome::AddToGlossary),
+                    (DISMISS, ResultOutcome::DismissSuggestion),
+                ],
+                Says::Ask => &[(HOW, ResultOutcome::AskAboutMemory)],
+                Says::Saved { .. } | Says::Secret | Says::TurningOn => &[],
+            };
+            let labels = buttons.iter().map(|(label, _)| *label);
+            let (long, short) = says.texts();
+            widgets::text_before_buttons(ui, labels, |ui, width| {
                 let fits = text_width(ui.ctx(), &long, size::SMALL) <= width;
                 let shown = if fits { &long } else { &short };
-                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                    let ink = theme::palette(ui).ink_2;
-                    let label = Label::new(text::small(shown).color(ink))
-                        .selectable(false)
-                        .truncate();
-                    let label = ui.add(label);
-                    label.widget_info(|| WidgetInfo::labeled(Role::Label, true, &long));
-                    if !fits {
-                        label.on_hover_text(&long);
-                    }
-                });
+                let ink = theme::palette(ui).ink_2;
+                let label = Label::new(text::small(shown).color(ink))
+                    .selectable(false)
+                    .truncate();
+                let label = ui.add(label);
+                label.widget_info(|| WidgetInfo::labeled(Role::Label, true, &long));
+                if !fits {
+                    label.on_hover_text(&long);
+                }
             });
+            for (label, outcome) in buttons {
+                let mut button = widgets::button(ui, Kind::Ghost, label, None);
+                if let (Says::Saved { .. }, Some(address)) = (says, address) {
+                    let about = format!("Sends the source to {address}");
+                    ui.ctx().accesskit_node_builder(button.id, |node| {
+                        node.set_description(about.clone());
+                    });
+                    button = button.on_hover_text(about);
+                }
+                if button.clicked() {
+                    clicked = Some(*outcome);
+                }
+            }
         });
         clicked
     }
@@ -203,6 +212,15 @@ impl Says {
                 "Saved translation. Nothing was sent.".into(),
             ),
             Self::Secret => both("Not remembered: may contain a password or key"),
+            Self::Often(one) => {
+                let Suggestion {
+                    instead, target, ..
+                } = one;
+                (
+                    format!("You often change “{instead}” to “{target}”."),
+                    format!("“{instead}” → “{target}”"),
+                )
+            }
             Self::Ask => both("Remember the texts you copy here?"),
             Self::TurningOn => both("Turning it on…"),
         }
@@ -318,6 +336,53 @@ mod tests {
             view.run();
             assert!(view.query_by_label(AGAIN).is_none());
             assert!(view.query_by_label(said).is_some());
+        }
+    }
+
+    #[test]
+    fn a_suggestion_has_two_buttons() {
+        let one = |instead: &str, target: &str| Suggestion {
+            lang: "de".into(),
+            code: "en".into(),
+            source: "Vertrag".into(),
+            target: target.into(),
+            instead: instead.into(),
+            count: 3,
+        };
+        for (one, said) in [
+            (
+                one("contract", "agreement"),
+                "You often change “contract” to “agreement”.",
+            ),
+            (
+                one(
+                    "Basic Data Protection Ordinance",
+                    "Data Protection Regulation",
+                ),
+                "You often change “Basic Data Protection Ordinance” to “Data Protection \
+                 Regulation”.",
+            ),
+        ] {
+            for size in [USUAL, SMALL] {
+                let mut view = view(says(Says::Often(one.clone()), Some(true)), size);
+                let right = size.x + 8.0 - space::L + 0.5;
+                let label = view.get(by().role(AccessRole::Label).label(said)).rect();
+                let mut left = label.right();
+                for (name, outcome) in [
+                    (ADD, ResultOutcome::AddToGlossary),
+                    (DISMISS, ResultOutcome::DismissSuggestion),
+                ] {
+                    let button = view.get(by().role(AccessRole::Button).label(name));
+                    assert!(button.rect().left() >= left && button.rect().right() <= right);
+                    left = button.rect().right();
+                    button.focus();
+                    view.run();
+                    view.key_press(Key::Space);
+                    view.run();
+                    assert_eq!(view.state().1, Some(outcome));
+                }
+                assert!(memory_seen(&view.ctx).tick, "it stands beside the source");
+            }
         }
     }
 

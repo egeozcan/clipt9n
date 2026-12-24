@@ -4,7 +4,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use clipt9n::memory::{Entry, Kind, MemoryError};
+use clipt9n::memory::{Entry, Kind, MemoryError, Suggestion};
 use clipt9n::ui::history::{route_keys, HistoryFocus};
 use clipt9n::ui::memory::{
     apply_command, draw, Attempt, MemoryModel, MemoryOutcome, Notice, Status,
@@ -565,6 +565,133 @@ fn the_window_says_what_confirmed_means() {
         .window
         .query_by_label_contains("Confirmed, copied without changes · DE");
     assert!(about.is_some());
+}
+
+fn suggestion(source: &str, target: &str, count: usize) -> Suggestion {
+    Suggestion {
+        lang: "de".into(),
+        code: "en".into(),
+        source: source.into(),
+        target: target.into(),
+        instead: "process".into(),
+        count,
+    }
+}
+
+/// With `n` suggestions, "Wort 1 → word 1" is the first.
+fn suggesting(n: usize) -> MemoryModel {
+    let one = |n| suggestion(&format!("Wort {n}"), &format!("word {n}"), 3);
+    let mut model = stored(5);
+    model.suggestions = (1..=n).map(one).collect();
+    model
+}
+
+#[test]
+fn suggestions_say_the_term_the_languages_and_how_often() {
+    let mut model = suggesting(0);
+    let mut rig = Rig::new(model.clone());
+    assert!(rig.window.query_by_label_contains("Glossary").is_none());
+
+    let chinese = Suggestion {
+        lang: "zh".into(),
+        ..suggestion("合同", "agreement", 4)
+    };
+    model.suggestions = vec![chinese, suggestion("Vorgang", "case", 3)];
+    rig.set(|m| *m = model);
+    assert!(rig.says("Glossary suggestions"));
+    assert!(rig.says("合同 → agreement, Chinese to English, 4 corrections"));
+    assert!(rig.says("Vorgang → case, German to English, 3 corrections"));
+    rig.click("Add to glossary… Vorgang → case");
+    rig.click("Dismiss 合同 → agreement");
+    let took = [MemoryOutcome::AddToGlossary(1), MemoryOutcome::Dismiss(0)];
+    assert_eq!(rig.took(), took);
+}
+
+#[test]
+fn three_suggestions_are_shown_at_a_time() {
+    let mut rig = Rig::new(suggesting(3));
+    assert!(rig.says("Glossary suggestions"));
+    rig.set(|model| *model = suggesting(7));
+    assert!(rig.says("Glossary suggestions, 3 of 7"));
+    let shown = rig.window.get_all_by_label_contains("Dismiss Wort");
+    assert_eq!(shown.count(), 3);
+    // They leave the room to the translations.
+    let search = rig.window.get_by_label("Search stored translations");
+    assert!(search.rect().top() < 260.0, "{}", search.rect());
+}
+
+/// The second click lands on the one that has moved up.
+#[test]
+fn a_double_click_dismisses_one_suggestion() {
+    let mut rig = Rig::new(suggesting(4));
+    for _ in 0..2 {
+        // As the app does it.
+        let first = rig.model.lock().unwrap().suggestions[0].source.clone();
+        let n = first.strip_prefix("Wort ").unwrap();
+        rig.window
+            .get_by_label(&format!("Dismiss Wort {n} → word {n}"))
+            .click();
+        rig.window.run_steps(1);
+        for outcome in rig.took() {
+            assert_eq!(outcome, MemoryOutcome::Dismiss(0));
+            rig.model.lock().unwrap().suggestions.remove(0);
+        }
+        rig.window.run_steps(1);
+    }
+    assert_eq!(rig.model.lock().unwrap().suggestions.len(), 3);
+    // Later it is meant.
+    rig.window.run_steps(90);
+    rig.click("Dismiss Wort 2 → word 2");
+    assert_eq!(rig.took(), [MemoryOutcome::Dismiss(0)]);
+}
+
+/// The focus goes on to the next one, and in the end to what is below.
+#[test]
+fn suggestions_are_answered_with_the_keyboard() {
+    let mut rig = Rig::new(suggesting(3));
+    rig.tab_to("Dismiss Wort 2 → word 2");
+    for (row, next) in [
+        (1, "Dismiss Wort 3 → word 3"),
+        (1, "Dismiss Wort 1 → word 1"),
+        (0, "Search stored translations"),
+    ] {
+        rig.press(Key::Space, Modifiers::NONE);
+        assert_eq!(rig.took(), [MemoryOutcome::Dismiss(row)]);
+        rig.set(|model| {
+            model.suggestions.remove(row);
+        });
+        assert_eq!(focused(&rig).as_deref(), Some(next));
+        rig.window.run_steps(90);
+    }
+    // In the order in which they are read.
+    let mut rig = Rig::new(suggesting(1));
+    for label in [
+        SWITCH,
+        "Add to glossary… Wort 1 → word 1",
+        "Dismiss Wort 1 → word 1",
+        "Search stored translations",
+    ] {
+        rig.press(Key::Tab, Modifiers::NONE);
+        assert_eq!(focused(&rig).as_deref(), Some(label));
+    }
+}
+
+#[test]
+fn a_long_suggestion_leaves_its_buttons_in_the_window() {
+    for size in [Vec2::new(720.0, 640.0), Vec2::new(384.0, 336.0)] {
+        let mut model = suggesting(0);
+        let long = "General Data Protection Regulation and Supervisory Authority";
+        model.suggestions = vec![suggestion("Datenschutz-Grundverordnung", long, 12)];
+        let rig = Rig::sized(model, size);
+        let about =
+            format!("Datenschutz-Grundverordnung → {long}, German to English, 12 corrections");
+        let mut left = rig.window.get_by_label(&about).rect().right();
+        for button in ["Add to glossary…", "Dismiss"] {
+            let button = rig.window.get_by_label_contains(button).rect();
+            assert!(button.left() >= left && button.right() <= size.x, "{size}");
+            left = button.right();
+        }
+    }
 }
 
 /// Also in the smallest window at 125 %.

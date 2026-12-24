@@ -49,6 +49,9 @@ mod screen;
 mod screen_tests;
 mod settings;
 mod setup;
+mod suggested;
+#[cfg(test)]
+mod suggested_tests;
 mod templates;
 #[cfg(test)]
 mod test_support;
@@ -483,6 +486,10 @@ pub struct ClipApp {
     review_window: Option<review::ReviewWindow>,
     /// Whether the text in Review can be remembered.
     judged: Option<remember::Judged>,
+    /// The suggestion for the glossary that fits it.
+    fits: Option<suggested::Fits>,
+    /// Where the glossary editor leads when it closes.
+    after_glossary: Option<suggested::After>,
     /// The thread that learns from the last copy.
     learning: Option<std::thread::JoinHandle<()>>,
 
@@ -719,6 +726,8 @@ impl ClipApp {
             size_confirm_seq: 0,
             review_window: None,
             judged: None,
+            fits: None,
+            after_glossary: None,
             learning: None,
             reduced_motion,
             pending_preview: false,

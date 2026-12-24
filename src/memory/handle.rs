@@ -17,6 +17,7 @@ use super::choose::agrees;
 use super::index::{Change, Index, Question};
 use super::keys::{self, KeyStore, Secret};
 use super::store::{self, Loaded, Store};
+use super::suggest::{Dismissed, Suggestion, Terms};
 use super::{Entry, Found, KeyMark, Kind, MemoryError, Row};
 use crate::glossary::Glossary;
 
@@ -59,6 +60,8 @@ pub struct Memory {
 
 enum Task {
     Write(Change),
+    /// All terms that the user dismissed.
+    Dismiss(Vec<Dismissed>),
     TurnOff,
     DeleteAll,
     Close(Sender<()>),
@@ -116,11 +119,12 @@ impl Memory {
             store,
             entries,
             next_id,
+            dismissed,
         } = loaded;
         let opened_before = store.opened(now);
         let (tasks, queue) = mpsc::channel();
         let memory = Self {
-            index: Arc::new(RwLock::new(Index::new(entries, next_id))),
+            index: Arc::new(RwLock::new(Index::new(entries, next_id, dismissed))),
             secret: Arc::new(RwLock::new(Some(store.secret().clone()))),
             tasks,
             opened_before,
@@ -242,6 +246,25 @@ impl Memory {
         self.change(|index| index.restore(deleted));
     }
 
+    /// What [`Terms::suggest`] needs, as of now.
+    pub fn terms(&self) -> Terms {
+        let index = self.index();
+        Terms {
+            entries: index.entries().values().cloned().collect(),
+            dismissed: index.dismissed().to_vec(),
+        }
+    }
+
+    /// Don't suggest this any more.
+    pub fn dismiss(&self, suggestion: &Suggestion) {
+        let mut index = lock(&self.index);
+        if index.is_closed() {
+            return;
+        }
+        index.dismiss(suggestion);
+        self.send(Task::Dismiss(index.dismissed().to_vec()));
+    }
+
     /// Delete everything, and the key. Nothing is found from now on;
     /// [`Event::AllDeleted`] says when the file is empty too.
     pub fn delete_all(&self) {
@@ -348,6 +371,11 @@ impl Writer {
             match task {
                 Task::Write(change) => {
                     if let Err(e) = store.write(&change.gone, &change.put) {
+                        return failed(e);
+                    }
+                }
+                Task::Dismiss(all) => {
+                    if let Err(e) = store.dismiss(&all) {
                         return failed(e);
                     }
                 }

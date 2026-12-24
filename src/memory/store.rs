@@ -17,6 +17,7 @@ use rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension, Transaction}
 use zeroize::Zeroizing;
 
 use super::keys::{self, KeyStore, Secret};
+use super::suggest::Dismissed;
 use super::{Entry, MemoryError};
 use crate::history::crypto;
 
@@ -54,6 +55,7 @@ pub(super) struct Store {
 pub(super) struct Loaded {
     pub store: Store,
     pub entries: Rows,
+    pub dismissed: Vec<Dismissed>,
     /// Higher than every id the file ever had.
     pub next_id: i64,
 }
@@ -204,6 +206,7 @@ impl Store {
             )
             .map_err(damaged)?;
         Ok(Loaded {
+            dismissed: store.dismissed(),
             store,
             entries,
             next_id,
@@ -245,6 +248,24 @@ impl Store {
             tracing::warn!(error = %e, "couldn't note the opening of the memory");
         }
         std::str::from_utf8(&before?).ok()?.parse().ok()
+    }
+
+    /// The terms that [`Self::dismiss`] wrote.
+    fn dismissed(&self) -> Vec<Dismissed> {
+        let row = sealed_row(&self.conn, &self.key, "dismissed").unwrap_or_default();
+        let read = row.map(|json| serde_json::from_slice(&json));
+        read.and_then(|read| {
+            read.inspect_err(|_| tracing::warn!("the dismissed terms can't be read"))
+                .ok()
+        })
+        .unwrap_or_default()
+    }
+
+    /// Write all terms that aren't to be suggested any more.
+    pub fn dismiss(&mut self, all: &[Dismissed]) -> Result<(), MemoryError> {
+        let json = padded_json(&all)?;
+        let key = self.key.clone();
+        in_transaction(&mut self.conn, |tx| seal_row(tx, &key, "dismissed", &json))
     }
 
     /// Remove the rows `gone` and write `put`, all or nothing.
@@ -588,11 +609,16 @@ fn seal_row(conn: &Connection, key: &Secret, name: &str, what: &[u8]) -> rusqlit
 type Sealed = (Vec<u8>, [u8; 12]);
 
 fn seal_entry(key: &Secret, entry: &Entry) -> Result<Sealed, MemoryError> {
-    let unusable = |e: &dyn std::fmt::Display| MemoryError::File(e.to_string());
-    let mut json = Zeroizing::new(serde_json::to_vec(entry).map_err(|e| unusable(&e))?);
+    crypto::encrypt(key, &padded_json(entry)?).map_err(|e| MemoryError::File(e.to_string()))
+}
+
+/// The length tells less about the text.
+fn padded_json(what: &impl serde::Serialize) -> Result<Zeroizing<Vec<u8>>, MemoryError> {
+    let json = serde_json::to_vec(what).map_err(|e| MemoryError::File(e.to_string()))?;
+    let mut json = Zeroizing::new(json);
     let size = json.len().next_multiple_of(PADDING);
     json.resize(size, b' ');
-    crypto::encrypt(key, &json).map_err(|e| unusable(&e))
+    Ok(json)
 }
 
 fn unseal(key: &Secret, data: Vec<u8>, nonce: Vec<u8>) -> Option<Zeroizing<Vec<u8>>> {

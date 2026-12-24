@@ -4,10 +4,13 @@
 
 use std::sync::Arc;
 
-use egui::{vec2, Role, Sense, Stroke, WidgetInfo};
+use egui::text::LayoutJob;
+use egui::{vec2, Align, FontSelection, Layout, Role, Sense, Stroke, WidgetInfo};
 
 use super::history::{self, HistoryCommand, HistoryFocus, RowText, LIST_PAD, ROW_HEIGHT};
-use crate::memory::{Entry, Kind as EntryKind, MemoryError};
+use super::result::{ADD, DISMISS};
+use crate::glossary::language_name_iso2;
+use crate::memory::{Entry, Kind as EntryKind, MemoryError, Suggestion};
 use crate::ui::theme::{self, space, text, RADIUS_CARD};
 use crate::ui::widgets::{self, Icon, Kind, Tone};
 
@@ -113,6 +116,8 @@ pub struct MemoryModel {
     /// Those of `entries` that fit `query`, by position.
     shown: Vec<usize>,
     selected: Option<i64>,
+    /// Terms for the glossary, the most frequent first.
+    pub suggestions: Vec<Suggestion>,
     pub question: Option<Question>,
     /// Where the focus was at the end of the last pass, for
     /// [`history::route_keys`].
@@ -122,6 +127,8 @@ pub struct MemoryModel {
     scroll_to_selected: bool,
     focus_selected_row: bool,
     last_delete_at: Option<f64>,
+    /// The suggestion whose Dismiss had the focus, and its row.
+    dismiss_has_focus: Option<(egui::Id, usize)>,
     bar: BarState,
 }
 
@@ -136,6 +143,9 @@ pub enum MemoryOutcome {
     DeleteAll,
     Delete(i64),
     Undo,
+    /// By its place in [`MemoryModel::suggestions`].
+    AddToGlossary(usize),
+    Dismiss(usize),
 }
 
 impl MemoryModel {
@@ -534,8 +544,100 @@ fn body(
                 "Texts you copy from Review appear here.",
             );
         }
-        Status::On { .. } => entries(ui, model, bottom, focus),
+        Status::On { .. } => {
+            suggestions(ui, model, outcome);
+            entries(ui, model, bottom, focus);
+        }
     }
+}
+
+/// How many suggestions there are at a time. The others follow when these
+/// are answered.
+const SUGGESTED: usize = 3;
+
+/// "German to English"
+fn languages(one: &Suggestion) -> String {
+    let name = |code: &str| match language_name_iso2(code) {
+        Some(name) => name.to_owned(),
+        None => code.to_uppercase(),
+    };
+    format!("{} to {}", name(&one.lang), name(&one.code))
+}
+
+fn suggestions(ui: &mut egui::Ui, model: &mut MemoryModel, outcome: &mut Option<MemoryOutcome>) {
+    let shown = || model.suggestions.iter().take(SUGGESTED);
+    let id = |one: &Suggestion| {
+        let Suggestion { source, target, .. } = one;
+        let languages = [&one.lang, &one.code];
+        egui::Id::unique(("clipt9n.memory.suggestion", languages, source, target))
+    };
+    // It was dismissed: the focus goes on to the next one, and in the end to
+    // what is below.
+    let gone = model.dismiss_has_focus.take();
+    let gone = gone.filter(|(gone, _)| shown().all(|one| id(one) != *gone));
+    let mut focus = gone.map(|(_, row)| row.min(shown().count().saturating_sub(1)));
+    let all = model.suggestions.len();
+    if all == 0 {
+        model.focus_search |= focus.is_some();
+        return;
+    }
+    let p = theme::palette(ui);
+    let title = match all {
+        0..=SUGGESTED => "Glossary suggestions".to_owned(),
+        _ => format!("Glossary suggestions, {SUGGESTED} of {all}"),
+    };
+    history::section_label(ui, &title);
+    ui.add_space(space::XS);
+    for (row, one) in shown().enumerate() {
+        let terms = format!("{} → {}", one.source, one.target);
+        let about = format!("{}, {} corrections", languages(one), one.count);
+        let id = id(one);
+        let size = vec2(ui.available_width(), theme::control_height(ui.ctx()));
+        let place = egui::UiBuilder::new()
+            .scope_id(id)
+            .max_rect(egui::Rect::from_min_size(ui.cursor().min, size))
+            .layout(Layout::left_to_right(Align::Center));
+        ui.scope_builder(place, |ui| {
+            widgets::text_before_buttons(ui, [ADD, DISMISS].into_iter(), |ui, _| {
+                let whole = format!("{terms}, {about}");
+                let mut line = LayoutJob::default();
+                text::body(&terms).color(p.ink).append_to(
+                    &mut line,
+                    ui.style(),
+                    FontSelection::Default,
+                    Align::Center,
+                );
+                text::small(format!("  {about}")).color(p.ink_3).append_to(
+                    &mut line,
+                    ui.style(),
+                    FontSelection::Default,
+                    Align::Center,
+                );
+                let label = egui::Label::new(line).truncate().selectable(false);
+                let label = ui.add(label);
+                label.widget_info(|| WidgetInfo::labeled(Role::Label, true, &whole));
+                label.on_hover_text(&whole);
+            });
+            let add = widgets::button(ui, Kind::Ghost, ADD, None)
+                .accessible_name(format!("{ADD} {terms}"));
+            if add.clicked() {
+                *outcome = Some(MemoryOutcome::AddToGlossary(row));
+            }
+            let dismiss = widgets::button(ui, Kind::Ghost, DISMISS, None)
+                .accessible_name(format!("{DISMISS} {terms}"));
+            if focus.take_if(|at| *at == row).is_some() {
+                widgets::focus_and_reveal(ui, &dismiss);
+            }
+            if dismiss.has_focus() {
+                model.dismiss_has_focus = Some((id, row));
+            }
+            // The second click of two was meant for the row that is gone.
+            if dismiss.clicked() && !(dismiss.double_clicked() || dismiss.triple_clicked()) {
+                *outcome = Some(MemoryOutcome::Dismiss(row));
+            }
+        });
+    }
+    ui.add_space(space::M);
 }
 
 /// Search, list and detail.

@@ -24,6 +24,7 @@ use egui::{Context, Id, Stroke};
 pub use changes::Changes;
 pub use height::{source_open, wanted_height, WIDTH};
 pub use memory::{memory_seen, MemoryRow, Says, Seen};
+pub(super) use memory::{ADD, DISMISS};
 pub use tools::{Next, Refine, Refinement, Tools, Typed};
 
 use height::{divide, keep_height, source_open_id, Rows, CARD_FRAME};
@@ -96,6 +97,10 @@ pub enum ResultOutcome {
     Remember(bool),
     /// Send the source of a saved translation after all.
     TranslateAgain,
+    /// Put the suggested term into the glossary.
+    AddToGlossary,
+    /// Don't suggest it any more.
+    DismissSuggestion,
     /// Open the question whether to remember texts.
     AskAboutMemory,
     /// The answer to it.

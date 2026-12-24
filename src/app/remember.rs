@@ -14,7 +14,7 @@ use crate::config::ConnectionId;
 use crate::llm::templates::{TemplateKind, Templates};
 use crate::llm::LlmProvider;
 use crate::memory::learn::{same_text, Copied, Verdict};
-use crate::memory::{Entry, KeyMark, Memory, Recipient};
+use crate::memory::{Entry, KeyMark, Memory, Recipient, Suggestion};
 use crate::translator::Action;
 use crate::ui::history::ago_label;
 use crate::ui::memory::Status;
@@ -139,6 +139,13 @@ impl<'a> Translation<'a> {
         }
     }
 
+    /// Whether its source has the term, in the same two languages.
+    pub(super) fn has(&self, one: &Suggestion) -> bool {
+        self.code == one.code
+            && self.job.detected_source_lang.as_ref() == Some(&one.lang)
+            && one.is_about(&self.job.source_text)
+    }
+
     fn is_edited(&self) -> bool {
         !same_text(self.offered, self.copied)
     }
@@ -260,13 +267,14 @@ pub(super) enum Asking {
     TurningOn,
 }
 
-/// What Review says about a translation. `may_ask`: the memory is off, and
-/// the user was never asked.
+/// What Review says about a translation. `suggested`: a term in it for the
+/// glossary. `may_ask`: the memory is off, and the user was never asked.
 fn memory_row(
     translation: &Translation<'_>,
     draft: &Draft,
     verdict: Verdict,
     status: &Status,
+    suggested: Option<Suggestion>,
     may_ask: bool,
 ) -> MemoryRow {
     let is_on = matches!(status, Status::On { .. });
@@ -281,6 +289,7 @@ fn memory_row(
     let says = saved
         .or(secret.then_some(Says::Secret))
         .or((draft.asking == Some(Asking::TurningOn)).then_some(Says::TurningOn))
+        .or(suggested.map(Says::Often))
         .or(asks.then_some(Says::Ask));
     MemoryRow {
         says,
@@ -326,7 +335,8 @@ impl super::ClipApp {
                 verdict
             }
         };
-        memory_row(&translation, draft, verdict, &status, may_ask)
+        let suggested = self.suggestion_for(item.id, &translation, draft.suggested);
+        memory_row(&translation, draft, verdict, &status, suggested, may_ask)
     }
 
     /// Note what the user could see of `row` in the last frame.
@@ -335,7 +345,11 @@ impl super::ClipApp {
         if let HeldKind::Result { draft, .. } = &mut item.kind {
             let is_ticked = seen.tick && row.tick == Some(true);
             draft.ticked = self.memory.since().filter(|_| is_ticked);
-            draft.asked |= seen.line && row.says == Some(Says::Ask);
+            match &row.says {
+                Some(Says::Ask) if seen.line => draft.asked = true,
+                Some(Says::Often(one)) if seen.line => draft.saw_suggestion(one),
+                _ => {}
+            }
         }
     }
 

@@ -8,12 +8,17 @@
 
 use std::cell::OnceCell;
 use std::cmp::Reverse;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
 
 use super::segment::{lines, sentences};
 use super::suggest_words::{BREAKS, ENDS, FUNCTION, STOP};
 use super::words::{each, is_block, plain, push_folded, push_words};
+use super::Entry;
+use crate::glossary::{is_iso2_code, pair_matches, Glossary};
 
 /// In how many different texts the same correction makes a suggestion.
 const TIMES: usize = 3;
@@ -34,6 +39,9 @@ pub struct Seen<'a> {
 /// A term for the glossary.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Suggestion {
+    /// Two letters each, as in the glossary's pairs.
+    pub lang: String,
+    pub code: String,
     pub source: String,
     pub target: String,
     /// What the service wrote.
@@ -42,11 +50,118 @@ pub struct Suggestion {
     pub count: usize,
 }
 
-/// What to suggest, the most frequent first. `is_known` says which ones the
-/// glossary has or the user dismissed. With 2,000 long texts it can take
-/// 0.4 s: not for the thread that draws the windows.
-pub fn suggest(seen: &[Seen<'_>], is_known: impl Fn(&Suggestion) -> bool) -> Vec<Suggestion> {
+/// A term that the user doesn't want in the glossary.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Dismissed {
+    lang: String,
+    code: String,
+    source: String,
+    target: String,
+}
+
+impl From<&Suggestion> for Dismissed {
+    fn from(one: &Suggestion) -> Self {
+        Self {
+            lang: one.lang.clone(),
+            code: one.code.clone(),
+            source: one.source.clone(),
+            target: one.target.clone(),
+        }
+    }
+}
+
+impl Dismissed {
+    /// Also for another form of the same words: more texts can bring a
+    /// shorter one.
+    pub fn is(&self, one: &Suggestion) -> bool {
+        self.lang == one.lang
+            && self.code == one.code
+            && is_same_term(&self.source, &one.source)
+            && is_same_term(&self.target, &one.target)
+    }
+}
+
+/// Whether two terms are the same but for their endings and capitals.
+pub fn is_same_term(a: &str, b: &str) -> bool {
+    all_are_forms(&words(a), &words(b))
+}
+
+impl Suggestion {
+    /// The pair of languages as the glossary writes it.
+    pub fn pair(&self) -> String {
+        format!("{}->{}", self.lang, self.code)
+    }
+
+    /// Whether `glossary` says how to translate the term, whatever it says.
+    pub fn is_in(&self, glossary: &Glossary) -> bool {
+        let pair = self.pair();
+        let mut entries = glossary.entries().iter();
+        entries.any(|entry| {
+            pair_matches(&entry.languages, &pair) && is_same_term(&entry.source, &self.source)
+        })
+    }
+
+    /// Whether `text`, in the language of the source, has the term.
+    pub fn is_about(&self, text: &str) -> bool {
+        let words = words(&self.source);
+        let folded_words = words.iter().map(|word| word.folded.clone());
+        let term = if words.iter().any(Word::is_sign) {
+            Term::Signs(folded_words.collect())
+        } else {
+            Term::Words(folded_words.collect())
+        };
+        !words.is_empty() && term.is_in(&folded(text))
+    }
+}
+
+/// The entries of the memory, to find suggestions in while it goes on
+/// changing.
+pub struct Terms {
+    pub(super) entries: Vec<Arc<Entry>>,
+    pub(super) dismissed: Vec<Dismissed>,
+}
+
+impl Terms {
+    /// What `glossary` hasn't and the user didn't dismiss, the most frequent
+    /// first. For how long it takes see [`suggest`].
+    pub fn suggest(&self, glossary: &Glossary) -> Vec<Suggestion> {
+        let mut pairs: BTreeMap<[&str; 2], Vec<Seen>> = BTreeMap::new();
+        for entry in &self.entries {
+            let Some(lang) = &entry.lang else {
+                continue;
+            };
+            // The glossary has no other pairs.
+            if is_iso2_code(lang) && is_iso2_code(&entry.code) {
+                pairs.entry([lang, &entry.code]).or_default().push(Seen {
+                    source: &entry.source,
+                    target: &entry.target,
+                    replaced: &entry.replaced,
+                });
+            }
+        }
+        let is_known = |one: &Suggestion| {
+            self.dismissed.iter().any(|term| term.is(one)) || one.is_in(glossary)
+        };
+        let mut all: Vec<Suggestion> = pairs
+            .into_iter()
+            .flat_map(|(languages, seen)| suggest(languages, &seen, is_known))
+            .collect();
+        all.sort_by_key(|one| Reverse(one.count));
+        all
+    }
+}
+
+/// What to suggest for texts in `lang` that were translated into `code`, the
+/// most frequent first. `is_known` says which ones the glossary has or the
+/// user dismissed. With 2,000 long texts it can take 0.4 s: not for the
+/// thread that draws the windows.
+pub fn suggest(
+    [lang, code]: [&str; 2],
+    seen: &[Seen<'_>],
+    is_known: impl Fn(&Suggestion) -> bool,
+) -> Vec<Suggestion> {
     let texts = Texts {
+        languages: [lang, code],
         seen,
         sources: OnceCell::new(),
     };
@@ -62,6 +177,7 @@ pub fn suggest(seen: &[Seen<'_>], is_known: impl Fn(&Suggestion) -> bool) -> Vec
             target,
             instead,
             count,
+            ..
         } = one.clone();
         (Reverse(count), source, target, instead)
     };
@@ -73,6 +189,7 @@ pub fn suggest(seen: &[Seen<'_>], is_known: impl Fn(&Suggestion) -> bool) -> Vec
 
 /// All texts, to see whether one speaks against a suggestion.
 struct Texts<'a> {
+    languages: [&'a str; 2],
     seen: &'a [Seen<'a>],
     /// To read them all takes longer than the rest, and is seldom needed.
     sources: OnceCell<Vec<String>>,
@@ -357,13 +474,21 @@ impl<'a> Correction<'a> {
             .iter()
             .zip(&sources)
             .map(|(one, words)| term.of(one.seen.source, words));
+        let [lang, code] = texts.languages.map(str::to_string);
         Some(Suggestion {
-            source: shortest_form(source.collect::<Option<Vec<_>>>()?.into_iter())?.1,
-            target,
-            instead: if is_small { small(&instead) } else { instead },
+            lang,
+            code,
+            source: in_one_line(&shortest_form(source.collect::<Option<Vec<_>>>()?.into_iter())?.1),
+            target: in_one_line(&target),
+            instead: in_one_line(&if is_small { small(&instead) } else { instead }),
             count: group.len(),
         })
     }
+}
+
+/// Between the words of a term there may be any space in a text.
+fn in_one_line(term: &str) -> String {
+    term.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// Words as [`push_words`] writes them, without the last `_`.
@@ -692,8 +817,11 @@ impl std::fmt::Debug for Seen<'_> {
 
 impl std::fmt::Debug for Suggestion {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let mut shown = f.debug_struct("Suggestion");
-        shown.field("count", &self.count).finish_non_exhaustive()
+        f.debug_struct("Suggestion")
+            .field("lang", &self.lang)
+            .field("code", &self.code)
+            .field("count", &self.count)
+            .finish_non_exhaustive()
     }
 }
 
@@ -732,7 +860,7 @@ mod tests {
     }
 
     fn suggested(lessons: &[Lesson]) -> Vec<Suggestion> {
-        suggest(&seen(lessons), |_| false)
+        suggest(["de", "en"], &seen(lessons), |_| false)
     }
 
     /// The same for translations into English.
@@ -841,11 +969,87 @@ mod tests {
     fn known_terms_are_not_suggested() {
         let lessons = corrections(&LEASE);
         let seen = seen(&lessons);
-        assert_eq!(suggest(&seen, |_| false).len(), 1);
-        let known = suggest(&seen, |one| {
+        assert_eq!(suggest(["de", "en"], &seen, |_| false).len(), 1);
+        let known = suggest(["de", "en"], &seen, |one| {
             one.source == "Mietvertrag" && one.target == "tenancy agreement"
         });
         assert!(known.is_empty());
+    }
+
+    fn suggestion(source: &str, target: &str) -> Suggestion {
+        Suggestion {
+            lang: "de".into(),
+            code: "en".into(),
+            source: source.into(),
+            target: target.into(),
+            instead: "lease".into(),
+            count: 3,
+        }
+    }
+
+    #[test]
+    fn a_dismissed_term_stays_dismissed_in_other_forms() {
+        let dismissed = Dismissed::from(&suggestion("Mietverträge", "tenancy agreements"));
+        assert!(dismissed.is(&suggestion("Mietvertrag", "tenancy agreement")));
+        assert!(dismissed.is(&suggestion("mietverträge", "Tenancy agreements")));
+        assert!(!dismissed.is(&suggestion("Mietvertrag", "rental contract")));
+        assert!(!dismissed.is(&suggestion("Vertrag", "tenancy agreement")));
+        let french = Suggestion {
+            code: "fr".into(),
+            ..suggestion("Mietverträge", "tenancy agreements")
+        };
+        assert!(!dismissed.is(&french));
+    }
+
+    #[test]
+    fn what_the_glossary_says_is_not_suggested() {
+        let one = suggestion("Mietvertrag", "tenancy agreement");
+        for (source, languages, is_known) in [
+            ("Mietvertrag", "de->en", true),
+            ("Mietverträge", "de->en", true),
+            ("mietvertrag", "*", true),
+            ("Mietvertrag", "de->fr", false),
+            ("Mietvertrag", "en->de", false),
+            ("Vertrag", "de->en", false),
+        ] {
+            let entry = crate::glossary::GlossaryEntry {
+                source: source.into(),
+                target: "rental contract".into(),
+                languages: vec![languages.into()],
+                note: None,
+            };
+            let glossary = Glossary::from_entries(vec![entry]).unwrap();
+            assert_eq!(one.is_in(&glossary), is_known, "{source}, {languages}");
+        }
+    }
+
+    #[test]
+    fn a_suggestion_is_one_line_with_single_spaces() {
+        assert_eq!(in_one_line("offene\n  Rechnung"), "offene Rechnung");
+        let wide = LEASE.map(|[source, offered, copied]| {
+            [source, offered, copied].map(|text| text.replace("tenancy ", "tenancy  "))
+        });
+        let wide = wide.each_ref().map(|t| t.each_ref().map(String::as_str));
+        let found = suggested(&corrections(&wide));
+        assert_eq!(found[0].target, "tenancy agreement");
+    }
+
+    #[test]
+    fn a_suggestion_knows_the_texts_it_is_about() {
+        for (term, text, is_about) in [
+            ("Mietvertrag", "Der MIETVERTRAG endet.", true),
+            ("Mietvertrag", "Alle Mietverträge enden.", true),
+            ("Mietvertrag", "Laut des Mietvertrags.", true),
+            ("Mietvertrag", "Die Mietvertragsverlängerung fehlt.", false),
+            ("offene Rechnung", "Ihre offenen Rechnungen", true),
+            ("offene Rechnung", "Die Rechnung ist offen", false),
+            ("合同", "请把合同寄给我。", true),
+            ("合同", "请把文件寄给我。", false),
+            ("Mietvertrag", "", false),
+        ] {
+            let one = suggestion(term, "tenancy agreement");
+            assert_eq!(one.is_about(text), is_about, "{term}: {text}");
+        }
     }
 
     #[test]
@@ -890,7 +1094,7 @@ mod tests {
                     replaced: &replaced,
                 })
                 .collect();
-            suggest(&seen, |_| false);
+            suggest(["de", "en"], &seen, |_| false);
         }
     }
 }

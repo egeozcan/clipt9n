@@ -1954,6 +1954,25 @@ fn hint_width(ui: &Ui, (keys, label): Hint<'_>, mac: bool) -> f32 {
     cap + 6.0 + text
 }
 
+/// In a horizontal layout, the room that is left for a text when ghost buttons
+/// with `labels` stand behind it, at the right edge. `add` gets its width.
+pub fn text_before_buttons<'a>(
+    ui: &mut Ui,
+    labels: impl Iterator<Item = &'a str>,
+    add: impl FnOnce(&mut Ui, f32),
+) {
+    let gap = ui.spacing().item_spacing.x;
+    let buttons: f32 = labels
+        .map(|label| gap + button_width(ui, Kind::Ghost, label, None))
+        .sum();
+    let width = (ui.available_width() - buttons).floor().max(0.0);
+    let size = vec2(width, theme::control_height(ui.ctx()));
+    ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| {
+        ui.set_min_width(width);
+        add(ui, width);
+    });
+}
+
 /// Lay out a row of `add` aligned to the right edge of `rect`, keeping
 /// left-to-right registration order (so Tab order = visual order). Width
 /// is remembered from the previous pass; the first pass is an invisible

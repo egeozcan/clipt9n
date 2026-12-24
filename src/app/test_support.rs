@@ -614,6 +614,8 @@ pub(super) fn test_app(glossary_path: PathBuf) -> super::ClipApp {
         size_confirm_seq: 0,
         review_window: None,
         judged: None,
+        fits: None,
+        after_glossary: None,
         learning: None,
         reduced_motion: false,
         pending_preview: false,

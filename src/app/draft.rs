@@ -52,6 +52,9 @@ pub(super) struct Draft {
     /// The question whether to remember texts was on screen, unanswered.
     pub(super) asked: bool,
     pub(super) asking: Option<Asking>,
+    /// The suggestion for the glossary that was on screen with the text, see
+    /// [`super::suggested`].
+    pub(super) suggested: Option<u64>,
     session: EditorSession,
 }
 

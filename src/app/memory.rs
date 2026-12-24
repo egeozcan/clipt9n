@@ -6,14 +6,16 @@
 //! channel that [`super::ClipApp::drain_memory`] reads.
 
 use std::path::{Path, PathBuf};
-use std::sync::{mpsc, Arc};
+use std::sync::{mpsc, Arc, RwLock};
 use std::time::{Duration, Instant};
 
 use egui::ViewportCommand;
 
 use super::history::UNDO_WINDOW;
+use super::suggested::{After, Made, Suggested};
 use super::{pure, AppState};
-use crate::memory::{Entry, Event, KeyStore, Memory, MemoryError, Notify, Opened};
+use crate::glossary::Glossary;
+use crate::memory::{Entry, Event, KeyStore, Memory, MemoryError, Notify, Opened, Suggestion};
 use crate::platform::Platform;
 use crate::ui::history::HistoryCommand;
 use crate::ui::memory::{self as view, Attempt, MemoryModel, MemoryOutcome, Status};
@@ -48,6 +50,7 @@ enum Task {
 enum News {
     Done(Task, Result<Opened, MemoryError>),
     Event(Event),
+    Suggested(Made, Vec<Suggestion>),
 }
 
 /// A moment in the life of what is stored: another one after the user deleted
@@ -87,6 +90,7 @@ pub(super) struct AppMemory {
     deleting: bool,
     /// Turned off, and the file isn't given back yet.
     leaving: Option<Arc<Memory>>,
+    pub(super) suggested: Suggested,
 }
 
 impl AppMemory {
@@ -108,6 +112,7 @@ impl AppMemory {
             task: Task::Open,
             deleting: false,
             leaving: None,
+            suggested: Suggested::default(),
         };
         if memory.path.exists() {
             memory.begin(Task::Open);
@@ -121,6 +126,7 @@ impl AppMemory {
         self.notice = None;
         self.deleted = None;
         self.deleting = false;
+        self.suggested.clear();
         self.task = task;
         self.round += 1;
         let (round, tell, ctx) = (self.round, self.tell.clone(), self.ctx.clone());
@@ -182,7 +188,46 @@ impl AppMemory {
                 }
                 News::Done(task, Err(e)) => self.refused(task, e),
                 News::Event(event) => self.happened(event),
+                News::Suggested(made, list) => {
+                    if let MemoryState::On(memory) = &self.state {
+                        self.suggested.found(made, memory.revision(), list);
+                    }
+                }
             }
+        }
+    }
+
+    /// Look for suggestions, on a thread of its own, if there may be others
+    /// than the last time. `None`: the glossary isn't used.
+    fn suggest(&mut self, glossary: Option<&RwLock<Glossary>>) {
+        let (MemoryState::On(memory), Some(glossary)) = (&self.state, glossary) else {
+            return self.suggested.clear();
+        };
+        if memory.is_empty() {
+            return self.suggested.clear();
+        }
+        let Some(made) = self.suggested.wanted(memory.revision()) else {
+            return;
+        };
+        let (terms, glossary) = (memory.terms(), Glossary::read_shared(glossary).clone());
+        let (round, tell, ctx) = (self.round, self.tell.clone(), self.ctx.clone());
+        let look = move || {
+            let list = terms.suggest(&glossary);
+            let _ = tell.send((round, News::Suggested(made, list)));
+            ctx.request_repaint();
+        };
+        let started = std::thread::Builder::new()
+            .name("clipt9n-suggest".into())
+            .spawn(look);
+        if let Err(e) = started {
+            tracing::warn!(error = %e, "no suggestions for the glossary");
+        }
+    }
+
+    pub(super) fn dismiss(&mut self, suggestion: &Suggestion) {
+        if let MemoryState::On(memory) = &self.state {
+            memory.dismiss(suggestion);
+            self.suggested.retain(|one| one != suggestion);
         }
     }
 
@@ -392,6 +437,9 @@ impl AppMemory {
             model.set_entries(entries);
             model.seen = seen;
         }
+        if model.suggestions != self.suggested.list() {
+            model.suggestions = self.suggested.list().to_vec();
+        }
     }
 }
 
@@ -406,6 +454,8 @@ pub(super) fn now() -> i64 {
 impl super::ClipApp {
     pub(super) fn drain_memory(&mut self) {
         self.memory.drain();
+        let glossary = self.cfg.glossary.enabled.then_some(&*self.glossary);
+        self.memory.suggest(glossary);
         if matches!(self.app_state, AppState::ShowingMemory { .. }) {
             return;
         }
@@ -483,6 +533,16 @@ impl super::ClipApp {
                 if let Some(id) = self.memory.undo() {
                     self.memory.show_in(&mut model, now);
                     model.select(id);
+                }
+            }
+            Some(MemoryOutcome::Dismiss(n)) => {
+                if let Some(one) = model.suggestions.get(n) {
+                    self.memory.dismiss(one);
+                }
+            }
+            Some(MemoryOutcome::AddToGlossary(n)) => {
+                if let Some(one) = model.suggestions.get(n) {
+                    return self.add_to_glossary(ctx, one, After::Memory);
                 }
             }
             None => {

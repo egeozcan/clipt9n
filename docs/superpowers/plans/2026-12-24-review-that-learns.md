@@ -154,7 +154,7 @@ One line, first match wins:
 | Examples were sent | `Sent with 2 earlier corrections.` · `Show` (each with `Forget`) |
 | Text has a credential word or value | `Not remembered: may contain a password or key` |
 | The user just said yes to the question of 3.2 | `Turning it on…`; if that fails, the reason as a notice above the text |
-| A glossary suggestion fits this source | `You often change “contract” to “agreement”.` · `Add to glossary…` · `Dismiss` |
+| A glossary suggestion fits this source | `You often change “contract” to “agreement”.` · `Add to glossary…` · `Dismiss` (narrow: `“contract” → “agreement”`) |
 | Memory on, this copy would be remembered | `☑ Remember this translation` (unticking counts for this result only) |
 | Memory off, text was edited, question still open | `Remember the texts you copy here?` · `How it works…` |
 
@@ -169,6 +169,11 @@ goes: a password can appear with any key.
 `Translate again` sends the source, so it is there only together with the address it sends to. The new translation is
 another version of the same text (`B` goes back to the saved one), and copying it replaces the entry. A saved translation that
 the user edits keeps the connection, key mark and template of the entry: that service made the wording.
+
+`Add to glossary…` opens the glossary editor on a new entry with the term, its translation and the pair (`de->en`); nothing
+is written before the user saves it. The result waits in Held work and comes back when the editor closes. If the glossary
+can't be read, the editor says so and there is no new entry: saved, it would replace the whole file. One suggestion for each
+result: after `Dismiss` no other one takes its place under the pointer.
 
 ### 3.2 The question
 
@@ -212,7 +217,7 @@ translations are still stored.` · `Delete all…`.
 | Part | Content |
 |---|---|
 | Other services | only when needed: `Made with another service or API key. Not sent to api.openai.com unless you tick it:` `☐ api.anthropic.com (30)` `☐ api.openai.com, earlier API key (8)` |
-| Glossary suggestions | `Vorgang → case, German to English, 3 corrections` · `Add to glossary…` · `Dismiss` |
+| Glossary suggestions | `Vorgang → case, German to English, 3 corrections` · `Add to glossary…` (leads back here) · `Dismiss`. Three at a time, the most frequent first (`Glossary suggestions, 3 of 7`), so that the list keeps its room. The second click of a double click dismisses nothing. None if the glossary is turned off in Settings |
 | List and detail | search, newest first, a text before its sentences, `Corrected` / `Confirmed` (`Confirmed, copied without changes` in the detail) / `Sentence`; result, source, `stored 2 d ago · used 1 h ago`, with B7 also `Sent 3 times, last 5 h ago to api.anthropic.com`. Relative times as in History: the app has no calendar of the user |
 | Footer | `Delete all…` · `Delete` · `Close`. For 6 seconds `Deleted · Undo` stands in the place of `Delete all…`, which then ignores clicks for another 1.5 seconds: they were meant for Undo |
 | Keys | as in History, and Page Up/Down, Home and End in the list (in History too). The list is one stop for Tab, whatever its length; the arrow keys move in it. The text below is one more stop, where these keys move the text. The focus stays on its button when Undo comes or goes, and goes to the list when Undo is used or gone |
@@ -454,7 +459,8 @@ words can see that. How often a service does it is what 5.7 measures, before any
 
 ### 5.6 Glossary suggestions
 
-When a correction is stored, `suggest` looks at the entries of that language pair, single words included:
+`suggest` looks at the entries of each language pair, single words included. It runs in the background whenever the memory or
+the glossary has changed, before the user needs it; a result that is out of date by then is thrown away:
 
 1. The same replacement, 1–3 words on each side (8 characters for CJK), no digits, in **3 different sources**. Endings may
    differ ("Vorgang", "Vorgänge"), and words around it that only changed their form don't count ("ein neues Ticket" / "eine
@@ -466,7 +472,8 @@ When a correction is stored, `suggest` looks at the entries of that language pai
 4. The term is not on the **stop list**: greetings, thanks, please, modals, pronouns, "soon" and the like in 13
    languages. Articles and prepositions are passed over.
 5. Neighbouring words with a common stem join the target; the shortest form wins.
-6. Not in the glossary, not dismissed.
+6. Not in the glossary, not dismissed: endings and capitals make no difference. Only pairs of two-letter languages, as the
+   glossary has no others (not `en-GB`).
 
 `cart → Warenkorb`, `客户 → client` and `資料 → documents` stay; `could → Kannst du`, `thank → Danke` and `dear → Liebe` don't.
 Long German words are no key: "Mietvertrag" says nothing about "Vertrag".
@@ -538,7 +545,7 @@ pub struct Draft { pub newer: Vec<Version>, pub shown: usize, left: Option<usize
                    session: EditorSession }
 // `newer` only grows, except that an edit that was taken back leaves no version; 0 = the first result. Part B adds
 // `unticked: bool`, `ticked: Option<Since>` (the tick was on, and on screen; `Since` is another one after deleting, turning off
-// or opening the memory), `asked: bool` and `asking: Option<Asking>` for the question; `Version` gains `translated: Option<Maker>`
+// or opening the memory), `asked: bool` and `asking: Option<Asking>` for the question, `suggested: Option<u64>` (which one was on screen, without its text); `Version` gains `translated: Option<Maker>`
 pub struct Version { pub text: String, pub made_from: usize, pub refined: Option<String>, findings: Option<Vec<Finding>> }
 // findings: None = those of `made_from`. With native-selection also html.
 // src/app/recheck.rs: which findings about a text are still true after a change by the user or by the service
@@ -604,8 +611,12 @@ impl Memory {
     pub fn turn_off(&self);
     pub fn mark(&self, api_key: &str) -> KeyMark;
     pub fn close(&self, limit: Duration) -> bool;             // on Quit
-    pub fn suggestions(&self, glossary: &Glossary) -> Vec<Suggestion>;
+    pub fn terms(&self) -> Terms;                             // the entries as of now, for a thread
+    pub fn dismiss(&self, suggestion: &Suggestion);
 }
+impl suggest::Terms { pub fn suggest(&self, glossary: &Glossary) -> Vec<Suggestion>; }   // up to 0.4 s
+pub struct Suggestion { pub lang: String, pub code: String, pub source: String, pub target: String,
+                        pub instead: String, pub count: usize }
 /// Pure: which entries go along. `similar` is found once per part, for all rows of the picker.
 impl choose::Job<'_> {
     pub fn for_part(&self, similar: &Similar, context: usize, most: usize, get: impl Fn(i64) -> Option<&Entry>) -> Vec<i64>;
@@ -625,6 +636,8 @@ pub enum MemoryState { Off { stored: usize }, Opening, On(Arc<Memory>), Paused(M
 - **What a copy teaches** takes up to 0.2 s and is worked out on a thread of its own (`clipt9n-learn`); quitting waits for it.
 - **Undo keeps the ids,** so that `from` still links sentences to their text. With new ids, deleting the text again
   would leave its sentences behind, and they could still be sent.
+- **Suggestions** are found on `clipt9n-suggest`, which has no hold on the file. Dismissed terms are one encrypted row; if it
+  can't be read, they are suggested again.
 - Entries are decrypted once into memory with an n-gram map; a sentence visits about 17,000 postings at 2,000 entries.
 - **Sending:** `ChatRequest.earlier` becomes `&'a [(&'a str, &'a str)]`: examples, then the end of the previous part, then
   the text, as user and assistant turns. No template changes. `Job` gains `examples: Vec<i64>`. Only the picker path calls
