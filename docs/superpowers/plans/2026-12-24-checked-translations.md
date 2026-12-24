@@ -465,7 +465,8 @@ the reply stays as it is, with the finding.
 whole reply when the source has none, or when the source's own blocks are inside it.
 
 A heading like "Translation:" at the start of a reply is taken off as the model's, unless the source's first line begins with such a
-label itself, in any of the languages above.
+label itself, in any of the languages above; also *Türkçesi:*, *Version française :*, *Übertragung ins …:*. `İ` counts as `i` and an
+accent apart from its letter (PDF) as one with it. The colon in 10:30 ends no label. Not seen: labels without a colon (【翻訳】).
 
 **Rust against the prototype** in Python that gave the figures of 3.5, on the same data. With the prototype's repairs (3.3) no verdict
 differed on the 24,074 unseen texts, 16 on the 45,665 tuning texts: in 14 the prototype takes lost tags for repaired although more is

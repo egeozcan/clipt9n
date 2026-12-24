@@ -238,8 +238,14 @@ fn strip_wrapping_quotes_if_safe(text: &str, source: &str) -> String {
 /// language.
 fn has_own_preamble(source: &str) -> bool {
     let line = source.trim_start().lines().next().unwrap_or_default();
-    let label = line.split_once([':', '：']).map(|(label, _)| label);
-    label.is_some_and(checks::mentions_translating)
+    let digit = |c: Option<char>| c.is_some_and(|c| c.is_ascii_digit());
+    // Not the one in 10:30.
+    let mut colons = line.match_indices([':', '：']).filter(|(at, colon)| {
+        let (before, after) = (&line[..*at], &line[at + colon.len()..]);
+        !(digit(before.chars().next_back()) && digit(after.chars().next()))
+    });
+    let label = colons.next().map(|(at, _)| &line[..at]);
+    label.is_some_and(checks::is_translation_label)
 }
 
 fn strip_preamble<'a>(text: &'a str, source: &str) -> std::borrow::Cow<'a, str> {
@@ -348,6 +354,12 @@ mod tests {
             ("Translation: 3 pages", "翻译：3页"),
             ("Translation: 3 pages", "Tercüme: 3 sayfa"),
             ("Translation: 3 pages", "Translation: 3 page"),
+            ("Translation: 3 pages", "ÇEVİRİ: 3 sayfa"),
+            ("Translation: 3 pages", "ÇEVI\u{307}RI\u{307}: 3 sayfa"),
+            ("Translation: 3 pages", "U\u{308}bersetzung: 3 Seiten"),
+            ("Translation: 3 pages", "Türkçesi: 3 sayfa"),
+            ("Übersetzung: 3 Seiten", "Version française : 3 pages"),
+            ("Translation: 3 pages", "Dolmetscher, 10:30: 3 Seiten"),
             (
                 "Here is the translation: 3 pages",
                 "Hier ist die Übersetzung:\n3 Seiten",
@@ -356,7 +368,12 @@ mod tests {
             assert_eq!(post_process(reply, source), reply);
         }
         // Another label, or the word without one, is no reason.
-        for source in ["Hinweis: ruf an", "Die Übersetzung fehlt."] {
+        for source in [
+            "Hinweis: ruf an",
+            "Die Übersetzung fehlt.",
+            "Unser Dolmetscher kommt um 10:30 Uhr",
+            "Notre interprète arrive à 10:30",
+        ] {
             assert_eq!(post_process("Translation: Call me", source), "Call me");
         }
     }

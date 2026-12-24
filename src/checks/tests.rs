@@ -836,3 +836,17 @@ fn every_finding_has_a_plain_sentence() {
         assert_eq!(issue.line(), line);
     }
 }
+
+/// A decomposed letter is compared as the one in the lists.
+#[test]
+fn every_accent_of_the_words_is_known() {
+    let lists = [&TRANSLATING[..], &ABOUT_TRANSLATING, &UNABLE, &LABELS];
+    let words = lists.concat().concat();
+    let accents = words.chars().filter(|c| {
+        matches!(c, '\u{e0}'..='\u{3ff}' | '\u{1e00}'..='\u{1eff}') && !"łæμετφρ".contains(*c)
+    });
+    for letter in accents {
+        let known = ACCENTS.iter().any(|(_, whole)| whole.contains(letter));
+        assert!(known, "{letter}");
+    }
+}

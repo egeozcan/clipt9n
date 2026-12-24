@@ -825,10 +825,45 @@ fn has_any(text: &str, words: &[&str]) -> bool {
     words.iter().any(|word| text.contains(word))
 }
 
+/// Labels of a translation without such a word.
+const LABELS: [&str; 3] = ["türkçesi", "version française", "übertragung ins"];
+
+/// Accents in one piece with their letters, as in the words above. Text
+/// from a PDF can have them apart, and so has a Turkish `İ` in lower case.
+const ACCENTS: [(&str, &str); 12] = [
+    ("i\u{307}", "i"),
+    ("u\u{308}", "ü"),
+    ("o\u{308}", "ö"),
+    ("a\u{308}", "ä"),
+    ("c\u{327}", "ç"),
+    ("r\u{30c}", "ř"),
+    ("z\u{30c}", "ž"),
+    ("e\u{301}", "é"),
+    ("e\u{300}", "è"),
+    ("i\u{301}", "í"),
+    ("i\u{323}", "ị"),
+    ("α\u{301}", "ά"),
+];
+
 /// Whether a text is about translating, in any of many languages.
-pub(crate) fn mentions_translating(text: &str) -> bool {
-    let text = text.to_lowercase();
+fn mentions_translating(text: &str) -> bool {
+    let text = comparable(text);
     has_any(&text, &TRANSLATING) || has_any(&text, &ABOUT_TRANSLATING)
+}
+
+/// Whether "`text`:" announces a translation.
+pub(crate) fn is_translation_label(text: &str) -> bool {
+    mentions_translating(text) || has_any(&comparable(text), &LABELS)
+}
+
+fn comparable(text: &str) -> String {
+    let mut text = text.to_lowercase();
+    for (apart, whole) in ACCENTS {
+        if text.contains(apart) {
+            text = text.replace(apart, whole);
+        }
+    }
+    text
 }
 
 /// Whether the reply declines instead of answering. `language`: what the
