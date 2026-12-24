@@ -12,7 +12,7 @@ use super::translation::TranslationOutcome;
 use super::{AppState, ClipApp};
 use crate::desktop_io::ClipboardPrint;
 use crate::error::TranslateError;
-use crate::translator::Action;
+use crate::translator::{Action, Translated};
 use crate::ui::held::{HeldListOutcome, ProblemOutcome};
 use crate::ui::prompt::SourceKind;
 use crate::ui::result::{ResultOutcome, CLIPBOARD_CHANGED, COPY_FAILED};
@@ -46,9 +46,8 @@ pub(super) fn job(source: &str, review: bool) -> Job {
         remember: true,
         replaces: false,
         parts: Arc::default(),
-        maker: None,
-        saved: None,
-        again: false,
+        markup: None,
+        misses_formatting: false,
     }
 }
 
@@ -94,11 +93,15 @@ pub(super) fn translating(app: &mut ClipApp, job: Job, visible: bool) {
 }
 
 pub(super) fn finish(app: &mut ClipApp, result: Result<String, TranslateError>) {
+    finish_with(app, result.map(Into::into));
+}
+
+pub(super) fn finish_with(app: &mut ClipApp, result: Result<Translated, TranslateError>) {
     let AppState::Translating { job, .. } = &app.app_state else {
         panic!("not translating: {}", app.app_state.label());
     };
     let outcome = TranslationOutcome {
-        result: result.map(Into::into),
+        result,
         gen: GEN,
         job: job.clone(),
         target: None,
@@ -693,7 +696,14 @@ fn an_enter_typed_in_translating_never_copies_the_review_that_replaced_it() {
     );
     assert!(desktop.lock().unwrap().writes.is_empty(), "nothing copied");
 
+    // Nor does one right behind it: the user may still be typing.
+    frame(&mut app, &ctx, vec![enter(true)]);
+    frame(&mut app, &ctx, vec![enter(false)]);
+    assert!(desktop.lock().unwrap().writes.is_empty(), "nothing copied");
+
     // A fresh Enter in Review copies.
+    app.key_arming
+        .let_pass(std::time::Duration::from_millis(500));
     frame(&mut app, &ctx, vec![enter(true)]);
     frame(&mut app, &ctx, vec![enter(false)]);
     assert_eq!(desktop.lock().unwrap().writes, ["Hello"]);

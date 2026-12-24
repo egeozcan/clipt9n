@@ -29,9 +29,6 @@ use egui_kittest::kittest::Queryable;
 use egui_kittest::Harness;
 use zeroize::Zeroizing;
 
-#[path = "common/memory.rs"]
-mod memory_entries;
-
 fn out_dir() -> PathBuf {
     let dir = std::env::var("SHOT_DIR").unwrap_or_else(|_| "target/screenshots".into());
     let p = PathBuf::from(dir);
@@ -270,15 +267,7 @@ fn render_all_screens() {
     render_transient_windows();
     render_own_actions();
     render_history_and_setup();
-    render_memory();
     render_settings_glossary_templates();
-}
-
-/// Translation memory only.
-#[test]
-#[ignore]
-fn render_memory_window() {
-    render_memory();
 }
 
 /// The picker with the user's own actions.
@@ -380,71 +369,6 @@ fn history(model: ui::history::HistoryModel) -> impl FnMut(&mut egui::Ui) + Clon
     move |ui| {
         let mut m = model.clone();
         let _ = ui::history::draw(ui, &mut m);
-    }
-}
-
-fn memory(model: ui::memory::MemoryModel) -> impl FnMut(&mut egui::Ui) + Clone + 'static {
-    move |ui| {
-        let _ = ui::memory::draw(ui, &mut model.clone());
-    }
-}
-
-/// The Translation memory window.
-fn render_memory() {
-    use clipt9n::memory::MemoryError;
-    use ui::memory::{Attempt, MemoryModel, Notice, Status};
-    let size = Vec2::new(720.0, 640.0);
-    let texts = [
-        (
-            "Der Mietvertrag endet am 31. März. Die Kaution wird innerhalb von sechs Wochen \
-             zurückgezahlt.",
-            "The tenancy agreement ends on 31 March. The deposit is paid back within six weeks.",
-            true,
-        ),
-        (
-            "Vielen Dank für Ihre Geduld.",
-            "Thank you for your patience.",
-            false,
-        ),
-        (
-            "Wir melden uns, sobald die Rechnung geprüft ist.",
-            "We will be in touch once the invoice has been checked.",
-            true,
-        ),
-        (
-            "Toplantı saat üçte başlıyor.",
-            "The meeting starts at three.",
-            false,
-        ),
-        ("Speichern", "Save", true),
-        ("Bitte Tür schließen", "Please close the door", false),
-    ];
-    let stored = memory_entries::stored(&texts);
-    shoot_themed("09_memory", size, memory(stored.clone()));
-    let mut deleted = stored;
-    deleted.deleted = 2;
-    let small = Vec2::new(480.0, 420.0);
-    shoot_themed("09_memory_small", small, memory(deleted.clone()));
-    deleted.question = Some(ui::memory::Question::DeleteAll);
-    shoot_themed("09_memory_question", size, memory(deleted));
-    let keychain = || MemoryError::Keychain("locked".into());
-    for (name, status, notice) in [
-        ("off", Status::Off { stored: 0 }, None),
-        ("off_stored", Status::Off { stored: 124 }, None),
-        (
-            "refused",
-            Status::Off { stored: 0 },
-            Some(Notice::Refused(Attempt::TurnOn, keychain())),
-        ),
-        ("empty", Status::On { stored: 0 }, None),
-        ("in_use", Status::Paused(MemoryError::InUse), None),
-        ("keychain", Status::Paused(keychain()), None),
-        ("unreadable", Status::Paused(MemoryError::Unreadable), None),
-        ("deleted", Status::On { stored: 0 }, Some(Notice::Deleted)),
-    ] {
-        let mut model = MemoryModel::default();
-        (model.status, model.notice) = (status, notice);
-        shoot_themed(&format!("09_memory_{name}"), size, memory(model));
     }
 }
 
@@ -736,7 +660,6 @@ fn render_transient_windows() {
         item_id: 1,
         original: false,
         tools: None,
-        memory: Default::default(),
     };
     shoot_themed("05_review", Vec2::new(520.0, 380.0), {
         let rm = rm.clone();
@@ -1032,23 +955,6 @@ fn render_own_actions() {
         size,
         picker(cfg.clone(), model.clone(), None),
     );
-    // Two rows have a saved translation.
-    for (name, compact) in [
-        ("23_picker_saved", false),
-        ("23b_picker_saved_compact", true),
-    ] {
-        let mut cfg = Config::default();
-        if compact {
-            cfg.ui.density = "compact".into();
-        }
-        let mut model = with_actions(&actions_toml(9), &cfg, 1);
-        model.earlier = Some(true);
-        for row in &mut model.actions[..2] {
-            row.saved = true;
-        }
-        let size = ui::prompt::picker_size(&mctx, &cfg, &model);
-        shoot_themed(name, size, picker(cfg, model, None));
-    }
     model.notice = model.actions[0].blocked.clone();
     shoot_themed(
         "21b_actions_why",
@@ -1653,6 +1559,32 @@ fn render_review() {
             }),
         ),
         (
+            "52_copies_without_formatting",
+            with(Tools {
+                shown: Some("Your edit".into()),
+                previous: Some(0),
+                refine: refine(),
+                is_plain: true,
+                ..Default::default()
+            }),
+        ),
+        (
+            "53_copies_without_formatting_two_versions",
+            with(Tools {
+                shown: Some("Your edit".into()),
+                previous: Some(0),
+                next: Some(Next::User(2)),
+                changes: Some(Changes {
+                    from: "Something else".into(),
+                    mostly_from: 0.5,
+                    open: false,
+                }),
+                refine: refine(),
+                is_plain: true,
+                ..Default::default()
+            }),
+        ),
+        (
             "33_review_editor",
             with(Tools {
                 shown: Some("Your edit".into()),
@@ -1665,47 +1597,6 @@ fn render_review() {
     ] {
         for (narrow, width) in [("", 520.0), ("_416", 416.0)] {
             let model = model.clone();
-            shoot_themed(
-                &format!("{name}{narrow}"),
-                Vec2::new(width, 420.0),
-                move |ui| {
-                    let _ = ui::result::draw(ui, &mut model.clone());
-                },
-            );
-        }
-    }
-
-    // What the memory says.
-    let remembers = |says, tick, question| ui::result::MemoryRow {
-        says,
-        tick,
-        question,
-    };
-    let stored = "2 d ago".into();
-    let saved = ui::result::Says::Saved { stored };
-    for (name, memory) in [
-        ("51_remember", remembers(None, Some(true), false)),
-        ("52_saved", remembers(Some(saved.clone()), None, false)),
-        ("53_saved_edited", remembers(Some(saved), Some(true), false)),
-        (
-            "54_secret",
-            remembers(Some(ui::result::Says::Secret), None, false),
-        ),
-        (
-            "55_asks",
-            remembers(Some(ui::result::Says::Ask), None, false),
-        ),
-        (
-            "56_question",
-            remembers(Some(ui::result::Says::Ask), None, true),
-        ),
-    ] {
-        for (narrow, width) in [("", 520.0), ("_416", 416.0)] {
-            let model = ResultModel {
-                action_label: "Translate to English".into(),
-                memory: memory.clone(),
-                ..base.clone()
-            };
             shoot_themed(
                 &format!("{name}{narrow}"),
                 Vec2::new(width, 420.0),

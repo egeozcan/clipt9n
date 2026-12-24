@@ -204,6 +204,59 @@ fn replace_puts_the_result_in_the_place_of_the_selection() {
     assert!(matches!(f.app.app_state, AppState::Idle));
 }
 
+#[test]
+fn only_a_replacement_keeps_the_formatting() {
+    for (output, sent, main, html) in [
+        (
+            "output = \"replace\"\n",
+            "Guten <1>Tag</1>",
+            "<1>main</1>",
+            Some("done by <b>main</b>"),
+        ),
+        ("", SELECTED, "main", None),
+    ] {
+        let (mut f, _) = app(&mail(output), "");
+        f.connect_to(main);
+        f.desktop.lock().unwrap().selection_html = Some("<p>Guten <b>Tag</b></p>".into());
+        f.press_shortcut();
+        settle(&mut f.app);
+        assert_eq!(f.texts(), [sent]);
+        let desktop = f.desktop.lock().unwrap();
+        assert_eq!(desktop.text.as_deref(), Some("done by main"));
+        assert_eq!(desktop.html.as_deref(), html);
+    }
+}
+
+/// This model knows no tags.
+#[test]
+fn a_reply_without_the_tags_is_pasted_as_text() {
+    let (mut f, _) = app(&mail("output = \"replace\"\n"), "");
+    f.desktop.lock().unwrap().selection_html = Some("<p>Guten <b>Tag</b></p>".into());
+    f.press_shortcut();
+    settle(&mut f.app);
+    assert_eq!(f.texts(), ["Guten <1>Tag</1>"]);
+    assert_eq!(f.clipboard().as_deref(), Some("done by main"));
+    assert_eq!(f.desktop.lock().unwrap().html, None);
+    assert_eq!(f.pastes(), 1);
+}
+
+#[test]
+fn only_a_replacement_misses_the_formatting_that_cant_be_kept() {
+    for (output, is_missed) in [("output = \"replace\"\n", true), ("", false)] {
+        let (mut f, _) = app(&mail(output), "");
+        let html = "<p>Guten <b>Tag</b></p><details></details>";
+        f.desktop.lock().unwrap().selection_html = Some(html.into());
+        f.press_shortcut();
+        let (AppState::TranslatingInline { job, .. } | AppState::Translating { job, .. }) =
+            &f.app.app_state
+        else {
+            panic!("{}", f.app.app_state.label());
+        };
+        assert!(job.markup.is_none());
+        assert_eq!(job.misses_formatting, is_missed, "{output}");
+    }
+}
+
 /// The rules for a safe replacement are those of the Replace shortcut.
 #[test]
 fn an_action_replaces_as_safely_as_the_replace_shortcut() {
@@ -1330,10 +1383,10 @@ fn a_broken_file_stops_a_change_of_the_shortcut_for_the_screen_only() {
     assert_eq!(f.app.cfg.ui.confirm_size_threshold, 777);
 }
 
-/// The hint is there after a text was read by a command without a shortcut.
-fn hinted(f: &mut Fixture, reader: &Mutex<FakeScreen>, doubtful: bool) -> bool {
+/// Open the picker with this text from the screen.
+fn read_screen(f: &mut Fixture, reader: &Mutex<FakeScreen>, text: &str, doubtful: bool) {
     reader.lock().unwrap().results.push_back(Ok(ScreenText {
-        text: "Der Aufzug ist heute außer Betrieb.".into(),
+        text: text.into(),
         doubtful,
         missing: false,
         not_installed: None,
@@ -1347,7 +1400,47 @@ fn hinted(f: &mut Fixture, reader: &Mutex<FakeScreen>, doubtful: bool) -> bool {
     }
     assert_eq!(f.state(), "showing");
     assert_eq!(f.app.prompt_model.source_kind, SourceKind::Screen);
+}
+
+/// The hint is there after a text was read by a command without a shortcut.
+fn hinted(f: &mut Fixture, reader: &Mutex<FakeScreen>, doubtful: bool) -> bool {
+    let text = "Der Aufzug ist heute außer Betrieb.";
+    read_screen(f, reader, text, doubtful);
     f.app.prompt_model.screen_hint
+}
+
+/// It is only words, whatever they look like: no tags are explained to the
+/// model or taken out of its answer, and the size is that of the words.
+#[test]
+fn a_text_from_the_screen_has_no_formatting() {
+    let text = "<p>Guten <b>Tag</b></p> oder <1>Tag</1>";
+    for asks in [false, true] {
+        let (mut f, _) = app(&mail(""), "");
+        let reader = with_reader(&mut f);
+        f.connect_to("<1>main</1");
+        // What the selection has is none of its business.
+        f.desktop.lock().unwrap().selection_html = Some("<p>Guten <b>Tag</b></p>".into());
+        f.app.cfg.ui.confirm_size_threshold = text.len() - usize::from(asks);
+        read_screen(&mut f, &reader, text, false);
+        f.app.dispatch(&ctx(), 1);
+        if asks {
+            let AppState::ConfirmingSize { char_count, .. } = f.app.app_state else {
+                panic!("{}", f.state());
+            };
+            assert_eq!(char_count, text.len());
+            f.app
+                .apply_size_confirm(&ctx(), SizeConfirmOutcome::Confirm);
+        }
+        let AppState::Translating { job, .. } = &f.app.app_state else {
+            panic!("{}", f.state());
+        };
+        assert!(job.markup.is_none() && !job.misses_formatting);
+        settle(&mut f.app);
+        assert_eq!(f.texts(), [text]);
+        assert!(!f.sent()[0].system.contains("numbered tags"));
+        assert_eq!(f.clipboard().as_deref(), Some("done by <1>main</1"));
+        assert_eq!(f.desktop.lock().unwrap().html, None);
+    }
 }
 
 #[test]

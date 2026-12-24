@@ -544,8 +544,6 @@ pub struct PickerRow {
     pub destination: Option<RowDestination>,
     /// It can't run; the sentence that says why.
     pub blocked: Option<String>,
-    /// The memory has a translation of the text: nothing is sent.
-    pub saved: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1025,7 +1023,6 @@ impl Actions {
                 .ok()
                 .and_then(|p| row_destination(&p.cfg.provider, &cfg.provider)),
             blocked: prepared.err().map(|e| e.to_string()),
-            saved: false,
         }
     }
 }

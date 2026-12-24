@@ -15,6 +15,8 @@ use crate::scan::{digit, is_cjk, is_word, line_ranges};
 use crate::spans::{self, Often};
 use crate::translator::Action;
 
+pub(crate) mod solved;
+
 /// How much of a result can be compared with its source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Level {
@@ -206,8 +208,10 @@ impl Checked {
 
     fn not_translated(&mut self, masked: &str, units: &Units<'_>, from: &str) {
         let source = CopiedWords::of(masked);
+        // A line alone doesn't show that it is in a code block.
+        let output = spans::mask(units.output_text);
         for (i, unit) in units.output.iter().enumerate() {
-            if source.make_up(&spans::mask(unit), from) {
+            if source.make_up(&output[place(unit, units.output_text)], from) {
                 // Copied text begins like its source.
                 let paragraph = if units.source.len() == units.output.len() {
                     units.source[i]
@@ -352,9 +356,7 @@ impl<'a> Units<'a> {
 
     /// Where the source's unit `i` is in the source.
     fn range(&self, i: usize) -> Range<usize> {
-        let unit = self.source[i];
-        let start = unit.as_ptr() as usize - self.source_text.as_ptr() as usize;
-        start..start + unit.len()
+        place(self.source[i], self.source_text)
     }
 
     /// The source's unit around this place.
@@ -362,6 +364,12 @@ impl<'a> Units<'a> {
         let i = (0..self.source.len()).find(|i| self.range(*i).contains(&place))?;
         Some(self.source[i])
     }
+}
+
+/// Where `unit`, a piece of `text`, is in it.
+fn place(unit: &str, text: &str) -> Range<usize> {
+    let start = unit.as_ptr() as usize - text.as_ptr() as usize;
+    start..start + unit.len()
 }
 
 /// The units of `text` as the checks count them if it came from `source`.
@@ -1082,6 +1090,12 @@ const MARKERS: [&str; 8] = [
     "<end_of_turn>",
 ];
 
+/// Whether a marker is from a model's chat format. The others are pieces of
+/// the numbered tags in a formatted text.
+pub(crate) fn is_of_chat(marker: &str) -> bool {
+    !markers(marker).is_empty()
+}
+
 fn markers(text: &str) -> Vec<&str> {
     let mut found: Vec<&str> = Vec::new();
     let starts = text.match_indices(['<', '[']);
@@ -1152,28 +1166,6 @@ impl Issue {
         matches!(self, Number(_) | Span(_) | Term { .. } | Marker(_))
     }
 
-    /// How often `text` has the number, the span or the term that a result
-    /// lacks, as a whole: 25 isn't in 1.250. Zero for everything else that
-    /// can be wrong with a result.
-    pub(crate) fn times_put_back(&self, text: &str, scope: &Scope<'_>) -> usize {
-        match self {
-            Self::Number(number) => {
-                let to = scope.target.as_deref().or(scope.source);
-                numbers::count(&spans::mask(text), number, [scope.source, to])
-            }
-            Self::Span(span) => spans::count(text, span),
-            Self::Term { source, target } => {
-                let entries = scope.terms.iter().filter(|entry| entry.source == *source);
-                let mut targets = entries
-                    .map(|entry| entry.target.as_str())
-                    .chain([&**target]);
-                let (folded, to) = (fold(text), scope.target.as_deref().unwrap_or_default());
-                usize::from(targets.any(|target| is_used(target, text, &folded, to)))
-            }
-            _ => 0,
-        }
-    }
-
     /// What the model is told when it is asked again.
     pub fn correction(&self) -> String {
         match self {
@@ -1187,6 +1179,9 @@ impl Issue {
             }
             Self::Term { source, target } => {
                 format!("Use \"{}\" for \"{}\".", quoted(target), quoted(source))
+            }
+            Self::Marker(marker) if !is_of_chat(marker) => {
+                "Write the numbered tags exactly like <1> and </1>.".into()
             }
             Self::Long
             | Self::Refusal

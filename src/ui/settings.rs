@@ -122,8 +122,6 @@ pub struct SettingsModel {
     /// "restart to apply" notice ([`restart_required`]). `None` (tests,
     /// defaults) falls back to `original`.
     pub running: Option<RunningState>,
-    /// The translation memory now. Its switch is in its own window.
-    pub memory: super::memory::Status,
     pub tab: SettingsTab,
     /// New API key, if the user typed one. Empty means "keep the key
     /// that's already stored".
@@ -481,7 +479,6 @@ pub enum SettingsOutcome {
     KeepStandardActions,
     /// "Edit base prompts…": the template editor, at this one.
     EditTemplates(crate::llm::templates::TemplateKind),
-    OpenMemory,
     /// "Get your API key" link.
     OpenProviderKeyUrl(&'static str),
 }
@@ -1028,7 +1025,7 @@ fn draw_page(
                 SettingsTab::Provider => draw_provider_tab(ui, f, model, outcome),
                 SettingsTab::Actions => actions::draw(ui, f, model, outcome),
                 SettingsTab::Hotkeys => draw_hotkeys_tab(ui, f, model),
-                SettingsTab::Behavior => draw_behavior_tab(ui, f, model, outcome),
+                SettingsTab::Behavior => draw_behavior_tab(ui, f, model),
                 SettingsTab::Appearance => draw_appearance_tab(ui, f, model),
             }
         });
@@ -1593,6 +1590,8 @@ struct HotkeyFields<'a> {
     key_id: egui::Id,
 }
 
+const COPY_DELAY: &str = "Used only in apps where the selection has to be copied.";
+
 fn draw_hotkeys_tab(ui: &mut egui::Ui, f: Form, model: &mut SettingsModel) {
     let problems = card_problems(&model.cfg);
     let origin = crate::ui::prompt::destination(&model.cfg).origin;
@@ -1647,7 +1646,7 @@ fn draw_hotkeys_tab(ui: &mut egui::Ui, f: Form, model: &mut SettingsModel) {
         },
         &p2,
         |ui| {
-            f.row(ui, "Copy delay", None, |ui| {
+            f.row(ui, "Copy delay", Some(COPY_DELAY), |ui| {
                 ui.add(
                     egui::DragValue::new(&mut hs.copy_delay_ms)
                         .range(0..=2000)
@@ -1676,7 +1675,7 @@ fn draw_hotkeys_tab(ui: &mut egui::Ui, f: Form, model: &mut SettingsModel) {
         },
         &p3,
         |ui| {
-            f.row(ui, "Copy delay", None, |ui| {
+            f.row(ui, "Copy delay", Some(COPY_DELAY), |ui| {
                 ui.add(
                     egui::DragValue::new(&mut hr.copy_delay_ms)
                         .range(0..=2000)
@@ -1862,12 +1861,7 @@ fn option_checkbox(ui: &mut egui::Ui, modifier: &str, option: &mut bool) {
     }
 }
 
-fn draw_behavior_tab(
-    ui: &mut egui::Ui,
-    f: Form,
-    model: &mut SettingsModel,
-    outcome: &mut Option<SettingsOutcome>,
-) {
+fn draw_behavior_tab(ui: &mut egui::Ui, f: Form, model: &mut SettingsModel) {
     section(ui, true, "Prompt window", None);
     f.row(
         ui,
@@ -1955,37 +1949,6 @@ fn draw_behavior_tab(
         "Confirm before clearing all history",
         None,
     );
-    if let (false, super::memory::Status::On { stored }) =
-        (model.cfg.history.enabled, &model.memory)
-    {
-        let still = format!("Translation memory is still on ({stored} stored).");
-        note(ui, Tone::Neutral, &still);
-    }
-
-    section(
-        ui,
-        false,
-        "Translation memory",
-        Some(
-            "Keeps the texts you copy from Review with their translations, encrypted, if \
-             you turn it on.",
-        ),
-    );
-    let open = f.row_plain(ui, "", None, |ui| {
-        let ink = theme::palette(ui).ink;
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = space::M;
-            let now = text::body(model.memory.summary()).color(ink);
-            ui.add(egui::Label::new(now).selectable(false));
-            widgets::button(ui, Kind::Secondary, "Open translation memory…", None)
-        })
-        .inner
-    });
-    if open.clicked() {
-        if let Some(leave) = request_leave(model, SettingsOutcome::OpenMemory) {
-            *outcome = Some(leave);
-        }
-    }
 
     section(
         ui,

@@ -18,7 +18,6 @@ use crate::error::TranslateError;
 use crate::glossary::Glossary;
 use crate::llm::templates::{TemplateContext, TemplateKind, Templates};
 use crate::llm::LlmProvider;
-use crate::memory::ExampleSource;
 use crate::spans;
 
 mod job;
@@ -54,7 +53,6 @@ pub struct Translator<'a> {
     templates: &'a Templates,
     glossary: &'a Glossary,
     quiet: QuietTerms,
-    examples: Option<&'a dyn ExampleSource>,
     pauses: run::Pauses,
 }
 
@@ -90,7 +88,6 @@ impl<'a> Translator<'a> {
             templates,
             glossary,
             quiet: QuietTerms::new(),
-            examples: None,
             pauses: run::Pauses::default(),
         }
     }
@@ -99,12 +96,6 @@ impl<'a> Translator<'a> {
     /// use them.
     pub fn with_quiet_terms(mut self, quiet: QuietTerms) -> Self {
         self.quiet = quiet;
-        self
-    }
-
-    /// Show the model how the user corrected similar sentences.
-    pub fn with_examples(mut self, examples: &'a dyn ExampleSource) -> Self {
-        self.examples = Some(examples);
         self
     }
 
@@ -122,7 +113,7 @@ impl<'a> Translator<'a> {
         clipboard_text: &str,
     ) -> Result<String, TranslateError> {
         let result = self
-            .run(action, clipboard_text, &JobParts::default())
+            .run(action, clipboard_text, None, &JobParts::default())
             .await?;
         if !result.findings.is_empty() {
             let findings = result.findings.len();
@@ -160,27 +151,6 @@ impl<'a> Translator<'a> {
         }
         Ok(inputs)
     }
-}
-
-/// White space, and what Unicode calls `Default_Ignorable_Code_Point`: spaces
-/// without a width, joiners, marks for the direction, fillers.
-fn shows_nothing(c: char) -> bool {
-    c.is_whitespace()
-        || c.is_control()
-        || matches!(c,
-            '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}'
-            | '\u{180b}'..='\u{180f}'
-            | '\u{200b}'..='\u{200f}'
-            | '\u{202a}'..='\u{202e}'
-            | '\u{2060}'..='\u{206f}'
-            | '\u{3164}'
-            | '\u{fe00}'..='\u{fe0f}'
-            | '\u{feff}' | '\u{ffa0}'
-            | '\u{fff0}'..='\u{fff8}'
-            | '\u{1bca0}'..='\u{1bca3}'
-            | '\u{1d173}'..='\u{1d17a}'
-            | '\u{e0000}'..='\u{e0fff}'
-        )
 }
 
 // ---------------------------------------------------------------------------

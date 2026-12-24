@@ -12,7 +12,6 @@
 
 mod changes;
 mod height;
-mod memory;
 mod place;
 mod tools;
 
@@ -23,7 +22,6 @@ use egui::{Context, Id, Stroke};
 
 pub use changes::Changes;
 pub use height::{source_open, wanted_height, WIDTH};
-pub use memory::{memory_seen, MemoryRow, Says, Seen};
 pub use tools::{Next, Refine, Refinement, Tools, Typed};
 
 use height::{divide, keep_height, source_open_id, Rows, CARD_FRAME};
@@ -59,8 +57,6 @@ pub struct ResultModel {
     pub item_id: u64,
     /// The buttons that work on the result. An original has none.
     pub tools: Option<Tools>,
-    /// What the translation memory does with the text.
-    pub memory: MemoryRow,
 }
 
 /// Banner text for a failed clipboard write (spec §4.4, B7).
@@ -70,6 +66,10 @@ pub const COPY_FAILED: &str =
 /// Banner text when an automatic copy was skipped because the clipboard
 /// changed after the source was captured (spec §5).
 pub const CLIPBOARD_CHANGED: &str = "You copied something else meanwhile — result held";
+
+/// Under a text whose source had formatting that Copy doesn't bring back: the
+/// first of these that fits.
+const COPIES_PLAIN: [&str; 2] = ["Copies without formatting", "No formatting"];
 
 /// Banner over the text that an unconfirmed replacement was made from.
 pub const BEFORE_REPLACEMENT: &str = "This is the text before the last replacement.";
@@ -92,14 +92,6 @@ pub enum ResultOutcome {
     Refine(Refinement),
     /// Close the banner.
     CloseNotice,
-    /// Whether to remember the text when it is copied.
-    Remember(bool),
-    /// Send the source of a saved translation after all.
-    TranslateAgain,
-    /// Open the question whether to remember texts.
-    AskAboutMemory,
-    /// The answer to it.
-    TurnMemoryOn(bool),
 }
 
 fn copy_enabled_id() -> Id {
@@ -142,13 +134,14 @@ pub fn draw(ui: &mut egui::Ui, model: &mut ResultModel) -> Option<ResultOutcome>
             .data_mut(|d| d.insert_temp(tools_shown_id(), rows.tools));
         let editing = model.tools.as_ref().is_some_and(|t| t.editing.is_some());
         let waits = model.tools.as_ref().is_some_and(|t| t.waits);
+        let enter_waits = model.tools.as_ref().is_some_and(|t| t.enter_waits);
         let has_tools = rows.tools != Shown::None;
         // The last ones go when there is no room.
         let hints: &[widgets::Hint<'_>] = if editing {
             &[("Esc", "done"), ("Cmd+Enter", "copy")]
-        } else if waits && model.check.is_some() && !has_tools {
+        } else if enter_waits && !has_tools {
             &[("Enter", "after a pause"), ("Esc", "later")]
-        } else if waits && model.check.is_some() {
+        } else if enter_waits {
             &[
                 ("Enter", "after a pause"),
                 ("A–Z", "after a pause"),
@@ -188,9 +181,12 @@ pub fn draw(ui: &mut egui::Ui, model: &mut ResultModel) -> Option<ResultOutcome>
         );
         clicked = clicked.or(tool);
     });
-    match model.memory.question {
-        true => model.memory.ask(ui.ctx()),
-        false => clicked,
+    clicked
+}
+
+impl ResultModel {
+    fn is_plain(&self) -> bool {
+        self.tools.as_ref().is_some_and(|tools| tools.is_plain)
     }
 }
 
@@ -231,17 +227,7 @@ fn body(ui: &mut egui::Ui, model: &mut ResultModel, rows: Rows) -> Option<Result
             }
             announce(ui, model, rows);
             card(ui, model, rows);
-            let mut seen = Seen {
-                line: rows.memory,
-                tick: rows.memory && model.memory.has_long_tick(),
-            };
-            if rows.memory {
-                let address = model.tools.as_ref().filter(|_| rows.tools == Shown::All);
-                let address = address.and_then(Tools::address);
-                clicked = clicked.or(model.memory.draw(ui, address));
-            }
             if !rows.source_row {
-                memory::keep_seen(ui.ctx(), seen);
                 return;
             }
             let mut open = source_open(ui.ctx());
@@ -274,37 +260,35 @@ fn body(ui: &mut egui::Ui, model: &mut ResultModel, rows: Rows) -> Option<Result
                 let note = model.tools.as_ref().filter(|tools| {
                     rows.tools == Shown::All && tools.needs_room_for_note(ui.ctx(), full_width)
                 });
-                if model.memory.needs_short_tick(rows.memory) {
-                    // The address of a request can be shortened, but not left
-                    // out.
-                    let least = note.map_or(0.0, |_| tools::LEAST_NOTE);
-                    let width = MemoryRow::short_tick_width(ui.ctx()) + least;
-                    if width <= ui.available_width() {
-                        clicked = clicked.or(model.memory.draw_short_tick(ui));
-                        seen.tick = true;
-                    }
-                }
-                if let Some(tools) = note {
-                    tools.note(ui);
-                    return toggle.id;
-                }
-                let count = format!(
-                    "{} → {} chars",
-                    model.source_char_count,
-                    model.result_text.chars().count()
-                );
-                let font = egui::FontId::proportional(size::CAPTION);
-                let count = ui.painter().layout_no_wrap(count, font, p.ink_3);
+                let about: &[String] = if model.is_plain() {
+                    &COPIES_PLAIN.map(String::from)
+                } else if note.is_none() {
+                    let now = model.result_text.chars().count();
+                    &[format!("{} → {now} chars", model.source_char_count)]
+                } else {
+                    &[]
+                };
                 // In a narrow window it goes: overflowing, it would switch
-                // Copy off.
-                if count.size().x <= ui.available_width() {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.add(egui::Label::new(count).selectable(false));
-                    });
-                }
+                // Copy off, and the address is more important.
+                let beside = note.map_or(0.0, |tools| space::M + tools.note_width(ui.ctx()));
+                let room = ui.available_width() - beside;
+                let font = egui::FontId::proportional(size::CAPTION);
+                let mut about = about.iter().map(|about| {
+                    let about = about.clone();
+                    ui.painter().layout_no_wrap(about, font.clone(), p.ink_3)
+                });
+                let about = about.find(|about| about.size().x <= room);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if let Some(about) = about {
+                        ui.add(egui::Label::new(about).selectable(false));
+                    }
+                    if let Some(tools) = note {
+                        ui.add_space(space::M - space::S);
+                        tools.note(ui);
+                    }
+                });
                 toggle.id
             });
-            memory::keep_seen(ui.ctx(), seen);
             let toggle = toggle.inner;
             // Opened just now, it gets its room in the next pass.
             let source = (open && rows.source > 0.0).then(|| {
@@ -384,11 +368,15 @@ fn announce(ui: &mut egui::Ui, model: &ResultModel, rows: Rows) {
         let shown = changes.shown(ui.ctx(), &model.result_text);
         status.push_str(&format!(", {}", shown.heading));
     }
+    if tools.is_plain {
+        status.push_str(", copies without formatting");
+    }
     say(ui, "status", &status);
     if tools.waits {
-        let waits = match &model.check {
-            Some(_) => "Enter and letters work after a pause",
-            None => "Letters work after a pause",
+        let waits = if tools.enter_waits {
+            "Enter and letters work after a pause"
+        } else {
+            "Letters work after a pause"
         };
         say(ui, "waits", waits);
     }
@@ -573,7 +561,6 @@ mod tests {
             original: false,
             tools: None,
             check: None,
-            memory: Default::default(),
         };
         let mut harness = Harness::builder()
             .with_context_setup(crate::ui::theme::install)
@@ -667,7 +654,6 @@ mod tests {
             original: false,
             tools: None,
             check: None,
-            memory: Default::default(),
         }
     }
 

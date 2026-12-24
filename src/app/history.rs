@@ -144,7 +144,6 @@ impl super::ClipApp {
         // committed it) puts its row back with the reason.
         self.restore_failed_history_delete(&mut model);
         self.sync_undo(&mut model);
-        model.in_memory = self.memory.status().stored();
         if let Some(pending) = &self.history_pending_delete {
             // Wake when the toast expires so the delete commits on time.
             ctx.request_repaint_after(pending.deadline.saturating_duration_since(Instant::now()));
@@ -451,7 +450,7 @@ impl super::ClipApp {
         }
     }
 
-    pub(super) fn dismiss_history_to_idle(&mut self, ctx: &egui::Context) {
+    fn dismiss_history_to_idle(&mut self, ctx: &egui::Context) {
         // No resize here: the editor keeps its (user-resized) size while
         // hidden; the next transient state sends its own size and chrome
         // (`app/window.rs`).

@@ -24,8 +24,14 @@ pub(super) struct Typing {
     after_pause: Option<bool>,
     /// A text field takes the letters: they do what they are for.
     in_field: bool,
+    /// When the last key came that did nothing here.
+    last_key: Option<Instant>,
+    /// Whether the first key of the last batch came right behind another.
+    goes_on: bool,
     /// A letter that has a button did nothing.
     held_back: bool,
+    /// Nor did Enter.
+    enter_held_back: bool,
     /// Nobody has seen the text yet that comes on screen next.
     another_text: bool,
     /// The user went to another version, and no other key was pressed since:
@@ -40,6 +46,7 @@ const SWITCH: Key = Key::B;
 impl Typing {
     pub(super) fn new_batch(&mut self) {
         self.after_pause = None;
+        self.goes_on = false;
     }
 
     /// What the user did, if it wasn't dropped.
@@ -55,6 +62,7 @@ impl Typing {
             // often come right before Enter.
             _ if is_key_press(event) && self.until.is_some_and(|until| now < until) => {
                 self.until = self.until.max(Some(now + PAUSE));
+                self.last_key = Some(now);
                 return;
             }
             _ => return,
@@ -63,9 +71,13 @@ impl Typing {
             self.switched &= *key == SWITCH;
         }
         let paused = self.switched || self.until.is_none_or(|until| now >= until);
-        self.after_pause.get_or_insert(paused);
+        if self.after_pause.is_none() {
+            self.after_pause = Some(paused);
+            self.goes_on = self.last_key.is_some_and(|last| now < last + PAUSE);
+        }
+        self.last_key = Some(now);
         if paused {
-            self.held_back = false;
+            (self.held_back, self.enter_held_back) = (false, false);
         }
         self.until = self.until.max(Some(now + pause));
     }
@@ -98,14 +110,22 @@ impl Typing {
     /// What the user pressed did something: it was meant for this window.
     pub(super) fn acted(&mut self) {
         if self.after_pause.is_some() {
-            self.until = None;
-            self.held_back = false;
+            (self.until, self.last_key) = (None, None);
+            (self.held_back, self.enter_held_back) = (false, false);
         }
     }
 
     /// End of a pass: whether a text field has the focus.
     pub(super) fn set_in_field(&mut self, in_field: bool) {
         self.in_field = in_field;
+        if in_field {
+            self.last_key = None;
+        }
+    }
+
+    /// The last key pressed the button that has the focus.
+    pub(super) fn pressed_button(&mut self) {
+        self.last_key = None;
     }
 
     /// Whether the first key of the last batch may do what it does here. If
@@ -116,10 +136,21 @@ impl Typing {
         acts
     }
 
-    /// Another key than the first one of the last batch would have done
-    /// something.
-    pub(super) fn hold_back(&mut self) {
-        self.held_back = true;
+    /// Whether the first key of the last batch belongs to what somebody
+    /// types. Unlike [`Self::lets_act`], this doesn't ask how long the text
+    /// has been on screen: who waited for it may press Enter at once.
+    pub(super) fn goes_on(&self) -> bool {
+        self.goes_on
+    }
+
+    /// Enter would have done something, but the user is typing.
+    pub(super) fn hold_back_enter(&mut self) {
+        (self.held_back, self.enter_held_back) = (true, true);
+    }
+
+    /// Whether [`Self::held_back`] is about Enter, too.
+    pub(super) fn is_enter_held_back(&self) -> bool {
+        self.enter_held_back
     }
 
     /// For how long letters still do nothing, if one was pressed that would
@@ -194,6 +225,41 @@ mod tests {
                 assert_eq!(keys.press(wait, Key::S, "s"), acts, "{key:?} {wait}");
             }
         }
+    }
+
+    /// Enter asks only this: a text that has just appeared doesn't matter.
+    #[test]
+    fn a_key_right_behind_another_goes_on() {
+        let mut keys = Keyboard::new();
+        keys.typing.another_text();
+        keys.typing.text_on_screen(keys.at(0));
+        keys.press(10, Key::Enter, "");
+        assert!(!keys.typing.goes_on(), "the first key");
+        for (ms, goes_on) in [(400, true), (899, true), (1_399, false), (1_800, true)] {
+            keys.press(ms, Key::Enter, "");
+            assert_eq!(keys.typing.goes_on(), goes_on, "{ms}");
+        }
+        // Not behind a key that did something, or one to read with.
+        keys.typing.acted();
+        keys.press(1_900, Key::ArrowDown, "");
+        keys.press(1_950, Key::Enter, "");
+        assert!(!keys.typing.goes_on());
+        // But an arrow key in the middle of it is no reading.
+        keys.press(2_300, Key::ArrowUp, "");
+        keys.press(2_700, Key::Enter, "");
+        assert!(keys.typing.goes_on());
+        // A batch without a key goes on with nothing.
+        keys.typing.new_batch();
+        assert!(!keys.typing.goes_on());
+        // What a button or a text field took was meant for it.
+        keys.typing.pressed_button();
+        keys.press(2_800, Key::Enter, "");
+        assert!(!keys.typing.goes_on());
+        keys.typing.set_in_field(true);
+        keys.press(2_900, Key::X, "x");
+        keys.typing.set_in_field(false);
+        keys.press(3_000, Key::Enter, "");
+        assert!(!keys.typing.goes_on());
     }
 
     #[test]

@@ -206,9 +206,9 @@ pub(crate) fn sentences(text: &str) -> usize {
 }
 
 /// Ends of a sentence that need no white space after them.
-pub(crate) const FULL_STOPS: [char; 3] = ['。', '！', '？'];
+const FULL_STOPS: [char; 3] = ['。', '！', '？'];
 /// Marks that may follow the end of a sentence.
-pub(crate) const CLOSING: &str = "\"'”’“‘»«›‹)]」』》】）*_";
+const CLOSING: &str = "\"'”’“‘»«›‹)]」』》】）*_";
 
 fn kind_of_gap(text: &str, gap: &Range<usize>, wrapped: bool) -> Kind {
     let bytes = text[gap.clone()].as_bytes();
@@ -237,7 +237,7 @@ fn kind_of_gap(text: &str, gap: &Range<usize>, wrapped: bool) -> Kind {
 
 /// Whether white space between the two is the end of a sentence. Not after
 /// "z. B." or "24.", and not before a lower-case word or a digit.
-pub(crate) fn ends_sentence(before: &str, after: &str) -> bool {
+fn ends_sentence(before: &str, after: &str) -> bool {
     let sentence = before.trim_end_matches(|c| CLOSING.contains(c));
     let mut last = sentence.chars().rev();
     let ended = match last.next() {

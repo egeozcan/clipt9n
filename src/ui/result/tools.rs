@@ -35,6 +35,10 @@ pub struct Tools {
     pub switches_to_next: bool,
     /// Letters do nothing for a moment: somebody is typing.
     pub waits: bool,
+    /// Nor does Enter.
+    pub enter_waits: bool,
+    /// The source had formatting, and the text on screen is without it.
+    pub is_plain: bool,
 }
 
 /// A change that the service makes to the text on screen.
@@ -84,8 +88,6 @@ pub enum Typed {
 }
 
 const PREVIOUS: &str = "Previous version";
-/// Room for a shortened [`Tools::note`].
-pub(super) const LEAST_NOTE: f32 = 150.0;
 
 struct Entry {
     id: Id,
@@ -259,15 +261,7 @@ impl Tools {
         }
     }
 
-    /// Where requests go, if they can be made.
-    pub(super) fn address(&self) -> Option<&str> {
-        match &self.refine {
-            Refine::To(origin) => Some(origin),
-            Refine::Off(_) => None,
-        }
-    }
-
-    fn note_width(&self, ctx: &Context) -> f32 {
+    pub(super) fn note_width(&self, ctx: &Context) -> f32 {
         let (before, rest) = self.note_text();
         let (font, color) = (FontId::proportional(size::SMALL), egui::Color32::WHITE);
         let text = ctx.fonts_mut(|f| f.layout_no_wrap(format!("{before}{rest}"), font, color));

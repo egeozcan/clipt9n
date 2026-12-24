@@ -89,7 +89,6 @@ impl FrameInsets {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum EditorKind {
     History,
-    Memory,
     Settings,
     Glossary,
     Templates,
@@ -101,7 +100,6 @@ impl EditorKind {
     pub(super) fn initial_size(self) -> Vec2 {
         match self {
             EditorKind::History => Vec2::new(720.0, 580.0),
-            EditorKind::Memory => Vec2::new(720.0, 640.0),
             EditorKind::Settings => Vec2::new(700.0, 640.0),
             EditorKind::Glossary => Vec2::new(720.0, 600.0),
             EditorKind::Templates => Vec2::new(780.0, 640.0),
@@ -113,7 +111,6 @@ impl EditorKind {
     pub(super) fn title(self) -> &'static str {
         match self {
             EditorKind::History => "clipt9n History",
-            EditorKind::Memory => "clipt9n Translation Memory",
             EditorKind::Settings => "clipt9n Settings",
             EditorKind::Glossary => "clipt9n Glossary",
             EditorKind::Templates => "clipt9n Prompt Templates",
@@ -124,7 +121,6 @@ impl EditorKind {
     pub(super) fn of(state: &AppState) -> Option<Self> {
         match state {
             AppState::ShowingHistory { .. } => Some(EditorKind::History),
-            AppState::ShowingMemory { .. } => Some(EditorKind::Memory),
             AppState::Settings { .. } => Some(EditorKind::Settings),
             AppState::ShowingGlossary { .. } => Some(EditorKind::Glossary),
             AppState::ShowingTemplates { .. } => Some(EditorKind::Templates),
@@ -504,7 +500,6 @@ impl super::ClipApp {
                 Want::Transient(crate::ui::tray_modal::TRAY_HIDE_MODAL_SIZE)
             }
             AppState::ShowingHistory { .. }
-            | AppState::ShowingMemory { .. }
             | AppState::ShowingGlossary { .. }
             | AppState::ShowingTemplates { .. }
             | AppState::SetupWizard { .. }
@@ -682,8 +677,6 @@ impl super::ClipApp {
         // A job still retrying must not send anything after Quit.
         self.abort_job();
         self.screen.quit();
-        self.finish_learning();
-        self.memory.close();
         self.quitting = true;
         ctx.send_viewport_cmd(ViewportCommand::Close);
     }
