@@ -156,8 +156,15 @@ impl super::ClipApp {
             CapturePurpose::Replace,
             self.cfg.hotkey.replace.copy_delay_ms,
         ) {
-            // Not known to be selected now: the user sees it first.
-            Ok(snapshot) if snapshot.last_highlighted => self.open_picker_with(ctx, snapshot),
+            // Not known to be selected now: the user sees it first, and
+            // Enter does what this shortcut would have done.
+            Ok(snapshot) if snapshot.last_highlighted => {
+                let slot = pure::inline_slot(self.state.last_slot, &self.cfg);
+                self.open_picker_with(ctx, snapshot);
+                let id = usize::from(slot).checked_sub(1);
+                let id = id.and_then(|i| crate::actions::STANDARD_IDS.get(i));
+                self.picker_focus = id.and_then(|id| self.row_of(id));
+            }
             Ok(snapshot) => {
                 let slot = pure::inline_slot(self.state.last_slot, &self.cfg);
                 let run = self.standard_run(slot);
@@ -179,8 +186,12 @@ impl super::ClipApp {
                             action_label,
                             overlay_label,
                         };
+                        // The result of a long text is only copied, as after
+                        // the picker.
+                        let long = pure::requires_size_confirm(&snapshot.selected_text, &self.cfg);
                         let job = Job {
                             replaces: true,
+                            review: long && self.prompt_model.review,
                             ..Job::new(run, request, snapshot.selected_text, mark)
                         };
                         self.send_selection(ctx, job, snapshot.target);
