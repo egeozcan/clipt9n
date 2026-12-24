@@ -14,23 +14,23 @@ use super::flow_tests::{
 use super::held::{HeldKind, HeldWork};
 use super::test_support::FakeDesktop;
 use super::{AppState, ClipApp};
-use crate::history::store::{History, QueryFilter};
+use crate::history::store::{History, HistoryEntry, QueryFilter};
 use crate::ui::held::HeldListOutcome;
 
 /// Review on screen for a result of `Hallo`.
-struct Review {
+pub(super) struct Review {
     _dir: tempfile::TempDir,
-    app: ClipApp,
-    desktop: Arc<Mutex<FakeDesktop>>,
-    ctx: egui::Context,
+    pub(super) app: ClipApp,
+    pub(super) desktop: Arc<Mutex<FakeDesktop>>,
+    pub(super) ctx: egui::Context,
 }
 
 impl Review {
-    fn of(result: &str) -> Self {
+    pub(super) fn of(result: &str) -> Self {
         Self::of_job(job("Hallo", true), result)
     }
 
-    fn of_job(job: super::held::Job, result: &str) -> Self {
+    pub(super) fn of_job(job: super::held::Job, result: &str) -> Self {
         let (dir, mut app, desktop) = new_app();
         translating(&mut app, job, true);
         finish(&mut app, Ok(result.into()));
@@ -44,23 +44,23 @@ impl Review {
         review
     }
 
-    fn frame(&mut self, events: Vec<Event>) {
+    pub(super) fn frame(&mut self, events: Vec<Event>) {
         frame(&mut self.app, &self.ctx, events);
     }
 
     /// Press and release `key`, which writes `text`.
-    fn press(&mut self, key: Key, text: &str) {
+    pub(super) fn press(&mut self, key: Key, text: &str) {
         self.frame(down(key, None, Modifiers::NONE, text));
         self.frame(vec![key_event(key, false, Modifiers::NONE)]);
     }
 
     /// Press and release the key of a letter.
-    fn letter(&mut self, letter: char) {
+    pub(super) fn letter(&mut self, letter: char) {
         self.press(letter_key(letter), &letter.to_string());
     }
 
     /// As a keyboard does it, one frame per press and release.
-    fn write(&mut self, text: &str) {
+    pub(super) fn write(&mut self, text: &str) {
         for c in text.chars() {
             match c {
                 '\n' => self.press(Key::Enter, ""),
@@ -69,17 +69,17 @@ impl Review {
         }
     }
 
-    fn escape(&mut self) {
+    pub(super) fn escape(&mut self) {
         self.press(Key::Escape, "");
     }
 
-    fn command_enter(&mut self) {
+    pub(super) fn command_enter(&mut self) {
         self.frame(down(Key::Enter, None, Modifiers::COMMAND, ""));
         self.frame(vec![key_event(Key::Enter, false, Modifiers::COMMAND)]);
     }
 
     /// Click the control labelled `label`.
-    fn click(&mut self, label: &str) {
+    pub(super) fn click(&mut self, label: &str) {
         self.ctx.enable_accesskit();
         let mut input = egui::RawInput::default();
         self.app.preprocess_input(&mut input);
@@ -106,28 +106,36 @@ impl Review {
         self.frame(vec![button(false)]);
     }
 
-    fn item(&self) -> &HeldWork {
+    pub(super) fn item(&self) -> &HeldWork {
         match &self.app.app_state {
             AppState::ShowingResult { item, .. } => item,
             other => panic!("Review is gone: {}", other.label()),
         }
     }
 
-    fn text(&self) -> &str {
+    pub(super) fn text(&self) -> &str {
         self.item().text().unwrap()
     }
 
-    fn editing(&self) -> bool {
+    pub(super) fn editing(&self) -> bool {
         self.item().is_edited_now()
     }
 
     /// Whether what was changed is on screen instead of the text.
-    fn shows_changes(&self) -> bool {
+    pub(super) fn shows_changes(&self) -> bool {
         matches!(&self.item().kind, HeldKind::Result { draft, .. } if draft.changes)
     }
 
     /// What a screen reader finds in the window.
-    fn labels(&mut self) -> Vec<String> {
+    pub(super) fn labels(&mut self) -> Vec<String> {
+        self.nodes(|node| node.label().or(node.value()))
+    }
+
+    pub(super) fn descriptions(&mut self) -> Vec<String> {
+        self.nodes(|node| node.description())
+    }
+
+    fn nodes(&mut self, read: impl Fn(&egui::accesskit::Node) -> Option<&str>) -> Vec<String> {
         self.ctx.enable_accesskit();
         let mut input = egui::RawInput::default();
         self.app.preprocess_input(&mut input);
@@ -136,21 +144,45 @@ impl Review {
         let nodes = output.platform_output.accesskit_update.unwrap().nodes;
         nodes
             .iter()
-            .filter_map(|(_, node)| node.label().or(node.value()).map(String::from))
+            .filter_map(|(_, node)| read(node).map(String::from))
             .collect()
     }
 
-    fn copied(&self) -> Vec<String> {
+    pub(super) fn copied(&self) -> Vec<String> {
         self.desktop.lock().unwrap().writes.clone()
     }
 
+    /// Turn History on, in memory.
+    pub(super) fn keep_history(&mut self) -> Arc<History> {
+        let store = History::in_memory(zeroize::Zeroizing::new([7u8; 32])).unwrap();
+        let store = Arc::new(store);
+        self.app.history = Some(Arc::clone(&store));
+        self.app.history_disabled = Arc::default();
+        self.app.cfg.history.enabled = true;
+        store
+    }
+
+    /// What `store` has, once there is something.
+    pub(super) fn history(&mut self, store: &History) -> Vec<HistoryEntry> {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        loop {
+            let found = store.query(&QueryFilter::default(), 10).unwrap().entries;
+            if !found.is_empty() || Instant::now() > deadline {
+                return found;
+            }
+            // The insert runs on the app's runtime.
+            let wait = async { tokio::time::sleep(Duration::from_millis(5)).await };
+            self.app.runtime.block_on(wait);
+        }
+    }
+
     /// Every text that is still there.
-    fn all_texts(&self) -> Vec<String> {
+    pub(super) fn all_texts(&self) -> Vec<String> {
         all_texts(self.item())
     }
 }
 
-fn all_texts(item: &HeldWork) -> Vec<String> {
+pub(super) fn all_texts(item: &HeldWork) -> Vec<String> {
     let HeldKind::Result { text, draft, .. } = &item.kind else {
         panic!("not a result");
     };
@@ -158,12 +190,17 @@ fn all_texts(item: &HeldWork) -> Vec<String> {
     std::iter::once(text.clone()).chain(newer).collect()
 }
 
-fn letter_key(c: char) -> Key {
+pub(super) fn letter_key(c: char) -> Key {
     Key::from_name(&c.to_ascii_uppercase().to_string()).unwrap_or(Key::Space)
 }
 
 /// What a press sends: the key, and right behind it the text it writes.
-fn down(key: Key, physical_key: Option<Key>, modifiers: Modifiers, text: &str) -> Vec<Event> {
+pub(super) fn down(
+    key: Key,
+    physical_key: Option<Key>,
+    modifiers: Modifiers,
+    text: &str,
+) -> Vec<Event> {
     let mut events = vec![Event::Key {
         key,
         physical_key,
@@ -648,11 +685,7 @@ fn a_translation_has_no_changes_to_show() {
 fn history_stores_what_was_copied() {
     for later in [false, true] {
         let mut review = Review::of("Hello");
-        let store = History::in_memory(zeroize::Zeroizing::new([7u8; 32])).unwrap();
-        let store = Arc::new(store);
-        review.app.history = Some(Arc::clone(&store));
-        review.app.history_disabled = Arc::default();
-        review.app.cfg.history.enabled = true;
+        let store = review.keep_history();
         review.letter('e');
         review.write("x");
         if later {
@@ -674,16 +707,7 @@ fn history_stores_what_was_copied() {
         }
         assert_eq!(review.copied(), ["xHello"]);
 
-        let deadline = Instant::now() + Duration::from_secs(60);
-        let entries = loop {
-            let found = store.query(&QueryFilter::default(), 10).unwrap().entries;
-            if !found.is_empty() || Instant::now() > deadline {
-                break found;
-            }
-            // The insert runs on the app's runtime.
-            let wait = async { tokio::time::sleep(Duration::from_millis(5)).await };
-            review.app.runtime.block_on(wait);
-        };
+        let entries = review.history(&store);
         let results: Vec<_> = entries
             .iter()
             .map(|entry| entry.result.as_deref().map(String::as_str))

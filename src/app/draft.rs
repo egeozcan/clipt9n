@@ -24,6 +24,8 @@ pub(super) struct Draft {
     source_limit: Option<f32>,
     /// The text is open for editing.
     pub(super) editing: bool,
+    /// Why the service couldn't change the text, until the user goes on.
+    pub(super) failure: Option<String>,
     session: EditorSession,
 }
 
@@ -115,6 +117,13 @@ impl Draft {
         });
         self.shown = self.newer.len();
         self.left = None;
+    }
+
+    /// The service changed the shown text to `text`.
+    pub(super) fn refined(&mut self, text: String) {
+        self.push(text, true);
+        // The text is new to the user: it is there to be read.
+        self.changes = false;
     }
 
     /// Close the editor. An edit that was taken back leaves no version.

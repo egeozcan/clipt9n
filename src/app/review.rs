@@ -1,13 +1,27 @@
 //! The Review window: what its keys and buttons do to the result.
 
+use std::sync::Arc;
+
 use egui::{Event, Key};
 
-use super::held::{HeldKind, HeldWork};
+use super::held::{with_reason, HeldKind, HeldWork, Job, ProblemCause};
 use super::AppState;
-use crate::ui::result::{self, Changes, Next, ResultModel, ResultOutcome, Tools};
+use crate::actions;
+use crate::config::Config;
+use crate::error::TranslateError;
+use crate::glossary::Glossary;
+use crate::translator::Action;
+use crate::ui::result::{
+    self, Changes, Next, Refine, Refinement, ResultModel, ResultOutcome, Tools, COPY_FAILED,
+};
 use crate::ui::widgets;
 
-fn result_model(item: &HeldWork, banner: Option<String>) -> Option<ResultModel> {
+/// The longest text that the service changes in one step, by
+/// [`actions::weight`]: about four pages. The answer to more would be cut
+/// off or leave things out.
+const MAX_REFINED: usize = 6_000;
+
+fn result_model(item: &HeldWork, banner: Option<String>, refine: Refine) -> Option<ResultModel> {
     let tools = match &item.kind {
         HeldKind::Result { text, draft, .. } => Some(Tools {
             changes: draft
@@ -17,6 +31,7 @@ fn result_model(item: &HeldWork, banner: Option<String>) -> Option<ResultModel> 
                     mostly_from: limit,
                     open: draft.changes,
                 }),
+            refine,
             editing: draft.editing.then(|| draft.field_id()),
             version: draft.shown,
             edited_from: draft.edited_from(),
@@ -29,13 +44,17 @@ fn result_model(item: &HeldWork, banner: Option<String>) -> Option<ResultModel> 
         HeldKind::Original => None,
         HeldKind::Problem { .. } => return None,
     };
+    let failure = match &item.kind {
+        HeldKind::Result { draft, .. } => draft.failure.clone(),
+        _ => None,
+    };
     Some(ResultModel {
         original: tools.is_none(),
         result_text: item.text()?.to_string(),
         action_label: item.job.action_label.clone(),
         source_char_count: item.job.source_text.chars().count(),
         source_text: item.job.source_text.clone(),
-        banner,
+        banner: failure.or(banner),
         item_id: item.id,
         tools,
     })
@@ -59,7 +78,182 @@ fn early_key(ctx: &egui::Context, editing: bool) -> Option<ResultOutcome> {
     (editing && widgets::take_command_enter(ctx)).then_some(ResultOutcome::Copy)
 }
 
+/// Whether a request with `retry_of` changes the text of a result; else it
+/// retries a Problem, or is a new one.
+pub(super) fn refines(retry_of: Option<&HeldWork>) -> bool {
+    retry_of.is_some_and(|item| matches!(item.kind, HeldKind::Result { .. }))
+}
+
+/// The translations that the glossary asked for and the text still has.
+fn terms_to_keep(item: &HeldWork, glossary: &Glossary) -> Vec<String> {
+    let job = &item.job;
+    let now = item.text().unwrap_or_default().to_lowercase();
+    let mut terms: Vec<String> = Vec::new();
+    for entry in glossary.matching_entries(
+        &job.source_text,
+        job.detected_source_lang.as_deref(),
+        super::pure::target_lang_for(&job.action).as_deref(),
+        &job.cfg.glossary,
+    ) {
+        if now.contains(&entry.target.to_lowercase()) && !terms.contains(&entry.target) {
+            terms.push(entry.target.clone());
+        }
+    }
+    terms
+}
+
+/// The job that changes the text of `item`, sent over the connection of
+/// `cfg`. It is a Custom instruction for the text on screen: the source
+/// stays here.
+fn refine_job(
+    item: &HeldWork,
+    refinement: Refinement,
+    cfg: &Config,
+    terms: &[String],
+) -> Option<Job> {
+    let (preset, overlay_label) = match refinement {
+        Refinement::Shorter => (actions::SHORTEN, "Shortening…"),
+        Refinement::MoreFormal => (actions::MORE_FORMAL, "Making it more formal…"),
+    };
+    let mut instruction = preset.1.to_string();
+    if !terms.is_empty() {
+        instruction.push_str(&format!(" Keep these terms: {}.", terms.join(", ")));
+    }
+    // The glossary has terms of the source's language, which the result only
+    // has by chance.
+    let mut cfg = cfg.clone();
+    cfg.glossary.enabled = false;
+    let mut job = Job {
+        source_text: item.text()?.to_string(),
+        action: Action::Custom { instruction },
+        action_label: refinement.label().into(),
+        overlay_label: overlay_label.into(),
+        detected_source_lang: None,
+        review: true,
+        held_id: Some(item.id),
+        remember: false,
+        replaces: false,
+        ..item.job.clone()
+    };
+    job.route_over(Arc::new(cfg));
+    Some(job)
+}
+
+/// Why the service didn't change the text. Never holds any of it.
+fn failure_text(cause: &ProblemCause, origin: &str) -> String {
+    let why = match cause {
+        ProblemCause::Unreachable => format!("{origin} didn't answer"),
+        ProblemCause::KeyRejected => format!("{origin} rejected the API key"),
+        ProblemCause::KeyMissing => format!("there is no API key for {origin} yet"),
+        ProblemCause::NotFound => "model or endpoint not found".into(),
+        ProblemCause::RateLimited => "rate limited or out of credits".into(),
+        ProblemCause::Other { category, .. } => category.clone(),
+    };
+    format!("Couldn't change the text: {why}. Your text is unchanged.")
+}
+
 impl super::ClipApp {
+    /// The config that a change of `item`'s text runs with, or why it can't
+    /// be changed now.
+    fn refine_config(&self, item: &HeldWork) -> Result<Arc<Config>, String> {
+        let text = item.text().unwrap_or_default();
+        if text.trim().is_empty() {
+            return Err("There is no text".into());
+        }
+        if actions::weight(text) > MAX_REFINED {
+            return Err("Too long to change in one step".into());
+        }
+        let cfg = self.retry_config(&item.job)?;
+        if cfg.provider == self.cfg.provider && self.provider.is_none() {
+            return Err("No provider is set up".into());
+        }
+        Ok(cfg)
+    }
+
+    /// Send the text on screen to be changed. What is on screen now comes
+    /// back whatever happens.
+    fn refine(&mut self, ctx: &egui::Context, refinement: Refinement) {
+        // The second half of a double press: the first one was sent.
+        if self.sent_just_now() {
+            tracing::info!("refinement rate-limited");
+            return;
+        }
+        // Another copy of the app may have saved another address.
+        self.refresh_actions();
+        let AppState::ShowingResult { item, .. } = &mut self.app_state else {
+            return;
+        };
+        if let HeldKind::Result { text, draft, .. } = &mut item.kind {
+            draft.close_editor(text);
+            draft.failure = None;
+        }
+        let item = item.clone();
+        let Ok(cfg) = self.refine_config(&item) else {
+            return;
+        };
+        let terms = terms_to_keep(&item, &Glossary::read_shared(&self.glossary));
+        let Some(job) = refine_job(&item, refinement, &cfg, &terms) else {
+            return;
+        };
+        if let AppState::ShowingResult { item, banner } =
+            std::mem::replace(&mut self.app_state, AppState::Idle)
+        {
+            // The next Enter is for the text that comes back, also if the
+            // button had the focus.
+            ctx.memory_mut(|m| {
+                if let Some(button) = m.focused() {
+                    m.surrender_focus(button);
+                }
+            });
+            // Cancel brings the banner back, too.
+            let item = with_reason(item, banner);
+            self.submit_job(ctx, job, None, Some(Box::new(item)));
+        }
+    }
+
+    /// The service answered `job`, which was to change the text of `item`.
+    pub(super) fn finish_refinement(
+        &mut self,
+        ctx: &egui::Context,
+        mut item: HeldWork,
+        job: Job,
+        result: Result<String, TranslateError>,
+        visible: bool,
+    ) {
+        let HeldKind::Result { draft, reason, .. } = &mut item.kind else {
+            return;
+        };
+        match result {
+            Ok(text) => {
+                tracing::info!("result changed");
+                draft.refined(text);
+                // Nobody tried to copy the new text.
+                reason.take_if(|why| why == COPY_FAILED);
+                // The user agreed to send it there: not asked again.
+                (item.job.origin, item.job.connection) = (job.origin, job.connection);
+                self.present_or_hold(ctx, item, None, visible, "Result ready");
+            }
+            Err(e) => {
+                tracing::error!(category = %e.category(), "changing the result failed");
+                tracing::debug!(error = %e, "result change failure detail");
+                let cause = ProblemCause::from_error(&e);
+                let origin = actions::origin_label(&job.cfg.provider);
+                draft.failure = Some(failure_text(&cause, &origin));
+                if visible {
+                    self.show_item(item, None);
+                    return;
+                }
+                self.hold(item);
+                let body =
+                    crate::notify::failure_body(&job.action_label, &cause.notification_category());
+                if let Err(e) = crate::notify::held_work("Request failed", &body) {
+                    tracing::warn!(error = %e, "notification failed");
+                }
+                self.dismiss_to_idle(ctx);
+            }
+        }
+    }
+
     pub(super) fn update_showing_result(
         &mut self,
         ui: &mut egui::Ui,
@@ -67,7 +261,11 @@ impl super::ClipApp {
         banner: Option<String>,
     ) {
         let ctx = &ui.ctx().clone();
-        let Some(mut model) = result_model(&item, banner.clone()) else {
+        let refine = match self.refine_config(&item) {
+            Ok(cfg) => Refine::To(actions::origin_label(&cfg.provider)),
+            Err(why) => Refine::Off(why),
+        };
+        let Some(mut model) = result_model(&item, banner.clone(), refine) else {
             self.show_item(item, banner);
             return;
         };
@@ -127,6 +325,7 @@ impl super::ClipApp {
                 draft.close_editor(first);
                 draft.show(version);
             }),
+            ResultOutcome::Refine(refinement) => self.refine(ctx, refinement),
         }
     }
 
@@ -139,6 +338,7 @@ impl super::ClipApp {
     ) {
         if let AppState::ShowingResult { item, .. } = &mut self.app_state {
             if let HeldKind::Result { text, draft, .. } = &mut item.kind {
+                draft.failure = None;
                 change(draft, text);
             }
         }

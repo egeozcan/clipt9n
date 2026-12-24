@@ -540,6 +540,7 @@ fn render_transient_windows() {
         review: false,
         replaces: false,
         selection: false,
+        refines: false,
         large: true,
         origin_change: None,
         confirm_id: 0,
@@ -1156,7 +1157,8 @@ fn render_settings_glossary_templates() {
 
 /// The Review window with its tools, in every state.
 fn render_review() {
-    use ui::result::{Changes, Next, ResultModel, Tools};
+    use ui::result::{Changes, Next, Refine, ResultModel, Tools};
+    let refine = || Refine::To("api.anthropic.com".into());
     let base = ResultModel {
         result_text: "I went to the office yesterday, and the meeting was cancelled because \
                       nobody came. Can we meet on Thursday instead?"
@@ -1167,7 +1169,10 @@ fn render_review() {
                       becouse nobody have came. Can we meet on thursday instead?"
             .into(),
         item_id: 1,
-        tools: Some(Tools::default()),
+        tools: Some(Tools {
+            refine: refine(),
+            ..Default::default()
+        }),
         ..Default::default()
     };
     let field = egui::Id::unique("screenshot editor");
@@ -1185,6 +1190,7 @@ fn render_review() {
                 mostly_from: 0.8,
                 open,
             }),
+            refine: refine(),
             ..Default::default()
         }),
         ..base.clone()
@@ -1218,6 +1224,43 @@ fn render_review() {
         ),
         ("38_changes_none", changes(true, right, right)),
         (
+            "40_refined_went_back",
+            ResultModel {
+                tools: Some(Tools {
+                    version: 1,
+                    next: Some(Next::Service),
+                    switches_to_next: true,
+                    ..changes(true, wrong, right).tools.unwrap()
+                }),
+                ..base.clone()
+            },
+        ),
+        (
+            "41_refine_off",
+            with(Tools {
+                refine: Refine::Off("Too long to change in one step".into()),
+                ..Default::default()
+            }),
+        ),
+        (
+            "42_refine_failed",
+            ResultModel {
+                banner: Some(
+                    "Couldn't change the text: api.anthropic.com didn't answer. Your text is \
+                     unchanged."
+                        .into(),
+                ),
+                ..changes(true, wrong, right)
+            },
+        ),
+        (
+            "43_refine_elsewhere",
+            with(Tools {
+                refine: Refine::To("https://llm-gateway.intern.example.com:8443".into()),
+                ..Default::default()
+            }),
+        ),
+        (
             "39_changes_mostly",
             changes(
                 true,
@@ -1229,6 +1272,7 @@ fn render_review() {
             "31_review_edited",
             with(Tools {
                 version: 1,
+                refine: refine(),
                 ..Default::default()
             }),
         ),
@@ -1238,6 +1282,7 @@ fn render_review() {
                 version: 1,
                 next: Some(Next::User),
                 switches_to_next: true,
+                refine: refine(),
                 ..Default::default()
             }),
         ),
@@ -1246,6 +1291,7 @@ fn render_review() {
             with(Tools {
                 editing: Some(field),
                 version: 1,
+                refine: refine(),
                 ..Default::default()
             }),
         ),

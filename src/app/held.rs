@@ -62,8 +62,8 @@ pub(super) struct Job {
     /// request used: a 401 is a repair prompt only while this is still
     /// the running connection.
     pub(super) connection: crate::config::ConnectionId,
-    /// Set when this job retries a held Problem: its outcome takes the
-    /// Problem's place instead of becoming a new item.
+    /// Set when this job retries a held Problem or changes a result: its
+    /// outcome takes that item's place instead of becoming a new one.
     pub(super) held_id: Option<u64>,
     /// The action this ran ([`crate::actions::Entry::id`]): a retry uses
     /// the connection that action has by then.
@@ -125,7 +125,7 @@ impl Job {
     }
 
     /// Send over `cfg`'s connection from now on.
-    fn route_over(&mut self, cfg: Arc<Config>) {
+    pub(super) fn route_over(&mut self, cfg: Arc<Config>) {
         self.origin = origin_of(&cfg);
         self.connection = cfg.connection_id();
         self.cfg = cfg;
@@ -482,7 +482,7 @@ impl super::ClipApp {
     }
 
     /// Where a retry of `job` goes now, or why it can't.
-    fn retry_config(&self, job: &Job) -> Result<Arc<Config>, String> {
+    pub(super) fn retry_config(&self, job: &Job) -> Result<Arc<Config>, String> {
         self.actions
             .config_for_retry(&job.action_id, &job.action_label, &job.cfg, &self.cfg)
     }
@@ -969,7 +969,7 @@ impl super::ClipApp {
     /// Copy a Result or an Original. Success: notify, history (an Original
     /// is no result), hide. Failure: the Review window with the copy-failed
     /// banner (Copy stays enabled) — B7.
-    pub(super) fn copy_result(&mut self, ctx: &egui::Context, item: HeldWork) {
+    pub(super) fn copy_result(&mut self, ctx: &egui::Context, mut item: HeldWork) {
         let Some(text) = item.text() else {
             return;
         };
@@ -990,6 +990,9 @@ impl super::ClipApp {
             }
             Err(e) => {
                 tracing::error!(error = %e, "clipboard write failed; result kept for review");
+                if let HeldKind::Result { draft, .. } = &mut item.kind {
+                    draft.failure = None;
+                }
                 self.app_state = AppState::ShowingResult {
                     item,
                     banner: Some(COPY_FAILED.into()),
@@ -997,6 +1000,18 @@ impl super::ClipApp {
                 pure::reset_focus_loss_latch(&mut self.has_been_focused);
                 self.set_window_visible(ctx, true);
             }
+        }
+    }
+
+    /// The request that was to retry or change `item` was cancelled: a
+    /// result is back on screen as it was, if the window is; anything else
+    /// is held work again.
+    pub(super) fn put_back(&mut self, ctx: &egui::Context, item: HeldWork, visible: bool) {
+        if visible && matches!(item.kind, HeldKind::Result { .. }) {
+            self.show_item(item, None);
+        } else {
+            self.hold(item);
+            self.dismiss_to_idle(ctx);
         }
     }
 

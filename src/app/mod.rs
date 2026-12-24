@@ -28,6 +28,8 @@ mod late_focus;
 mod prompt;
 mod providers;
 mod pure;
+#[cfg(test)]
+mod refine_tests;
 mod replace;
 mod review;
 #[cfg(test)]
@@ -99,8 +101,9 @@ enum AppState {
         /// editor with the draft, blur doesn't dismiss, and the guard
         /// treats it as the user's open draft.
         custom_draft: Option<prompt_custom::CustomPromptModel>,
-        /// Set when the send retries a held Problem: Cancel / blur put the
-        /// Problem back into held work.
+        /// Set when the send retries a held Problem (Cancel / blur put it
+        /// back into held work) or changes a result (Cancel goes back to
+        /// Review, blur holds it).
         retry_of: Option<Box<held::HeldWork>>,
     },
     /// Translation in flight. `visible` is false after a blur hid the
@@ -110,7 +113,8 @@ enum AppState {
         job: held::Job,
         started_at: std::time::Instant,
         visible: bool,
-        /// The held Problem this job retries; restored on Cancel.
+        /// The held Problem this job retries, or the result whose text it
+        /// changes; restored on Cancel.
         retry_of: Option<Box<held::HeldWork>>,
     },
     /// Background translation for inline replacement. Runs hidden; a

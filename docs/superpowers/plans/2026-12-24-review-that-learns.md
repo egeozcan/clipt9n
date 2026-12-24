@@ -28,7 +28,7 @@ key that translated them.
 | Row | Content |
 |---|---|
 | Banner | as today; new: refinement failed |
-| Tools | `Changes  C` (a toggle, when there is something to compare) · `Edit  E` · `Shorter  S` · `More formal  F` · icon `Previous version` (tooltip and accessible name, key B). Tooltip of the refinements: `Sends this text to api.anthropic.com` |
+| Tools | `Changes  C` (a toggle, when there is something to compare) · `Edit  E` · `Shorter  S` · `More formal  F` · icon `Previous version` (tooltip and accessible name, key B). Tooltip and description of the refinements: `Sends this text to api.anthropic.com`; also at the end of the row where there is room: `Sends to api.anthropic.com`, or `→ api.anthropic.com` |
 | Memory | Part B, one line at most (3.1) |
 | Source | as today, with the character count at its right. If the row gets too narrow (416 pt), the count goes first |
 | Footer | Discard · Later · **Copy**. The hint leaves out `E edit` when the tools row is hidden |
@@ -78,13 +78,18 @@ For Fix grammar, Rewrite and Custom (against the source) and after a refinement 
 | Flagged result, edited | The checks run again 400 ms after the last key. Solved problems leave the banner; none are added. |
 | Formatted result (native-selection), edited or refined | Copies plain text; the Source row says `Copies without formatting`. |
 | `Shorter`, `More formal` | The usual progress window, one request, then Review with the new version. Cancel: Review as it was. |
-| Refinement failed | Review as it was, banner `Couldn't change the text: api.anthropic.com didn't answer. Your text is unchanged.` |
+| Refinement failed | Review as it was, banner `Couldn't change the text: api.anthropic.com didn't answer. Your text is unchanged.` It goes with the next edit, version or refinement. |
+| Refinement under way, another app gets focus or the window is closed | It goes on hidden. Then held work with the new version, or with the banner. |
+| Pressed twice, or held | One request. A press within 500 ms of the last one is ignored. |
+| The connection isn't the one that the result came from | The usual question, with both addresses, once. |
+| Its action and connection are gone, or there is no text | Both buttons are off, with the reason. |
 | Refining long text | The usual size question first. Over 6,000 weight both buttons are off: `Too long to change in one step`. |
 | `Original text` (native-selection) | No tools row and no memory line. |
 
 A refinement is an ordinary Custom job, so it needs no new request code. It sends the **current result, never the source**,
-with the preset instruction of your-own-actions, over the job's own connection (`Job.cfg`). If glossary entries matched the
-source, it adds `Keep these terms: case, due date.`
+with the preset instruction of your-own-actions, over the connection that a retry of the job would use. If glossary entries
+matched the source and the text still has their translations, it adds `Keep these terms: case, due date.`; the glossary itself
+is off, because its terms are in the other language.
 
 ### 2.4 Height: our rows never switch Copy off
 
@@ -389,7 +394,8 @@ pub struct Draft { pub newer: Vec<Version>, pub shown: usize, left: Option<usize
                    session: EditorSession }
 // `newer` only grows, except that an edit that was taken back leaves no version; 0 = the first result. Part B adds `remember: Option<bool>`: None = no tick was shown
 pub struct Version { pub text: String, pub made_from: usize, pub refined: bool }    // A6 adds findings and html
-// AppState::Translating and ConfirmingSize gain `refine_of: Option<Box<HeldWork>>`, handled like `retry_of`
+// Draft also has `failure: Option<String>`: why the last refinement didn't work.
+// A refinement carries its item in `retry_of` of AppState::Translating and ConfirmingSize; its kind tells the two apart.
 
 // src/ui/result.rs
 pub enum ResultOutcome { Copy, Later, Discard, Changes(bool), Edit(bool), Show(usize), Refine(Refinement) }
@@ -528,7 +534,7 @@ Each step compiles, lints and passes on its own. *Checked* = types needed from c
 | A1 | `diff.rs` with corpora | **none** |
 | A2 | `Draft` with versions, Edit, letters, arming, blur, History gets the copied text | **none** |
 | A3 | `Changes` | **none** |
-| A4 | Refinements as Custom jobs, `refine_of`, size question, glossary terms | **none** |
+| A4 | Refinements as Custom jobs, `retry_of`, size question, glossary terms | **none** |
 | A5 | `wanted_height`, giving way, the height test | **none**; `ResultModel.check` is one more banner text |
 | A6 | Checks after edits; `Version` keeps findings and, with native-selection, `html` | `Finding`, `Issue`, `Scope`, `check()`, `Output.findings` |
 | A7 | README, CHANGELOG, TESTING.md. **Release** | none |

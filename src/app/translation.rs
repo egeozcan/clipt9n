@@ -101,10 +101,7 @@ impl super::ClipApp {
                 model.notice = notice;
                 self.app_state = super::AppState::EnteringCustom { model };
             } else if let Some(item) = retry_of {
-                self.app_state = super::AppState::ShowingProblem {
-                    item: *item,
-                    status: notice,
-                };
+                self.show_item(*item, notice);
             } else {
                 self.prompt_model.notice = notice;
                 if matches!(self.app_state, super::AppState::Idle) {
@@ -334,8 +331,18 @@ impl super::ClipApp {
         }
         // The job is settled from here on; the retried Problem (if any) is
         // superseded by this outcome, which reuses its id.
-        self.app_state = super::AppState::Idle;
+        let state = std::mem::replace(&mut self.app_state, super::AppState::Idle);
         let TranslationOutcome { result, job, .. } = outcome;
+        if let super::AppState::Translating {
+            retry_of: Some(item),
+            ..
+        } = state
+        {
+            if super::review::refines(Some(&item)) {
+                self.finish_refinement(ctx, *item, job, result, visible);
+                return;
+            }
+        }
         match result {
             Ok(text) => self.deliver_result(ctx, job, text, visible),
             Err(e) => self.deliver_problem(ctx, job, &e, visible),
@@ -416,7 +423,7 @@ impl super::ClipApp {
 
     /// Visible job: put the item on screen. Hidden job: hold it and send
     /// one notification — held work never steals focus.
-    fn present_or_hold(
+    pub(super) fn present_or_hold(
         &mut self,
         ctx: &egui::Context,
         item: HeldWork,

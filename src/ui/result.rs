@@ -15,7 +15,7 @@ mod tools;
 use egui::{Context, Id, Stroke};
 
 pub use changes::Changes;
-pub use tools::{Next, Tools};
+pub use tools::{Next, Refine, Refinement, Tools};
 
 use crate::ui::theme::{self, size, space, text, RADIUS_CARD};
 use crate::ui::widgets::{self, Icon, Kind, Tone};
@@ -68,6 +68,8 @@ pub enum ResultOutcome {
     Edit(bool),
     /// Show another version of the text, counted from 0.
     Show(usize),
+    /// Let the service change the text.
+    Refine(Refinement),
 }
 
 fn source_open_id() -> Id {

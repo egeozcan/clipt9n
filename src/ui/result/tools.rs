@@ -1,10 +1,14 @@
 //! The row of buttons that work on the result, and the letters that press
 //! them.
 
-use egui::{vec2, Context, Event, Id, Key, Modifiers, Popup, Response, Ui};
+use egui::{
+    vec2, Align, Context, Event, FontId, Id, Key, Label, Layout, Modifiers, Popup, Response, Role,
+    Ui, WidgetInfo,
+};
 
 use super::{Changes, ResultOutcome};
-use crate::ui::theme::{self, space};
+use crate::ui::prompt::destination_galley;
+use crate::ui::theme::{self, size, space};
 use crate::ui::widgets::{self, Icon, Tool};
 
 /// What can be done with the result besides copying it.
@@ -12,6 +16,8 @@ use crate::ui::widgets::{self, Icon, Tool};
 pub struct Tools {
     /// What the text can be compared with.
     pub changes: Option<Changes>,
+    /// Where a refinement sends the text.
+    pub refine: Refine,
     /// The text is open in the field with this id.
     pub editing: Option<Id>,
     /// The version of the text on screen, counted from 0.
@@ -23,6 +29,37 @@ pub struct Tools {
     pub next: Option<Next>,
     /// The letter for another version goes to the next one, not back.
     pub switches_to_next: bool,
+}
+
+/// A change that the service makes to the text on screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refinement {
+    Shorter,
+    MoreFormal,
+}
+
+impl Refinement {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Shorter => "Shorter",
+            Self::MoreFormal => "More formal",
+        }
+    }
+}
+
+/// Whether the service can change the text.
+#[derive(Debug, Clone)]
+pub enum Refine {
+    /// It is sent there ("api.anthropic.com").
+    To(String),
+    /// Not now, and why.
+    Off(String),
+}
+
+impl Default for Refine {
+    fn default() -> Self {
+        Self::Off(String::new())
+    }
 }
 
 /// Who wrote the version that the user went back from.
@@ -42,6 +79,8 @@ struct Entry {
     does: ResultOutcome,
     /// Painted instead of the label, which is its accessible name.
     icon: Option<Icon>,
+    /// Sends the text, or can't now: see [`Tools::refine`].
+    sends: bool,
 }
 
 fn button_id(name: &str) -> Id {
@@ -68,6 +107,7 @@ impl Tools {
                 selected: Some(open),
                 does: ResultOutcome::Changes(!open),
                 icon: None,
+                sends: false,
             });
         }
         out.push(Entry {
@@ -77,7 +117,19 @@ impl Tools {
             selected: Some(editing),
             does: ResultOutcome::Edit(!editing),
             icon: None,
+            sends: false,
         });
+        for (refinement, letter) in [(Refinement::Shorter, 'S'), (Refinement::MoreFormal, 'F')] {
+            out.push(Entry {
+                id: button_id(refinement.label()),
+                label: refinement.label(),
+                letter: Some(letter),
+                selected: None,
+                does: ResultOutcome::Refine(refinement),
+                icon: None,
+                sends: true,
+            });
+        }
         if let Some(next) = self.next {
             out.push(Entry {
                 id: button_id("next"),
@@ -89,6 +141,7 @@ impl Tools {
                 selected: None,
                 does: ResultOutcome::Show(self.version + 1),
                 icon: None,
+                sends: false,
             });
         }
         if let Some(previous) = self.version.checked_sub(1) {
@@ -99,6 +152,7 @@ impl Tools {
                 selected: None,
                 does: ResultOutcome::Show(previous),
                 icon: Some(Icon::Undo),
+                sends: false,
             });
         }
         out
@@ -129,7 +183,7 @@ impl Tools {
         Tool {
             label: entry.label,
             letter: entry.letter,
-            letter_works: self.editing.is_none(),
+            letter_works: self.editing.is_none() && !self.is_off(entry),
             selected: entry.selected,
         }
     }
@@ -144,12 +198,16 @@ impl Tools {
         let mut clicked = None;
         ui.scope(|ui| {
             ui.spacing_mut().item_spacing = vec2(GAP, space::XS);
-            for line in self.lines(ui.ctx(), ui.available_width()) {
+            let lines = self.lines(ui.ctx(), ui.available_width());
+            for (n, line) in lines.iter().enumerate() {
                 ui.horizontal(|ui| {
-                    for entry in &line {
+                    for entry in line {
                         if self.draw_entry(ui, entry).clicked() {
                             clicked = Some(entry.does);
                         }
+                    }
+                    if n + 1 == lines.len() {
+                        self.destination(ui);
                     }
                 });
             }
@@ -157,7 +215,47 @@ impl Tools {
         clicked
     }
 
+    /// Where a refinement sends the text, if there is room behind the
+    /// buttons. Their tooltips and descriptions always say it.
+    fn destination(&self, ui: &mut Ui) {
+        let Refine::To(origin) = &self.refine else {
+            return;
+        };
+        let color = theme::palette(ui).ink_3;
+        let full = format!("Sends to {origin}");
+        let font = FontId::proportional(size::SMALL);
+        let room = ui.available_width() - space::M;
+        let mut shown = ui.painter().layout_no_wrap(full.clone(), font, color);
+        if shown.size().x > room {
+            if room < DESTINATION_MIN {
+                return;
+            }
+            // As in the picker's rows.
+            shown = destination_galley(ui, origin, color, room);
+        }
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let label = ui.add(Label::new(shown).selectable(false));
+            label.widget_info(|| WidgetInfo::labeled(Role::Label, true, &full));
+            label.on_hover_text(&full);
+        });
+    }
+
+    fn is_off(&self, entry: &Entry) -> bool {
+        entry.sends && matches!(self.refine, Refine::Off(_))
+    }
+
     fn draw_entry(&self, ui: &mut Ui, entry: &Entry) -> Response {
+        if entry.sends {
+            let (on, about) = match &self.refine {
+                Refine::To(origin) => (true, format!("Sends this text to {origin}")),
+                Refine::Off(why) => (false, why.clone()),
+            };
+            let draw = |ui: &mut Ui| widgets::tool_button(ui, entry.id, &self.button(entry));
+            let button = ui.add_enabled_ui(on, draw).inner;
+            ui.ctx()
+                .accesskit_node_builder(entry.id, |node| node.set_description(about.clone()));
+            return button.on_hover_text(&about).on_disabled_hover_text(about);
+        }
         let Some(icon) = entry.icon else {
             return widgets::tool_button(ui, entry.id, &self.button(entry));
         };
@@ -191,9 +289,12 @@ impl Tools {
         let letter = ctx.input(|i| typed_letter(&i.events))?;
         let entries = self.entries();
         let entry = entries.iter().find(|entry| entry.letter == Some(letter))?;
-        Some(entry.does)
+        (!self.is_off(entry)).then_some(entry.does)
     }
 }
+
+/// Less room than this says nothing about where a text goes.
+const DESTINATION_MIN: f32 = 96.0;
 
 /// Space between two buttons. They have no borders, so their labels are
 /// further apart.
@@ -219,6 +320,8 @@ fn typed_letter(events: &[Event]) -> Option<char> {
             Key::B => 'B',
             Key::C => 'C',
             Key::E => 'E',
+            Key::F => 'F',
+            Key::S => 'S',
             _ => return None,
         };
         let mut written = text.chars();
@@ -339,6 +442,49 @@ mod tests {
         press(&mut view, Key::B, "b");
         assert_eq!(view.state().1, None);
         assert_eq!(view.state().0.result_text, "bHello");
+    }
+
+    /// Why a refinement can't be had is said, and its letter does nothing.
+    #[test]
+    fn a_refinement_says_where_it_sends_or_why_not() {
+        let refine = Refine::To("api.anthropic.com".into());
+        let mut view = view(
+            Tools {
+                refine,
+                ..Default::default()
+            },
+            SIZE,
+        );
+        let described = |view: &View<'_>, label: &str| {
+            let node = view.get_by_label(label);
+            let node = node.accesskit_node();
+            (
+                node.is_disabled(),
+                node.data().description().unwrap().to_string(),
+            )
+        };
+        let to = "Sends this text to api.anthropic.com".to_string();
+        assert_eq!(described(&view, "Shorter"), (false, to.clone()));
+        assert_eq!(described(&view, "More formal"), (false, to));
+        view.get_by_label("Sends to api.anthropic.com");
+        press(&mut view, Key::S, "s");
+        let shorter = ResultOutcome::Refine(Refinement::Shorter);
+        assert_eq!(view.state().1, Some(shorter));
+        press(&mut view, Key::F, "f");
+        let formal = ResultOutcome::Refine(Refinement::MoreFormal);
+        assert_eq!(view.state().1, Some(formal));
+
+        view.state_mut().1 = None;
+        view.state_mut().0.tools = Some(Tools {
+            refine: Refine::Off("Too long".into()),
+            ..Default::default()
+        });
+        view.run();
+        assert_eq!(described(&view, "Shorter"), (true, "Too long".into()));
+        view.get_by_label("Shorter").click();
+        press(&mut view, Key::S, "s");
+        press(&mut view, Key::F, "f");
+        assert_eq!(view.state().1, None);
     }
 
     /// Without room for the row, a letter doesn't press what isn't there,

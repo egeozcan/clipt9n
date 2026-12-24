@@ -513,6 +513,7 @@ impl super::ClipApp {
             review: job.review,
             replaces: job.replaces,
             selection: self.prompt_model.source_kind != prompt::SourceKind::Clipboard,
+            refines: super::review::refines(retry_of.as_deref()),
             large: pure::requires_size_confirm(&job.source_text, &self.cfg),
             origin_change: retry_origin_change(&job, retry_of.as_deref()),
             confirm_id: self.size_confirm_seq,
@@ -573,10 +574,10 @@ impl super::ClipApp {
                     self.app_state = AppState::EnteringCustom { model };
                     return;
                 }
-                if let Some(item) = retry_of {
-                    self.hold(*item);
+                match retry_of {
+                    Some(item) => self.put_back(ctx, *item, true),
+                    None => self.dismiss_to_idle(ctx),
                 }
-                self.dismiss_to_idle(ctx);
             }
         }
     }
@@ -659,11 +660,17 @@ impl super::ClipApp {
 
     /// Cancel the running job (picker or inline). Bumping the generation
     /// drops its outcome on arrival; a retried Problem goes back to held
-    /// work untouched.
+    /// work untouched, a result that was to be changed back to Review.
     pub(super) fn cancel_translation(&mut self, ctx: &egui::Context) {
-        let (gen, retry_of) = match std::mem::replace(&mut self.app_state, AppState::Idle) {
-            AppState::Translating { gen, retry_of, .. } => (gen, retry_of),
-            AppState::TranslatingInline { gen, .. } => (gen, None),
+        let state = std::mem::replace(&mut self.app_state, AppState::Idle);
+        let (gen, retry_of, visible) = match state {
+            AppState::Translating {
+                gen,
+                retry_of,
+                visible,
+                ..
+            } => (gen, retry_of, visible),
+            AppState::TranslatingInline { gen, .. } => (gen, None, false),
             other => {
                 self.app_state = other;
                 return;
@@ -678,10 +685,10 @@ impl super::ClipApp {
             new_gen = self.dispatch_gen,
             "user cancelled translation"
         );
-        if let Some(item) = retry_of {
-            self.hold(*item);
+        match retry_of {
+            Some(item) => self.put_back(ctx, *item, visible),
+            None => self.dismiss_to_idle(ctx),
         }
-        self.dismiss_to_idle(ctx);
     }
 
     /// The row a routed key runs, and whether it opens Review: looked up in
