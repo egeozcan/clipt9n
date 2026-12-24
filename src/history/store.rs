@@ -110,6 +110,12 @@ impl History {
         let conn = Connection::open(path)
             .map_err(|e| TranslateError::History(format!("opening {}: {e}", path.display())))?;
         Self::migrate(&conn)?;
+        // Action, languages and times are stored in the clear, so other
+        // users of this computer must not be able to read the file. SQLite
+        // gives its journal files the same permissions.
+        if let Err(e) = crate::platform::make_private(path) {
+            tracing::warn!(error = %e, "couldn't make the history database private");
+        }
         Ok(Self {
             conn: Mutex::new(conn),
             key,
@@ -247,7 +253,7 @@ impl History {
                 "DELETE FROM entries
                  WHERE id NOT IN (
                      SELECT id FROM entries
-                     ORDER BY created_at DESC
+                     ORDER BY created_at DESC, id DESC
                      LIMIT ?1
                  )",
                 rusqlite::params![max_entries as i64],
@@ -274,7 +280,7 @@ impl History {
                     "SELECT id, created_at, action, source_lang, target_lang, char_count,
                             source_ciphertext, source_nonce, result_ciphertext, result_nonce
                      FROM entries
-                     ORDER BY created_at DESC
+                     ORDER BY created_at DESC, id DESC
                      LIMIT ?1",
                 )
                 .map_err(|e| TranslateError::History(format!("prepare: {e}")))?;
@@ -863,6 +869,38 @@ mod tests {
         let newest = rows.iter().map(|r| r.created_at).max().unwrap();
         assert_eq!(newest, 149);
         assert!(oldest_kept >= 50, "oldest 50 rows should have been pruned");
+    }
+
+    #[test]
+    fn entries_of_the_same_second_are_pruned_oldest_first() {
+        let h = History::in_memory(test_key()).unwrap();
+        for n in 0..5 {
+            let mut e = fixture_entry("translate", &format!("source {n}"), "y");
+            e.created_at = 1_700_000_000;
+            h.insert_with_cap(e, 2).unwrap();
+        }
+        let rows = h.query(&QueryFilter::default(), 10).unwrap();
+        let sources: Vec<_> = rows
+            .iter()
+            .map(|r| r.source.as_ref().unwrap().as_str().to_string())
+            .collect();
+        assert_eq!(sources, ["source 4", "source 3"], "newest first");
+    }
+
+    #[test]
+    fn the_database_is_readable_only_by_its_owner() {
+        if !crate::platform::secure_file_storage_supported_for_test() {
+            return;
+        }
+        let dir = TempDir::new().unwrap();
+        let db = dir.path().join("history.db");
+        drop(rusqlite::Connection::open(&db).and_then(|c| c.execute_batch("CREATE TABLE t (x)")));
+        assert!(
+            !crate::platform::owner_only_permissions_are_enforced_for_test(&db).unwrap(),
+            "a database from an earlier version is open to others"
+        );
+        let _h = History::open(&db, test_key()).unwrap();
+        assert!(crate::platform::owner_only_permissions_are_enforced_for_test(&db).unwrap());
     }
 
     #[test]

@@ -94,7 +94,7 @@ Keyboard: type to search, `↑`/`↓` to move, `Enter` copies the result, `Shift
 History is designed to stay private:
 
 - Source text and result text are encrypted locally.
-- Provider, action type, language, and timing metadata are stored in plain text.
+- Action type, languages, length and time are stored in plain text, in a file only you can read. The provider is not stored.
 - The history database stays on your machine.
 - If text storage is disabled, clipt9n stores metadata only.
 

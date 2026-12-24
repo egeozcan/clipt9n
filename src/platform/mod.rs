@@ -388,6 +388,18 @@ pub(crate) fn secure_atomic_write(
     secure_atomic_write_impl(path, contents, SecureWriteFailure::None)
 }
 
+/// Let only the current user read and write an existing file. Follows a
+/// symlink the user made. Elsewhere the per-user config folder protects it.
+#[cfg(unix)]
+pub(crate) fn make_private(path: &std::path::Path) -> Result<(), std::io::Error> {
+    unix::set_owner_only_permissions(&path.canonicalize()?)
+}
+
+#[cfg(not(unix))]
+pub(crate) fn make_private(_path: &std::path::Path) -> Result<(), std::io::Error> {
+    Ok(())
+}
+
 #[cfg(unix)]
 pub(crate) fn secure_read_file(path: &std::path::Path) -> Result<Vec<u8>, std::io::Error> {
     unix::secure_read_file(path)

@@ -14,6 +14,11 @@
 - Fixed (Linux): with an empty clipboard, or a picture or files on it, every
   result from a selection was held with "the clipboard changed", although
   nothing had been copied.
+- Fixed (macOS, Linux): other users of the same computer could read when, with
+  which action and in which languages you translated, from the history
+  database. Only you can read the file now. The texts were always encrypted.
+- Fixed: when History was full, entries made within the same second could be
+  removed newest first.
 - README: describes inline replacement, and on which systems it pastes.
 
 ## 0.2.0 - 2026-12-04
