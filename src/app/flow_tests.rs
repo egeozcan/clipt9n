@@ -40,21 +40,7 @@ pub(super) fn job(source: &str, review: bool) -> Job {
         origin: default_origin(),
         connection: crate::config::Config::default().connection_id(),
         held_id: None,
-        action_id: "slot_1".into(),
-        cfg: Arc::default(),
-        remember: true,
-        replaces: false,
     }
-}
-
-/// What Send in the Custom editor builds.
-fn custom_job(app: &ClipApp, action: Action) -> Job {
-    let request = super::held::Request {
-        action,
-        action_label: "Custom prompt".into(),
-        overlay_label: "…".into(),
-    };
-    app.job_for_current_source(&app.standard_run(8).unwrap(), request, false)
 }
 
 /// Where the default config sends requests (the job fixture's origin).
@@ -130,6 +116,7 @@ fn held_kinds(app: &ClipApp) -> Vec<&'static str> {
         .map(|h| match &h.kind {
             HeldKind::Result { .. } => "result",
             HeldKind::Problem { .. } => "problem",
+            HeldKind::Original => "original",
         })
         .collect()
 }
@@ -194,7 +181,7 @@ fn a_custom_send_never_becomes_the_inline_target() {
     let custom = Action::Custom {
         instruction: "shout".into(),
     };
-    let job = custom_job(&app, custom);
+    let job = app.job_for_current_source(8, custom, "Custom prompt".into(), "…".into(), false);
     app.submit_job(&ctx(), job, None, None);
     assert!(matches!(app.app_state, AppState::Translating { .. }));
     assert_eq!(app.state.last_slot, Some(2));
@@ -354,7 +341,7 @@ fn cancel_on_a_size_confirm_from_custom_returns_to_the_draft() {
     let action = Action::Custom {
         instruction: "be brief".into(),
     };
-    let job = custom_job(&app, action);
+    let job = app.job_for_current_source(8, action, "Custom prompt".into(), "…".into(), false);
     app.submit_job(&ctx(), job, Some(draft), None);
     assert!(matches!(
         app.app_state,
@@ -1074,7 +1061,6 @@ fn after_an_inline_401_the_next_hotkey_works() {
     app.app_state = AppState::TranslatingInline {
         gen: GEN,
         action_label: "Translate to English".into(),
-        provider_model: String::new(),
         started_at: std::time::Instant::now(),
         target: target.clone(),
         visible: false,
@@ -1115,7 +1101,6 @@ fn inline_success_writes_and_pastes() {
     app.app_state = AppState::TranslatingInline {
         gen: GEN,
         action_label: "Translate to English".into(),
-        provider_model: String::new(),
         started_at: std::time::Instant::now(),
         target: target.clone(),
         visible: false,
@@ -1594,6 +1579,19 @@ fn windows_attribution_fails_closed_when_the_owner_is_unknown() {
     assert_eq!(desktop.lock().unwrap().restores, 0);
 }
 
+#[test]
+fn windows_attribution_accepts_a_copy_by_the_web_view_in_the_window() {
+    let (_dir, mut app, desktop) = new_app();
+    windows_like(&desktop);
+    with_clipboard(&desktop, "mine", "Hallo");
+    desktop.lock().unwrap().web_view_pid = Some(77);
+    app.on_hotkey(&ctx(), HotkeyAction::Selection);
+    assert!(matches!(app.app_state, AppState::Showing));
+    assert_eq!(app.prompt_model.clipboard_text, "Hallo");
+    let d = desktop.lock().unwrap();
+    assert_eq!(d.text.as_deref(), Some("mine"), "put back");
+}
+
 /// Finding: the text was read, *then* the owner checked. A foreign write
 /// during the copy delay was read; the intended app's late copy landed
 /// before the owner check, so ownership looked right and the foreign
@@ -1724,7 +1722,7 @@ fn windows_attribution_accepts_the_foreground_apps_copy() {
 // hook body, then a real UI pass)
 // ---------------------------------------------------------------------
 
-pub(super) fn key_event(key: egui::Key, pressed: bool, modifiers: egui::Modifiers) -> egui::Event {
+fn key_event(key: egui::Key, pressed: bool, modifiers: egui::Modifiers) -> egui::Event {
     egui::Event::Key {
         key,
         physical_key: None,
@@ -1740,12 +1738,12 @@ fn enter(pressed: bool) -> egui::Event {
 
 /// A last request that stays inside the cooldown however long the frames
 /// of the test take: a time ahead of now has zero elapsed.
-pub(super) fn just_now() -> std::time::Instant {
+fn just_now() -> std::time::Instant {
     std::time::Instant::now() + std::time::Duration::from_secs(600)
 }
 
 /// One frame: `raw_input_hook`'s body, then the UI pass.
-pub(super) fn frame(app: &mut ClipApp, ctx: &egui::Context, events: Vec<egui::Event>) {
+fn frame(app: &mut ClipApp, ctx: &egui::Context, events: Vec<egui::Event>) {
     let mut input = egui::RawInput {
         events,
         ..Default::default()
@@ -1756,11 +1754,7 @@ pub(super) fn frame(app: &mut ClipApp, ctx: &egui::Context, events: Vec<egui::Ev
 }
 
 /// One frame, returning the AccessKit label of the focused widget.
-pub(super) fn frame_focus(
-    app: &mut ClipApp,
-    ctx: &egui::Context,
-    events: Vec<egui::Event>,
-) -> Option<String> {
+fn frame_focus(app: &mut ClipApp, ctx: &egui::Context, events: Vec<egui::Event>) -> Option<String> {
     ctx.enable_accesskit();
     let mut input = egui::RawInput {
         events,
@@ -1899,8 +1893,7 @@ fn the_hide_dialog_names_the_registered_shortcut() {
     let AppState::ConfirmingTrayHide { model } = &app.app_state else {
         panic!("{}", app.app_state.label());
     };
-    let registered = crate::config::hotkey_combo_display("cmd", true, false, "K");
-    assert_eq!(model.hotkey_display, Some(registered));
+    assert_eq!(model.hotkey_display.as_deref(), Some("Cmd+Option+K"));
 
     app.prompt_hotkey_id = None;
     app.selection_hotkey_id = Some(2);
@@ -1940,7 +1933,7 @@ fn holding_space_on_discard_removes_only_that_held_card() {
         .iter()
         .map(|h| match &h.kind {
             HeldKind::Result { text, .. } => text.clone(),
-            HeldKind::Problem { .. } => String::new(),
+            HeldKind::Problem { .. } | HeldKind::Original => String::new(),
         })
         .collect();
     assert_eq!(left, ["r0", "r1"], "the newest card (shown first) went");
