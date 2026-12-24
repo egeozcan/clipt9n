@@ -13,6 +13,7 @@
 #[cfg(test)]
 mod corpus;
 pub mod secret;
+pub mod segment;
 pub mod similar;
 mod words;
 
