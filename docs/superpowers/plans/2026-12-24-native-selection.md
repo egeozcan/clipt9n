@@ -107,6 +107,7 @@ or result text.
 | Maybe only the caret's line (X11) | `Result copied` | `clipt9n can't tell whether this text is selected. Select the text again with the mouse or keyboard and repeat, or paste the result yourself.` |
 | Pasted, but the old text is still selected 0.3 s later (the app ignored it, or is slow) | `Check the replaced text` | `The app may not have accepted the paste. If the old text is still there, paste the result yourself.` |
 | Paste sent, app can't confirm (browsers, X11). **Once per app and session** | `Check the replaced text` | `This app can't confirm a paste. If the text did not change, paste it yourself. The result is on your clipboard.` |
+| Pasted, but without the formatting of the selection (§6) | `Replaced without formatting` | `The formatting or links of the text could not be kept. Undo brings the original back.` |
 | Another program had the clipboard open for 0.2 s (Windows) | `Result copied` | `Another program was using the clipboard, so nothing was replaced. Paste the result where you need it.` |
 | Result equals the source | `Nothing to change` | `<action>: the text stays as it is.` |
 | Flagged by the checks | `Result not pasted` | as in checked translations; nothing is written |
@@ -693,25 +694,30 @@ pub fn loses_content(text: &str, html: Option<&str>) -> bool;  // §5.4
 - If `merge` refuses, `plain` is used: tags removed, and with an unchanged number of non-empty lines the **original separators**
   (blank lines, CRLF) are put back between them; otherwise the reply's own.
 
-**Fit with checked translations.** `Translator::run` gets one more argument, and `Output` one more field:
+**Fit with checked translations.** `Translator::run` gets one more argument, and `Translated` one more field:
 
 ```rust
-pub async fn run(&self, action: &Action, text: &str, markup: Option<&Template>, parts: &JobParts) -> Result<Output, TranslateError>;
-pub struct Output { pub text: String, pub findings: Vec<Finding>, pub html: Option<String> }
+pub async fn run(&self, action: &Action, text: &str, markup: Option<&Template>, parts: &JobParts) -> Result<Translated, TranslateError>;
+pub struct Translated { pub text: String, pub findings: Vec<Finding>, pub html: Option<String> }
 ```
 
 - *Splitting:* `markup` is used only if `split(template.tagged())` gives one part. Longer text goes out plain, in parts, exactly
-  as designed there. If a one-part reply is cut off, the halves go out plain too.
+  as designed there. Own prompt templates and instructions are never split, so there it is always used.
 - *Prompt:* one rule is appended after rendering, so custom templates work unchanged; a second attempt's correction lines
   follow it. `The text contains numbered tags such as <1>word</1>. Keep each tag exactly once, around the matching words. Keep one
-  output line per input line.` Glossary and language detection use `text`.
-- *Checks:* in `ask`, `merge` (or `plain`) runs right after `post_process`, **before** `repair` and `check`. Those compare
-  `text` with untagged output and never see a numbered tag, so `spans.rs` needs no exception, and a `<b>` the user really
-  wrote is still protected. If `repair` changes the text, the HTML no longer matches and is dropped.
+  output line per input line.` Glossary and language detection use `text`. After an own prompt template or instruction the rule is softer, because a
+  summary or a list can't keep every tag: `Keep each tag exactly once, around the matching words, if the result still has them.`
+- *Checks:* in `ask`, `merge` (or `plain`) runs right after the reply is cleaned (`post_process`, a fence, a repeated earlier part), **before** the test for an
+  empty reply and `check`. That compares `text` with untagged output and never sees a numbered tag, so `spans.rs` needs no exception, and a `<br>` the user
+  really wrote is still protected. Nothing changes a reply after the check, so text and HTML always match.
 - *No second request for formatting.* A lost tag is not an `Issue`; it costs the formatting, not tokens. A second attempt
   happens only for the reasons in checked translations, with the tagged text again.
-- `Job` gains `markup: Option<Arc<Template>>`. `source_text`, held results, Review and History stay plain. When the user has
-  to paste by hand, the clipboard carries both flavours.
+- `Job` gains `markup: Option<Arc<Template>>`, set by Replace and by actions with `output = "replace"`. `source_text`, History and what Review shows stay plain.
+  `HeldKind::Result` gains `html`; Copy in Review and in held work puts both flavours on the clipboard, as does a result that couldn't be pasted.
+  **Copy last replaced text** copies text only. The picker and its Custom… send and copy plain text.
+- *Lost formatting is told* if `markup` was there and the result has no HTML: `Replaced without formatting` in place of silence, one more sentence
+  (`Its formatting could not be kept.`) after a copy, and `… — formatting not kept` when a held or a long result is copied. A selection that `parse` gives up on
+  is pasted as text without a word, as before; the README lists the cases.
 
 **Not promised:** mixed bold or links in native apps on macOS and Windows. They hand over RTF or attributed text,
 accessibility writes accept only plain strings, and pasting invented HTML into Word or TextEdit changes the font. That would be
@@ -790,7 +796,7 @@ its format is kept because the control applies the format at the start of the se
   browser leaves them, and a contrast of at least 2 between each word and its background. By hand: random pages copied in Chrome, the merged HTML
   compared with the original in words, looks and the tree that Chrome reads.
 - `translator` (scripted provider): the tagged request sends no URL, uses plain text for the glossary, appends the rule once; a
-  real `<b>` and a `{name}` inside a formatted selection pass the checks, and a missing `{name}` still causes a second attempt; a lost
+  real `<br>` and a `{name}` inside a formatted selection pass the checks, and a missing `{name}` still causes a second attempt; a lost
   numbered tag causes none; 6,001 weight goes out plain in parts; plain requests are byte-identical to before.
 - `state.toml`: `selection` missing, `copy`, and an unknown value, each with `last_slot` and `tray.visible` intact.
 - Key choice as a pure function over a keymap table: the cases of the X11 layout table below, a keymap whose left `Ctrl` key is

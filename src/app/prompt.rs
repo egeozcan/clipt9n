@@ -195,6 +195,7 @@ impl super::ClipApp {
                         let long = pure::requires_size_confirm(&snapshot.selected_text, &self.cfg);
                         let job = Job {
                             replaces: true,
+                            markup: snapshot.formatting(),
                             review: long && self.prompt_model.review,
                             ..Job::new(run, request, snapshot.selected_text, mark)
                         };

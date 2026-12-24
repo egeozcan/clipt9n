@@ -45,6 +45,7 @@ pub(super) fn job(source: &str, review: bool) -> Job {
         remember: true,
         replaces: false,
         parts: Arc::default(),
+        markup: None,
     }
 }
 
@@ -2645,6 +2646,7 @@ fn quitting_commits_the_pending_delete_including_quit_and_discard() {
         job: job("Hallo", true),
         kind: HeldKind::Result {
             text: "Hello".into(),
+            html: None,
             reason: None,
             findings: Vec::new(),
         },

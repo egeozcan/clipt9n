@@ -266,7 +266,7 @@ async fn cli_result(
     text: &str,
 ) -> Result<Translated, TranslateError> {
     let parts = JobParts::default();
-    let result = translator.run(action, text, &parts).await;
+    let result = translator.run(action, text, None, &parts).await;
     let progress = parts.progress();
     if result.is_err() && progress.finished > 0 {
         tell(&format!(

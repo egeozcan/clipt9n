@@ -1587,6 +1587,8 @@ struct HotkeyFields<'a> {
     key_id: egui::Id,
 }
 
+const COPY_DELAY: &str = "Used only in apps where the selection has to be copied.";
+
 fn draw_hotkeys_tab(ui: &mut egui::Ui, f: Form, model: &mut SettingsModel) {
     let problems = card_problems(&model.cfg);
     let origin = crate::ui::prompt::destination(&model.cfg).origin;
@@ -1641,7 +1643,7 @@ fn draw_hotkeys_tab(ui: &mut egui::Ui, f: Form, model: &mut SettingsModel) {
         },
         &p2,
         |ui| {
-            f.row(ui, "Copy delay", None, |ui| {
+            f.row(ui, "Copy delay", Some(COPY_DELAY), |ui| {
                 ui.add(
                     egui::DragValue::new(&mut hs.copy_delay_ms)
                         .range(0..=2000)
@@ -1670,7 +1672,7 @@ fn draw_hotkeys_tab(ui: &mut egui::Ui, f: Form, model: &mut SettingsModel) {
         },
         &p3,
         |ui| {
-            f.row(ui, "Copy delay", None, |ui| {
+            f.row(ui, "Copy delay", Some(COPY_DELAY), |ui| {
                 ui.add(
                     egui::DragValue::new(&mut hr.copy_delay_ms)
                         .range(0..=2000)

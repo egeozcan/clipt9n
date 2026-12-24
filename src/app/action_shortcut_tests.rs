@@ -201,6 +201,37 @@ fn replace_puts_the_result_in_the_place_of_the_selection() {
     assert!(matches!(f.app.app_state, AppState::Idle));
 }
 
+#[test]
+fn only_a_replacement_keeps_the_formatting() {
+    let bold = "<p><b>Guten Tag</b></p>";
+    for (output, html) in [
+        ("output = \"replace\"\n", Some("<p><b>done by main</b></p>")),
+        ("", None),
+    ] {
+        let (mut f, _) = app(&mail(output), "");
+        f.desktop.lock().unwrap().selection_html = Some(bold.into());
+        f.press_shortcut();
+        settle(&mut f.app);
+        assert_eq!(f.texts(), [SELECTED], "nothing more is sent");
+        let desktop = f.desktop.lock().unwrap();
+        assert_eq!(desktop.text.as_deref(), Some("done by main"));
+        assert_eq!(desktop.html.as_deref(), html);
+    }
+}
+
+/// This model knows no tags.
+#[test]
+fn a_reply_without_the_tags_is_pasted_as_text() {
+    let (mut f, _) = app(&mail("output = \"replace\"\n"), "");
+    f.desktop.lock().unwrap().selection_html = Some("<p>Guten <b>Tag</b></p>".into());
+    f.press_shortcut();
+    settle(&mut f.app);
+    assert_eq!(f.texts(), ["Guten <1>Tag</1>"]);
+    assert_eq!(f.clipboard().as_deref(), Some("done by main"));
+    assert_eq!(f.desktop.lock().unwrap().html, None);
+    assert_eq!(f.pastes(), 1);
+}
+
 /// The rules for a safe replacement are those of the Replace shortcut.
 #[test]
 fn an_action_replaces_as_safely_as_the_replace_shortcut() {
