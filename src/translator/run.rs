@@ -9,7 +9,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use super::job::{is_quiet, is_quiet_term, JobParts, Phase, Progress, Translated};
-use super::{post_process, Action, Translator};
+use super::{post_process, strip_unopened_thinking, Action, Translator};
 use crate::checks::{self, check, Checked, Finding, Issue, Level, Scope};
 use crate::error::TranslateError;
 use crate::llm::templates::render;
@@ -360,7 +360,8 @@ impl Asker<'_> {
         request.earlier = self.earlier;
         request.max_reply_chars = match self.piece.scope.level {
             Level::OwnTemplate | Level::Custom => MAX_REPLY_CHARS,
-            _ => (4 * weight(self.piece.source)).max(2_000),
+            // Unmarked thoughts count until their end shows what they are.
+            _ => (4 * weight(self.piece.source)).max(20_000),
         };
         if works && self.patient {
             request.max_wait = MaxWait::Full(LONGEST_WAIT);
@@ -369,10 +370,16 @@ impl Asker<'_> {
     }
 
     fn read(&self, reply: ChatReply) -> Result<Attempt, TranslateError> {
-        let Piece { source, scope, .. } = self.piece;
+        let Piece {
+            source,
+            scope,
+            system,
+            ..
+        } = self.piece;
         // An own instruction may ask for a code block.
         let built_in = !matches!(scope.level, Level::OwnTemplate | Level::Custom);
-        let mut text = post_process(&reply.text, source);
+        let reply_text = strip_unopened_thinking(reply.text.trim(), source, system, !built_in);
+        let mut text = post_process(reply_text, source);
         if built_in {
             text = spans::without_fence(&text, source).trim().to_string();
         }

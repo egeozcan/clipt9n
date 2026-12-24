@@ -12,6 +12,7 @@
 //! ...with a `LlmProvider` impl and a `Config`. The translator does no I/O of
 //! its own — clipboard read/write is the caller's concern.
 
+use crate::checks;
 use crate::config::Config;
 use crate::error::TranslateError;
 use crate::glossary::Glossary;
@@ -171,6 +172,36 @@ fn strip_thinking<'a>(text: &'a str, source: &str) -> &'a str {
     }
 }
 
+/// The answer in a reply that has only the end of the thoughts: some models
+/// get `<think>` from the server's template. Nothing is cut if the mark can
+/// belong to the text, or if too little would be left. `any_length`: an own
+/// prompt can ask for a summary.
+fn strip_unopened_thinking<'a>(
+    text: &'a str,
+    source: &str,
+    prompt: &str,
+    any_length: bool,
+) -> &'a str {
+    let Some((thoughts, answer)) = text.split_once("</think>") else {
+        return text;
+    };
+    let blank = |c| c == ' ' || c == '\t';
+    let (before, after) = (
+        thoughts.trim_end_matches(blank),
+        answer.trim_start_matches(blank),
+    );
+    let on_its_own = before.is_empty() || before.ends_with('\n') || after.starts_with(['\r', '\n']);
+    let mentioned = |text: &str| text.contains("think>");
+    let answer = answer.trim();
+    let enough = any_length || 3.0 * checks::size(answer) >= checks::size(source);
+    let thoughts = on_its_own && !mentioned(source) && !mentioned(prompt) && !mentioned(thoughts);
+    if thoughts && enough && !answer.is_empty() {
+        answer
+    } else {
+        text
+    }
+}
+
 const QUOTE_PAIRS: &[(char, char)] = &[
     ('"', '"'),
     ('\u{201C}', '\u{201D}'),
@@ -208,7 +239,7 @@ fn strip_wrapping_quotes_if_safe(text: &str, source: &str) -> String {
 fn has_own_preamble(source: &str) -> bool {
     let line = source.trim_start().lines().next().unwrap_or_default();
     let label = line.split_once([':', '：']).map(|(label, _)| label);
-    label.is_some_and(crate::checks::mentions_translating)
+    label.is_some_and(checks::mentions_translating)
 }
 
 fn strip_preamble<'a>(text: &'a str, source: &str) -> std::borrow::Cow<'a, str> {
@@ -393,6 +424,44 @@ mod tests {
         let about = "<think>a</think> bleibt";
         assert_eq!(post_process(about, "<think>a</think> stays"), about);
         assert_eq!(post_process("<think> Hallo", "Hello"), "<think> Hallo");
+    }
+
+    #[test]
+    fn thoughts_that_only_have_an_end_are_dropped() {
+        let cut = |reply, source| strip_unopened_thinking(reply, source, "Translate.", false);
+        for (reply, answer) in [
+            ("They greet.\n</think>\n\nHallo", "Hallo"),
+            ("They greet.</think>\nHallo", "Hallo"),
+            ("They greet.\r\n</think> Hallo", "Hallo"),
+            ("</think> Hallo", "Hallo"),
+            (
+                "Hm.\n</think>\nHallo\n\nNote: informal.",
+                "Hallo\n\nNote: informal.",
+            ),
+            // Up to the first one.
+            ("Hm.\n</think>\nHallo\n</think>\nHi", "Hallo\n</think>\nHi"),
+        ] {
+            assert_eq!(cut(reply, "Hello"), answer);
+        }
+        let long = "Hello, and thank you all for coming.";
+        for (reply, source) in [
+            ("Hallo", "Hello"),
+            ("Hallo\n</think>", "Hello"),
+            ("Der Tag </think> endet hier.", "This ends here."),
+            ("<think>\na</think>\nHallo", "Hello"),
+            ("a\n</think>\nb", "a\n</think>\nb"),
+            ("a\n</think>\nb", "<think>a"),
+            ("They greet.\n</think>\nHallo", long),
+        ] {
+            assert_eq!(cut(reply, source), reply);
+        }
+        // An own prompt can ask for less, and for the mark.
+        let reply = "They greet.\n</think>\nHallo";
+        let own = |prompt| strip_unopened_thinking(reply, long, prompt, true);
+        assert_eq!(own("One word."), "Hallo");
+        assert_eq!(own("Think in <think> marks."), reply);
+        let empty = strip_unopened_thinking("Hm.\n</think>\n", long, "", true);
+        assert_eq!(empty, "Hm.\n</think>\n");
     }
 
     #[test]

@@ -260,7 +260,7 @@ async fn a_short_text_is_one_request_with_the_plain_prompt() {
             system,
             earlier: vec![],
             user: text.into(),
-            max_reply_chars: 2_000,
+            max_reply_chars: 20_000,
             max_wait: MaxWait::Capped(Duration::from_secs(30)),
         }]
     );
@@ -307,6 +307,43 @@ async fn a_box_around_the_reply_is_removed_unless_it_may_be_wanted() {
         let parts = JobParts::default();
         let result = setup.run_with(&provider, &action, "Hello everyone.", &parts);
         assert_eq!(result.await.unwrap(), expected.into());
+    }
+}
+
+/// The template of some local models writes `<think>` itself.
+#[tokio::test]
+async fn thoughts_without_their_first_mark_are_dropped() {
+    let thoughts = "The user wants German. \"Hallo\" fits.\n\nThat's it.";
+    let custom = |instruction: &str| Action::Custom {
+        instruction: instruction.into(),
+    };
+    let source = "Hello everyone, and thank you for coming.";
+    let german = "Hallo zusammen, und danke, dass ihr da seid.";
+    let own = Setup::with_template(TemplateKind::Translate, "Two words, please.");
+    let own_think = Setup::with_template(TemplateKind::Translate, "Say <think> first.");
+    let built_in = Setup::default();
+    for (setup, action, answer, dropped) in [
+        (&built_in, translate(), german, true),
+        (&built_in, custom("Into German"), german, true),
+        (&built_in, custom("In a word"), "Dank", true),
+        (&own, translate(), "Hallo, danke.", true),
+        (&own_think, translate(), "Hallo, danke.", false),
+        (&built_in, custom("End with </think>"), german, false),
+        // Too little for a translation of all of it.
+        (&built_in, translate(), "Hallo.", false),
+    ] {
+        let reply = format!("{thoughts}\n</think>\n\n{answer}");
+        let provider = Scripted::new([Text(reply.clone()), Text(reply.clone())]);
+        let parts = JobParts::default();
+        let result = setup.run_with(&provider, &action, source, &parts);
+        let result = result.await.unwrap();
+        if dropped {
+            assert_eq!(result, answer.into(), "{action:?}");
+            assert_eq!(provider.sent().len(), 1);
+        } else {
+            assert_eq!(result.text, reply, "{action:?}");
+            assert_eq!(issues(&result)[0], Issue::Marker("</think>".into()));
+        }
     }
 }
 

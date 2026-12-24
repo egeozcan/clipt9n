@@ -187,7 +187,7 @@ Both real providers send `"stream": true` from `stream`; their `complete` calls 
   without content or reasoning.
 - **Runaway reply** past `max_reply_chars` → `IncompleteReply`, connection dropped: total time is no longer limited. The same
   after 400,000 characters of reasoning. `<think>…</think>` at the start of the text, as local servers send it, counts as
-  reasoning. The same limits hold for a reply that is one document, which may have 32 MiB.
+  reasoning, and so does everything before a `</think>` without its first mark, once that has arrived. The same limits hold for a reply that is one document, which may have 32 MiB.
 - **An error's body** is read for at most 10 s.
 - "Parsing response" errors no longer quote the parser's message, which could hold a piece of the reply.
 
@@ -453,7 +453,15 @@ separate alternatives (`Beleg/Quittung`). A finding needs **zero** evidence of t
 
 **Markers.** `<|…|>`, `[INST]`, `[/INST]`, `<<SYS>>`, `</s>`, `<think>`, `</think>`, `<start_of_turn>`, `<end_of_turn>` in the
 result but not in the source; not `</s>` with an `<s>`, which is struck-through text. Before checking, `post_process` also strips a leading `<think>…</think>` block unless the source
-has one. With a built-in template (never Custom, whose instruction may ask for one) `ask` also strips a code fence around the
+has one.
+
+**Thoughts without their first mark.** The templates of QwQ and the R1 distills write `<think>` themselves, so with llama.cpp the
+reply has only `</think>`. Everything up to the first one goes if all of this holds: neither the source nor the prompt (with an own
+template or instruction) contains `think>`; no `<think>` stands before it; it ends a line, begins one, or is the start of the
+reply; what follows isn't empty and, except with an own template or Custom, has at least a third of the source's length. Otherwise
+the reply stays as it is, with the finding.
+
+**Code fence, label.** With a built-in template (never Custom, whose instruction may ask for one) `ask` also strips a code fence around the
 whole reply when the source has none, or when the source's own blocks are inside it.
 
 A heading like "Translation:" at the start of a reply is taken off as the model's, unless the source's first line begins with such a
@@ -631,7 +639,9 @@ language are not stored, so a retry tries them again.
 
 - **Cancel** aborts the task as today, which drops the response and closes the connection. A fresh job is discarded (explicit
   choice, as today); a cancelled retry returns to its held Problem with every part finished so far.
-- **Runaway limit** `max_reply_chars`: `max(2_000, 4 × weight)` with a built-in template; 200,000 for own templates and Custom.
+- **Runaway limit** `max_reply_chars`: `max(20_000, 4 × weight)` with a built-in template; 200,000 for own templates and Custom.
+  The floor leaves room for thoughts that nothing marks until they end. Its price: a runaway reply to a short text is stopped after
+  about 5,000 tokens instead of 500.
 - **Progress.** `fraction` = source characters finished, plus the current part × `min(0.95, received / expected)`. `expected` =
   source characters × the ratio seen so far (start: 1; CJK → other 2.5; other → CJK 0.4). `Waiting` sets the phase, the next
   request clears it.
@@ -745,7 +755,7 @@ average, which adds another 5 to 8 % to their cost.
 OpenAI incl. usage chunk without choices after the finish reason, thinking blocks, refusal, length, mid-stream `overloaded_error`
 then success; finish reason, then an open connection → success; JSON body to a streamed request; 400 naming `stream` → second
 request without it, third call goes straight without; a reply dripping for 3 × the timeout succeeds; silence before headers and
-mid-stream → `NoReply`, one request; close mid-stream → `Network`; runaway → `IncompleteReply`; every reason of 3.1; text after a reason; `[DONE]` without one; `<think>` in the text; odd side fields; `Retry-After: 60` capped / in full
+mid-stream → `NoReply`, one request; close mid-stream → `Network`; runaway → `IncompleteReply`; every reason of 3.1; text after a reason; `[DONE]` without one; `<think>` in the text; `</think>` alone after 500, 3,000 and 15,000 characters; odd side fields; `Retry-After: 60` capped / in full
 / over the limit, with the reported time; aborting the task closes the socket.
 
 **App flow tests:** flagged + visible → Review with warning, clipboard untouched, Enter copies and records history; flagged +

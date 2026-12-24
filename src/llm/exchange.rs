@@ -380,12 +380,17 @@ struct Reply {
 }
 
 /// Local servers without a parser for it send `<think>…</think>` as text.
+/// The templates of some models write the first mark themselves, and the
+/// reply has only the second.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Think {
     /// Too short to tell.
     Unknown,
+    /// Everything up to the second mark is thoughts.
     Open,
-    /// Over, or there was none.
+    /// The text doesn't begin with the first mark. Everything before the
+    /// second one is thoughts if it still comes.
+    Silent,
     Done,
 }
 
@@ -516,16 +521,20 @@ impl Reply {
                 self.think = Think::Open;
                 from = 0;
             } else if !OPEN.starts_with(start) {
-                self.think = Think::Done;
+                self.think = Think::Silent;
+                from = 0;
             }
         }
-        if self.think == Think::Open {
+        if matches!(self.think, Think::Open | Think::Silent) {
             let close = text[from..].find(CLOSE);
-            let answer = close.map(|at| text[from + at + CLOSE.len()..].chars().count());
-            if answer.is_some() {
+            let answer = match close {
+                Some(at) => text[from + at + CLOSE.len()..].chars().count(),
+                None if self.think == Think::Open => 0,
+                None => return,
+            };
+            if close.is_some() {
                 self.think = Think::Done;
             }
-            let answer = answer.unwrap_or(0);
             self.thoughts += self.chars - answer;
             self.chars = answer;
         }

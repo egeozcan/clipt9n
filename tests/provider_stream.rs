@@ -6,11 +6,14 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use clipt9n::config::ProviderEndpoint;
+use clipt9n::config::{Config, ProviderEndpoint};
 use clipt9n::error::TranslateError;
+use clipt9n::glossary::Glossary;
 use clipt9n::llm::anthropic::AnthropicProvider;
 use clipt9n::llm::openai::OpenAiCompatibleProvider;
+use clipt9n::llm::templates::Templates;
 use clipt9n::llm::{ChatReply, ChatRequest, LlmProvider, MaxWait, StreamEvent};
+use clipt9n::translator::{Action, JobParts, Translator};
 use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -584,7 +587,7 @@ async fn an_empty_reply_is_its_own_error() {
 #[tokio::test]
 async fn thoughts_in_the_text_have_their_own_limit() {
     let thoughts = format!("<think>\n{}</think>\n\n", "Hm, let me see. ".repeat(1_000));
-    let limited = |text: String| async move {
+    let limited = |text: String, max_reply_chars: usize| async move {
         // In pieces that cut the marks.
         let letters: Vec<char> = text.chars().collect();
         let pieces = letters
@@ -604,7 +607,7 @@ async fn thoughts_in_the_text_have_their_own_limit() {
                 }
             };
             let request = ChatRequest {
-                max_reply_chars: 2_000,
+                max_reply_chars,
                 ..request()
             };
             let result = server.openai(TIMEOUT).stream(&request, &on).await;
@@ -613,7 +616,7 @@ async fn thoughts_in_the_text_have_their_own_limit() {
         results
     };
     let text = format!("{thoughts}Hallo Anna.");
-    let results = limited(text.clone()).await;
+    let results = limited(text.clone(), 2_000).await;
     // The progress counts the answer only.
     assert_eq!(results[0].1, "\n\nHallo Anna.".len());
     for (result, _) in results {
@@ -624,9 +627,52 @@ async fn thoughts_in_the_text_have_their_own_limit() {
         "Hallo Anna. ".repeat(200),
         format!("<think>{}", "Hm. ".repeat(101_000)),
     ] {
-        for (result, _) in limited(text).await {
+        for (result, _) in limited(text, 2_000).await {
             assert!(matches!(result, Err(TranslateError::IncompleteReply)));
         }
+    }
+    // Some templates write the first mark themselves. Until the second one
+    // comes nobody knows that these are thoughts.
+    let unopened = thoughts.trim_start_matches("<think>");
+    let answer = "Hallo Anna. ".repeat(1_000);
+    let text = format!("{unopened}{answer}");
+    for (result, _) in limited(text.clone(), 17_000).await {
+        assert_eq!(result.unwrap(), sure(&text));
+    }
+    for text in [format!("{unopened}{answer}{answer}"), answer.repeat(2)] {
+        for (result, _) in limited(text, 17_000).await {
+            assert!(matches!(result, Err(TranslateError::IncompleteReply)));
+        }
+    }
+}
+
+/// The user gets the answer, for one request.
+#[tokio::test]
+async fn a_short_text_can_have_long_thoughts() {
+    for length in [500, 3_000, 15_000] {
+        let thoughts = "Hm, let me see.\n".repeat(length / 16);
+        let server = Server::start(vec![vec![
+            Head(OK),
+            openai_text(&thoughts),
+            openai_text("</th"),
+            openai_text("ink>\n\nHallo zusammen."),
+            openai_stop("stop"),
+            done(),
+            End,
+        ]])
+        .await;
+        let provider = server.openai(TIMEOUT);
+        let (config, templates) = (Config::default(), Templates::built_in());
+        let glossary = Glossary::empty();
+        let translator = Translator::new(&config, &provider, &templates, &glossary);
+        let action = Action::Translate {
+            code: "de".into(),
+            label: None,
+        };
+        let parts = JobParts::default();
+        let result = translator.run(&action, "Hello everyone.", &parts).await;
+        assert_eq!(result.unwrap(), "Hallo zusammen.".into());
+        assert_eq!(server.requests().len(), 1);
     }
 }
 
