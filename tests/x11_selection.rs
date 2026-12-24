@@ -35,7 +35,8 @@ use x11rb::connection::{Connection, RequestConnection};
 use x11rb::protocol::xinput::{self, ConnectionExt as _};
 use x11rb::protocol::xkb::{self, ConnectionExt as _};
 use x11rb::protocol::xproto::{
-    ConnectionExt as _, GrabMode, InputFocus, ModMask, KEY_PRESS_EVENT, KEY_RELEASE_EVENT,
+    AtomEnum, ConnectionExt as _, GrabMode, InputFocus, ModMask, PropMode, KEY_PRESS_EVENT,
+    KEY_RELEASE_EVENT,
 };
 use x11rb::protocol::xtest::ConnectionExt as _;
 use x11rb::protocol::Event;
@@ -933,7 +934,7 @@ fn a_held_shortcut_never_sets_off_another_one() {
         [SHIFT, CTRL, KEY_K, ALT],
         [ALT, KEY_K, CTRL, SHIFT],
     ] {
-        for time in [50, 200, 1_000] {
+        for time in [50, 200, 1_000, 2_000] {
             let what = format!("released {release:?} after {time} ms");
             let mut io = system();
             app.own_clipboard(text("mine"));
@@ -950,7 +951,7 @@ fn a_held_shortcut_never_sets_off_another_one() {
             };
             assert_eq!(app.meanings(), vec!["ctrl+c"; copies], "{what}");
             assert_eq!(clipboard_text().as_deref(), Some("mine"), "{what}");
-            assert!(time < 1_000 || copies == 0, "it gives up: {what}");
+            assert_eq!(copies == 0, time > 1_500, "it gives up in the end: {what}");
 
             // The next one is pressed just before the result is pasted.
             let snapshot = capture(&mut io, CapturePurpose::Replace).unwrap();
@@ -1040,7 +1041,7 @@ fn a_shortcut_that_is_held_too_long_again_and_again_is_not_stuck() {
             capture(&mut io, CapturePurpose::Replace)
         })
     };
-    for (ctrl_for, letter_for) in [(1200, 1200), (50, 1000)] {
+    for (ctrl_for, letter_for) in [(2200, 2200), (50, 2000)] {
         for time in 1..=2 {
             let slow = press(ctrl_for, letter_for);
             assert!(matches!(slow, Err(TranslateError::KeysHeld)), "{time}");
@@ -1141,6 +1142,46 @@ fn a_terminal_that_gets_the_focus_during_the_capture_gets_no_key() {
             }
             other.settle();
             assert_eq!(other.meanings().len(), copies, "not copied from again");
+        }
+    }
+}
+
+#[test]
+fn a_window_switch_while_the_shortcut_is_held_sends_no_key_anywhere() {
+    let Some(_desktop) =
+        desktop("a_window_switch_while_the_shortcut_is_held_sends_no_key_anywhere")
+    else {
+        return;
+    };
+    let terminal = App::start("xterm");
+    let editor = App::start("code");
+    let app = App::start("test-app");
+    app.own_clipboard(text("mine"));
+    let keyboard = connect();
+    // The last one is another window of the same app.
+    for (other, window) in [(&terminal, 0), (&editor, 0), (&app, 1)] {
+        for purpose in [CapturePurpose::Picker, CapturePurpose::Replace] {
+            app.focus(0);
+            app.settle();
+            app.state().pressed.clear();
+            other.state().pressed.clear();
+            let mut io = system();
+            key(&keyboard, KEY_PRESS_EVENT, CTRL);
+            let captured = std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    std::thread::sleep(Duration::from_millis(1_000));
+                    other.focus(window);
+                    std::thread::sleep(Duration::from_millis(200));
+                    key(&keyboard, KEY_RELEASE_EVENT, CTRL);
+                });
+                capture(&mut io, purpose)
+            });
+            assert!(matches!(captured, Err(TranslateError::NoSelectedText)));
+            app.settle();
+            other.settle();
+            assert_eq!(app.meanings(), [""; 0]);
+            assert_eq!(other.meanings(), [""; 0]);
+            assert_eq!(clipboard_text().as_deref(), Some("mine"));
         }
     }
 }
@@ -1495,4 +1536,33 @@ fn a_latched_modifier_counts_as_held() {
     assert_eq!(sent.unwrap(), ChordResult::Sent);
     until("the key arrives", || !app.state().pressed.is_empty());
     assert_eq!(app.meanings(), ["ctrl+c"]);
+}
+
+/// The window manager says what its panels leave free.
+#[test]
+fn the_work_area_comes_from_the_window_manager() {
+    let Some(_desktop) = desktop("the_work_area_comes_from_the_window_manager") else {
+        return;
+    };
+    let conn = connect();
+    let root = conn.setup().roots[0].root;
+    let atom = |name: &[u8]| conn.intern_atom(false, name).unwrap().reply().unwrap().atom;
+    let (area, current) = (atom(b"_NET_WORKAREA"), atom(b"_NET_CURRENT_DESKTOP"));
+    let set = |property, numbers: &[u32]| {
+        let (mode, kind) = (PropMode::REPLACE, AtomEnum::CARDINAL);
+        let set = conn.change_property32(mode, root, property, kind, numbers);
+        set.unwrap().check().unwrap();
+    };
+    let named = || clipt9n::platform::current().desktop_work_area();
+    set(area, &[0, 0, 1280, 760, 0, 30, 1280, 770]);
+    assert_eq!(named(), Some([0, 0, 1280, 760]));
+    set(current, &[1]);
+    assert_eq!(named(), Some([0, 30, 1280, 800]));
+    for property in [area, current] {
+        conn.delete_property(root, property)
+            .unwrap()
+            .check()
+            .unwrap();
+    }
+    assert_eq!(named(), None);
 }

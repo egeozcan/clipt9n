@@ -110,6 +110,23 @@ Mark each row with `OS / date / result`. Rows mirror the M7 README smoke matrix.
 | Windows | Right-click tray → menu | All 7 items present | **BLOCKED** — requires interactive x86_64 Windows desktop with Explorer shell |
 | Windows | Open glossary via native `ShellExecuteW` | Default editor opens without a command shell | **BLOCKED** — requires interactive x86_64 Windows desktop with a configured editor |
 
+## Your own actions matrix
+
+What the automated tests can't cover: real shortcuts, real keychains and screen readers.
+
+| OS | Check | Expected | Result |
+|----|-------|----------|--------|
+| macOS, Windows, X11 | Give an action a shortcut and press it with text selected in a browser, an editor and a terminal | Copy, Review and Replace each do what the action says; nothing is sent without a selection | [ ] |
+| macOS, Windows, X11 | Give one action the letter K and another, with another provider, the letter C; hold K's shortcut for 0.1 s and for 1 s | K's action runs, C's never | [ ] |
+| macOS, Windows, X11 | With more than nine actions, start the app, press the picker's shortcut and quickly type two letters and Enter; repeat with the window already used once | It never runs an action you didn't mean: if the footer says `selects the first`, Enter only selects. Later openings need one Enter | [ ] |
+| macOS, Windows, X11 | Choose a shortcut another app has, then Save | Settings stays open on it, "Saved. … is used by another app."; tray amber until it is changed | [ ] |
+| macOS | Choose a shortcut macOS itself uses | Note what happens: macOS may not report it | [ ] |
+| Windows | Choose `Ctrl+Alt+S` with a Polish keyboard layout | The AltGr note is shown | [ ] |
+| macOS, Windows | Add an action with a second provider and its own key | A second keychain entry (`<type>-actions`); the main key is unchanged | [ ] |
+| macOS, Windows | Remove that connection and save | Only the second entry is gone | [ ] |
+| Linux (Wayland) | Run `clipt9n --action <name>` from a shortcut of the desktop | The clipboard is replaced | [ ] |
+| Any | Use a 0.2.0 folder, change the list, start 0.2.0 again, then this version | 0.2.0 shows its eight actions; the list is back afterwards | [ ] |
+
 ## Selected text matrix
 
 "Replace" is `Cmd+Option+U` (`Super+Alt+U` on Windows and Linux), "Translate" is `Cmd+Option+Y` (`Super+Alt+Y`).
@@ -196,6 +213,8 @@ About 5 minutes. Select the text and press Replace.
 
 | Surface | Check | Result |
 |---|---|---|
+| Prompt, more than nine actions | VoiceOver and NVDA announce the number of matches and the first one while typing | [ ] |
+| Settings, Actions | VoiceOver and NVDA announce name, state and new position when an action is moved, deleted or restored | [ ] |
 | Prompt | VoiceOver announces slots and focus order | **BLOCKED** — requires macOS 13+ interactive desktop, VoiceOver, and human verification |
 | History | VoiceOver announces search/list/detail/buttons | **BLOCKED** — requires macOS 13+ interactive desktop, VoiceOver, and human verification |
 | Setup wizard | VoiceOver announces provider cards as buttons | **BLOCKED** — requires macOS 13+ interactive desktop, VoiceOver, and human verification |

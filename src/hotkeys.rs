@@ -1,10 +1,33 @@
 //! Validation and registration for every configurable global hotkey.
+//!
+//! The four of config.toml are registered once, at startup. Those of the
+//! actions follow the list while the app runs ([`reconcile`]).
 
 use std::fmt;
+use std::time::Instant;
 
 use global_hotkey::hotkey::{Code, HotKey, Modifiers};
+use global_hotkey::GlobalHotKeyEvent;
 
-use crate::config::{Modifier, NativeCombo};
+use crate::actions::{ActionHotkey, Actions};
+use crate::config::{Config, HotkeyConflict, Modifier, NamedBinding, NativeCombo};
+
+/// A shortcut pressed or released, and when the system said so: the app may
+/// come to it only after reading a selection.
+#[derive(Debug, Clone, Copy)]
+pub struct HotkeyEvent {
+    pub event: GlobalHotKeyEvent,
+    pub at: Instant,
+}
+
+impl HotkeyEvent {
+    pub fn now(event: GlobalHotKeyEvent) -> Self {
+        Self {
+            event,
+            at: Instant::now(),
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy)]
 pub struct HotkeyBinding<'a> {
@@ -102,6 +125,154 @@ where
             }),
         },
     }
+}
+
+/// The system's side of registering shortcuts.
+pub trait HotkeyRegistrar {
+    fn register(&mut self, hotkey: HotKey) -> Result<(), String>;
+    fn unregister(&mut self, hotkey: HotKey);
+}
+
+impl HotkeyRegistrar for global_hotkey::GlobalHotKeyManager {
+    fn register(&mut self, hotkey: HotKey) -> Result<(), String> {
+        Self::register(self, hotkey).map_err(|e| e.to_string())
+    }
+
+    fn unregister(&mut self, hotkey: HotKey) {
+        if let Err(e) = Self::unregister(self, hotkey) {
+            tracing::warn!(error = %e, "unregistering a shortcut failed");
+        }
+    }
+}
+
+/// Why the shortcut of an action does nothing. The action itself works.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Refusal {
+    /// Another shortcut of clipt9n has these keys.
+    UsedBy(NamedBinding),
+    /// One of config.toml had them when the app started and keeps them
+    /// until it is restarted.
+    FreeAfterRestart,
+    /// Another app has them.
+    System,
+}
+
+impl Refusal {
+    /// What is said at the action whose shortcut is `this`.
+    pub fn message(&self, this: &NamedBinding) -> String {
+        let combo = &this.display;
+        match self {
+            Self::UsedBy(other) => {
+                let conflict = HotkeyConflict {
+                    first: this.clone(),
+                    second: other.clone(),
+                };
+                format!("{conflict}.")
+            }
+            Self::FreeAfterRestart => format!(
+                "{combo} is free after a restart. Until then this action works in the picker only."
+            ),
+            Self::System => {
+                format!("{combo} is used by another app. This action works in the picker only.")
+            }
+        }
+    }
+}
+
+/// The shortcuts of config.toml. They come before those of actions, also
+/// where an older version assigned the same keys.
+#[derive(Debug, Clone, Default)]
+pub struct Taken {
+    /// Registered at startup, until the app ends.
+    pub live: Vec<NamedBinding>,
+    /// In config.toml now.
+    pub saved: Vec<NamedBinding>,
+}
+
+/// A usable shortcut of an action, and why it can't be registered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Wanted {
+    /// Index of the action in the list.
+    pub row: usize,
+    pub binding: NamedBinding,
+    pub refusal: Option<Refusal>,
+}
+
+/// The usable shortcuts of `list`. Of two actions with the same keys, the
+/// first one has them.
+pub fn wanted(list: &Actions, cfg: &Config, taken: &Taken) -> Vec<Wanted> {
+    let mut all: Vec<Wanted> = Vec::new();
+    for (row, entry) in list.rows.iter().enumerate() {
+        let Some(binding) = entry.ok().and_then(|entry| entry.binding(cfg)) else {
+            continue;
+        };
+        let same = |other: &&NamedBinding| other.same_keys(&binding);
+        let used_by = taken.saved.iter().find(same).or_else(|| {
+            let granted = all.iter().filter(|w| w.refusal.is_none());
+            granted.map(|w| &w.binding).find(same)
+        });
+        let refusal = match used_by {
+            Some(other) => Some(Refusal::UsedBy(other.clone())),
+            None if taken.live.iter().any(|b| same(&b)) => Some(Refusal::FreeAfterRestart),
+            None => None,
+        };
+        all.push(Wanted {
+            row,
+            binding,
+            refusal,
+        });
+    }
+    all
+}
+
+/// What to change so that the registered shortcuts are those of a list.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Reconcile {
+    /// Unregister these first, so that the keys can move.
+    pub drop: Vec<HotKey>,
+    /// Registered already, with the id of the action they run now.
+    pub keep: Vec<(HotKey, String)>,
+    pub add: Vec<(HotKey, String)>,
+}
+
+/// `live`: the shortcuts of actions that are registered now.
+pub fn reconcile(
+    live: &[(HotKey, String)],
+    list: &Actions,
+    cfg: &Config,
+    taken: &Taken,
+) -> Reconcile {
+    let mut out = Reconcile::default();
+    for wanted in wanted(list, cfg, taken) {
+        let entry = list.rows[wanted.row].ok();
+        let shortcut = entry.and_then(|e| Some((action_hotkey(e.usable_hotkey()?)?, &e.id)));
+        let Some((hotkey, id)) = shortcut.filter(|_| wanted.refusal.is_none()) else {
+            continue;
+        };
+        let registered = live.iter().any(|(k, _)| k.id() == hotkey.id());
+        let to = if registered {
+            &mut out.keep
+        } else {
+            &mut out.add
+        };
+        to.push((hotkey, id.clone()));
+    }
+    let kept = |hotkey: &HotKey| out.keep.iter().any(|(k, _)| k.id() == hotkey.id());
+    out.drop = live
+        .iter()
+        .map(|(hotkey, _)| *hotkey)
+        .filter(|hotkey| !kept(hotkey))
+        .collect();
+    out
+}
+
+/// The same normalization [`register_binding`] uses.
+fn action_hotkey(shortcut: &ActionHotkey) -> Option<HotKey> {
+    let code = letter_to_code(&shortcut.key)?;
+    Some(HotKey::new(
+        Some(native_modifiers(&shortcut.native()?)),
+        code,
+    ))
 }
 
 /// `global_hotkey` modifiers for a normalized combination.
@@ -263,5 +434,134 @@ mod tests {
         let history = register_binding(binding("cmd", "H", true), |_| Err("conflict"));
 
         assert!(has_registration_warnings([&prompt, &history]));
+    }
+
+    fn list(shortcuts: &[(&str, &str)]) -> Actions {
+        let text: String = shortcuts
+            .iter()
+            .map(|(id, key)| {
+                format!(
+                    "[[action]]\nid = \"{id}\"\nname = \"{id}\"\ndoes = \"rewrite\"\n\
+                     hotkey = {{ modifier = \"cmd\", option = true, shift = true, key = \"{key}\" }}\n"
+                )
+            })
+            .collect();
+        Actions::parse(&text, std::path::Path::new("/config"), &Config::default()).unwrap()
+    }
+
+    fn keys(pairs: &[(HotKey, String)]) -> Vec<(&str, Code)> {
+        pairs.iter().map(|(k, id)| (id.as_str(), k.key)).collect()
+    }
+
+    /// Shortcuts of config.toml with these letters, on the modifiers that
+    /// `list` uses.
+    fn taken(live: &str, saved: &str) -> Taken {
+        let bindings = |letter: &str| {
+            let mut cfg = Config::default().hotkey;
+            cfg.history.enabled = true;
+            cfg.history.modifier = "cmd".into();
+            (cfg.history.option, cfg.history.shift) = (true, true);
+            cfg.history.key = letter.into();
+            cfg.bindings()
+        };
+        Taken {
+            live: bindings(live),
+            saved: bindings(saved),
+        }
+    }
+
+    fn refusals(list: &Actions, taken: &Taken) -> Vec<Option<String>> {
+        wanted(list, &Config::default(), taken)
+            .iter()
+            .map(|w| w.refusal.as_ref().map(|r| r.message(&w.binding)))
+            .collect()
+    }
+
+    #[test]
+    fn only_what_changed_is_registered_again() {
+        let cfg = Config::default();
+        let free = Taken::default();
+        let first = reconcile(
+            &[],
+            &list(&[("a", "K"), ("b", "L"), ("c", "M")]),
+            &cfg,
+            &free,
+        );
+        assert_eq!(
+            keys(&first.add),
+            [("a", Code::KeyK), ("b", Code::KeyL), ("c", Code::KeyM)]
+        );
+        assert!(first.drop.is_empty() && first.keep.is_empty());
+
+        // a and b swap, c gets another letter, d is new.
+        let changed = list(&[("a", "L"), ("b", "K"), ("c", "N"), ("d", "O")]);
+        let next = reconcile(&first.add, &changed, &cfg, &free);
+        assert_eq!(keys(&next.keep), [("a", Code::KeyL), ("b", Code::KeyK)]);
+        assert_eq!(keys(&next.add), [("c", Code::KeyN), ("d", Code::KeyO)]);
+        assert_eq!(next.drop, [first.add[2].0]);
+
+        let none = reconcile(&first.add, &Actions::standard(), &cfg, &free);
+        assert_eq!(none.drop.len(), 3);
+    }
+
+    #[test]
+    fn a_shortcut_of_config_toml_comes_first() {
+        let cfg = Config::default();
+        let combo = |key: &str| crate::config::hotkey_combo_display("cmd", true, true, key);
+        let list = list(&[("Mail and more", "Y"), ("b", "K"), ("c", "K")]);
+        assert_eq!(
+            refusals(&list, &taken("Y", "Y")),
+            [
+                Some(format!(
+                    "Mail and more and History both use {}.",
+                    combo("Y")
+                )),
+                None,
+                Some(format!("c and b both use {}.", combo("K"))),
+            ]
+        );
+        let first = reconcile(&[], &list, &cfg, &taken("Y", "Y"));
+        assert_eq!(keys(&first.add), [("b", Code::KeyK)]);
+
+        // Given up in Settings, but still registered for this run.
+        assert_eq!(
+            refusals(&list, &taken("Y", "Z"))[0],
+            Some(format!(
+                "{} is free after a restart. Until then this action works in the picker only.",
+                combo("Y")
+            ))
+        );
+        let later = reconcile(&first.add, &list, &cfg, &taken("Y", "Z"));
+        assert!(later.add.is_empty() && later.drop.is_empty());
+        // Newly saved there: the action loses it at once.
+        let lost = reconcile(&first.add, &list, &cfg, &taken("Y", "K"));
+        assert_eq!(lost.drop, [first.add[0].0]);
+        assert!(lost.add.is_empty());
+        // After the restart.
+        let after = reconcile(&[], &list, &cfg, &taken("Z", "Z"));
+        assert_eq!(after.add.len(), 2);
+    }
+
+    /// Conflicts are found on the keys that are registered.
+    #[test]
+    fn an_action_registers_the_keys_that_are_compared() {
+        let shortcut = |modifier: &str, option| ActionHotkey {
+            modifier: modifier.into(),
+            option,
+            shift: true,
+            key: "K".into(),
+        };
+        let id = |s: &ActionHotkey| action_hotkey(s).unwrap().id();
+        assert_eq!(id(&shortcut("alt", true)), id(&shortcut("alt", false)));
+        assert_ne!(id(&shortcut("ctrl", true)), id(&shortcut("ctrl", false)));
+        let outcome = register_binding(
+            HotkeyBinding {
+                shift: true,
+                ..binding("cmd", "K", true)
+            },
+            |_| Ok::<(), &str>(()),
+        );
+        assert_eq!(outcome.id, Some(id(&shortcut("cmd", true))));
+        assert!(action_hotkey(&shortcut("hyper", true)).is_none());
     }
 }

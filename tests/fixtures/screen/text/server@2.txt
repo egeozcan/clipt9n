@@ -1,5 +1,0 @@
-[]
-2026-03-04 06:12:09 INFO ferry[214] : pump 2 started
-2026-03-04 06:12:11 WARN ferry[214] : oil pressure 1.8 bar
-2026-03-04 06:12:40 ERROR ferry[214] : pump 2 stopped (code -5)
-2026-03-04 06:13:02 INFO ferry[214]: retry 1 of 3
