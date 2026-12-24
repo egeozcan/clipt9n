@@ -660,8 +660,8 @@ pub fn loses_content(text: &str, html: Option<&str>) -> bool;  // §5.4
   and the formatting comes back by counting lines.
 - `parse` gives up on: unknown elements (scripts, tables, `o:p`), pictures, unknown entities, unbalanced tags, text that
   already contains `<digit>`, HTML text that differs from the plain flavour (ignoring white space, and a bullet that only the plain
-  text has), more than 256 KB, more than 24 tags, or more than 4 tags in lines with several of them and fewer than 5 words per tag there (this is what
-  excludes syntax colors; a list in which every item begins with a bold word is fine). It also gives up if there is no formatting at all; black, white
+  text has), more than 256 KB, more than 24 tags, or more than 4 tags in lines with several of them and fewer than 2 words per tag there (a list in which every item
+  begins with a bold word is fine; syntax colors rarely get that far, see above). It also gives up if there is no formatting at all; black, white
   and gray are the colors of a page, not a format. And it gives up on elements that a browser would move when it reads the paste: a link in a link, a block in
   a `p`, a heading directly in a heading, an `li` in an `li` without a list between them.
 - **Hidden text** (`display: none`, `visibility`, `opacity` under 0.1, `clip`, `hidden`) is left out. If the plain flavour has it, the two no longer
@@ -672,18 +672,22 @@ pub fn loses_content(text: &str, html: Option<&str>) -> bool;  // §5.4
     mixed with what is under them) and their contrast is at least 2 (WCAG's formula; orange on white has 2.1). With no background known, it is white.
     Otherwise (`oklch()`, `var()`, gradients, white on nothing) both are left out. Dark text on white is left to the target.
   - *Sizes* only from 6 to 100 px, also for `sub`, `sup` and `small` inside each other; *margins* only on blocks, up to 100 px, and up to 240 px from the sides
-    altogether; *line heights* from 0.9 to 3. Positions, indents and widths never.
+    altogether; *line heights* from 0.9 to 3, as a plain number. Positions, indents and widths never.
 - **Kept attributes:** `href` with `http`, `https`, `mailto` or `tel` (read after decoding; other links become plain words), `start`, `type` and `value` of
   lists, Quill's `data-list` and indent class, `dir` as `auto`, and `style` with 17 properties whose values have a known form. No `url()`, no
   negative numbers. A line break at the start of a `pre` is doubled, since browsers drop the first. Comments, ids, classes, titles and event handlers are left out.
 - An emoji image (§5.4) doesn't make it give up. The image is read as the character in its `alt`, which is also what Chrome puts
   into the plain text. It is sent and pasted back as that character; the formatting around it stays.
 - `merge` needs the same number of non-empty lines and each tag exactly once, on its own line, not nested, not
-  empty. Tags may change order within a line. Refused are a tag that swallowed its neighbours (by its length), a tag with exactly the words of another one,
-  and a link whose words don't name exactly the same addresses as before (`https://…`, bare domains, IP and mail addresses, also inside longer words): it
-  would show one address and lead to another. Text is escaped. The plain flavour is derived from the same segments and
-  the original separators, so both flavours always say the same thing. Wide spaces at the start of a line (Chinese and Japanese indents, no-break
-  spaces) stay in both.
+  empty. Tags may change order within a line. Refused are a tag that swallowed its neighbours (by its length) and a tag with exactly the words of another one.
+  Text is escaped. The plain flavour is derived from the same segments and
+  the original separators, so both flavours always say the same thing. White space at the ends of a line stays where a browser shows it: wide spaces
+  (Chinese and Japanese indents, no-break spaces), and all of it in a part with `white-space: pre-wrap` or the like.
+- **A link never shows another address than its own** (`src/markup/links.rs`). What looks like an address can't be listed, so it is an allow list. A word at a link,
+  joined across the edges of tags and without the punctuation around it, may be new only if it has nothing but letters, combining marks, hyphens and
+  apostrophes. Any other word (with a dot, digit, `/`, `@`, an unknown or an invisible character) must stand at the same link before and after, character for
+  character; otherwise the text is pasted plain. In Chinese, Japanese, Thai and Korean a word also ends where Latin letters or digits begin, so `2024` in
+  `查看2024年报告` counts by itself.
 - If `merge` refuses, `plain` is used: tags removed, and with an unchanged number of non-empty lines the **original separators**
   (blank lines, CRLF) are put back between them; otherwise the reply's own.
 

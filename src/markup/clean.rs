@@ -508,7 +508,8 @@ fn declared(
             if !(0.9..=3.0).contains(&factor) {
                 return None;
             }
-            ("line-height", same())
+            // With a unit it is a length for all that is inside.
+            ("line-height", factor.to_string())
         }
         "margin" | "margin-top" | "margin-bottom" | "margin-left" | "margin-right"
             if kind(tag.name) == Some(Kind::Block) =>

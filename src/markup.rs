@@ -2,6 +2,7 @@
 
 mod clean;
 mod color;
+mod links;
 mod template;
 
 pub use template::{parse, Template};

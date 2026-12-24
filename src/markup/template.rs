@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 use super::clean::{self, escape, Around, Format, Kind};
 use super::color::Pasted;
+use super::links::odd_words;
 use super::{attributes, is_emoji};
 use crate::scan::is_unspaced;
 use crate::split::weight;
@@ -23,7 +24,7 @@ const MAX_TAGS: usize = 24;
 /// Above so many tags in lines with several of them every one must have
 /// [`WORDS_PER_TAG`]: a text in which every other word has a format is code.
 const FEW_TAGS: usize = 4;
-const WORDS_PER_TAG: usize = 5;
+const WORDS_PER_TAG: usize = 2;
 /// Elements inside each other.
 const MAX_DEPTH: usize = 60;
 /// Parts of one line, and attributes of one element. No editor comes near.
@@ -53,6 +54,9 @@ struct Element {
 /// The innermost element around something.
 type Place = Option<usize>;
 
+/// Pieces of a line and where they belong.
+type Parts = Vec<(Place, String)>;
+
 enum Item {
     Line(Line),
     /// A line break, an empty paragraph, white space that shows.
@@ -64,11 +68,11 @@ struct Line {
     /// HTML doesn't: it is part of the list.
     marker: String,
     /// White space at the ends that shows.
-    ends: (String, String),
+    ends: (Parts, Parts),
     /// Where what has no tag belongs.
     base: Place,
-    /// The addresses that are the words of a link, with the link.
-    addresses: Vec<(Arc<str>, String)>,
+    /// The words of a link that aren't only letters, with the link.
+    odd_words: Vec<(Arc<str>, String)>,
     tags: Vec<Tagged>,
     /// How many letters have no tag.
     untagged: usize,
@@ -587,9 +591,9 @@ impl Template {
         let text = &plain[start..end];
         let mut line = Line {
             marker: plain[found.start..start].to_string(),
-            ends: ends(pieces, is_first, is_last, keeps_space(&self.elements, base)),
+            ends: self.ends(pieces, is_first, is_last),
             base,
-            addresses: self.link_addresses(pieces),
+            odd_words: self.odd_words_of_links(pieces),
             tags: Vec::new(),
             untagged: letters(text),
         };
@@ -737,28 +741,97 @@ impl Template {
         places(&self.elements, b).find(|at| inside.contains(at))
     }
 
-    /// Every address that is among the words of a link. A reader takes it for
-    /// the place where the link leads.
-    fn link_addresses(&self, parts: &[(Place, String)]) -> Vec<(Arc<str>, String)> {
-        let mut links: Vec<(Arc<str>, String)> = Vec::new();
-        let mut last = None;
+    /// The words at a link that a reader could take for an address. A part
+    /// of one is enough to be at a link: `<1>a</1>.example`.
+    fn odd_words_of_links(&self, parts: &[(Place, String)]) -> Vec<(Arc<str>, String)> {
+        let mut line = String::new();
+        let mut links: Vec<(Range<usize>, Arc<str>)> = Vec::new();
         for (place, text) in parts {
+            let start = line.len();
+            line.push_str(text);
             let link = around(&self.elements, *place).find_map(|e| e.format.link.clone());
-            if let Some(link) = &link {
-                match links.last_mut().filter(|_| last.as_ref() == Some(link)) {
-                    Some((_, words)) => words.push_str(text),
-                    None => links.push((link.clone(), text.clone())),
-                }
-            }
-            last = link;
+            links.extend(link.map(|link| (start..line.len(), link)));
         }
-        let found = links.iter().flat_map(|(link, words)| {
-            let addresses = addresses(words).into_iter();
-            addresses.map(|address| (link.clone(), address))
-        });
-        let mut found: Vec<_> = found.collect();
+        if links.is_empty() {
+            return Vec::new();
+        }
+        let mut found = Vec::new();
+        let mut from = 0;
+        for word in odd_words(&line) {
+            while links.get(from).is_some_and(|(at, _)| at.end <= word.start) {
+                from += 1;
+            }
+            let at_word = links[from..]
+                .iter()
+                .take_while(|(at, _)| at.start < word.end);
+            found.extend(at_word.map(|(_, link)| (link.clone(), line[word.clone()].to_string())));
+        }
         found.sort();
+        found.dedup();
         found
+    }
+
+    /// The white space at both ends of a line that shows. A selection may also
+    /// begin or end between two words.
+    fn ends(&self, pieces: &[(Place, String)], is_first: bool, is_last: bool) -> (Parts, Parts) {
+        let first = pieces.iter().position(|(_, text)| has_words(text));
+        let last = pieces.iter().rposition(|(_, text)| has_words(text));
+        let (Some(first), Some(last)) = (first, last) else {
+            return Default::default();
+        };
+        let before = |(place, text): &(Place, String)| {
+            let len = text.len() - text.trim_start().len();
+            (*place, text[..len].to_string())
+        };
+        let after =
+            |(place, text): &(Place, String)| (*place, text[text.trim_end().len()..].to_string());
+        let start: Parts = pieces[..=first].iter().map(before).collect();
+        let end: Parts = pieces[last..].iter().map(after).collect();
+        let or_one = |shown: Parts, spaces: &Parts, is_outermost| {
+            let one = spaces.iter().find(|(_, space)| !space.is_empty());
+            match one.filter(|_| is_outermost && shown.is_empty()) {
+                Some((place, _)) => vec![(*place, " ".to_string())],
+                None => shown,
+            }
+        };
+        (
+            or_one(self.shown_spaces(&start, true), &start, is_first),
+            or_one(self.shown_spaces(&end, false), &end, is_last),
+        )
+    }
+
+    /// What a browser shows of the white space at one end of a line.
+    fn shown_spaces(&self, spaces: &[(Place, String)], is_start: bool) -> Parts {
+        let mut shown = Parts::new();
+        // Whether the last one takes in those that follow, as the start of
+        // the line does.
+        let mut is_ordinary = is_start;
+        for (place, space) in spaces {
+            let keeps_space = keeps_space(&self.elements, *place);
+            for c in space.chars() {
+                // Wide spaces show wherever they stand.
+                let is_kept = keeps_space || !c.is_ascii();
+                if is_kept || !is_ordinary {
+                    let c = if is_kept { c } else { ' ' };
+                    match shown.last_mut().filter(|(at, _)| at == place) {
+                        Some((_, text)) => text.push(c),
+                        None => shown.push((*place, c.to_string())),
+                    }
+                }
+                is_ordinary = !is_kept;
+            }
+        }
+        // So does the end of the line.
+        if !is_start && is_ordinary {
+            if let Some((_, text)) = shown.last_mut() {
+                text.pop();
+            }
+        }
+        shown.retain(|(_, text)| !text.is_empty());
+        for (_, text) in &mut shown {
+            *text = escape(text);
+        }
+        shown
     }
 
     /// What gets no tag: the words without any format. If all of the line
@@ -818,32 +891,6 @@ impl Template {
     }
 }
 
-/// The white space at both ends of a line that shows.
-fn ends(
-    pieces: &[(Place, String)],
-    is_first: bool,
-    is_last: bool,
-    keeps_space: bool,
-) -> (String, String) {
-    let text: String = pieces.iter().map(|(_, text)| text.as_str()).collect();
-    // A selection may begin or end between two words.
-    let end = |space: &str, is_outermost: bool| {
-        if keeps_space || has_wide_space(space) {
-            escape(space)
-        } else if is_outermost && !space.is_empty() {
-            " ".to_string()
-        } else {
-            String::new()
-        }
-    };
-    let start_len = text.len() - text.trim_start().len();
-    let end_at = text.trim_end().len();
-    (
-        end(&text[..start_len], is_first),
-        end(&text[end_at..], is_last),
-    )
-}
-
 // ===================================================================
 // Putting the reply in
 // ===================================================================
@@ -882,16 +929,20 @@ impl Template {
             };
             let mut parts = line.fill(replies.next()?)?;
             self.place_spaces(&mut parts);
-            if self.link_addresses(&parts) != line.addresses {
+            if self.odd_words_of_links(&parts) != line.odd_words {
                 return None;
             }
             let mut plain = line.marker.clone();
-            writer.write(line.base, &line.ends.0);
+            for (place, space) in &line.ends.0 {
+                writer.write(*place, space);
+            }
             for (place, text) in &parts {
                 plain.push_str(text);
                 writer.write(*place, &shown(text, keeps_space(&self.elements, *place)));
             }
-            writer.write(line.base, &line.ends.1);
+            for (place, space) in &line.ends.1 {
+                writer.write(*place, space);
+            }
             lines.push(plain);
         }
         writer.go_to(None);
@@ -967,37 +1018,6 @@ fn without_tags(text: &str) -> String {
         }
     }
     out
-}
-
-/// The words of a text that a reader takes for an address: `https://a.example`,
-/// `a.example/path`, `me@a.example`. Also `report.pdf`, which is no address
-/// but shouldn't change either.
-fn addresses(text: &str) -> Vec<String> {
-    // They can break up a word for this function, but not for a reader.
-    let is_invisible = |c: char| {
-        matches!(c, '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}'
-            | '\u{2060}'..='\u{206f}' | '\u{feff}')
-    };
-    let text: String = text.chars().filter(|c| !is_invisible(*c)).collect();
-    let is_edge =
-        |c: char| !(c.is_alphanumeric() || matches!(c, '/' | '=' | '&' | '#' | '-' | '_'));
-    let words = text
-        .split_whitespace()
-        .map(|word| word.trim_matches(is_edge));
-    let words = words.filter(|word| word.contains("://") || has_domain(word));
-    words.map(str::to_string).collect()
-}
-
-/// Whether a dot in a word joins what looks like the parts of a domain or of
-/// an IP address.
-fn has_domain(word: &str) -> bool {
-    let parts: Vec<&str> = word.split('.').collect();
-    let is_domain = parts.windows(2).any(|two| {
-        let top = two[1].chars().take_while(|c| c.is_alphabetic()).count();
-        two[0].ends_with(char::is_alphanumeric) && top >= 2
-    });
-    let is_number = |part: &&str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
-    is_domain || parts.len() == 4 && parts.iter().all(is_number)
 }
 
 /// Text as HTML that shows all of its spaces.
@@ -1635,8 +1655,9 @@ mod tests {
         for (words, fitting, others) in [
             (
                 "unsere Seite",
-                &["our page", "our page 3.5", "our page, e.g. today"][..],
+                &["our page", "(our) \"page\", z. B. today"][..],
                 &[
+                    "our page 3.5",
                     "https://mybank.example",
                     "mybank.example",
                     "Login:mybank.example/login",
@@ -1644,7 +1665,11 @@ mod tests {
                     "me@mybank.example",
                     "mybank\u{200b}.example",
                     "mybank.example\u{2013}login",
+                    "mybank\u{ff0e}example",
                     "192.168.0.1",
+                    "192.168.0.1:8080/login",
+                    "[2001:db8::1]",
+                    "@mybank",
                 ][..],
             ),
             (
@@ -1692,9 +1717,74 @@ mod tests {
         }
         // Also if only the parts of the link make up the address.
         let html = "<p>Zu <a href='https://a.example/'>a.example/<b>eins</b></a></p>";
-        let template = template(html, "Zu a.example/eins");
-        assert!(template.merge("To <1>a.example/</1><2>eins</2>").is_some());
-        assert!(template.merge("To <1>a.example/</1><2>two</2>").is_none());
+        let page = template(html, "Zu a.example/eins");
+        assert!(page.merge("To <1>a.example/</1><2>eins</2>").is_some());
+        assert!(page.merge("To <1>a.example/</1><2>two</2>").is_none());
+    }
+
+    #[test]
+    fn a_word_at_the_edge_of_a_link_belongs_to_it() {
+        let html = "<p>Lies <a href='https://evil.example/'>unsere</a> <b>Seite</b> dazu</p>";
+        let template = template(html, "Lies unsere Seite dazu");
+        for reply in [
+            "Read (<1>our</1>, <2>page</2>) here",
+            "Read <1>our</1><2>page</2> here",
+            // Not at the link
+            "Read <1>our</1> <2>page</2> on mybank.example",
+        ] {
+            assert!(template.merge(reply).is_some(), "{reply}");
+        }
+        for reply in [
+            "Read <1>mybank</1>.example <2>page</2>",
+            "Read <1>mybank</1><2>.example</2>",
+            "Read <2>mybank</2><1>.example</1>",
+            "Read <2>the</2> mybank.example<1>/login</1>",
+            "Read <2>the</2> https:<1>//mybank</1>",
+            "Read <1>mybank</1>\u{3002}example <2>page</2>",
+        ] {
+            assert!(template.merge(reply).is_none(), "{reply}");
+        }
+    }
+
+    #[test]
+    fn an_unchanged_number_or_name_stays_in_its_link() {
+        const TO: &str = "<a href='https://a.example/'>";
+        for (words, fitting, others) in [
+            (
+                "Bericht 2024 (Q3)",
+                &["report 2024 (Q3)", "Q3 report, 2024", "查看2024年Q3报告"][..],
+                &["report 2024", "Q3 report 2025", "report 20.24 (Q3)"][..],
+            ),
+            (
+                "查看2024年报告",
+                &["2024 report", "2024年のレポート", "2024년 보고서"],
+                &["report", "2024.5 report"],
+            ),
+            ("@anna", &["@anna"], &["@bernd", "anna"]),
+            ("+49 30 1234", &["+49 30 1234"], &["+49 30 9999"]),
+        ] {
+            let template = template(
+                &format!("<p>Hier: {TO}{words}</a></p>"),
+                &format!("Hier: {words}"),
+            );
+            for words in fitting {
+                assert!(
+                    template.merge(&format!("Here: <1>{words}</1>")).is_some(),
+                    "{words}"
+                );
+            }
+            for words in others {
+                assert!(
+                    template.merge(&format!("Here: <1>{words}</1>")).is_none(),
+                    "{words}"
+                );
+            }
+        }
+        // It stays in its own.
+        let html = format!("<p>{TO}Teil 1</a> und <a href='https://b.example/'>Teil 2</a></p>");
+        let template = template(&html, "Teil 1 und Teil 2");
+        assert!(template.merge("<2>Part 2</2> and <1>part 1</1>").is_some());
+        assert!(template.merge("<1>Part 2</1> and <2>part 1</2>").is_none());
     }
 
     #[test]
@@ -1787,6 +1877,34 @@ mod tests {
             );
             let start = space.trim_end_matches(' ');
             assert_eq!(text, format!("{start}Morgen regnet es\n\n{space}Ende"));
+        }
+    }
+
+    #[test]
+    fn white_space_at_the_ends_shows_where_it_stands() {
+        const PRE: &str = "<span style=\"white-space: pre-wrap;\">";
+        for (html, plain, expected) in [
+            // The indentation of the source
+            (
+                format!("<ul><li>\n    {PRE}<b>a</b> b</span>\n  </li></ul>"),
+                "a b",
+                format!("<ul><li> {PRE}<b>a</b> b</span> </li></ul>"),
+            ),
+            (
+                format!("<p>\n  {PRE}  <b>a</b></span> b {PRE}  </span>\n</p>"),
+                "  a b   ",
+                format!("<p>{PRE}  <b>a</b></span> b {PRE}  </span></p>"),
+            ),
+            (
+                "<div> &nbsp; <b>a</b> b &nbsp; </div>".into(),
+                "\u{a0} a b \u{a0}",
+                "<div>&nbsp; <b>a</b> b &nbsp;</div>".into(),
+            ),
+            // The selection ends between two words.
+            (" \n<b>a</b> b\n ".into(), " a b ", " <b>a</b> b ".into()),
+        ] {
+            let tagged = template(&html, plain).tagged().to_string();
+            assert_eq!(merged(&html, plain, &tagged), expected, "{html}");
         }
     }
 
@@ -1928,20 +2046,21 @@ mod tests {
     #[test]
     fn colored_code_is_plain_text() {
         let of = |words: usize, between: &str| {
-            let html = format!("<b>x</b> {between} ").repeat(words);
-            let plain = format!("x {between} ").repeat(words);
+            let html = format!("<b>x</b>{between} ").repeat(words);
+            let plain = format!("x{between} ").repeat(words);
             parse(&html, &plain).is_some()
         };
-        assert!(of(4, "a"));
-        assert!(!of(5, "a"));
-        assert!(of(5, "a b c d"));
-        assert!(of(24, "a b c d"));
-        assert!(!of(25, "a b c d"));
+        assert!(of(4, "=a;"));
+        assert!(!of(5, "=a;"));
+        assert!(of(5, " a"));
+        assert!(of(24, " a"));
+        assert!(!of(25, " a"));
         // A list in which every item begins with one.
         let items = "<li><b>Ort</b>: Berlin</li>".repeat(6);
         assert!(parse(&items, "Ort: Berlin\n".repeat(6).trim()).is_some());
         // Without spaces between the words two characters count as one.
-        assert!(of(5, "一二三四五六七八"));
+        assert!(!of(5, "一"));
+        assert!(of(5, "一二"));
     }
 
     #[test]
@@ -2296,6 +2415,24 @@ mod tests {
             let template = template(html, plain);
             assert_eq!(template.tagged(), tagged);
             assert_eq!(shape(&template.merge(tagged).unwrap().0), shape(html));
+        }
+    }
+
+    #[test]
+    fn line_heights_go_by_the_size_of_the_text_inside() {
+        for (height, shown) in [("1.38", "1.38"), ("1.2em", "1.2"), ("107%", "1.07")] {
+            assert_eq!(
+                merged(
+                    &format!("<p style='line-height:{height}'><b>a</b> b</p>"),
+                    "a b",
+                    "<1>a</1> b"
+                ),
+                format!("<p style=\"line-height: {shown};\"><b>a</b> b</p>")
+            );
+        }
+        for height in ["20px", "normal", "0.8", "4", "300pt"] {
+            let html = format!("<p style='line-height:{height}'><b>a</b> b</p>");
+            assert_eq!(merged(&html, "a b", "<1>a</1> b"), "<p><b>a</b> b</p>");
         }
     }
 
