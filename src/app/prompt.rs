@@ -108,6 +108,8 @@ impl super::ClipApp {
         self.prompt_model.clipboard_text = snapshot.selected_text;
         self.prompt_model.source_kind = if snapshot.last_highlighted {
             prompt::SourceKind::LastHighlighted
+        } else if snapshot.maybe_unselected {
+            prompt::SourceKind::MaybeUnselected
         } else {
             prompt::SourceKind::Selection
         };

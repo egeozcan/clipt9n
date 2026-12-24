@@ -121,6 +121,8 @@ What the automated tests can't cover: real shortcuts, real keychains and screen 
 | macOS, Windows, X11 | With more than nine actions, start the app, press the picker's shortcut and quickly type two letters and Enter; repeat with the window already used once | It never runs an action you didn't mean: it runs the one you typed, or Enter only selects a row and the next Enter runs it | [ ] |
 | macOS, Windows, X11 | Start the app, press the picker's shortcut and then only Enter, after about half a second and after a second; repeat with the window already used once | At the first opening a fast Enter may only select the row, which is clearly marked, and the next one runs it. After a second, and at later openings, one Enter is enough | [ ] |
 | macOS, Windows, X11 | Give one action `Ctrl+Alt+Shift+K` and another `Ctrl+Alt+K`; hold the first for 2 s, let go of Shift, then of the rest | The second action never runs | [ ] |
+| macOS, X11 | Put the cursor in a line in Obsidian or overleaf.com, select nothing, press an action's shortcut | The picker opens with the line, `Maybe nothing is selected`; nothing is sent before Enter | [ ] |
+| Windows | The same | Known limit: the line is sent | [ ] |
 | macOS, Windows, X11 | Choose a shortcut another app has, then Save | Settings stays open on it, "Saved. … is used by another app."; tray amber until it is changed | [ ] |
 | macOS | Choose a shortcut macOS itself uses | Note what happens: macOS may not report it | [ ] |
 | Windows | Choose `Ctrl+Alt+S` with a Polish keyboard layout | The AltGr note is shown | [ ] |

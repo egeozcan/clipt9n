@@ -80,6 +80,8 @@ pub(super) struct FakeDesktop {
     pub(super) initial_delayed_render: bool,
     /// How often the app pressed the copy keys.
     pub(super) captures: usize,
+    /// What the last selection was read for.
+    pub(super) purpose: Option<crate::desktop_io::CapturePurpose>,
     /// The shortcut the system sees when the app next presses its copy or
     /// paste keys, while the user still holds modifiers.
     pub(super) fires: Option<(crossbeam_channel::Sender<HotkeyEvent>, u32)>,
@@ -131,6 +133,7 @@ impl Default for FakeDesktop {
             check: SelectionCheck::Same,
             check_copies: false,
             copy_during_check: None,
+            purpose: None,
             calls: Vec::new(),
         }
     }
@@ -332,6 +335,7 @@ impl crate::desktop_io::DesktopIo for FakeDesktopIo {
         purpose: crate::desktop_io::CapturePurpose,
         copy_delay: Duration,
     ) -> Result<crate::desktop_io::SelectionSnapshot, crate::error::TranslateError> {
+        self.0.lock().unwrap().purpose = Some(purpose);
         // The production capture logic, over the in-memory clipboard.
         crate::desktop_io::capture_with(
             || Ok(FakeCapture(Arc::clone(&self.0))),

@@ -427,6 +427,12 @@ fn the_line_of_a_caret_is_no_selection() {
         highlighted_in.own_primary("Morgen");
         let snapshot = capture(&mut io, CapturePurpose::Replace).unwrap();
         assert_eq!(snapshot.selected_text, "Guten Morgen Welt");
+        for replaces in [false, true] {
+            let purpose = CapturePurpose::Action { replaces };
+            let snapshot = capture(&mut io, purpose).unwrap();
+            assert_eq!(snapshot.selected_text, "Guten Morgen Welt");
+            assert!(snapshot.maybe_unselected, "shown before it is sent");
+        }
         let (target, source) = (&snapshot.target, &snapshot.selected_text);
         assert_eq!(
             io.check_selection(target, source, COPY_DELAY).selection,

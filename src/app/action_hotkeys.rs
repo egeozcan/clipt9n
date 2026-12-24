@@ -183,15 +183,15 @@ impl super::ClipApp {
         };
         let hotkey = &self.cfg.hotkey;
         let replaces = run.output == Output::Replace;
-        let (purpose, copy_delay) = if replaces {
-            (CapturePurpose::Replace, hotkey.replace.copy_delay_ms)
+        let copy_delay = if replaces {
+            hotkey.replace.copy_delay_ms
         } else {
-            (CapturePurpose::Picker, hotkey.selection.copy_delay_ms)
+            hotkey.selection.copy_delay_ms
         };
-        let snapshot = match self.capture(purpose, copy_delay) {
+        let snapshot = match self.capture(CapturePurpose::Action { replaces }, copy_delay) {
             // Not known to be selected now: the user sees it first, and
             // Enter runs this action on it.
-            Ok(snapshot) if snapshot.last_highlighted => {
+            Ok(snapshot) if snapshot.last_highlighted || snapshot.maybe_unselected => {
                 self.open_picker_with(ctx, snapshot);
                 self.picker_focus = self.row_of(id);
                 return;

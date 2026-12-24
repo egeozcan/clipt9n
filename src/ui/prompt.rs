@@ -43,6 +43,8 @@ pub enum SourceKind {
     /// The last text highlighted with the mouse (X11's `PRIMARY`), which
     /// need not be selected any more.
     LastHighlighted,
+    /// Maybe only the line of the caret.
+    MaybeUnselected,
 }
 
 impl SourceKind {
@@ -51,6 +53,7 @@ impl SourceKind {
             SourceKind::Clipboard => "Clipboard",
             SourceKind::Selection => "Selected text",
             SourceKind::LastHighlighted => "Last highlighted text",
+            SourceKind::MaybeUnselected => "Maybe nothing is selected",
         }
     }
 }
@@ -2334,6 +2337,8 @@ mod tests {
         assert_eq!(SourceKind::Clipboard.label(), "Clipboard");
         assert_eq!(SourceKind::Selection.label(), "Selected text");
         assert_eq!(SourceKind::LastHighlighted.label(), "Last highlighted text");
+        let caret_line = SourceKind::MaybeUnselected.label();
+        assert_eq!(caret_line, "Maybe nothing is selected");
     }
 }
 

@@ -807,6 +807,109 @@ fn a_line_that_the_app_did_not_announce_may_be_that_of_the_caret() {
     assert_eq!(snapshot.target.recheck, Recheck::Copy);
 }
 
+/// An action's shortcut sends the text at once, so it says when this may be
+/// the line of the caret, whatever becomes of the result.
+#[test]
+fn an_action_hears_that_maybe_nothing_is_selected() {
+    let html = || CopiedHtml::Html("<b>Guten</b> Morgen".into());
+    let announced = |text| SelectionRead::Text(highlighted(text));
+    for replaces in [false, true] {
+        for (read, announces, copied, copied_html, expected) in [
+            // Says that nothing is selected.
+            (SelectionRead::Empty, false, SOURCE, CopiedHtml::None, true),
+            (SelectionRead::Empty, false, "a = 1;\n", html(), true),
+            (SelectionRead::Empty, false, SOURCE, html(), false),
+            (SelectionRead::Empty, false, "a\nb", CopiedHtml::None, false),
+            // Would have announced it.
+            (
+                SelectionRead::Unavailable,
+                true,
+                SOURCE,
+                CopiedHtml::None,
+                true,
+            ),
+            (SelectionRead::Unavailable, true, SOURCE, html(), false),
+            (
+                SelectionRead::Unavailable,
+                true,
+                "a\nb",
+                CopiedHtml::None,
+                false,
+            ),
+            (announced("Guten"), true, SOURCE, CopiedHtml::None, true),
+            (announced(SOURCE), true, SOURCE, CopiedHtml::None, false),
+            // Nothing is known.
+            (
+                SelectionRead::Unavailable,
+                false,
+                SOURCE,
+                CopiedHtml::None,
+                false,
+            ),
+        ] {
+            let what = format!("{read:?} {copied:?} {copied_html:?}, replaces: {replaces}");
+            let desk = desk();
+            desk.announces.set(announces);
+            *desk.read.borrow_mut() = read;
+            desk.copies(copied, copied_html);
+            let snapshot = desk.capture(CapturePurpose::Action { replaces }).unwrap();
+            assert_eq!(snapshot.selected_text, copied);
+            assert_eq!(snapshot.maybe_unselected, expected, "{what}");
+            assert!(replaces || snapshot.html.is_none(), "{what}");
+            assert_eq!(*desk.clipboard.borrow(), "mine");
+            // The picker shows any text first.
+            let snapshot = desk.capture(CapturePurpose::Picker).unwrap();
+            assert!(!snapshot.maybe_unselected);
+        }
+    }
+    // Reading the HTML takes time: only if it tells anything.
+    let desk = desk();
+    desk.copies(SOURCE, html());
+    desk.capture(CapturePurpose::Action { replaces: false })
+        .unwrap();
+    assert_eq!(desk.count("read html"), 0);
+}
+
+/// Apart from that, an action reads like the shortcut that does the same.
+#[test]
+fn an_action_reads_like_the_picker_or_like_replace() {
+    let html = CopiedHtml::Html("Guten <img src=\"x\"> Morgen".into());
+    let reads: [&dyn Fn(&DeskState); 5] = [
+        &|desk| {
+            desk.copies(SOURCE, html.clone());
+        },
+        &|desk| {
+            desk.selects(live(SOURCE));
+        },
+        &|desk| {
+            desk.selects(web(SOURCE)).copies(SOURCE, html.clone());
+        },
+        &|desk| {
+            desk.gestures.set(Gestures::Neither);
+            desk.selects(highlighted("ls -l"));
+        },
+        &|desk| {
+            desk.selects(highlighted("old"));
+            desk.plain.set(false);
+        },
+    ];
+    for (at, prepare) in reads.iter().enumerate() {
+        for (replaces, same_as) in [
+            (false, CapturePurpose::Picker),
+            (true, CapturePurpose::Replace),
+        ] {
+            let captured = [CapturePurpose::Action { replaces }, same_as].map(|purpose| {
+                let desk = desk();
+                prepare(&desk);
+                let captured = desk.capture(purpose);
+                let log = desk.log.borrow().clone();
+                (captured.map_err(|e| e.to_string()), log)
+            });
+            assert_eq!(captured[0], captured[1], "case {at}, replaces: {replaces}");
+        }
+    }
+}
+
 #[test]
 fn a_live_selection_of_white_space_is_no_text() {
     let desk = desk();

@@ -108,17 +108,29 @@ pub enum CapturePurpose {
     Picker,
     /// It is sent at once and replaced.
     Replace,
+    /// The shortcut of an action. Unless the text may be the line of a
+    /// caret, it is sent at once.
+    Action { replaces: bool },
+}
+
+impl CapturePurpose {
+    fn replaces(self) -> bool {
+        matches!(self, Self::Replace | Self::Action { replaces: true })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SelectionSnapshot {
     pub selected_text: String,
-    /// The HTML that came with a copy for [`CapturePurpose::Replace`].
+    /// The HTML that came with the copy of a text that is to be replaced.
     pub html: Option<String>,
     pub target: DesktopTarget,
     /// The last highlighted text (X11's `PRIMARY`), not known to be
     /// selected now. The user must see it before it goes anywhere.
     pub last_highlighted: bool,
+    /// This may be the line of the caret, which some editors copy when
+    /// nothing is selected. Never set for [`CapturePurpose::Picker`].
+    pub maybe_unselected: bool,
 }
 
 /// Whether the captured text is still what a replacement would hit.
@@ -725,9 +737,7 @@ fn capture_live<P: Platform + ?Sized>(
     from: Option<DestinationIdentity>,
     live: NativeSelection,
 ) -> Captured {
-    if live.may_be_cut
-        && (purpose == CapturePurpose::Picker || platform.gestures() != Gestures::CopyAndPaste)
-    {
+    if live.may_be_cut && (!purpose.replaces() || platform.gestures() != Gestures::CopyAndPaste) {
         return capture_by_copy(copy, platform, purpose, Hint::None);
     }
     if live.text.trim().is_empty() && !live.may_be_cut {
@@ -744,9 +754,10 @@ fn capture_live<P: Platform + ?Sized>(
             html,
             target,
             last_highlighted: false,
+            maybe_unselected: false,
         })
     };
-    if purpose == CapturePurpose::Picker {
+    if !purpose.replaces() {
         // Nothing will be written, so nothing has to be found again.
         let recheck = Recheck::Never(NoWrite::Unsafe);
         return ("native", snapshot(live.text, None, None, recheck));
@@ -829,6 +840,7 @@ fn capture_by_copy<P: Platform + ?Sized>(
                 has_paragraphs: false,
             },
             last_highlighted: true,
+            maybe_unselected: false,
         })
     };
     let gestures = platform.gestures();
@@ -842,29 +854,32 @@ fn capture_by_copy<P: Platform + ?Sized>(
         Hint::Highlighted(text) => Some(text.as_str()),
         _ => None,
     };
-    let copied = match (copy(purpose == CapturePurpose::Replace, expected), hint) {
+    let sent_unseen = purpose != CapturePurpose::Picker;
+    // Whether HTML comes with it also tells a selection from a caret's line.
+    let with_html = purpose.replaces() || (sent_unseen && hint != Hint::None);
+    let copied = match (copy(with_html, expected), hint) {
         (Err(TranslateError::ClipboardNotPlain), Hint::Highlighted(text))
-            if purpose == CapturePurpose::Picker =>
+            if !purpose.replaces() =>
         {
             return ("highlighted", use_highlighted(text));
         }
         (Err(error), _) => return ("copy", Err(error)),
         (Ok(copied), hint) => {
-            let may_be_caret_line = purpose == CapturePurpose::Replace
-                && hint.allows_caret_line(&copied.text, &copied.html);
-            if may_be_caret_line && hint == Hint::Empty {
+            let may_be_caret_line =
+                sent_unseen && hint.allows_caret_line(&copied.text, &copied.html);
+            if may_be_caret_line && hint == Hint::Empty && purpose == CapturePurpose::Replace {
                 return ("copy", Err(TranslateError::AppReportsNoSelection));
             }
+            let maybe_unselected = may_be_caret_line && hint != Hint::None;
             let recheck = match gestures {
                 Gestures::CopyOnly(why) => Recheck::Never(why),
                 // Selecting the text makes the app announce it.
-                _ if may_be_caret_line && hint != Hint::None => {
-                    Recheck::Never(NoWrite::NotAnnounced)
-                }
+                _ if maybe_unselected => Recheck::Never(NoWrite::NotAnnounced),
                 _ if may_be_caret_line => Recheck::Never(NoWrite::Unsafe),
                 _ => Recheck::Copy,
             };
             let (html, recheck) = without_objects(&copied.text, copied.html, recheck);
+            let html = html.filter(|_| purpose.replaces());
             SelectionSnapshot {
                 selected_text: copied.text,
                 target: DesktopTarget {
@@ -874,6 +889,7 @@ fn capture_by_copy<P: Platform + ?Sized>(
                 },
                 html,
                 last_highlighted: false,
+                maybe_unselected,
             }
         }
     };
@@ -1151,6 +1167,7 @@ pub(crate) fn capture_selection_with<C: DesktopClipboard, P: Platform + ?Sized>(
             has_paragraphs: false,
         },
         last_highlighted: false,
+        maybe_unselected: false,
     })
 }
 

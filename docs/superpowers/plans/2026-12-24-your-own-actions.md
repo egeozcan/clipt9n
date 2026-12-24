@@ -140,6 +140,7 @@ work, whatever the output says.
 |---|---|
 | Nothing selected, protected field, keys still held | Notification `No selected text read` with the reason. The clipboard is never used instead. The shortcut can be tried again at once. |
 | Only the last highlighted text is known (X11, native-selection §5.4) | The picker opens with that text, labelled `Last highlighted text`, and the focus on this action. Nothing is sent unseen. |
+| The text may be only the line of the caret: the app says that nothing is selected, or did not announce this text (native-selection §5.4) | The same, labelled `Maybe nothing is selected`. Where nothing is known about the selection (Windows browsers and editors), the text is sent; the README says so. |
 | Selection over `[ui] confirm_size_threshold` | Straight to the size question for this action, with its destination. For Replace its result line is native-selection's: `The selection stays as it is. The result is copied to your clipboard`. |
 | A request is running | Its progress window is shown. Nothing new is sent. |
 | Another clipt9n window is open | It comes to the front. Nothing is sent. |
