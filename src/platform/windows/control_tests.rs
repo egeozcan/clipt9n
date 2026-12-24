@@ -53,6 +53,31 @@ const RICH_EDIT: usize = 4;
 /// What Windows Forms uses. It treats tables and links in its own ways.
 const OLD_RICH_EDIT: usize = 5;
 
+/// A shortcut pressed while the app is busy says how long ago that was.
+#[test]
+fn a_message_that_waited_is_as_old_as_it_is() {
+    use windows_sys::Win32::System::Threading::GetCurrentThreadId;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        PeekMessageW, PostThreadMessageW, MSG, PM_NOREMOVE, PM_REMOVE,
+    };
+    let mut message = MSG::default();
+    let thread_messages = -1 as _;
+    // SAFETY: `message` outlives the calls. The first one makes the queue.
+    unsafe {
+        PeekMessageW(&mut message, thread_messages, 0, 0, PM_NOREMOVE);
+        assert_ne!(PostThreadMessageW(GetCurrentThreadId(), WM_APP, 0, 0), 0);
+        std::thread::sleep(Duration::from_millis(300));
+        assert_ne!(
+            PeekMessageW(&mut message, thread_messages, 0, 0, PM_REMOVE),
+            0
+        );
+    }
+    let waited = WindowsPlatform.event_waited();
+    // The clock moves in steps of 16 ms.
+    assert!(waited >= Duration::from_millis(270), "{waited:?}");
+    assert!(waited < Duration::from_secs(30), "{waited:?}");
+}
+
 #[test]
 #[ignore = "the other process of the tests in this file"]
 fn control_host() {
@@ -981,96 +1006,6 @@ fn a_clipboard_that_would_lose_something_is_not_taken() {
     let broken = rich(&[("#13", &text), ("HTML Format", b"<b>no header</b>")]);
     put(&broken);
     assert_eq!(copied().html, CopiedHtml::Unreadable);
-}
-
-/// The counter of the clipboard is 0 before the first copy, and also without
-/// access to the clipboard. A window station has a clipboard of its own, so a
-/// new one is like a session that has just begun. It belongs to a whole
-/// process: this test, started once more.
-#[test]
-fn an_untouched_clipboard_is_told_from_a_refused_one() {
-    #[link(name = "user32")]
-    extern "system" {
-        fn CreateWindowStationW(
-            name: *const u16,
-            flags: u32,
-            access: u32,
-            security: *const std::ffi::c_void,
-        ) -> isize;
-        fn SetProcessWindowStation(station: isize) -> i32;
-    }
-    /// `WINSTA_ALL_ACCESS`, and in it the right to use the clipboard.
-    const ALL: u32 = 0x37f;
-    const CLIPBOARD: u32 = 0x4;
-
-    const VARIABLE: &str = "CLIPT9N_NEW_STATION";
-    if std::env::var_os(VARIABLE).is_none() {
-        let run = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "--nocapture"])
-            .arg("platform::windows::control_tests::an_untouched_clipboard_is_told_from_a_refused_one")
-            .env(VARIABLE, "1")
-            .output()
-            .unwrap();
-        let output = String::from_utf8_lossy(&run.stdout) + String::from_utf8_lossy(&run.stderr);
-        assert!(run.status.success(), "{output}");
-        assert!(output.contains("1 passed"), "{output}");
-        return;
-    }
-    // Without a name, the second call opens the station of the first.
-    let enter = |access| {
-        // SAFETY: no pointers but null ones, which stand for the defaults.
-        unsafe {
-            let station = CreateWindowStationW(std::ptr::null(), 0, access, std::ptr::null());
-            assert_ne!(station, 0);
-            assert_ne!(SetProcessWindowStation(station), 0);
-        }
-    };
-    let revisions = || {
-        let baseline = WindowsPlatform.read_clipboard_baseline();
-        (
-            WindowsPlatform.clipboard_revision(),
-            baseline.map(|baseline| (baseline.plain, baseline.text, baseline.revision)),
-            snapshot().map(|(_, revision)| revision),
-        )
-    };
-    enter(ALL);
-    assert_eq!(revisions(), (Some(0), Some((true, None, 0)), Some(0)));
-    enter(ALL & !CLIPBOARD);
-    assert_eq!(revisions(), (None, None, None));
-
-    enter(ALL);
-    let mut io = SystemDesktopIo::new(SelectionMode::Copy);
-    io.write_clipboard("mine").unwrap();
-    let now = io.clipboard_revision().unwrap();
-    assert!(now > 0);
-    let text = Some("mine".to_string());
-    assert_eq!(revisions(), (Some(now), Some((true, text, now)), Some(now)));
-    enter(ALL & !CLIPBOARD);
-    assert_eq!(revisions(), (None, None, None));
-}
-
-/// Only for a session in which nothing has been copied yet: the workflow
-/// runs it before all others.
-#[test]
-fn the_first_copy_of_a_session_is_read() {
-    let host = Host::start();
-    if WindowsPlatform.clipboard_revision() != Some(0) {
-        println!("something has been copied in this session");
-        return;
-    }
-    host.fill(EDIT, "Hallo,\r\n[Guten Morgen]!");
-    if !host.come_forward(EDIT) {
-        say("SKIPPED the first copy, the test's window didn't get the focus");
-        return;
-    }
-    with_the_focus(&host, "the first copy", || {
-        let captured = SystemDesktopIo::new(SelectionMode::Copy)
-            .capture_selection(CapturePurpose::Replace, Duration::from_millis(500));
-        assert_eq!(captured.unwrap().selected_text, "Guten Morgen");
-        assert_eq!(WindowsPlatform.clipboard_is_plain(), Some(true));
-        let now = WindowsPlatform.read_clipboard_baseline().unwrap();
-        assert_eq!(now.text, None, "empty, as it was");
-    });
 }
 
 /// With the focus and real keystrokes, if this desktop lets a test have

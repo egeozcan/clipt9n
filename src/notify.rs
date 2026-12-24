@@ -1,8 +1,8 @@
-//! OS notifications. Currently used only for the post-translation
-//! "Translation copied" toast.
+//! OS notifications.
 
 use crate::error::TranslateError;
 use crate::platform::{NoWrite, Platform};
+use crate::translator::Action;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
 
@@ -10,26 +10,43 @@ const ERROR_PRESENTATION_MAX_CHARS: usize = 512;
 
 static NOTIFICATION_APPLICATION_RESULT: OnceLock<Result<(), String>> = OnceLock::new();
 
-/// Show a "Translation copied" toast. The body is a short identifier of
-/// the action just performed (e.g., "Translate to Deutsch", "Fix grammar").
-/// Failures are non-fatal — caller logs and continues.
-pub fn translation_copied(action_label: &str, translated: &str) -> Result<(), TranslateError> {
+/// "Translation" for one, "Result" for what any other action makes.
+fn outcome_name(action: &Action) -> &'static str {
+    match action {
+        Action::Translate { .. } => "Translation",
+        _ => "Result",
+    }
+}
+
+/// Show a "Translation copied" toast, "Result copied" for actions that
+/// don't translate. The body is a short identifier of the action just
+/// performed (e.g., "Translate to Deutsch", "Fix grammar"). Failures are
+/// non-fatal — caller logs and continues.
+pub fn result_copied(
+    action: &Action,
+    action_label: &str,
+    translated: &str,
+) -> Result<(), TranslateError> {
     show(
-        "Translation copied",
+        &format!("{} copied", outcome_name(action)),
         &translation_copied_body(action_label, translated, false),
         3500,
     )
 }
 
-/// Show a translation-failure toast: the action plus a fixed error
+/// Show a toast for a failed request: the action plus a fixed error
 /// category — never the provider's response body, which may echo the
 /// source text back.
-pub fn translation_failed(action_label: &str, err: &TranslateError) -> Result<(), TranslateError> {
-    show(
-        "Translation failed",
-        &failure_body(action_label, &err.category()),
-        4000,
-    )
+pub fn request_failed(
+    action: &Action,
+    action_label: &str,
+    err: &TranslateError,
+) -> Result<(), TranslateError> {
+    let summary = match action {
+        Action::Translate { .. } => "Translation failed",
+        _ => "Request failed",
+    };
+    show(summary, &failure_body(action_label, &err.category()), 4000)
 }
 
 /// "<action> failed — <category>": the only shape a failure notification
@@ -191,6 +208,12 @@ pub fn replacement(outcome: &Replacement) -> Result<(), TranslateError> {
     }
 }
 
+/// The shortcut of an action that can't run now. `why` names the action
+/// and the way out.
+pub fn action_not_run(why: &str) -> Result<(), TranslateError> {
+    show("Nothing was sent", why, 4000)
+}
+
 /// Show a notification when inline replacement failed because slot is not inlineable.
 pub fn inline_replace_not_inlineable(
     slot: u8,
@@ -288,7 +311,8 @@ mod tests {
     // headless test runner. (`show()` may fail in CI; we accept that.)
     #[test]
     fn translation_copied_does_not_panic() {
-        let _ = super::translation_copied("Fix grammar", "Fixed text.");
+        let action = crate::translator::Action::FixGrammar;
+        let _ = super::result_copied(&action, "Fix grammar", "Fixed text.");
     }
 
     #[test]
@@ -333,6 +357,25 @@ mod tests {
         assert!(!body.contains("private"));
         let selection = super::capitalize(&err.category());
         assert!(!selection.contains("private"));
+    }
+
+    #[test]
+    fn only_a_translation_is_called_one() {
+        use crate::translator::Action;
+        let translate = Action::Translate {
+            code: "de".into(),
+            label: None,
+        };
+        assert_eq!(super::outcome_name(&translate), "Translation");
+        for other in [
+            Action::FixGrammar,
+            Action::Rewrite,
+            Action::Custom {
+                instruction: "Shorten.".into(),
+            },
+        ] {
+            assert_eq!(super::outcome_name(&other), "Result");
+        }
     }
 
     #[test]
