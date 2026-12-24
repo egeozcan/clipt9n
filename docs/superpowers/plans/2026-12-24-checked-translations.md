@@ -238,7 +238,7 @@ no-break spaces only counts as "any character boundary".
 ### 3.3 Protected spans (`spans.rs`)
 
 ```rust
-pub enum SpanKind { Fence, InlineCode, Url, Email, Placeholder, Tag }
+pub enum SpanKind { Fence, InlineCode, Url, Email, Placeholder, Tag, Handle }   // Handle: only in `lost`
 pub struct Span { pub range: Range<usize>, pub kind: SpanKind }
 pub fn spans(text: &str) -> Vec<Span>;               // ordered, no overlap
 pub enum Often { AsBefore, Once }                    // Once: Rewrite, which may merge sentences
@@ -250,6 +250,7 @@ pub fn changed_code(source: &str, output: &str) -> bool;              // the cod
 | Kind | Recognised | Deliberately not | Must come back |
 |---|---|---|---|
 | Url, Email | `scheme://…`, `www.x.y…`, `name@host.tld` also with `é`, `ö`, `ж`; without what is glued to it (below) | `www.shop` | at least once, and to its end (`…/12` is not in `…/123`); case of scheme, host and email and a `/` at the end don't matter |
+| Handle | `@anna_b`: 2–64 ASCII letters, digits, `_ . -`, first a letter or `_` | in an address or code; `me@home`, `@Müller`, `@5pm`; words like `@all`, `@team`; `@user1`, which stands for others | at least once, any case; `@anna_b-Account` equals `@anna_b` |
 | InlineCode | `` `…` `` with something only code has (below), or one lowercase word (`` `done` ``) | what a label or a message can be: `` `File > Save as` ``, `` `Yes/No` ``, `` `2 weeks` ``, `` `+ Add item` ``, letters outside ASCII | at least once; a word only if the reply has no new words in backticks instead (`` `erledigt` ``), and not in Fix grammar and Rewrite (`` `teh` ``) |
 | Placeholder | `{{…}}`, `${…}`, `{id}` with `[A-Za-z0-9_.:-]{1,40}`, `{id, plural,` `select,` `selectordinal,`; `%s %d %1$s %.2f %@ %(name)s` | the gap of a flash card (`{{c1::house}}`: text); `{…}` right after a letter; what a form says (`one {day}`); `%` after a digit ("50% der") | same count, in Rewrite once; `%s … %s` equals `%2$s … %1$s` |
 | Tag | with an attribute, or with its closing partner **in the source**, or br, hr, img, p, li, input; `<0>`, `<0/>`; compared by slash and name | `<file>`, `<name>`, `<unintelligible/>`, `a < b` | same count, in Rewrite once |

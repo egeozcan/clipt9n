@@ -18,6 +18,8 @@ pub enum SpanKind {
     Email,
     Placeholder,
     Tag,
+    /// `@anna_b`. Only [`lost`] looks for them.
+    Handle,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -531,6 +533,46 @@ fn emails(text: &str, found: &mut Found) {
     }
 }
 
+/// Handles that are ordinary words, or stand for others.
+const NO_NAMES: [&str; 14] = [
+    "all",
+    "alle",
+    "channel",
+    "everybody",
+    "everyone",
+    "here",
+    "herkes",
+    "home",
+    "team",
+    "todos",
+    "tous",
+    "user",
+    "username",
+    "work",
+];
+
+/// `@anna_b`, but not `me@home`, `@Müller` or `@5pm`.
+fn handles(text: &str, found: &mut Found) {
+    for (at, _) in text.match_indices('@') {
+        let mut before = text[..at].chars().rev();
+        let is_inside = |c: char| is_email_letter(c) || c == '/' || c == '@';
+        let rest = &text[at + 1..];
+        let end = rest.find(|c: char| !(c.is_ascii_alphanumeric() || "_.-".contains(c)));
+        let (name, after) = rest.split_at(end.unwrap_or(rest.len()));
+        let name = name.trim_end_matches(['.', '-']);
+        let word = name.trim_end_matches(|c: char| c.is_ascii_digit());
+        let goes_on = after.starts_with(is_email_letter);
+        if (2..=64).contains(&name.len())
+            && name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+            && !before.next().is_some_and(is_inside)
+            && !goes_on
+            && !NO_NAMES.contains(&word.to_ascii_lowercase().as_str())
+        {
+            found.add(at..at + 1 + name.len(), SpanKind::Handle);
+        }
+    }
+}
+
 /// `{{…}}`, `${…}`, `{name}`, `{count, plural,` and printf conversions.
 fn placeholders(text: &str, found: &mut Found) {
     let branches = branches(text);
@@ -790,12 +832,13 @@ fn attribute_value(text: &str) -> Option<usize> {
 // ===================================================================
 
 /// Everything but code blocks, which are compared as a whole.
-const SINGLE: [SpanKind; 5] = [
+const SINGLE: [SpanKind; 6] = [
     SpanKind::InlineCode,
     SpanKind::Url,
     SpanKind::Email,
     SpanKind::Placeholder,
     SpanKind::Tag,
+    SpanKind::Handle,
 ];
 
 /// A span of the source that didn't come back.
@@ -832,14 +875,23 @@ pub enum Often {
 /// What `output` lacks of `source`. Addresses and code have to be there at
 /// least once, because a translator may merge or repeat a mention.
 pub fn lost(source: &str, output: &str, often: Often) -> Vec<Lost> {
+    let with_handles = |text: &str| {
+        let mut found = Found {
+            spans: spans(text),
+            fresh: Vec::new(),
+        };
+        handles(text, &mut found);
+        found.settle();
+        found.spans
+    };
     let source = unboxed(source);
-    let mut wanted = spans(&source);
+    let mut wanted = with_handles(&source);
     let mut lost = Vec::new();
     if wanted.is_empty() {
         return lost;
     }
     let output = unboxed(output);
-    let mut got = spans(&output);
+    let mut got = with_handles(&output);
     let blocks = |spans: &[Span]| spans.iter().filter(|s| s.kind == SpanKind::Fence).count();
     // A lost block is reported as such.
     if blocks(&wanted) <= blocks(&got) {
@@ -848,10 +900,10 @@ pub fn lost(source: &str, output: &str, often: Often) -> Vec<Lost> {
     }
     for kind in SINGLE {
         let (source, output) = ((&*source, &*wanted), (&*output, &*got));
-        let missing = if matches!(kind, SpanKind::Placeholder | SpanKind::Tag) {
-            missing_syntax(kind, source, output, often)
-        } else {
-            missing_mentions(kind, source, output)
+        let missing = match kind {
+            SpanKind::Placeholder | SpanKind::Tag => missing_syntax(kind, source, output, often),
+            SpanKind::Handle => missing_handles(source, output),
+            _ => missing_mentions(kind, source, output),
         };
         lost.extend(missing.into_iter().take(MAX_LOST).map(|span| Lost {
             kind,
@@ -941,6 +993,28 @@ fn missing_mentions<'a>(kind: SpanKind, source: Side<'a>, output: Side<'_>) -> V
         }
     }
     missing
+}
+
+/// The handles that aren't in the output. A hyphen can belong to one, or to
+/// what German glues to it: `@anna_b-Account`.
+fn missing_handles<'a>(source: Side<'a>, output: Side<'_>) -> Vec<&'a Span> {
+    let there = of_kind(SpanKind::Handle, output).map(|(_, text)| text.to_lowercase());
+    let there: HashSet<String> = there.collect();
+    let hyphens = |text: &str| -> Vec<usize> { text.match_indices('-').map(|(i, _)| i).collect() };
+    let mut starts: HashSet<&str> = there.iter().map(String::as_str).collect();
+    for text in &there {
+        starts.extend(hyphens(text).into_iter().map(|at| &text[..at]));
+    }
+    let mut seen = HashSet::new();
+    let wanted = of_kind(SpanKind::Handle, source).filter(|(_, text)| {
+        let text = text.to_lowercase();
+        let is_there = starts.contains(text.as_str())
+            || hyphens(&text)
+                .into_iter()
+                .any(|at| there.contains(&text[..at]));
+        !is_there && seen.insert(text)
+    });
+    wanted.map(|(span, _)| span).collect()
 }
 
 /// Whether the address found here is not a part of another one:
@@ -1760,6 +1834,31 @@ mod tests {
                 "`10am` `5.5` `24.12.2026` `2nd` `2-3`",
                 "`10 Uhr` `5,5` `December 24` `2.` `2–3`",
                 vec![],
+            ),
+            // Handles.
+            ("Ask @anna_b.", "Frag @anna_b, bitte", vec![]),
+            ("Ask @anna_b.", "Frag @anna_c.", vec!["@anna_b"]),
+            ("Ask @anna_b.", "Frag anna_b.", vec!["@anna_b"]),
+            (
+                "RT @the.real.max: Hi",
+                "RT @the.real.maxi: Hi",
+                vec!["@the.real.max"],
+            ),
+            ("@Anna and @anna", "@Hanna und @hanna", vec!["@Anna"]),
+            ("请问@anna_b在吗", "Is @anna_b there?", vec![]),
+            ("Der @anna_b-Account", "The @Anna_B account", vec![]),
+            ("The @anna_b account", "Der @anna_b-Account", vec![]),
+            ("Ask @anna-b", "Frag @anna-c", vec!["@anna-b"]),
+            ("Ask @anna-b", "Frag @anna", vec![]),
+            (
+                "@Müller me@home @5pm @x a/@bc `@media` @all @user12 @team",
+                "",
+                vec!["`@media`"],
+            ),
+            (
+                "https://a.example/@anna @anna@a.example",
+                "",
+                vec!["https://a.example/@anna", "anna@a.example"],
             ),
             // Words in angle brackets.
             ("Open <file> in <path>.", "<Datei> öffnen", vec![]),
