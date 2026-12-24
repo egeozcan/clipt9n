@@ -79,7 +79,7 @@ impl Eyes for Recorded<'_> {
             return Ok(None);
         }
         let mut lines = Vec::new();
-        while self.rows.next_if_eq(&"line").is_some() {
+        while let Some(kind) = self.rows.next_if(|r| ["line", "whole"].contains(r)) {
             let mut words = Vec::new();
             while let Some(row) = self
                 .rows
@@ -89,7 +89,7 @@ impl Eyes for Recorded<'_> {
             }
             lines.push(OcrLine {
                 words,
-                whole: false,
+                whole: kind == "whole",
             });
         }
         Ok(Some(lines))
@@ -414,42 +414,12 @@ fn zz_boxes() {
     ];
     let browser = browsers.iter().map(Path::new).find(|b| b.exists());
     let browser = browser.expect("a browser");
-    let languages = std::thread::spawn(|| {
-        if !cfg!(windows) {
-            return;
-        }
-        for tag in ["en-US", "de-DE", "tr-TR", "ja-JP"] {
-            let since = std::time::Instant::now();
-            let command = format!(
-                "$ProgressPreference='SilentlyContinue'; Add-WindowsCapability -Online -Name \
-                 'Language.OCR~~~{tag}~0.0.1.0' | Out-String; \
-                 (Get-WindowsCapability -Online -Name 'Language.OCR~~~{tag}~0.0.1.0').State"
-            );
-            let out = std::process::Command::new("powershell")
-                .args(["-NoProfile", "-Command", &command])
-                .output()
-                .unwrap();
-            println!(
-                "REC # {tag} after {:?}: {} {} {}",
-                since.elapsed(),
-                out.status,
-                String::from_utf8_lossy(&out.stdout)
-                    .split_whitespace()
-                    .collect::<Vec<_>>()
-                    .join(" "),
-                String::from_utf8_lossy(&out.stderr)
-                    .chars()
-                    .take(300)
-                    .collect::<String>()
-            );
-        }
-    });
     let folder = tempfile::tempdir().unwrap();
     let only = std::env::var("ZZ_ONLY").unwrap_or_default();
     let jobs: Vec<(String, usize)> = [2, 1]
         .iter()
         .flat_map(|&s| names("pages").into_iter().map(move |p| (p, s)))
-        .filter(|(p, _)| only.is_empty() || *p == only)
+        .filter(|(p, _)| only.is_empty() || only.split(' ').any(|o| o == p))
         .collect();
     let next = std::sync::atomic::AtomicUsize::new(0);
     let shots = std::sync::Mutex::new(std::collections::BTreeMap::new());
@@ -491,15 +461,14 @@ fn zz_boxes() {
             crop(&shot, area).unwrap(),
         ));
     }
-    languages.join().unwrap();
     let control = super::ReadControl::new(Default::default(), || {});
     let mut engine = TextEngine::find(&control).unwrap();
-    engine.end_by(std::time::Instant::now() + std::time::Duration::from_secs(600));
+    engine.end_by(std::time::Instant::now() + std::time::Duration::from_secs(1200));
     use super::Engine as _;
     let installed = engine.installed().unwrap();
     println!("REC # installed {}", installed.join(" "));
     for (name, scale, picture) in pictures {
-        if start.elapsed().as_secs() > 520 {
+        if start.elapsed().as_secs() > 1100 {
             println!("REC # out of time before {name}");
             break;
         }
@@ -548,4 +517,103 @@ fn zz_boxes() {
         }
     }
     println!("REC # done after {:?}", start.elapsed());
+}
+
+/// Temporary: replays the recordings of a real computer.
+#[test]
+#[ignore = "temporary"]
+fn zz_replay() {
+    let folder = PathBuf::from(std::env::var_os("ZZ_FOLDER").unwrap());
+    let installed = strings(
+        &std::fs::read_to_string(folder.join("installed"))
+            .unwrap()
+            .split_whitespace()
+            .collect::<Vec<_>>(),
+    );
+    let mac = folder.join("mac").exists();
+    std::fs::create_dir_all(folder.join("new")).unwrap();
+    for entry in std::fs::read_dir(folder.join("words")).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_stem().unwrap().to_string_lossy().into_owned();
+        let words = std::fs::read_to_string(&path).unwrap();
+        let mut eyes = Recorded {
+            page: &name,
+            rows: words.lines().peekable(),
+        };
+        let abilities = Abilities {
+            installed: installed.clone(),
+            at_once: if mac { usize::MAX } else { 1 },
+            tells_quality: mac,
+        };
+        let watch = Watch {
+            cancelled: &AtomicBool::new(false),
+            time_over: &|| false,
+        };
+        let read = decide(&mut eyes, &strings(&["en", "de"]), &abilities, &watch);
+        std::fs::write(folder.join(format!("new/{name}.txt")), written(&read)).unwrap();
+    }
+}
+
+/// Temporary: what Tesseract reads in the pictures of `ZZ_FOLDER/png`.
+#[test]
+#[ignore = "temporary"]
+fn zz_tesseract() {
+    use crate::platform::screen::TextEngine;
+    let folder = PathBuf::from(std::env::var_os("ZZ_FOLDER").unwrap());
+    std::fs::create_dir_all(folder.join("tess")).unwrap();
+    for entry in std::fs::read_dir(folder.join("png")).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_stem().unwrap().to_string_lossy().into_owned();
+        let scale: f32 = name.split_once('@').unwrap().1.parse().unwrap();
+        let grey = image::open(&path).unwrap().into_luma8();
+        let grey = super::Grey {
+            w: grey.width() as usize,
+            h: grey.height() as usize,
+            px: grey.into_raw(),
+        };
+        let control = super::ReadControl::new(Default::default(), || {});
+        let mut engine = TextEngine::find(&control).unwrap();
+        engine.end_by(std::time::Instant::now() + std::time::Duration::from_secs(600));
+        let mut recorder = Recorder {
+            eyes: Box::new(super::read::PictureAndEngine::new(
+                &grey,
+                scale,
+                &mut engine,
+            )),
+            out: String::new(),
+        };
+        let _ = read_with(&mut recorder);
+        std::fs::write(folder.join(format!("tess/{name}.txt")), recorder.out).unwrap();
+    }
+}
+
+#[test]
+#[ignore = "temporary"]
+fn zz_unread() {
+    let folder = PathBuf::from(std::env::var_os("ZZ_FOLDER").unwrap());
+    for entry in std::fs::read_dir(folder.join("png")).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_stem().unwrap().to_string_lossy().into_owned();
+        let scale: f32 = name.split_once('@').unwrap().1.parse().unwrap();
+        let grey = image::open(&path).unwrap().into_luma8();
+        let grey = super::Grey {
+            w: grey.width() as usize,
+            h: grey.height() as usize,
+            px: grey.into_raw(),
+        };
+        let contrast = super::picture::Contrast::new(&grey, scale);
+        let words = std::fs::read_to_string(folder.join(format!("words/{name}.txt"))).unwrap();
+        let lines: Vec<OcrLine> = words
+            .lines()
+            .skip(1)
+            .take_while(|r| !r.starts_with("look") && !r.starts_with("unread"))
+            .filter(|r| *r != "whole" && *r != "nothing to look at")
+            .map(|r| OcrLine {
+                words: vec![word_from(r)],
+                whole: true,
+            })
+            .collect();
+        let was: Vec<&str> = words.lines().filter(|r| r.starts_with("unread")).collect();
+        println!("X {name} {} was {was:?}", contrast.unread(&lines));
+    }
 }
