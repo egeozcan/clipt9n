@@ -257,7 +257,7 @@ drawn. So `Forget`, `Delete all`, the switch and a new key also affect held work
 |---|---|
 | Copies nobody reviewed: inline, shortcuts, command line, unedited copies from the held list | only a copy in Review, or of a text edited there, calls `remember` |
 | Results with a check warning, refined results, `Original text` | – |
-| **The whole text** if it may hold credentials | it contains a word such as password, PIN, passphrase, Kennwort, Zugangsdaten, şifre, mot de passe, 密码, 验证码, パスワード, 暗証番号, with or without a value; or a weaker word (code, token, login, key, passport, identity number …; close by also door, gate, garage) **and** a token of ≥ 4 characters with a digit; or a login in a URL, a key with a known beginning, a word shaped like a password (`Tulpe!77`, `sunflower88`); or a private key header |
+| **The whole text** if it may hold credentials | it contains a word such as password, PIN, passphrase, Kennwort, Zugangsdaten, şifre, mot de passe, 密码, 验证码, パスワード, 暗証番号, with or without a value; or a weaker word (code, token, login, key, passport, identity number …; close by also door, gate, garage) **and** a token of ≥ 4 characters with a digit; or a label such as `Login:`, `Key:`, `DB_PASS=`; or a login in a URL, a key with a known beginning, a word shaped like a password (`Tulpe!77`, `sunflower88`); or a private key header |
 | The segment, and the whole-text entry | ≥ 11 digits in a run, card number, IBAN, key-like token, email address, phone number |
 | Segments under 12 or over 400 weight | the whole text has no lower limit: `Speichern` or `Due date` is remembered |
 
@@ -269,6 +269,8 @@ drawn. So `Forget`, `Delete all`, the switch and a new key also affect held work
 | Built rules: 77 new lines in 14 languages, 72 more after the first repair | 53, then 42, at the first run; most misses were doors, garages and networks without a word for a code |
 | After the second repair: 54 new lines that name the value ("the code of the back door is …") / 19 that don't ("press 8812, then the bell") | 54 / 9 at the first run |
 | 234 new harmless lines in 14 languages with the three sets | 0 skipped |
+| 239 lines in 26 languages by someone else, before and after the words for them / 123 harmless near misses | 176 → 201 / 30 → 30 skipped |
+| 41 new lines with such words (`DB_PASS=…`, `动态码`, "security answer") / 40 harmless ones close to them ("WiFi: free in all rooms") | 41 / 10 skipped |
 | 22,032 real texts in 24 languages, 634 of them the English ones above | 93 (0.4 %) skipped; of the 634, 5 %, nearly all with a real address or phone number |
 
 ## 5. Learning

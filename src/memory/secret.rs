@@ -40,15 +40,15 @@ const STRONG: &[&str] = &[
     "_my_pin_|_the_pin_is_|_otp_|_2fa_|_cvv|_cvc_|credential|_private_key|_secret_key",
     "_api_key|_apikey|_access_key|_access_token|_auth_token|_bearer_token|_seed_phrase",
     "_recovery_phrase|_recovery_key|_recovery_code|_backup_code|_login_details",
-    "_log_in_details|_one_time_code|_master_key",
+    "_log_in_details|_one_time_code|_master_key|_security_question|_security_answer",
     // German
     "kennwort|kennwoert|losungswort|zugangsdaten|anmeldedaten|geheimzahl|geheimnummer",
-    "geheimcode|_mtan_|pushtan",
+    "geheimcode|_mtan_|pushtan|sicherheitsfrage|kartenprufnummer",
     // Turkish
-    "_sifre|_wifisifre|_pin_kodu",
+    "_sifre|_wifisifre|_pin_kodu|_guvenlik_sorusu",
     // French
     "_mot_de_passe|_mots_de_passe|_mdp_|_identifiants_|_code_secret|_code_confidentiel",
-    "_code_pin",
+    "_code_pin|_cryptogramme_",
     // Spanish, Portuguese, Italian
     "contrasena|_clave_de_acceso|_clave_secreta|credencia|_senha|_palavra_passe",
     "_palavras_passe|credenzial|_codice_segreto|_parola_chiave_|_parola_d_ordine",
@@ -63,12 +63,12 @@ const STRONG: &[&str] = &[
     "_парол|_пин_код|_пинкод|_κωδικο_προσβαση|_κωδικοσ_προσβαση|_κωδικου_προσβαση",
     "_κωδικουσ_προσβαση|συνθηματικ",
     // Hebrew, Arabic, Persian
-    "סיסמ|كلمة_المرور|كلمة_مرور|كلمة_السر|_كلمة_سر_|كلمه_السر|الرقم_السري|رمز_التحقق",
+    "סיסמ|كلمة_المرور|باسورد|كلمة_مرور|كلمة_السر|_كلمة_سر_|كلمه_السر|الرقم_السري|رمز_التحقق",
     "رمز_المرور|رمز_عبور|گذرواژه",
     // Hindi, Bengali, Thai, Vietnamese, Indonesian
     "पासवर्ड|পাসওয়ার্ড|รหัสผ่าน|_mat_khau|_kata_sandi",
     // Chinese, Japanese, Korean
-    "密码|密碼|口令|验证码|驗證碼|校验码|校驗碼|パスワード|パスコード|暗証|認証コード",
+    "密码|密碼|口令|动态码|動態碼|验证码|驗證碼|校验码|校驗碼|パスワード|パスコード|暗証|認証コード",
     "認証番号|確認コード|確認用の番号|合言葉|비밀번호|비번|암호|패스워드|인증_번호",
     "인증번호|인증_코드|인증코드",
 ];
@@ -87,6 +87,9 @@ const WEAK: &[&str] = &[
     "_prihlas|_kayttaja|_логин|_вход_|_входа_|_имя_пользователя|_код_|_кода_|_кодом_",
     "_коду_|_коды_|_пин_|_pin_|_pass_|_admin_|_root_|_token_|_tokens_|_secret_|_secrets_",
     "_token_secret",
+    "koodi",
+    // A code that came to a phone
+    "_sms_|_смс_|短信|簡訊|_texto_|_texted_me|_verify_|_blik|_ओटीपी_",
     // A key or a lock
     "_key_|_keys_|schlussel|_anahtar|_cle_|_cles_|_llave|_clave_|_claves_|_chiave_",
     "_chiavi_|_chave_|_chaves_|sleutel|_klucz|_klic|_nyckel|_nogle|_nokkel|_ключ",
@@ -100,7 +103,7 @@ const WEAK: &[&str] = &[
     "_account_number|_account_no_|_sort_code|_routing_number|kontonummer|_konto_nr_",
     "_hesap_no|_hesap_numara|_numero_de_compte|_numero_de_cuenta|_numero_di_conto",
     "_numero_da_conta|rekeningnummer|_numer_konta|_numeru_konta|_numer_rachunku",
-    "_номер_счета|_cislo_uctu|_confirmation_number|_customer_number_|_kundennummer_",
+    "_номер_счета|_kontonr_|_blz_|_agencia_|_cislo_uctu|_confirmation_number|_customer_number_|_kundennummer_",
     "_musteri_no",
     // A person
     "_passport|reisepass|ausweis|_kimlik|_pasaport|_passeport|_passaport|_paspoort",
@@ -113,13 +116,13 @@ const WEAK: &[&str] = &[
     "_cartao_de_cidadao|_identiteitskaart|_rijbewijs|_dowod_|_dowodu_|_prawo_jazdy",
     "_prawa_jazdy|_водительск|versichertennummer|versicherungsnummer|_obcansk",
     "_license_number|_licence_number|_numero_de_permis|_id_number|_id_card_",
-    "_insurance_number",
+    "_insurance_number|_medicare_|_policy_n|krankenversicher|versicherten|_kv_nr_",
     // Other scripts
     "_κωδικ|_κλειδι|_קוד|_הקוד|_בקוד|_לקוד|_שקוד|_מפתח|_המפתח|דרכון|תעודת_זהות|رمز|كود",
     "مفتاح|جواز|الهوية|कोड|कुंजी|आधार|রหัส|รหัส|กุญแจ|_ma_so_|_ma_xac|_chia_khoa_",
     "_ho_chieu|码|碼|门锁|門鎖|無線|无线网|登录|登入|登錄|账号|帳號|賬號|帐号|密钥|密鑰",
     "钥匙|鑰匙|护照|護照|身份证|身分證|コード|ログイン|カードキー|ルームキー",
-    "ライセンスキー|プロダクトキー|シリアルキー|_キー_|金庫|ロッカー|のパスは|口座番号",
+    "ライセンスキー|プロダクトキー|シリアルキー|_キー_|金庫|ロッカー|オートロック|キーボックス|のパスは|口座番号",
     "パスポート|旅券|免許証|マイナンバー|保険証|코드|로그인|아이디|열쇠|와이파이|키는",
     "키가|여권|주민등록|주민번호|계좌번호|운전면허",
 ];
@@ -145,6 +148,7 @@ const LABELS: &[&str] = &[
     "_login_|_logon_|_username_|_user_name_|_benutzername_|_zugang_|_anmeldung_",
     "_kullanici_adi_|_giris_bilgileri_|_identifiant_|_connexion_|_usuario_|_utente_",
     "_gebruikersnaam_|_uzytkownik_|_логин_",
+    "_pass_|_пасс_|_key_|_schlussel_|_cle_|_clave_|_chiave_|_chave_|_wifi_|_wi_fi_|_wlan_",
 ];
 
 /// Weak words that let nobody in.
@@ -308,9 +312,9 @@ impl Text {
     }
 }
 
-/// Numbers of a person in capitals: in the United States, Spain, Portugal,
-/// Brazil, the Netherlands.
-const PERSONAL: &[&str] = &["SSN", "DNI", "NIE", "NIF", "CPF", "BSN"];
+/// Numbers of a person in capitals: in the United States, India, Spain,
+/// Portugal, Brazil, the Netherlands.
+const PERSONAL: &[&str] = &["SSN", "PAN", "DNI", "NIE", "NIF", "CPF", "BSN"];
 
 const ITALIAN_BEFORE: &[&str] = &[
     "la", "una", "di", "della", "alla", "sulla", "nella", "dalla", "ogni", "questa", "quella",
@@ -508,8 +512,10 @@ fn can_be_a_secret(text: &str) -> bool {
             return true;
         }
         let years = parts.iter().filter(|part| is_year(part)).count();
-        // An amount, a time, a date, a version, a fraction, a period.
-        let is_plain = only(",.%$€£¥₺+") || only(":+") || only("/") || only("–") || years > 0;
+        // An amount, a time, a date, a version, a fraction, a period. Czech
+        // and Slovak people have a number of nine or ten digits with a slash.
+        let is_date = only("/") && digits < 9;
+        let is_plain = only(",.%$€£¥₺+") || only(":+") || is_date || only("–") || years > 0;
         // The combination of a lock can have three digits: 7-0-3.
         return !is_plain && (digits >= 4 || parts.len() == 3 && only("-"));
     }
