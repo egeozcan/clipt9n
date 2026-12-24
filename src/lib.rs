@@ -14,6 +14,7 @@ pub mod history;
 pub mod hotkeys;
 pub mod llm;
 pub mod markup;
+pub mod memory;
 pub mod notify;
 mod numbers;
 pub mod platform;
