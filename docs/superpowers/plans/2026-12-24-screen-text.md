@@ -206,7 +206,9 @@ text, for a message (§3.3) and for the progress window:
   after that, for a double-click.
 
 Who just waits and presses a digit or Enter, or moves the selection and presses Enter, notices nothing of this. That is also its
-limit: a sentence that goes on with a digit or Enter after a break, with no key before it since the drag, looks the same. A
+limit: a sentence that goes on with a digit or Enter after a break, with no key before it since the drag, looks the same. A key
+that goes down before the picture is taken isn't noticed either, because until then keys belong to the tool that takes it: with
+`maim`, that is within 60 to 90 ms after the mouse button comes up. A
 click, the picker shortcut and the tray item end all of it at once.
 
 | System | What is in front | Opening without the focus |
