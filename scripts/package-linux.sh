@@ -24,6 +24,11 @@ cat > "$stage/share/doc/clipt9n/LINUX-RUNTIME.txt" <<'DOC'
 Runtime dependencies:
 - xdg-open: opens config and glossary files.
 
+Optional, only for "Translate from screen...":
+- maim (X11), slurp and grim (Wayland: Sway, Hyprland and similar), spectacle
+  (KDE Plasma) or gnome-screenshot (GNOME): takes the picture of the area.
+- tesseract with the packages of your languages: reads the text in it.
+
 Reading and replacing selected text needs an X11 session. Translating the
 clipboard also works on Wayland.
 DOC

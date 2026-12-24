@@ -12,12 +12,15 @@ use super::channels::HotkeyAction;
 use super::flow_tests::{frame, just_now, key_event};
 use super::golden_tests::settle;
 use super::held::HeldKind;
+use super::screen::ScreenState;
+use super::test_support::{FakeReader, FakeScreen};
 use super::AppState;
 use crate::actions::Actions;
 use crate::desktop_io::{CapturePurpose, PasteDisposition, SelectionCheck};
 use crate::hotkeys::{HotkeyEvent, HotkeyRegistrar};
 use crate::platform::SelectionRead;
 use crate::platform::{Gestures, NativeSelection, NativeWrite, NoWrite, SelectionAutomation};
+use crate::screen_text::ScreenText;
 use crate::state::State;
 use crate::tray::{TrayStatus, WarnReason};
 use crate::ui::prompt::SourceKind;
@@ -1198,4 +1201,283 @@ fn a_shortcut_works_right_after_a_try_that_read_nothing() {
     p.press(p.k);
     settle(&mut p.f.app);
     assert_eq!(p.receivers(), [GATEWAY]);
+}
+
+// --- over a text from the screen ---
+
+#[test]
+fn a_shortcut_takes_the_selection_and_not_the_screen_text() {
+    for more in ["", "output = \"review\"\n", "output = \"replace\"\n"] {
+        for selected in [Some(SELECTED), None] {
+            let (mut f, _) = app(&mail(more), "");
+            f.app.prompt_model.source_kind = SourceKind::Screen;
+            f.app.prompt_model.clipboard_text = "from the screen".into();
+            f.app.prepare_picker();
+            f.desktop.lock().unwrap().selection = selected.map(String::from);
+            f.press_shortcut();
+            if selected.is_some() {
+                settle(&mut f.app);
+            }
+            assert_eq!(f.texts(), Vec::from_iter(selected), "{more:?}");
+            if selected.is_none() {
+                assert_eq!(f.state(), "showing");
+                assert_eq!(f.app.prompt_model.source_kind, SourceKind::Screen);
+                assert_eq!(f.app.prompt_model.clipboard_text, "from the screen");
+            }
+        }
+    }
+    // The question about a long one is about the selection.
+    let (mut f, _) = app(&mail(""), "");
+    f.app.prompt_model.source_kind = SourceKind::Screen;
+    f.app.prompt_model.source_note = Some("Check the words.".into());
+    f.app.prepare_picker();
+    f.app.cfg.ui.confirm_size_threshold = 3;
+    f.press_shortcut();
+    assert!(matches!(f.app.app_state, AppState::ConfirmingSize { .. }));
+    assert_eq!(f.app.prompt_model.source_kind, SourceKind::Selection);
+    assert_eq!(f.app.prompt_model.source_note, None);
+}
+
+// --- translating from the screen ---
+
+fn screen(letter: &str) -> String {
+    format!("[screen]\n{}", hotkey(letter))
+}
+
+/// Press the shortcut that translates from the screen, like the system.
+fn press_for_screen(f: &mut Fixture) {
+    let (tx, rx) = crossbeam_channel::unbounded();
+    f.app.hotkey_rx = rx;
+    let id = f.app.action_hotkeys.screen().expect("registered");
+    for state in [HotKeyState::Pressed, HotKeyState::Released] {
+        let event = GlobalHotKeyEvent { id, state };
+        tx.send(HotkeyEvent::now(event)).unwrap();
+    }
+    f.app.drain_channels(&ctx());
+}
+
+fn with_reader(f: &mut Fixture) -> Arc<Mutex<FakeScreen>> {
+    let reader = FakeReader::default();
+    let screen = Arc::clone(&reader.0);
+    f.app.screen = ScreenState::new(Arc::new(reader));
+    screen
+}
+
+#[test]
+fn the_shortcut_for_the_screen_starts_a_reading_and_sends_nothing() {
+    let (mut f, system) = app(&(mail("") + &screen("T")), "");
+    assert_eq!(letters(&system), "KT");
+    let reader = with_reader(&mut f);
+    press_for_screen(&mut f);
+    assert_eq!(f.state(), "reading_screen");
+    let start = std::time::Instant::now();
+    while reader.lock().unwrap().requests.is_empty() {
+        assert!(start.elapsed().as_secs() < 30, "never asked");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert!(reader.lock().unwrap().requests[0].from_shortcut);
+    assert!(f.sent().is_empty());
+    assert_eq!(f.desktop.lock().unwrap().captures, 0, "no selection read");
+
+    // The action has its own shortcut still.
+    f.app.dismiss_to_idle(&ctx());
+    f.press_shortcut();
+    settle(&mut f.app);
+    assert_eq!(f.texts(), [SELECTED]);
+}
+
+/// The window opens under the hand that still holds the shortcut.
+#[test]
+fn the_letter_of_the_shortcut_for_the_screen_is_not_typed_into_the_message() {
+    let (mut f, _) = app(&(mail("") + &screen("T")), "");
+    with_reader(&mut f).lock().unwrap().no_access = true;
+    press_for_screen(&mut f);
+    assert_eq!(f.state(), "showing");
+    assert!(f.app.prompt_model.screen_problem.is_some());
+    assert_eq!(
+        f.app.letter_of(HotkeyAction::Screen),
+        Some(egui::Key::T),
+        "known, so it is held back"
+    );
+}
+
+#[test]
+fn a_hand_edit_moves_the_shortcut_for_the_screen_along() {
+    let (mut f, system) = app(&(mail("") + &screen("T")), "");
+    let before = f.app.action_hotkeys.screen();
+    f.write(&(mail("") + &screen("N") + "# longer\n"));
+    f.app.refresh_actions();
+    assert_eq!(letters(&system), "KN");
+    assert_ne!(f.app.action_hotkeys.screen(), before);
+    f.write(&mail(""));
+    f.app.refresh_actions();
+    assert_eq!(letters(&system), "K");
+    assert_eq!(f.app.action_hotkeys.screen(), None);
+}
+
+/// Turned on in Settings by someone who has no actions.toml.
+#[test]
+fn turning_the_shortcut_for_the_screen_on_writes_the_standard_list_with_it() {
+    let (mut f, system) = app(&mail(""), "");
+    std::fs::remove_file(f.dir.path().join("actions.toml")).unwrap();
+    std::fs::remove_file(f.dir.path().join(crate::actions::LAST_GOOD_FILE)).unwrap();
+    f.app.reload_actions();
+    assert_eq!(letters(&system), "");
+    let config = || std::fs::read(f.app.config_path()).ok();
+    let config_before = config();
+
+    let mut list = Actions::standard();
+    list.set_screen_hotkey(Some(crate::actions::ActionHotkey::for_screen()));
+    let mut model = Box::new(f.app.build_settings_model());
+    model.actions.set_list(list.clone());
+    assert!(f.save_and_look(model).is_none(), "closed");
+    assert_eq!(letters(&system), "T", "works right after Save");
+    assert_eq!(std::fs::read(f.app.config_path()).ok(), config_before);
+    let loaded = Actions::load(f.dir.path(), &f.app.cfg);
+    assert_eq!(loaded.problem, None);
+    assert_eq!(loaded.actions, list);
+    assert!(loaded.actions.is_standard_order(), "the picker as it was");
+
+    // And off again.
+    let mut model = Box::new(f.app.build_settings_model());
+    model.actions.set_list(Actions::standard());
+    assert!(f.save_and_look(model).is_none());
+    assert_eq!(letters(&system), "");
+}
+
+#[test]
+fn a_refused_shortcut_for_the_screen_keeps_the_hotkeys_page_open() {
+    let (mut f, system) = app(&mail(""), "X");
+    f.app.set_glossary_malformed(false);
+    let model = f.settings_with(&(mail("") + &screen("X")));
+    let model = f.save_and_look(model).expect("Settings stays open");
+    assert_eq!(model.tab, SettingsTab::Hotkeys);
+    assert!(!crate::ui::settings::settings_dirty(&model), "it is saved");
+    assert_eq!(letters(&system), "K", "the others work");
+    assert_eq!(
+        f.app.compute_tray_status(),
+        TrayStatus::Warn(WarnReason::HotkeyInUse)
+    );
+}
+
+/// The rest of Settings has nothing to do with that file.
+#[test]
+fn a_broken_file_stops_a_change_of_the_shortcut_for_the_screen_only() {
+    let (mut f, system) = app(&(mail("") + &screen("T")), "");
+    f.write("[[action]\n");
+    f.app.refresh_actions();
+    assert_eq!(letters(&system), "KT", "the last version that worked");
+
+    let model = f.settings_with(&(mail("") + &screen("N")));
+    let model = f.save_and_look(model).expect("Settings stays open");
+    assert_eq!(model.tab, SettingsTab::Actions);
+    assert!(model.actions.conflict.is_some());
+    assert_eq!(letters(&system), "KT");
+
+    let mut model = Box::new(f.app.build_settings_model());
+    model.cfg.provider.api_key.source = "env".into();
+    model.cfg.provider.api_key.env_var = "CLIPT9N_SHORTCUT_MAIN_KEY".into();
+    model.key_storage = crate::ui::settings::KeyStorage::Env;
+    model.cfg.ui.confirm_size_threshold = 777;
+    assert!(f.save_and_look(model).is_none(), "saved");
+    assert_eq!(f.app.cfg.ui.confirm_size_threshold, 777);
+}
+
+/// Open the picker with this text from the screen.
+fn read_screen(f: &mut Fixture, reader: &Mutex<FakeScreen>, text: &str, doubtful: bool) {
+    reader.lock().unwrap().results.push_back(Ok(ScreenText {
+        text: text.into(),
+        doubtful,
+        missing: false,
+        not_installed: None,
+    }));
+    f.app.translate_from_screen(&ctx(), false);
+    let start = std::time::Instant::now();
+    while f.state() == "reading_screen" {
+        assert!(start.elapsed().as_secs() < 30, "still reading");
+        f.app.follow_screen_read(&ctx(), start);
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert_eq!(f.state(), "showing");
+    assert_eq!(f.app.prompt_model.source_kind, SourceKind::Screen);
+}
+
+/// The hint is there after a text was read by a command without a shortcut.
+fn hinted(f: &mut Fixture, reader: &Mutex<FakeScreen>, doubtful: bool) -> bool {
+    let text = "Der Aufzug ist heute außer Betrieb.";
+    read_screen(f, reader, text, doubtful);
+    f.app.prompt_model.screen_hint
+}
+
+/// It is only words, whatever they look like: no tags are explained to the
+/// model or taken out of its answer, and the size is that of the words.
+#[test]
+fn a_text_from_the_screen_has_no_formatting() {
+    let text = "<p>Guten <b>Tag</b></p> oder <1>Tag</1>";
+    for asks in [false, true] {
+        let (mut f, _) = app(&mail(""), "");
+        let reader = with_reader(&mut f);
+        f.connect_to("<1>main</1");
+        // What the selection has is none of its business.
+        f.desktop.lock().unwrap().selection_html = Some("<p>Guten <b>Tag</b></p>".into());
+        f.app.cfg.ui.confirm_size_threshold = text.len() - usize::from(asks);
+        read_screen(&mut f, &reader, text, false);
+        f.app.dispatch(&ctx(), 1);
+        if asks {
+            let AppState::ConfirmingSize { char_count, .. } = f.app.app_state else {
+                panic!("{}", f.state());
+            };
+            assert_eq!(char_count, text.len());
+            f.app
+                .apply_size_confirm(&ctx(), SizeConfirmOutcome::Confirm);
+        }
+        let AppState::Translating { job, .. } = &f.app.app_state else {
+            panic!("{}", f.state());
+        };
+        assert!(job.markup.is_none() && !job.misses_formatting);
+        settle(&mut f.app);
+        assert_eq!(f.texts(), [text]);
+        assert!(!f.sent()[0].system.contains("numbered tags"));
+        assert_eq!(f.clipboard().as_deref(), Some("done by <1>main</1"));
+        assert_eq!(f.desktop.lock().unwrap().html, None);
+    }
+}
+
+#[test]
+fn a_shortcut_for_the_screen_is_mentioned_once() {
+    let (mut f, _) = app(&mail(""), "");
+    let reader = with_reader(&mut f);
+    assert!(!hinted(&mut f, &reader, true), "the note is more important");
+    assert!(hinted(&mut f, &reader, false));
+    let state = || State::load(&f.dir.path().join("state.toml"));
+    assert!(state().screen_hint_shown, "also after a restart");
+    assert!(!hinted(&mut f, &reader, false));
+}
+
+#[test]
+fn no_shortcut_is_mentioned_where_there_is_one_or_can_be_none() {
+    let on = mail("") + &screen("T");
+    let foreign = "T";
+    for (actions, foreign) in [(&on, ""), (&on, foreign)] {
+        let (mut f, _) = app(actions, foreign);
+        let reader = with_reader(&mut f);
+        assert!(!hinted(&mut f, &reader, false));
+        assert!(!f.app.state.screen_hint_shown);
+    }
+    let mut f = app_on_file(&mail(""));
+    f.app.attach_hotkeys_in(
+        Box::new(FakeRegistrar(Default::default())),
+        SelectionAutomation::Unsupported("Wayland"),
+    );
+    let reader = with_reader(&mut f);
+    assert!(!hinted(&mut f, &reader, false));
+
+    // It goes when the shortcut is turned on.
+    let (mut f, _) = app(&mail(""), "");
+    let reader = with_reader(&mut f);
+    assert!(hinted(&mut f, &reader, false));
+    f.write(&on);
+    f.app.reload_actions();
+    f.app.prepare_picker();
+    assert!(!f.app.prompt_model.screen_hint);
 }

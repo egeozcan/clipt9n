@@ -1,0 +1,17 @@
+board@1 90.9 45.5 # blocks side by side are read row by row, and white labels are missing
+chat@1 98.1 98.1
+cols@2 100.0 100.0
+darkmail@2 100.0 100.0
+de@1 96.9 96.9
+dialog@2 100.0 100.0
+el@1 0.0 0.0
+fahrplan@1 100.0 100.0
+jnews@2 0.0 0.0
+menu@1 90.0 90.0 # small letters for capitals; Windows does not tell how sure it is
+nested@2 100.0 100.0
+news@1 95.8 95.8
+paper@1 95.4 95.4
+paper@2 100.0 100.0
+settings@1 97.9 93.6 # labels and values are read as columns
+table@1 78.8 78.8 # misread figures; Windows does not tell how sure it is
+trnews@1 100.0 100.0

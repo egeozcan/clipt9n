@@ -1,25 +1,30 @@
-//! The shortcut of an action: its fields, and what is said when it can't
-//! be used.
+//! The shortcuts of actions.toml: the fields of an action's, and what is
+//! said when one can't be used.
 
 use egui::{vec2, TextEdit};
 
 use super::{ActionsForm, Focus, Page};
-use crate::actions::{ActionHotkey, Does, Entry, Output};
+use crate::actions::{ActionHotkey, Does, Entry, Output, SCREEN_NAME};
 use crate::config::{Config, Modifier, NativeCombo};
-use crate::hotkeys::{self, Refusal, Taken};
+use crate::hotkeys::{self, Refusal, Runs, Taken, Wanted};
 use crate::ui::settings::{modifier_label, note, option_checkbox, Form, SettingsModel};
 use crate::ui::theme::space;
 use crate::ui::widgets::{self, Tone};
 
 impl ActionsForm {
-    /// Open action `id` with the keyboard on its shortcut: Save worked,
-    /// but the system refused the keys.
-    pub fn open_refused(&mut self, id: &str) {
+    /// Put the keyboard on the shortcut of `runs`: Save worked, but the
+    /// system refused the keys.
+    pub fn open_refused(&mut self, runs: &Runs) {
+        let Runs::Action(id) = runs else {
+            self.focus = Some(Focus::Screen);
+            self.just_saved = true;
+            return;
+        };
         let Some(row) = self
             .list
             .rows
             .iter()
-            .position(|row| row.ok().is_some_and(|entry| entry.id == id))
+            .position(|row| row.ok().is_some_and(|entry| entry.id == *id))
         else {
             return;
         };
@@ -43,15 +48,26 @@ impl ActionsForm {
         })
     }
 
-    /// Two shortcuts with the same keys.
-    pub(super) fn shortcut_conflict(&self, cfg: &Config) -> Option<(u64, String)> {
+    /// The same for the one on the Hotkeys page.
+    pub(super) fn invalid_screen_shortcut(&self) -> Option<String> {
+        let hotkey = self.list.screen_hotkey()?;
+        let why = hotkey.problem()?;
+        (self.original.screen_hotkey() != Some(hotkey)).then(|| format!("{SCREEN_NAME}: {why}"))
+    }
+
+    /// Two shortcuts with the same keys: what is said, and the row of the
+    /// one that has to give way, if it is that of an action.
+    pub(super) fn shortcut_conflict(&self, cfg: &Config) -> Option<(Option<u64>, String)> {
         let taken = Taken {
             live: Vec::new(),
             saved: cfg.hotkey.bindings(),
         };
         hotkeys::wanted(&self.list, cfg, &taken)
             .into_iter()
-            .find_map(|w| Some((self.keys[w.row], w.refusal?.message(&w.binding))))
+            .find_map(|w| {
+                let why = w.message(w.refusal.as_ref()?);
+                Some((w.row.map(|row| self.keys[row]), why))
+            })
     }
 
     /// Per row, why its shortcut does nothing.
@@ -63,27 +79,65 @@ impl ActionsForm {
             .map(|row| row.ok()?.hotkey.as_ref()?.problem())
             .collect();
         for wanted in hotkeys::wanted(&self.list, cfg, taken) {
-            let by_system = wanted
-                .binding
-                .native
-                .as_ref()
-                .is_some_and(|combo| self.refused.contains(combo));
-            let refusal = match wanted.refusal {
-                None if by_system => Refusal::System,
-                Some(Refusal::FreeAfterRestart) if self.no_shortcuts => continue,
-                Some(refusal) => refusal,
-                None => continue,
-            };
-            let why = refusal.message(&wanted.binding);
-            notes[wanted.row] = Some(
-                if refusal == Refusal::System && self.just_saved && !self.list_changed() {
-                    format!("Saved. {why}")
-                } else {
-                    why
-                },
-            );
+            if let (Some(row), Some(why)) = (wanted.row, self.why_refused(&wanted)) {
+                notes[row] = Some(why);
+            }
         }
         notes
+    }
+
+    /// Why the shortcut on the card of `[screen]` does nothing.
+    pub(in crate::ui::settings) fn screen_note(
+        &self,
+        cfg: &Config,
+        taken: &Taken,
+    ) -> Option<String> {
+        let mut wanted = hotkeys::wanted(&self.list, cfg, taken).into_iter();
+        let on = wanted.find(|w| w.row.is_none());
+        self.list
+            .screen_problem()
+            .or_else(|| self.why_refused(&on?))
+    }
+
+    fn why_refused(&self, wanted: &Wanted) -> Option<String> {
+        let native = wanted.binding.native.as_ref();
+        let by_system = native.is_some_and(|combo| self.refused.contains(combo));
+        let refusal = match &wanted.refusal {
+            None if by_system => &Refusal::System,
+            Some(Refusal::FreeAfterRestart) if self.no_shortcuts => return None,
+            refusal => refusal.as_ref()?,
+        };
+        let why = wanted.message(refusal);
+        let saved = *refusal == Refusal::System && self.just_saved && !self.list_changed();
+        Some(if saved { format!("Saved. {why}") } else { why })
+    }
+
+    /// The card of `[screen]`: whether it is on, and its keys.
+    pub(in crate::ui::settings) fn screen_shortcut(&self) -> (bool, ActionHotkey) {
+        let on = self.list.screen_hotkey();
+        (on.is_some(), on.unwrap_or(&self.screen_keys).clone())
+    }
+
+    /// Take over what was changed on the card.
+    pub(in crate::ui::settings) fn set_screen_shortcut(
+        &mut self,
+        enabled: bool,
+        mut keys: ActionHotkey,
+    ) {
+        let (was_enabled, before) = self.screen_shortcut();
+        if keys.key != before.key {
+            keys.key = letter(&before.key, &keys.key);
+        }
+        // Otherwise one that can't be read would be gone without an edit.
+        if (enabled, &keys) != (was_enabled, &before) {
+            self.screen_keys = keys.clone();
+            self.list.set_screen_hotkey(enabled.then_some(keys));
+        }
+    }
+
+    /// Whether the keyboard goes to the card now.
+    pub(in crate::ui::settings) fn take_screen_focus(&mut self) -> bool {
+        self.focus.take_if(|at| *at == Focus::Screen).is_some()
     }
 }
 
@@ -118,6 +172,14 @@ fn altgr_note(windows: bool, combo: &NativeCombo) -> Option<&'static str> {
         "Ctrl+Alt is also AltGr, with or without Shift. On some keyboards it writes characters \
          such as €, Ł or Ś. Choose a letter you don't type that way.",
     )
+}
+
+/// What the user has to know about the keys, wherever they are chosen.
+pub(in crate::ui::settings) fn draw_altgr_note(ui: &mut egui::Ui, hotkey: Option<&ActionHotkey>) {
+    let combo = hotkey.and_then(ActionHotkey::native);
+    if let Some(why) = combo.and_then(|c| altgr_note(cfg!(target_os = "windows"), &c)) {
+        note(ui, Tone::Neutral, why);
+    }
 }
 
 /// The letter field after an edit: it holds one, and a new one replaces it.
@@ -217,10 +279,7 @@ pub(super) fn draw(
         if let Some(why) = &page.shortcuts[row] {
             note(ui, Tone::Warn, why);
         }
-        let combo = entry.usable_hotkey().and_then(ActionHotkey::native);
-        if let Some(why) = combo.and_then(|c| altgr_note(cfg!(target_os = "windows"), &c)) {
-            note(ui, Tone::Neutral, why);
-        }
+        draw_altgr_note(ui, entry.usable_hotkey());
         if focused {
             // With what is said below it.
             ui.scroll_to_rect(ui.min_rect().expand(widgets::FOCUS_RING_OUTSET), None);

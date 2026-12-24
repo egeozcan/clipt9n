@@ -17,6 +17,7 @@ pub mod notify;
 mod numbers;
 pub mod platform;
 mod scan;
+pub mod screen_text;
 pub mod secrets;
 pub mod spans;
 pub mod split;
