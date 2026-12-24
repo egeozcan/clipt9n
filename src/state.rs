@@ -12,45 +12,7 @@ use crate::error::TranslateError;
 #[serde(default)]
 pub struct State {
     pub last_slot: Option<u8>,
-    #[serde(
-        deserialize_with = "selection_mode",
-        skip_serializing_if = "SelectionMode::is_auto"
-    )]
-    pub selection: SelectionMode,
-    // A table: scalars have to come before it.
     pub tray: TrayState,
-}
-
-/// How the selected text of other apps is read (`--selection`).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, clap::ValueEnum)]
-#[serde(rename_all = "lowercase")]
-pub enum SelectionMode {
-    /// Through the OS where the app allows it, otherwise by copying.
-    #[default]
-    Auto,
-    /// Always by copying, for an app that misbehaves otherwise.
-    Copy,
-}
-
-impl SelectionMode {
-    fn is_auto(&self) -> bool {
-        *self == Self::Auto
-    }
-}
-
-/// Anything but a known value is `Auto`: failing here would make
-/// [`State::load`] drop the rest of the file as well.
-fn selection_mode<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<SelectionMode, D::Error> {
-    Ok(match toml::Value::deserialize(deserializer)?.as_str() {
-        Some("copy") => SelectionMode::Copy,
-        Some("auto") => SelectionMode::Auto,
-        _ => {
-            tracing::warn!("state.toml: unknown `selection`, using \"auto\"");
-            SelectionMode::Auto
-        }
-    })
 }
 
 /// Per-app tray state. Currently a single boolean; spec §6 schema is
@@ -173,45 +135,5 @@ mod tests {
             s.tray.visible,
             "missing [tray] block should default to visible=true"
         );
-    }
-
-    #[test]
-    fn the_selection_mode_never_costs_the_rest_of_the_file() {
-        let dir = tempdir().unwrap();
-        let path = dir.path().join("state.toml");
-        for (line, expected) in [
-            ("", SelectionMode::Auto),
-            ("selection = \"copy\"\n", SelectionMode::Copy),
-            ("selection = \"auto\"\n", SelectionMode::Auto),
-            ("selection = \"native\"\n", SelectionMode::Auto),
-            ("selection = 3\n", SelectionMode::Auto),
-            ("selection = [\"copy\"]\n", SelectionMode::Auto),
-        ] {
-            let contents = format!("last_slot = 3\n{line}\n[tray]\nvisible = false\n");
-            std::fs::write(&path, contents).unwrap();
-            let loaded = State::load(&path);
-            assert_eq!(loaded.selection, expected, "{line}");
-            assert_eq!(loaded.last_slot, Some(3), "{line}");
-            assert!(!loaded.tray.visible, "{line}");
-        }
-    }
-
-    #[test]
-    fn the_selection_mode_round_trips_and_is_written_only_when_set() {
-        let dir = tempdir().unwrap();
-        let path = dir.path().join("state.toml");
-        let mut state = State {
-            selection: SelectionMode::Copy,
-            ..State::default()
-        };
-        state.tray.visible = false;
-        state.save(&path).unwrap();
-        assert_eq!(State::load(&path), state);
-
-        state.selection = SelectionMode::Auto;
-        state.save(&path).unwrap();
-        assert_eq!(State::load(&path), state);
-        let written = std::fs::read_to_string(&path).unwrap();
-        assert!(!written.contains("selection"), "{written}");
     }
 }

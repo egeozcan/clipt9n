@@ -1,0 +1,25 @@
+look Normal en de tr ja
+line
+G 53 56 124 73 Orders
+G 133 56 190 78 today
+G 476 56 532 78 Open
+G 541 56 607 73 tickets
+G 898 57 985 78 Average
+G 995 56 1051 78 rating
+line
+G 55 97 131 132 148
+G 476 97 526 132 23
+G 898 97 962 132 4.6
+line
+G 54 155 77 172 12
+G 87 159 139 172 more
+G 147 155 192 172 than
+G 200 155 304 177 yesterday
+G 476 155 544 172 Oldest
+G 551 155 597 172 from
+G 606 155 696 177 Tuesday
+G 899 155 964 172 Based
+G 973 159 997 172 on
+G 1007 155 1044 172 310
+G 1054 155 1133 172 reviews
+unread 0

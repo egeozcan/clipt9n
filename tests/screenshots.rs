@@ -101,6 +101,124 @@ fn measuring_ctx() -> egui::Context {
     ctx
 }
 
+/// Text from the screen: the picker, every message, and the wait.
+fn screen_text_shots(mctx: &egui::Context) {
+    use clipt9n::screen_text::{Install, ScreenProblem, ScreenTextError, Stage, System};
+    let screen = |text: &str| PromptModel {
+        clipboard_text: text.into(),
+        detected_lang: Some("de".into()),
+        source_kind: SourceKind::Screen,
+        last_slot: Some(1),
+        ..Default::default()
+    };
+    let shoot = |name: &str, model: PromptModel, height: Option<f32>| {
+        let cfg = Config::default();
+        let mut size = ui::prompt::picker_size(mctx, &cfg, &model);
+        size.y = height.unwrap_or(size.y);
+        shoot_themed(name, size, picker(cfg, model, None));
+    };
+    let short = "Der Aufzug ist heute außer Betrieb.\nBitte die Treppe benutzen.";
+    let long: Vec<String> = (1..=9)
+        .map(|n| format!("{n}. Der Aufzug ist heute außer Betrieb, bitte die Treppe benutzen."))
+        .collect();
+    let noted = PromptModel {
+        source_note: Some("Some words were hard to read. Check them before you send.".into()),
+        ..screen(&long.join("\n"))
+    };
+    shoot("20_screen_text", screen(short), None);
+    shoot("20b_screen_text_note", noted.clone(), None);
+    shoot("20c_screen_text_480", noted.clone(), Some(480.0));
+    shoot("20d_screen_text_170", noted, Some(170.0));
+    let large = PromptModel {
+        glossary_hits: vec![ui::prompt::GlossaryHit {
+            source: "Aufzug".into(),
+            target: "lift".into(),
+        }],
+        ..screen(&long.join("\n").repeat(20))
+    };
+    shoot("20g_screen_text_large_480", large, Some(480.0));
+    shoot("20e_screen_empty_picker", PromptModel::default(), None);
+    shoot(
+        "20f_screen_no_selection",
+        PromptModel {
+            notice: Some("No text selected".into()),
+            clipboard_offer: true,
+            ..Default::default()
+        },
+        None,
+    );
+
+    let maim = Install {
+        what: "maim".into(),
+        command: Some("sudo apt install maim".into()),
+    };
+    let languages = || vec!["en".to_string(), "de".to_string()];
+    let problems = [
+        (
+            "nothing",
+            ScreenTextError::NothingFound {
+                looked_for: languages(),
+            },
+            System::Linux,
+            false,
+        ),
+        (
+            "unreadable",
+            ScreenTextError::Unreadable {
+                installed: languages(),
+            },
+            System::Windows,
+            false,
+        ),
+        ("access", ScreenTextError::NoAccess, System::MacOs, false),
+        ("access_off", ScreenTextError::NoAccess, System::MacOs, true),
+        (
+            "tool",
+            ScreenTextError::NoCaptureTool(maim),
+            System::Linux,
+            false,
+        ),
+        (
+            "languages",
+            ScreenTextError::NoLanguages,
+            System::Windows,
+            false,
+        ),
+        ("timeout", ScreenTextError::TimedOut, System::Linux, false),
+        (
+            "failed",
+            ScreenTextError::Failed(Stage::Capture),
+            System::Linux,
+            false,
+        ),
+    ];
+    for (name, error, system, asked) in problems {
+        let model = PromptModel {
+            screen_problem: ScreenProblem::new(&error, system, asked),
+            ..Default::default()
+        };
+        shoot(&format!("21_screen_problem_{name}"), model, None);
+    }
+    let edit = |text: String| ui::screen_text::SourceEditModel {
+        text,
+        focus: true,
+        ..Default::default()
+    };
+    for (name, text) in [("short", short.to_string()), ("long", long.join("\n\n"))] {
+        let mut model = edit(text);
+        shoot_themed(
+            &format!("23_screen_edit_{name}"),
+            ui::custom_prompt::SIZE,
+            move |ui| {
+                let _ = ui::screen_text::draw_editor(ui, &mut model);
+            },
+        );
+    }
+    shoot_themed("22_screen_reading", Vec2::new(520.0, 176.0), |ui| {
+        let _ = ui::screen_text::draw_reading(ui, Duration::from_millis(1400), true);
+    });
+}
+
 fn hist(
     id: i64,
     ago: i64,
@@ -419,6 +537,8 @@ fn render_transient_windows() {
     let size = ui::prompt::picker_size(&mctx, &cfg, &model);
     shoot_themed("01c_picker_custom_origin", size, picker(cfg, model, None));
 
+    screen_text_shots(&mctx);
+
     // Picker — squeezed to 480pt: compression keeps all eight rows.
     let cfg = Config::default();
     let model = prompt_model(hits.clone());
@@ -487,7 +607,6 @@ fn render_transient_windows() {
             .into(),
         banner: None,
         item_id: 1,
-        original: false,
     };
     shoot_themed("05_review", Vec2::new(520.0, 380.0), {
         let rm = rm.clone();
@@ -515,8 +634,7 @@ fn render_transient_windows() {
         action_label: "Translate to English".into(),
         destination: "api.anthropic.com".into(),
         review: false,
-        selection: false,
-        replace: false,
+        source: SourceKind::Clipboard,
         large: true,
         origin_change: None,
         confirm_id: 0,

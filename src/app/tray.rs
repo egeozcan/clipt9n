@@ -136,8 +136,8 @@ impl super::ClipApp {
         self.tray_status_observer = Some(Box::new(observer));
     }
 
-    /// Live work the tray menu mirrors (plan §5): a job in flight, held
-    /// work and the original of the last replacement.
+    /// Live work the tray menu mirrors (plan §5): a job in flight and
+    /// held work.
     pub(super) fn compute_tray_activity(&self) -> crate::tray::TrayActivity {
         crate::tray::TrayActivity {
             translating: matches!(
@@ -145,7 +145,6 @@ impl super::ClipApp {
                 AppState::Translating { .. } | AppState::TranslatingInline { .. }
             ),
             held: self.held.len(),
-            replaced: self.last_replaced.is_some(),
         }
     }
 

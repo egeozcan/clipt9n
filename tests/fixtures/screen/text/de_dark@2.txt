@@ -1,0 +1,8 @@
+[]
+Einstellungen für Benachrichtigungen
+
+Wählen Sie, worüber wir Sie per E-Mail informieren dürfen. Änderungen werden sofort übernommen und gelten für alle Geräte, auf denen Sie angemeldet sind.
+
+Sicherheitsrelevante Hinweise können Sie nicht abschalten.
+
+Übernehmen	Zurücksetzen

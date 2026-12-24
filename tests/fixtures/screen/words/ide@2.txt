@@ -1,0 +1,109 @@
+look Normal en de tr ja
+line
+G 318 21 416 44 kasse.py
+G 439 27 450 38 x
+G 482 22 569 44 lager.py
+line
+G 17 37 71 60 shop
+line
+G 18 79 116 116 kasse.py
+G 319 87 345 106 12
+G 379 87 393 106 #
+G 412 86 501 106 Preise
+G 520 87 610 106 werden
+G 630 86 657 106 in
+G 677 87 735 106 Cent
+G 755 86 934 111 gespeichert,
+G 958 86 1032 106 damit
+G 1052 86 1141 106 nichts
+G 1161 87 1281 111 gerundet
+G 1300 86 1371 106 wird.
+line
+G 14 124 106 156 lager.py
+G 319 127 344 146 13
+G 381 127 423 146 def
+G 443 124 731 151 gesamtpreis(posten,
+G 756 125 903 149 rabatt=0):
+line
+G 16 160 69 197 tests
+G 319 167 344 186 14
+G 443 171 517 186 summe
+G 537 173 548 182 =
+G 568 164 735 191 sum(p.menge
+G 754 170 767 183 *
+G 786 166 891 191 p.preis
+G 910 167 954 186 for
+G 974 171 985 191 p
+G 1005 166 1031 186 in
+G 1052 164 1154 191 posten)
+line
+G 18 221 157 239 README.md
+B 319 202 344 235 NG)
+G 442 207 456 226 #
+G 474 207 517 226 Der
+G 537 207 626 226 Rabatt
+G 646 206 704 231 gilt
+G 724 206 798 226 nicht
+G 817 206 860 226 für
+G 880 206 981 226 Bücher.
+line
+G 319 247 345 266 16
+G 444 248 532 266 return
+G 552 251 626 266 summe
+G 647 256 656 259 -
+G 678 247 766 266 rabatt
+look Normal de en tr ja
+line
+G 318 21 416 44 kasse.py
+G 439 27 450 38 x
+G 482 22 569 44 lager.py
+line
+G 17 37 71 60 shop
+line
+G 18 79 116 116 kasse.py
+G 319 87 345 106 12
+G 379 87 393 106 #
+G 412 86 501 106 Preise
+G 520 87 610 106 werden
+G 630 86 657 106 in
+G 677 87 735 106 Cent
+G 755 86 934 111 gespeichert,
+G 958 86 1032 106 damit
+G 1052 86 1141 106 nichts
+G 1161 87 1281 111 gerundet
+G 1300 86 1371 106 wird.
+line
+G 14 124 106 156 lager.py
+G 319 127 344 146 13
+G 381 127 423 146 def
+G 443 124 731 151 gesamtpreis(posten,
+G 756 125 903 149 rabatt=0):
+line
+G 16 160 69 197 tests
+G 319 167 344 186 14
+G 443 171 517 186 summe
+G 537 173 548 182 =
+G 568 164 735 191 sum(p.menge
+G 754 170 767 183 *
+G 786 166 891 191 p.preis
+G 910 167 954 186 for
+G 974 171 985 191 p
+G 1005 166 1031 186 in
+G 1052 164 1154 191 posten)
+line
+G 18 221 157 239 README.md
+B 319 202 344 235 NG)
+G 442 207 456 226 #
+G 474 207 517 226 Der
+G 537 207 626 226 Rabatt
+G 646 206 704 231 gilt
+G 724 206 798 226 nicht
+G 817 206 860 226 für
+G 880 206 981 226 Bücher.
+line
+G 319 247 345 266 16
+G 444 248 532 266 return
+G 552 251 626 266 summe
+G 647 256 656 259 -
+G 678 247 766 266 rabatt
+unread 0

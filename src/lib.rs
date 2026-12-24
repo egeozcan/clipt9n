@@ -10,9 +10,9 @@ pub mod glossary;
 pub mod history;
 pub mod hotkeys;
 pub mod llm;
-pub mod markup;
 pub mod notify;
 pub mod platform;
+pub mod screen_text;
 pub mod secrets;
 pub mod state;
 pub mod translator;
@@ -61,12 +61,6 @@ pub struct Cli {
     /// the hide-icon confirm modal.
     #[arg(long = "show-tray")]
     pub show_tray: bool,
-
-    /// How to read and replace selected text in other apps, now and at
-    /// later starts. `copy` always copies and pastes; use it if an app
-    /// misbehaves with `auto`, which asks the system first.
-    #[arg(long = "selection", value_name = "MODE")]
-    pub selection: Option<crate::state::SelectionMode>,
 
     /// Optional path to config.toml. Defaults to platform config dir.
     #[arg(long = "config", value_name = "PATH")]

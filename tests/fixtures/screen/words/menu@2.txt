@@ -1,0 +1,28 @@
+look Normal en de tr ja
+line
+G 101 42 150 60 New
+G 159 41 272 60 document
+line
+G 100 89 160 113 Open
+G 171 90 241 107 recent
+line
+B 48 131 76 159 FA
+G 100 136 157 154 Save
+G 166 140 264 160 acopy...
+line
+G 51 211 67 231 &
+G 94 210 145 229 Print
+line
+G 67 257 131 276 Close
+G 140 257 226 276 window
+line
+G 457 41 528 60 Ctrl+N
+line
+D 517 94 529 106 >»
+line
+G 391 135 529 154 Ctrl+Shift+S
+line
+G 459 210 528 229 Ctrl+P
+line
+G 455 257 529 276 Alt+F4
+unread 0

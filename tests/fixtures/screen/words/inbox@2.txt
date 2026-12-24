@@ -1,0 +1,63 @@
+look Normal en de tr ja
+line
+G 30 17 108 35 Hanna
+G 115 16 182 41 Vogel
+line
+G 29 85 77 110 City
+G 86 85 163 110 library
+line
+G 30 155 104 173 Marco
+G 113 154 181 173 Rossi
+line
+G 30 224 116 248 Energy
+G 125 223 224 248 supplier
+line
+G 30 292 93 311 Book
+G 101 292 153 311 club
+line
+G 329 16 385 35 Offer
+G 393 16 423 35 for
+G 430 16 465 35 the
+G 475 21 521 35 new
+G 530 16 589 35 office
+G 598 16 692 35 furniture
+line
+G 329 86 375 104 Two
+G 384 85 405 104 of
+G 412 90 462 110 your
+G 471 85 538 104 books
+G 547 90 583 104 are
+G 592 85 633 104 due
+G 643 87 691 104 next
+G 698 85 758 104 week
+line
+G 330 154 408 173 Photos
+G 417 154 467 173 from
+G 476 154 510 173 the
+G 520 159 612 173 summer
+G 622 156 677 179 party
+line
+G 329 224 380 242 Your
+G 389 223 464 242 annual
+G 474 225 587 242 statement
+G 596 223 612 242 is
+G 622 223 722 242 available
+line
+G 328 292 399 311 Which
+G 409 292 468 311 novel
+G 478 292 552 311 should
+G 561 297 593 311 we
+G 603 292 652 311 read
+G 662 292 679 311 in
+G 690 292 759 311 March
+line
+G 1184 17 1247 35 09:20
+line
+G 1184 86 1247 104 08:55
+line
+G 1205 155 1247 173 Tue
+line
+G 1200 224 1246 242 Mon
+line
+G 1203 293 1246 311 Sun
+unread 0
