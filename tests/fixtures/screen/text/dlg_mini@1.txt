@@ -1,0 +1,4 @@
+[]
+Printer offline
+Check the cable, then try again.
+Cancel ı Retry

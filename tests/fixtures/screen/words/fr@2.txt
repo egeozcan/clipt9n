@@ -1,0 +1,51 @@
+look Normal en de tr ja
+line
+G 18 17 32 42 Il
+G 45 24 165 48 manque
+G 175 17 225 42 des
+G 235 17 399 42 documents
+line
+G 16 79 77 97 Votre
+G 86 77 165 97 dossier
+G 173 79 206 97 est
+G 214 78 332 102 incomplet.
+G 343 78 404 97 Merci
+G 413 77 440 97 de
+G 449 84 501 97 nous
+G 510 84 599 102 envoyer
+G 608 84 648 97 une
+G 657 78 716 102 copie
+G 725 77 751 97 de
+G 759 79 817 97 votre
+G 826 78 884 102 piéce
+line
+G 17 117 125 137 d’identite
+G 133 119 155 137 et
+G 163 124 190 137 un
+G 197 118 309 142 justificatif
+G 316 117 343 137 de
+G 351 117 446 137 domicile
+G 455 117 481 137 de
+G 491 118 557 137 moins
+G 565 117 592 137 de
+G 600 118 649 137 trois
+G 658 118 716 137 mois.
+G 725 119 775 137 Sans
+G 784 118 874 142 réponse
+G 882 117 909 137 de
+line
+G 17 159 75 177 votre
+G 84 159 129 182 part
+G 137 159 197 177 avant
+G 207 158 224 177 le
+G 234 159 258 177 15
+G 265 158 346 182 janvier,
+G 356 158 372 177 la
+G 381 157 487 177 demande
+G 495 164 540 177 sera
+G 549 158 635 177 classée.
+line
+G 48 224 133 248 Ajouter
+G 141 230 167 243 un
+G 176 223 291 243 document
+unread 0

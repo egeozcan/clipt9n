@@ -165,8 +165,7 @@ impl Glossary {
 /// value — `target = "C# language"` — is not a false positive.
 ///
 /// Deliberately biased toward false positives: quote state resets at
-/// each line and `"""` / `'''` don't open a string, so a `#` inside a
-/// multi-line string reports as a comment.
+/// each line, so a `#` inside a multi-line string reports as a comment.
 /// Over-warning costs the user one dismissible banner; under-warning
 /// costs them their comments.
 pub fn contains_comments(toml_src: &str) -> bool {
@@ -174,7 +173,7 @@ pub fn contains_comments(toml_src: &str) -> bool {
         let mut in_basic = false; // "…"
         let mut in_literal = false; // '…'
         let mut escaped = false;
-        for ch in line.replace("\"\"\"", "").replace("'''", "").chars() {
+        for ch in line.chars() {
             if escaped {
                 escaped = false;
                 continue;
@@ -252,34 +251,10 @@ pub fn detect_source_lang(text: &str) -> Option<String> {
     Some(info.lang().code().to_string())
 }
 
-const SCANDINAVIAN: [(&str, whatlang::Lang); 3] = [
-    ("da", whatlang::Lang::Dan),
-    ("no", whatlang::Lang::Nob),
-    ("sv", whatlang::Lang::Swe),
-];
-
-/// Danish, Norwegian and Swedish are so alike that a sentence or two is
-/// often recognized as none of them. The codes of those it can be: the
-/// ones recognized once the other two are left out. Empty if the language
-/// is clear or something else.
-fn possible_scandinavian(text: &str) -> Vec<&'static str> {
-    let is_one = |lang| SCANDINAVIAN.iter().any(|(_, one)| *one == lang);
-    let first = whatlang::detect(text);
-    if !first
-        .is_some_and(|info| is_one(info.lang()) && info.confidence() < LANG_CONFIDENCE_THRESHOLD)
-    {
-        return Vec::new();
-    }
-    let alone = |lang| {
-        let others = SCANDINAVIAN.iter().map(|(_, other)| *other);
-        let others = others.filter(|other| *other != lang).collect();
-        let info = whatlang::Detector::with_denylist(others).detect(text);
-        info.is_some_and(|info| {
-            info.lang() == lang && info.confidence() >= LANG_CONFIDENCE_THRESHOLD
-        })
-    };
-    let possible = SCANDINAVIAN.iter().filter(|(_, lang)| alone(*lang));
-    possible.map(|(code, _)| *code).collect()
+/// Whether the detected language of `text` is beyond doubt. A table of single
+/// words often looks like another language, but hardly ever for sure.
+pub fn source_lang_is_certain(text: &str) -> bool {
+    whatlang::detect(text).is_some_and(|info| info.is_reliable())
 }
 
 /// English name of a detected language ("German"), for the
@@ -309,8 +284,7 @@ pub fn iso3_to_iso2(iso3: &str) -> Option<&'static str> {
         "pol" => Some("pl"),
         "swe" => Some("sv"),
         "dan" => Some("da"),
-        // whatlang reports Norwegian as Bokmål and Chinese as Mandarin.
-        "nor" | "nob" => Some("no"),
+        "nor" => Some("no"),
         "fin" => Some("fi"),
         "ces" => Some("cs"),
         "ell" => Some("el"),
@@ -320,7 +294,7 @@ pub fn iso3_to_iso2(iso3: &str) -> Option<&'static str> {
         "ben" => Some("bn"),
         "jpn" => Some("ja"),
         "kor" => Some("ko"),
-        "zho" | "cmn" => Some("zh"),
+        "zho" => Some("zh"),
         "tha" => Some("th"),
         "vie" => Some("vi"),
         "ind" => Some("id"),
@@ -337,7 +311,7 @@ pub fn iso3_to_iso2(iso3: &str) -> Option<&'static str> {
 /// per spec §5.4).
 pub fn default_strategy(lang_iso3: &str) -> MatchingStrategy {
     match lang_iso3 {
-        "zho" | "cmn" | "jpn" | "tha" | "lao" | "mya" | "khm" => MatchingStrategy::Substring,
+        "zho" | "jpn" | "tha" | "lao" | "mya" | "khm" => MatchingStrategy::Substring,
         _ => MatchingStrategy::WordBoundary,
     }
 }
@@ -362,9 +336,6 @@ struct TermMatcher<'a> {
     source_lower: Option<String>,
     case_sensitive: bool,
     strategy: MatchingStrategy,
-    /// In text without spaces between its words, a term in Latin letters
-    /// still has to be a word: "IT" isn't in "commit".
-    whole_latin_words: bool,
 }
 
 impl<'a> TermMatcher<'a> {
@@ -374,27 +345,6 @@ impl<'a> TermMatcher<'a> {
             source_lower: (!case_sensitive).then(|| source_text.to_lowercase()),
             case_sensitive,
             strategy,
-            whole_latin_words: false,
-        }
-    }
-
-    /// The one the user configured. `auto` prefers the caller's language
-    /// (already detected for the pair) and detects it only if absent.
-    fn configured(
-        source_text: &'a str,
-        source_lang_iso2: Option<&str>,
-        cfg: &crate::config::GlossaryConfig,
-    ) -> Self {
-        let strategy = MatchingStrategy::parse(&cfg.matching).unwrap_or(MatchingStrategy::Auto);
-        let auto = strategy == MatchingStrategy::Auto;
-        let resolved = if auto {
-            default_strategy(&resolve_iso3(source_text, source_lang_iso2))
-        } else {
-            strategy
-        };
-        Self {
-            whole_latin_words: auto,
-            ..Self::new(source_text, cfg.case_sensitive, resolved)
         }
     }
 
@@ -412,13 +362,15 @@ impl<'a> TermMatcher<'a> {
             ),
             s => s,
         };
-        let haystack = self.source_lower.as_deref().unwrap_or(self.source_text);
-        let lower = (!self.case_sensitive).then(|| term.to_lowercase());
-        let needle = lower.as_deref().unwrap_or(term);
-        if self.whole_latin_words && resolved == MatchingStrategy::Substring {
-            return contains_latin_word(haystack, needle);
+        if self.case_sensitive {
+            return term_matches_normalized(self.source_text, term, resolved);
         }
-        term_matches_normalized(haystack, needle, resolved)
+        let needle = term.to_lowercase();
+        term_matches_normalized(
+            self.source_lower.as_deref().unwrap_or(self.source_text),
+            &needle,
+            resolved,
+        )
     }
 }
 
@@ -448,17 +400,6 @@ fn term_matches_normalized(haystack: &str, needle: &str, resolved: MatchingStrat
         MatchingStrategy::Substring => haystack.contains(needle),
         MatchingStrategy::Auto => unreachable!(),
     }
-}
-
-/// Whether `needle` is in `haystack` without another Latin letter or a
-/// digit before or after its own.
-fn contains_latin_word(haystack: &str, needle: &str) -> bool {
-    let latin = |c: char| c.is_ascii_alphanumeric();
-    haystack.match_indices(needle).any(|(at, _)| {
-        let (before, after) = (&haystack[..at], &haystack[at + needle.len()..]);
-        !(needle.starts_with(latin) && before.ends_with(latin))
-            && !(needle.ends_with(latin) && after.starts_with(latin))
-    })
 }
 
 fn is_word_char(c: char) -> bool {
@@ -511,8 +452,7 @@ impl Glossary {
     /// for a translation of `source_text` from `source_lang_iso2` to
     /// `target_lang_iso2`. Both lang codes are 2-letter ISO 639-1; pass
     /// `None` for `source_lang_iso2` when detection failed (treated as
-    /// `unknown` — only `*`-scoped entries apply, and those for Danish,
-    /// Norwegian and Swedish if the text is one of these).
+    /// `unknown` — only `*`-scoped entries apply).
     ///
     /// When `cfg.enabled = false`, returns empty.
     pub fn matching_entries(
@@ -525,30 +465,25 @@ impl Glossary {
         if !cfg.enabled {
             return vec![];
         }
-        let target = target_lang_iso2.unwrap_or("unknown");
-        let mut pair_keys = vec![format!(
-            "{}->{target}",
-            source_lang_iso2.unwrap_or("unknown")
-        )];
-        let scandinavian =
-            |pair: &String| SCANDINAVIAN.iter().any(|(code, _)| pair.starts_with(code));
-        if source_lang_iso2.is_none()
-            && self
-                .entries
-                .iter()
-                .any(|e| e.languages.iter().any(scandinavian))
-        {
-            let codes = possible_scandinavian(source_text).into_iter();
-            pair_keys.extend(codes.map(|code| format!("{code}->{target}")));
-        }
-        let matcher = TermMatcher::configured(source_text, source_lang_iso2, cfg);
+        let pair_key = format!(
+            "{}->{}",
+            source_lang_iso2.unwrap_or("unknown"),
+            target_lang_iso2.unwrap_or("unknown"),
+        );
+        let strategy_cfg = MatchingStrategy::parse(&cfg.matching).unwrap_or(MatchingStrategy::Auto);
+        // For `auto`, prefer the caller-supplied iso2 (already detected
+        // for the pair key); fall back to text detection only if absent.
+        // Non-Auto strategies skip detection entirely.
+        let resolved = match strategy_cfg {
+            MatchingStrategy::Auto => {
+                default_strategy(&resolve_iso3(source_text, source_lang_iso2))
+            }
+            other => other,
+        };
+        let matcher = TermMatcher::new(source_text, cfg.case_sensitive, resolved);
         self.entries
             .iter()
-            .filter(|e| {
-                pair_keys
-                    .iter()
-                    .any(|pair| pair_matches(&e.languages, pair))
-            })
+            .filter(|e| pair_matches(&e.languages, &pair_key))
             .filter(|e| matcher.matches(&e.source))
             .collect()
     }
@@ -567,7 +502,16 @@ impl Glossary {
         if !cfg.enabled {
             return vec![];
         }
-        let matcher = TermMatcher::configured(source_text, source_lang_iso2, cfg);
+        let strategy_cfg = MatchingStrategy::parse(&cfg.matching).unwrap_or(MatchingStrategy::Auto);
+        // Prefer the caller-supplied source language (App detects once at
+        // show_window time); fall back to local detection only if absent.
+        let resolved = match strategy_cfg {
+            MatchingStrategy::Auto => {
+                default_strategy(&resolve_iso3(source_text, source_lang_iso2))
+            }
+            other => other,
+        };
+        let matcher = TermMatcher::new(source_text, cfg.case_sensitive, resolved);
         self.entries
             .iter()
             .filter(|e| matcher.matches(&e.source))
@@ -661,13 +605,6 @@ mod tests {
         // The escaped quote must not be read as closing the string, or
         // the `#` after it would look like a comment.
         assert!(!contains_comments(r#"source = "say \"hi\" #1""#));
-    }
-
-    #[test]
-    fn comment_detection_sees_a_comment_after_a_multi_line_string() {
-        assert!(contains_comments("a = \"\"\"\none\ntwo\"\"\" # note\n"));
-        assert!(contains_comments("a = '''\none\ntwo''' # note\n"));
-        assert!(!contains_comments("a = \"\"\"one \"two\" three\"\"\"\n"));
     }
 
     #[test]
@@ -855,6 +792,18 @@ source = "no-target-here"
     }
 
     #[test]
+    fn single_words_of_a_table_are_no_certain_language() {
+        let table = "Feature Offline maps Traffic Storage Devices Support Price per month \
+                     Basic No GB Email Plus Yes Live GB Phone email";
+        assert_eq!(detect_source_lang(table).as_deref(), Some("fra"));
+        assert!(!source_lang_is_certain(table));
+        assert!(source_lang_is_certain(
+            "Le bureau du port ouvre à sept heures, mais l'équipage arrive bien avant."
+        ));
+        assert!(!source_lang_is_certain(""));
+    }
+
+    #[test]
     fn detect_source_lang_recognizes_english() {
         let s = "This is a regular English sentence with some normal English words.";
         let detected = detect_source_lang(s);
@@ -897,104 +846,6 @@ source = "no-target-here"
         assert_eq!(default_strategy("lao"), MatchingStrategy::Substring);
         assert_eq!(default_strategy("mya"), MatchingStrategy::Substring);
         assert_eq!(default_strategy("khm"), MatchingStrategy::Substring);
-    }
-
-    /// What whatlang really says about these texts, not what the codes
-    /// ought to be.
-    #[test]
-    fn chinese_and_norwegian_text_matches_its_pair_scopes() {
-        let entry = |source: &str, target: &str, pair: &str| GlossaryEntry {
-            source: source.into(),
-            target: target.into(),
-            languages: vec![pair.into()],
-            note: None,
-        };
-        let glossary = Glossary {
-            entries: vec![
-                entry("合同", "contract", "zh->en"),
-                entry("avtale", "agreement", "no->en"),
-            ],
-        };
-        for (text, code, term) in [
-            ("请在星期五之前把签好的合同寄给我们。", "zh", "合同"),
-            (
-                "Vi har ikke mottatt en signert avtale ennå, og må vente med å sende varene.",
-                "no",
-                "avtale",
-            ),
-        ] {
-            let detected = detect_source_lang(text).unwrap();
-            assert_eq!(iso3_to_iso2(&detected), Some(code), "{detected}");
-            for source in [Some(code), None] {
-                let cfg = crate::config::GlossaryConfig::default();
-                let found = glossary.matching_entries(text, source, Some("en"), &cfg);
-                // Without a language only `*` entries apply.
-                assert_eq!(found.len(), usize::from(source.is_some()), "{term}");
-                let shown = glossary.preview_entries(text, source, &cfg);
-                assert_eq!(shown.len(), 1, "{term}");
-                assert_eq!(shown[0].source, term);
-            }
-        }
-        assert_eq!(default_strategy("cmn"), MatchingStrategy::Substring);
-    }
-
-    #[test]
-    fn a_text_that_is_norwegian_or_danish_matches_the_scopes_of_both() {
-        for (text, expected) in [
-            (
-                "Vi har en avtale om dette, og jeg sender den i morgen.",
-                vec!["da", "no"],
-            ),
-            ("Tak for i går, det var hyggeligt!", vec!["da", "no", "sv"]),
-            // Clear, or something else.
-            ("Tack för igår, det var trevligt!", vec![]),
-            ("The agreement is ready, I'll send it tomorrow.", vec![]),
-            ("Der Vertrag ist fertig, ich schicke ihn morgen.", vec![]),
-            ("De overeenkomst is klaar, ik stuur hem morgen.", vec![]),
-            ("API response time", vec![]),
-            ("ok", vec![]),
-            ("", vec![]),
-        ] {
-            assert_eq!(possible_scandinavian(text), expected, "{text}");
-        }
-        let entry = |pair: &str| GlossaryEntry {
-            source: "avtale".into(),
-            target: "agreement".into(),
-            languages: vec![pair.into()],
-            note: None,
-        };
-        let text = "Vi har en avtale om dette, og jeg sender den i morgen.";
-        let cfg = crate::config::GlossaryConfig::default();
-        for (pair, found) in [("no->en", 1), ("sv->en", 0), ("no->de", 0), ("nl->en", 0)] {
-            let entries = vec![entry(pair)];
-            let glossary = Glossary { entries };
-            let matching = glossary.matching_entries(text, None, Some("en"), &cfg);
-            assert_eq!(matching.len(), found, "{pair}");
-        }
-    }
-
-    #[test]
-    fn a_latin_term_in_chinese_text_is_a_whole_word() {
-        let entry = GlossaryEntry {
-            source: "IT".into(),
-            target: "computing".into(),
-            languages: vec!["*".into()],
-            note: None,
-        };
-        let glossary = Glossary {
-            entries: vec![entry],
-        };
-        let mut cfg = crate::config::GlossaryConfig::default();
-        let found = |text: &str, cfg: &_| {
-            let matching = glossary.matching_entries(text, Some("zh"), Some("en"), cfg);
-            assert_eq!(matching, glossary.preview_entries(text, Some("zh"), cfg));
-            matching.len()
-        };
-        assert_eq!(found("我们的IT部门很小。", &cfg), 1);
-        assert_eq!(found("请先commit再推送。", &cfg), 0);
-        // Whoever asks for parts of words gets them.
-        cfg.matching = "substring".into();
-        assert_eq!(found("请先commit再推送。", &cfg), 1);
     }
 
     #[test]

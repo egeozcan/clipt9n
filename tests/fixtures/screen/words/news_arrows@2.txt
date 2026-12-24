@@ -1,0 +1,33 @@
+look Normal en de tr ja
+line
+B 16 217 44 239 b
+B 16 17 44 189 bbbb
+line
+G 66 18 121 38 Free
+G 132 18 242 44 changes
+G 253 17 305 38 until
+G 315 18 356 38 the
+G 366 18 412 44 day
+G 423 17 506 38 before
+line
+G 65 68 82 88 A
+G 93 69 147 88 seat
+G 157 68 187 94 by
+G 196 68 236 88 the
+G 247 67 347 88 window
+line
+G 66 117 189 138 Breakfast
+G 199 122 229 138 on
+G 241 118 314 138 board
+line
+G 66 168 100 188 No
+G 110 167 151 188 fee
+G 160 167 196 188 for
+G 207 168 310 194 luggage
+line
+G 66 218 124 244 Help
+G 135 218 164 244 by
+G 175 218 255 244 phone
+G 266 219 289 238 at
+G 299 217 363 244 night
+unread 0

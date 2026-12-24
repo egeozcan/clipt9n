@@ -1,0 +1,107 @@
+look Normal en de tr ja
+line
+G 18.5 18 51 29.5 Selin
+line
+G 18.5 37.5 70 51 Toplantı
+G 75 38 102 48.5 saat
+G 107 37.5 141.5 51 kaçta
+G 147 37.5 205 51 başlıyor?
+G 209.5 37 272.5 48.5 Takvimde
+line
+G 18.5 54 96 73 göremedim.
+G 280 61 307 69 10:02
+line
+G 206.5 92.5 234.5 102.5 Selin
+line
+G 206.5 109 250.5 121 Toplantı
+G 255 110 278 118.5 saat
+G 282 109 312 121 kaçta
+G 316 109 366 121 başlıyor?
+line
+G 196.5 127.5 226.5 144 Üçte
+G 231.5 130.5 283 144.5 başlıyor
+G 287 132.5 314.5 141.5 ama
+G 319 133 355 144.5 yarım
+G 360 131 387 141.5 saat
+G 391.5 130.5 428 141.5 erken
+G 433 130 484.5 144.5 gelirsen
+line
+G 196.5 149 280 163.5 projeksiyonu
+G 285 149.5 333.5 160.5 kurarız.
+G 457.5 154 485.5 162 10:04
+line
+G 18.5 187 51 198.5 Selin
+line
+G 28.5 205 50 214.5 Sen
+line
+G 28.5 223 59 233 yarım
+G 63.5 222 86.5 230.5 saat
+G 90.5 221 121.5 230.5 erken
+G 126 221 170 233 gelirsen
+G 174.5 221 246 233 projeksiyonu
+G 250.5 221 288.5 230.5 kurarız
+line
+G 18.5 242.5 48 255.5 Olur,
+G 53 242 100.5 256.5 gelirim.
+G 106.5 242.5 142.5 253.5 Kablo
+G 147.5 242.5 187 253.5 sende
+G 192 242 214 253 mi?
+G 261 247 288 255 10:05
+line
+G 342 280.5 373.5 294 Evet,
+G 378.5 280.5 447 294 çantamda.
+G 458 285 485.5 293 10:05
+look Normal tr en de
+line
+G 18.5 18 51 29.5 Selin
+line
+G 18.5 37.5 70 51 Toplantı
+G 75 38 102 48.5 saat
+G 107 37.5 141.5 51 kaçta
+G 147 37.5 205 51 başlıyor?
+G 209.5 37 272.5 48.5 Takvimde
+line
+G 18.5 54 96 73 göremedim.
+G 280 61 307 69 10:02
+line
+G 206.5 92.5 234.5 102.5 Selin
+line
+G 206.5 109 250.5 121 Toplantı
+G 255 110 278 118.5 saat
+G 282 109 312 121 kaçta
+G 316 109 366 121 başlıyor?
+line
+G 196.5 127.5 226.5 144 Üçte
+G 231.5 130.5 283 144.5 başlıyor
+G 287 132.5 314.5 141.5 ama
+G 319 133 355 144.5 yarım
+G 360 131 387 141.5 saat
+G 391.5 130.5 428 141.5 erken
+G 433 130 484.5 144.5 gelirsen
+line
+G 196.5 149 280 163.5 projeksiyonu
+G 285 149.5 333.5 160.5 kurarız.
+G 457.5 154 485.5 162 10:04
+line
+G 18.5 187 51 198.5 Selin
+line
+G 28.5 205 50 214.5 Sen
+line
+G 28.5 223 59 233 yarım
+G 63.5 222 86.5 230.5 saat
+G 90.5 221 121.5 230.5 erken
+G 126 221 170 233 gelirsen
+G 174.5 221 246 233 projeksiyonu
+G 250.5 221 288.5 230.5 kurarız
+line
+G 18.5 242.5 48 255.5 Olur,
+G 53 242 100.5 256.5 gelirim.
+G 106.5 242.5 142.5 253.5 Kablo
+G 147.5 242.5 187 253.5 sende
+G 192 242 214 253 mi?
+G 261 247 288 255 10:05
+line
+G 342 280.5 373.5 294 Evet,
+G 378.5 280.5 447 294 çantamda.
+G 458 285 485.5 293 10:05
+unread 0

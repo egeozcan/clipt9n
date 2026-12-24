@@ -1,0 +1,19 @@
+look Normal en de tr ja
+line
+G 103 32 110 65 |
+G 127 30 211 65 told
+G 229 39 310 75 you
+G 330 34 401 65 not
+G 415 34 458 65 to
+G 475 39 585 75 open
+G 602 30 689 65 that
+G 705 30 817 65 door
+line
+G 95 92 193 125 Now
+G 207 99 269 125 we
+G 287 90 385 125 both
+G 405 90 509 125 have
+G 525 94 567 125 to
+G 586 90 661 125 live
+B 676 90 825 125 with
+unread 0

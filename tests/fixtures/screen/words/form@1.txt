@@ -1,0 +1,70 @@
+look Normal en de tr ja
+line
+G 8.5 8.5 57.5 20.5 Create
+G 62.5 9 123.5 20.5 account
+line
+G 9 35.5 28 45 Full
+G 33 38 64.5 45 name
+G 158 31 185.5 50 [Ada
+G 189.5 35.5 240 45.5 Lovelace
+line
+G 9 68.5 44 78 E-mail
+G 49 68.5 94.5 78 address
+G 158 62 273.5 85 |ada@example.com
+line
+G 9 101.5 64 111.5 Password
+B 162 105 225.5 109 TU
+line
+G 8.5 135 53 147 Country
+G 57.5 134.5 68 144.5 of
+G 72 134.5 127.5 144 residence
+G 158 130 159 149 |
+G 163 134.5 199 144.5 United
+G 204 134 254 147 Kingdom
+line
+G 8 164 28 173 The
+G 32.5 164 83 175.5 password
+G 87.5 165.5 112.5 173 must
+G 116.5 164 154 173.5 contain
+G 158.5 165 168 173.5 at
+G 172 164 197 173.5 least
+G 200 166 220 173 one
+G 224 164 260 175.5 special
+G 264.5 164 316 173.5 character.
+unread 11
+look Local en de tr ja
+line
+G 8.5 8.5 57.5 20.5 Create
+G 62.5 9 123.5 20.5 account
+line
+G 9 35.5 28 45 Full
+G 33 38 64.5 45 name
+G 162 35 185.5 45.5 Ada
+G 189.5 35.5 240 45.5 Lovelace
+line
+G 9 68.5 44 78 E-mail
+G 49 68.5 94 78 address
+G 162.5 68 273.5 81 ada@example.com
+line
+G 9 101.5 64 111 Password
+B 162 105 225.5 109 OTN
+line
+G 8.5 135 53 147 Country
+G 58 134.5 68 144 of
+G 72 134.5 127.5 144 residence
+G 163 134.5 199 144.5 United
+G 204 134.5 254 147 Kingdom
+line
+G 8 164 28 173 The
+G 32.5 164.5 83 175.5 password
+G 87.5 165.5 112.5 173 must
+G 116.5 164 154 173.5 contain
+G 158.5 165.5 168 173 at
+G 172 164 196.5 173.5 least
+G 200.5 166.5 220 173 one
+G 224 164 260 175.5 special
+G 265 164 316 173.5 character.
+line
+G 16.5 187.5 55.5 197.5 Create
+G 60 188.5 106.5 197.5 account
+unread 0

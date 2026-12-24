@@ -1,0 +1,23 @@
+look Normal en de tr ja
+line
+G 8 8 75 22 lighthouse
+G 80 8 125.5 22 keeper
+G 129 8 156.5 22 jobs
+G 162 11 191 19 near
+G 196 11 216 19.5 me
+line
+G 8 29 75 43 lighthouse
+G 79.5 29 97 40.5 for
+G 102 29 128 40.5 sale
+G 134 29 149 43 by
+G 153.5 32 193.5 40.5 owner
+line
+G 8 50 75 64 lighthouse
+G 80 50 111 61.5 hotel
+G 116 50 142 61.5 with
+G 147.5 53 188 61.5 sauna
+line
+G 8 71 75 85 lighthouse
+G 80 71 111.5 85 lamp
+G 117 71 199 85 replacement
+unread 0

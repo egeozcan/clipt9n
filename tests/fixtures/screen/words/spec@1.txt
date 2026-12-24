@@ -1,0 +1,33 @@
+look Normal en de tr ja
+line
+G 8 9 54.5 23.5 Engine
+line
+G 8 76 43 90 Body
+line
+G 82.5 9 126 20.5 Power
+line
+G 82 31 130.5 45 Torque
+line
+G 82.5 54 110 65.5 Fuel
+line
+G 82.5 76 129.5 90.5 Length
+line
+G 81.5 98 122 109.5 Width
+line
+G 82.5 120 123 131.5 Doors
+line
+B 158 9 171 20.5 81
+G 180.5 9 199 20 kW
+line
+G 158 31 184.5 42.5 240
+G 194.5 31 213 42 Nm
+line
+G 158 54 200 65.5 Diesel
+line
+G 158 76 200.5 87.5 4.31m
+line
+G 157.5 98 202 109.5 1.80
+G 192.5 95.5 203.5 114 m
+line
+G 158 120 165.5 131.5 5
+unread 0

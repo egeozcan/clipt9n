@@ -1,0 +1,32 @@
+look Normal en de fr it es pt zh ko ja ru uk th vi ar
+whole
+G 6.1932087 13.117554 63.66455 25.882446 • General
+whole
+G 7.61207 38.4 93.06465 52.5 4 Notifications
+whole
+G 24.39265 64.90724 67.8789 79.09276 Privacy
+whole
+G 7.3997803 90.62266 68.061424 106.57734 • Display
+whole
+G 7.521055 116.503235 52.53067 131.09677 i About
+whole
+G 186.85606 7.330717 254.23013 24.669281 General
+whole
+G 185.52156 42.5 284.98276 56.6 Start when I log in
+whole
+G 185.70833 55.5 380.70834 72 The app opens hidden in the menu bar.
+whole
+G 185.48056 88.634285 241.59703 102.96572 Language
+whole
+G 186.92241 104 334.01294 118.2 Changes apply after a restart.
+whole
+G 186.92241 133.5 360.6293 150.5 Check for updates automatically
+whole
+G 193.83334 147.5 426.75 164 ince a day, and only on unmetered connections.
+whole
+G 186.84035 182.16019 259.8493 197.03983 Storage used
+whole
+G 537.13794 95.8 618.38794 111.2 English (UK) ~
+whole
+G 534.18713 179.07317 619.93787 198.72684 1.4 GB of 5 GB
+unread 0

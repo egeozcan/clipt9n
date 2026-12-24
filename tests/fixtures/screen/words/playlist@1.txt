@@ -1,0 +1,60 @@
+look Normal en de tr ja
+line
+G 9 70 18 175 VvVV
+G 9 8 18 51 VV
+line
+G 30 8.5 53 22 Fog
+G 58 11 86.5 19.5 over
+G 91 9 111 19.5 the
+G 116.5 8.5 141 22 pier
+line
+G 30 39.5 72 50.5 Eleven
+G 77.5 39.5 117 50.5 letters
+line
+G 29.5 70.5 54 81.5 The
+G 59 71 97 84 gutter
+G 102 73 133 84 song
+line
+G 30 101.5 63 115 Forty
+G 67 101.5 90.5 115 jars
+line
+G 29.5 132.5 38 143 A
+G 43 132.5 74 146 lamp
+G 78.5 132 97 143.5 for
+G 102 132.5 151 146 nobody
+line
+G 30 163.5 67 174.5 Bread
+G 72 163.5 96 174.5 and
+G 100 163.5 123 177 jam
+unread 6
+look Local en de tr ja
+line
+G 9 163 18 175 マ
+D 9 132 18 140 マ
+G 9 70 18 111 ママ
+G 9 8 18 51 ママ
+line
+G 30 8.5 53 22 Fog
+G 58 11 86.5 19.5 over
+G 91 9 111 19.5 the
+G 116.5 8.5 141 22 pier
+line
+G 30 39.5 72 50.5 Eleven
+G 77.5 39.5 117 50.5 letters
+line
+G 29.5 70.5 54 81.5 The
+G 59 71 97 84 gutter
+G 102 73 133 84 song
+line
+G 30 101.5 63 115 Forty
+G 67 101.5 90.5 115 jars
+line
+G 29.5 132.5 38 143 A
+G 43 132.5 74 146 lamp
+G 78.5 132 97 143.5 for
+G 102 132.5 151 146 nobody
+line
+G 30 163.5 67 174.5 Bread
+G 72 163.5 96 174.5 and
+G 100 163.5 123 177 jam
+unread 6

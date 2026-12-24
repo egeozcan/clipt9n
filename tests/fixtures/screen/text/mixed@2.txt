@@ -1,0 +1,4 @@
+[]
+Station sign: 港町駅 (Minatomachi)
+Platform 2 for trains to 東京 leaves at 14:05.
+Gleis 2, Zuge Richtung Tokio, Abfahrt 14:05 Uhr.

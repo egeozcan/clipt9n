@@ -1,0 +1,159 @@
+look Normal en de tr ja
+line
+G 18 17 74 40 Ihre
+G 86 17 245 47 Bestellung
+G 256 17 349 40 wurde
+G 359 17 492 40 versandt
+line
+G 17 83 71 102 Sehr
+G 79 83 165 108 geehrte
+G 176 84 225 102 Frau
+G 235 83 304 105 Yildiz,
+line
+G 16 147 82 166 vielen
+G 93 147 151 166 Dank
+G 159 147 189 166 fur
+G 199 147 240 166 Ihre
+G 251 147 369 172 Bestellung
+G 378 152 425 166 vom
+G 436 148 467 166 19.
+G 479 147 600 166 Dezember.
+G 610 147 649 166 Wir
+G 658 147 727 166 haben
+G 737 147 769 166 die
+G 778 148 838 166 Ware
+G 848 147 910 166 heute
+G 919 152 946 166 an
+G 956 147 996 166 den
+G 1007 148 1044 166 Pa-
+line
+G 18 185 120 204 ketdienst
+G 129 185 257 210 übergeben;
+G 267 185 300 204 die
+G 309 185 426 210 Zustellung
+G 436 185 509 204 dauert
+G 518 185 673 204 üblicherweise
+G 682 185 731 204 zwei
+G 742 185 772 204 bis
+G 782 185 822 204 drei
+G 831 185 947 210 Werktage.
+G 958 185 1052 204 Größere
+line
+G 16 223 87 242 Artikel
+G 96 223 179 242 werden
+G 189 225 283 248 getrennt
+G 291 223 411 242 verschickt.
+line
+G 33 294 41 302 »
+G 57 287 267 312 Schreibtischlampe
+G 277 287 360 309 „Höhe“,
+G 371 288 383 306 2
+G 393 287 456 306 Stück
+line
+D 33 332 41 340 «
+G 58 322 244 350 Übergangsstück
+G 251 325 281 344 für
+G 290 325 423 344 Steckdosen
+line
+G 18 389 163 414 Rückfragen?
+G 172 389 286 408 Schreiben
+G 296 389 331 408 Sie
+G 341 394 381 408 uns
+G 390 389 441 408 oder
+G 450 389 506 408 rufen
+G 516 389 551 408 Sie
+G 561 394 600 408 uns
+G 610 394 642 408 an:
+G 653 390 694 408 030
+G 704 390 774 408 23125
+G 783 390 830 408 617.
+line
+G 18 453 51 472 Mit
+G 58 453 198 472 freundlichen
+G 208 453 293 472 Grüßen
+line
+G 18 491 46 510 Ihr
+G 54 492 115 510 Team
+G 124 496 171 510 vom
+G 182 491 291 510 Lichthaus
+G 301 491 349 510 Köln
+look Normal de en tr
+line
+G 18 17 74 40 Ihre
+G 86 17 245 47 Bestellung
+G 256 17 349 40 wurde
+G 359 17 492 40 versandt
+line
+G 17 83 71 102 Sehr
+G 79 83 165 108 geehrte
+G 176 84 225 102 Frau
+G 235 83 304 105 Yıldız,
+line
+G 16 147 82 166 vielen
+G 93 147 151 166 Dank
+G 159 147 189 166 für
+G 199 147 240 166 Ihre
+G 251 147 369 172 Bestellung
+G 378 152 425 166 vom
+G 436 148 467 166 19.
+G 479 147 600 166 Dezember.
+G 610 147 649 166 Wir
+G 658 147 727 166 haben
+G 737 147 769 166 die
+G 778 148 838 166 Ware
+G 848 147 910 166 heute
+G 919 152 946 166 an
+G 956 147 996 166 den
+G 1007 148 1044 166 Pa-
+line
+G 18 185 120 204 ketdienst
+G 129 185 257 210 übergeben;
+G 267 185 300 204 die
+G 309 185 426 210 Zustellung
+G 436 185 509 204 dauert
+G 518 185 673 204 üblicherweise
+G 682 185 731 204 zwei
+G 742 185 772 204 bis
+G 782 185 822 204 drei
+G 831 185 947 210 Werktage.
+G 958 185 1052 204 Größere
+line
+G 16 223 87 242 Artikel
+G 96 223 179 242 werden
+G 189 225 283 248 getrennt
+G 291 223 411 242 verschickt.
+line
+G 33 294 41 302 »
+G 57 287 267 312 Schreibtischlampe
+G 277 287 360 309 „Höhe“,
+G 371 288 383 306 2
+G 393 287 456 306 Stück
+line
+D 33 332 41 340 «
+G 58 322 244 350 Übergangsstück
+G 251 325 281 344 für
+G 290 325 423 344 Steckdosen
+line
+G 18 389 163 414 Rückfragen?
+G 172 389 286 408 Schreiben
+G 296 389 331 408 Sie
+G 341 394 381 408 uns
+G 390 389 441 408 oder
+G 450 389 506 408 rufen
+G 516 389 551 408 Sie
+G 561 394 600 408 uns
+G 610 394 642 408 an:
+G 653 390 694 408 030
+G 704 390 774 408 23125
+G 783 390 830 408 617.
+line
+G 18 453 51 472 Mit
+G 58 453 198 472 freundlichen
+G 208 453 293 472 Grüßen
+line
+G 18 491 46 510 Ihr
+G 54 492 115 510 Team
+G 124 496 171 510 vom
+G 182 491 291 510 Lichthaus
+G 301 491 349 510 Köln
+unread 0

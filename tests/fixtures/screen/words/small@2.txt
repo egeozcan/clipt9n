@@ -1,0 +1,47 @@
+look Normal en de tr ja
+line
+G 16 17 56 32 This
+G 65 21 147 36 program
+G 157 17 170 32 is
+G 178 17 239 32 tested
+G 248 21 303 36 every
+G 311 17 388 36 evening
+G 397 21 420 32 on
+G 428 17 463 32 five
+G 472 17 499 32 old
+G 509 18 619 36 computers.
+G 629 17 652 36 By
+G 660 17 763 36 continuing
+G 772 21 806 36 you
+line
+G 17 51 72 66 agree
+G 80 47 120 62 that
+G 127 47 159 62 the
+G 166 47 236 62 vendor
+G 244 51 285 66 may
+G 293 47 357 62 collect
+G 365 51 479 66 anonymous
+G 488 47 575 62 statistics
+G 583 47 640 62 about
+G 648 47 728 62 crashes.
+G 737 47 769 62 You
+G 778 51 812 62 can
+line
+G 17 77 107 92 withdraw
+G 115 81 159 96 your
+G 167 78 244 92 consent
+G 252 78 271 92 at
+G 279 81 314 96 any
+G 321 77 365 92 time
+G 374 77 431 92 under
+G 439 77 487 96 Help,
+G 497 77 567 96 Privacy
+G 575 77 652 96 options.
+G 663 77 751 96 Requests
+G 760 81 790 92 are
+line
+G 17 107 111 122 answered
+G 120 107 178 122 within
+G 187 107 239 126 thirty
+G 248 107 298 126 days.
+unread 0

@@ -70,6 +70,7 @@ impl super::ClipApp {
         while let Ok(outcome) = self.result_rx.try_recv() {
             self.handle_translation_done(outcome, ctx);
         }
+        self.follow_screen_read(ctx, std::time::Instant::now());
         // Glossary reload requests (SIGHUP, tray menu in M7)
         let mut reload_requested = false;
         while self.glossary_reload_rx.try_recv().is_ok() {
@@ -85,41 +86,26 @@ impl super::ClipApp {
     /// only from Idle and anything already open is focused.
     pub(super) fn on_hotkey(&mut self, ctx: &egui::Context, action: HotkeyAction) {
         match action {
-            HotkeyAction::Prompt => self.summon(ctx, |app| app.show_window(ctx)),
+            HotkeyAction::Prompt => self.summon_picker(ctx),
             // No gate here: `summon_history` owns it, so the tray
             // menu and this path can't drift apart.
-            HotkeyAction::History => self.summon_history(ctx),
-            HotkeyAction::Selection => self.summon(ctx, |app| app.show_window_from_selection(ctx)),
-            HotkeyAction::Replace => {
-                if matches!(self.app_state, AppState::Idle) {
-                    self.replace_selection_inline(ctx);
-                }
+            HotkeyAction::History => {
+                self.stop_screen_read();
+                self.summon_history(ctx);
             }
+            HotkeyAction::Selection => self.past_screen_text(ctx, |app| {
+                app.summon(ctx, |app| app.show_window_from_selection(ctx));
+            }),
+            HotkeyAction::Replace => self.past_screen_text(ctx, |app| {
+                if matches!(app.app_state, AppState::Idle) {
+                    app.replace_selection_inline(ctx);
+                }
+            }),
             HotkeyAction::Unknown(event_id) => {
                 tracing::debug!(event_id, "ignoring hotkey event from unregistered ID");
             }
         }
-        self.mute_letter_of(action);
         self.forget_previous_app_if_replaced();
-    }
-
-    /// Whoever holds a shortcut a moment too long doesn't mean its letter
-    /// for the window that just opened: it would start a search, or land in
-    /// a text field.
-    fn mute_letter_of(&mut self, action: HotkeyAction) {
-        if !super::wants_window(&self.app_state) {
-            return;
-        }
-        let shortcuts = &self.startup_hotkeys;
-        let letter = match action {
-            HotkeyAction::Prompt => &shortcuts.key,
-            HotkeyAction::History => &shortcuts.history.key,
-            HotkeyAction::Selection => &shortcuts.selection.key,
-            HotkeyAction::Replace | HotkeyAction::Unknown(_) => return,
-        };
-        if let Some(key) = egui::Key::from_name(&letter.to_ascii_uppercase()) {
-            self.key_arming.mute_letter(key);
-        }
     }
 
     /// The glossary a commit naming `file` installs: `None` when it
@@ -205,9 +191,13 @@ impl super::ClipApp {
             // Tray not active; silently discard.
             return;
         }
+        if id != crate::tray::ID_TRANSLATE {
+            self.stop_screen_read();
+        }
         match id.as_str() {
-            // Same gate as the hotkey path (`summon`).
-            crate::tray::ID_TRANSLATE => self.summon(ctx, |app| app.show_window(ctx)),
+            // Same gate as the hotkey path.
+            crate::tray::ID_TRANSLATE => self.summon_picker(ctx),
+            crate::tray::ID_SCREEN => self.translate_from_screen(ctx, false),
             crate::tray::ID_HISTORY => self.summon_history(ctx),
             crate::tray::ID_GLOSSARY_EDIT => self.dispatch_edit_glossary(ctx),
             crate::tray::ID_GLOSSARY_OPEN => self.dispatch_open_glossary(),
@@ -354,7 +344,6 @@ mod tests {
         let (_dir, mut app) = app_translating(AppState::TranslatingInline {
             gen: 3,
             action_label: "Replace".into(),
-            provider_model: String::new(),
             started_at: std::time::Instant::now(),
             target: crate::desktop_io::DesktopTarget::for_test(42, 1),
             visible: false,
