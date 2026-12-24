@@ -20,6 +20,9 @@ use egui::{Rect, Vec2};
 use egui_kittest::kittest::{by, NodeT, Queryable};
 use egui_kittest::Harness;
 
+#[path = "common/memory.rs"]
+mod memory;
+
 const WIDTHS: [f32; 3] = [460.0, 480.0, 520.0];
 const ZOOMS: [f32; 2] = [1.0, 1.25];
 
@@ -242,12 +245,15 @@ fn other_transient_views_never_overlap() {
         source_char_count: 98,
         source_text: "Guten Morgen. Bitte sende mir die Rechnung.".into(),
         banner: Some(ui::result::COPY_FAILED.into()),
+        can_close_banner: false,
         check: None,
         item_id: 1,
         original: false,
+        tools: None,
+        memory: Default::default(),
     };
     check_view("review", 380.0, move |ui| {
-        let _ = ui::result::draw(ui, &rm);
+        let _ = ui::result::draw(ui, &mut rm.clone());
     });
 
     let tr = ui::translating::TranslatingModel {
@@ -278,6 +284,7 @@ fn other_transient_views_never_overlap() {
             review: true,
             source: ui::prompt::SourceKind::Selection,
             replaces: replace,
+            refines: false,
             large: true,
             parts: None,
             origin_change,
@@ -572,6 +579,15 @@ fn editor_windows_controls_never_overlap() {
         let mut m = hm.clone();
         let _ = ui::history::draw(ui, &mut m);
     });
+    let texts = [("Frist", "Notice", true), ("Kaution", "Deposit", false)];
+    let mut memory = memory::stored(&texts);
+    for deleted in [0, 3] {
+        memory.deleted = deleted;
+        let memory = memory.clone();
+        check_editor("memory", Vec2::new(720.0, 640.0), &move |ui| {
+            let _ = ui::memory::draw(ui, &mut memory.clone());
+        });
+    }
     let setup = ui::setup::SetupWizardModel {
         keychain_available: true,
         ..Default::default()

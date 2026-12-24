@@ -26,6 +26,11 @@ pub struct State {
     /// shortcut.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub screen_hint_shown: bool,
+    /// In how many copies the question whether to remember texts stood
+    /// unanswered. It isn't asked any more from the third one on, or after an
+    /// answer.
+    #[serde(deserialize_with = "count", skip_serializing_if = "is_zero")]
+    pub memory_question: u8,
     // A table: scalars have to come before it.
     pub tray: TrayState,
 }
@@ -60,6 +65,16 @@ fn selection_mode<'de, D: serde::Deserializer<'de>>(
             SelectionMode::Auto
         }
     })
+}
+
+/// Anything but a small number is 0, for the same reason.
+fn count<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<u8, D::Error> {
+    let count = toml::Value::deserialize(deserializer)?.as_integer();
+    Ok(count.and_then(|n| u8::try_from(n).ok()).unwrap_or_default())
+}
+
+fn is_zero(count: &u8) -> bool {
+    *count == 0
 }
 
 /// Per-app tray state. Currently a single boolean; spec §6 schema is
@@ -171,6 +186,31 @@ mod tests {
         let loaded = State::load(&path);
         assert_eq!((loaded.last_slot, loaded.last_action), (Some(6), None));
         assert!(!loaded.tray.visible);
+    }
+
+    /// A question that the user answered isn't asked again, and a value that
+    /// makes no sense costs nothing but that.
+    #[test]
+    fn the_question_about_the_memory_is_counted() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("state.toml");
+        let mut state = State {
+            last_slot: Some(2),
+            ..State::default()
+        };
+        state.save(&path).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(!text.contains("memory_question"), "{text}");
+        state.memory_question = 3;
+        state.save(&path).unwrap();
+        assert_eq!(State::load(&path), state);
+
+        for value in ["-1", "300", "\"yes\"", "true", "[1]"] {
+            let text = format!("last_slot = 2\nmemory_question = {value}\n");
+            std::fs::write(&path, text).unwrap();
+            let loaded = State::load(&path);
+            assert_eq!((loaded.last_slot, loaded.memory_question), (Some(2), 0));
+        }
     }
 
     #[test]

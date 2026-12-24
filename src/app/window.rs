@@ -28,8 +28,6 @@ use crate::platform::Platform;
 pub(super) const CUSTOM_SIZE: Vec2 = crate::ui::custom_prompt::SIZE;
 /// Translating progress.
 pub(super) const TRANSLATING_SIZE: Vec2 = Vec2::new(520.0, 176.0);
-/// Review result.
-pub(super) const REVIEW_SIZE: Vec2 = Vec2::new(520.0, 380.0);
 /// Size confirm.
 pub(super) const SIZE_CONFIRM_SIZE: Vec2 = Vec2::new(520.0, 340.0);
 /// Size confirm for a retry whose connection changed: the pinned
@@ -91,6 +89,7 @@ impl FrameInsets {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum EditorKind {
     History,
+    Memory,
     Settings,
     Glossary,
     Templates,
@@ -102,6 +101,7 @@ impl EditorKind {
     pub(super) fn initial_size(self) -> Vec2 {
         match self {
             EditorKind::History => Vec2::new(720.0, 580.0),
+            EditorKind::Memory => Vec2::new(720.0, 640.0),
             EditorKind::Settings => Vec2::new(700.0, 640.0),
             EditorKind::Glossary => Vec2::new(720.0, 600.0),
             EditorKind::Templates => Vec2::new(780.0, 640.0),
@@ -113,6 +113,7 @@ impl EditorKind {
     pub(super) fn title(self) -> &'static str {
         match self {
             EditorKind::History => "clipt9n History",
+            EditorKind::Memory => "clipt9n Translation Memory",
             EditorKind::Settings => "clipt9n Settings",
             EditorKind::Glossary => "clipt9n Glossary",
             EditorKind::Templates => "clipt9n Prompt Templates",
@@ -123,6 +124,7 @@ impl EditorKind {
     pub(super) fn of(state: &AppState) -> Option<Self> {
         match state {
             AppState::ShowingHistory { .. } => Some(EditorKind::History),
+            AppState::ShowingMemory { .. } => Some(EditorKind::Memory),
             AppState::Settings { .. } => Some(EditorKind::Settings),
             AppState::ShowingGlossary { .. } => Some(EditorKind::Glossary),
             AppState::ShowingTemplates { .. } => Some(EditorKind::Templates),
@@ -492,13 +494,17 @@ impl super::ClipApp {
             AppState::Translating { visible: true, .. }
             | AppState::TranslatingInline { visible: true, .. }
             | AppState::ReadingScreen { visible: true, .. } => Want::Transient(TRANSLATING_SIZE),
-            AppState::ShowingResult { .. } => Want::Transient(REVIEW_SIZE),
+            AppState::ShowingResult { .. } => {
+                let height = self.review_window.map_or(0.0, |review| review.height);
+                Want::Transient(Vec2::new(crate::ui::result::WIDTH, height))
+            }
             AppState::ShowingProblem { .. } => Want::Transient(PROBLEM_SIZE),
             AppState::ShowingHeld { .. } => Want::Transient(HELD_SIZE),
             AppState::ConfirmingQuit { .. } | AppState::ConfirmingTrayHide { .. } => {
                 Want::Transient(crate::ui::tray_modal::TRAY_HIDE_MODAL_SIZE)
             }
             AppState::ShowingHistory { .. }
+            | AppState::ShowingMemory { .. }
             | AppState::ShowingGlossary { .. }
             | AppState::ShowingTemplates { .. }
             | AppState::SetupWizard { .. }
@@ -637,6 +643,11 @@ impl super::ClipApp {
             AppState::ConfirmingQuit { .. } | AppState::ConfirmingTrayHide { .. } => {
                 self.cancel_modal(ctx);
             }
+            // The edits are kept with the result.
+            AppState::ShowingResult { .. } => {
+                self.previous_app_pid = None;
+                self.later(ctx);
+            }
             _ => match blur_action(&self.app_state, self.prompt_model.blur_kind()) {
                 // Custom (and its size-confirm) keep the draft on screen.
                 BlurAction::Stay => self.say_that_edits_are_open(),
@@ -671,6 +682,8 @@ impl super::ClipApp {
         // A job still retrying must not send anything after Quit.
         self.abort_job();
         self.screen.quit();
+        self.finish_learning();
+        self.memory.close();
         self.quitting = true;
         ctx.send_viewport_cmd(ViewportCommand::Close);
     }
@@ -680,6 +693,7 @@ impl super::ClipApp {
     /// per frame, so state transitions while visible resize in the same
     /// frame.
     pub(super) fn apply_window_size(&mut self, ctx: &egui::Context) {
+        self.measure_review(ctx);
         if !super::wants_window(&self.app_state) {
             return;
         }

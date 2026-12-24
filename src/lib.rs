@@ -7,12 +7,14 @@ pub mod clipboard;
 pub mod config;
 pub mod config_commit;
 pub mod desktop_io;
+pub mod diff;
 pub mod error;
 pub mod glossary;
 pub mod history;
 pub mod hotkeys;
 pub mod llm;
 pub mod markup;
+pub mod memory;
 pub mod notify;
 mod numbers;
 pub mod platform;
@@ -267,7 +269,7 @@ async fn cli_result(
     text: &str,
 ) -> Result<Translated, TranslateError> {
     let parts = JobParts::default();
-    let result = translator.run(action, text, None, &parts).await;
+    let result = translator.run(action, text, &parts).await;
     let progress = parts.progress();
     if result.is_err() && progress.finished > 0 {
         tell(&format!(

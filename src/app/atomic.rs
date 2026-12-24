@@ -86,7 +86,7 @@ impl FileBaseline {
 /// 64-bit FNV-1a. Not cryptographic — it only has to tell "the file the
 /// user loaded" from "a different file", where an adversary isn't racing
 /// the user's own editor. Stable across runs and platforms.
-fn fnv1a(bytes: &[u8]) -> u64 {
+pub(super) fn fnv1a(bytes: &[u8]) -> u64 {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for b in bytes {
         hash ^= u64::from(*b);

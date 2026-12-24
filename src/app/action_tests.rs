@@ -126,16 +126,6 @@ impl Fixture {
         self.app.dispatch(&ctx(), position);
     }
 
-    /// Have the main connection reply `done by ` and this.
-    pub(super) fn connect_to(&mut self, to: &str) {
-        self.app.provider = Some(Arc::new(Fake {
-            to: to.into(),
-            model: "main".into(),
-            key: "main".into(),
-            log: Arc::clone(&self.log),
-        }));
-    }
-
     pub(super) fn sent(&self) -> Vec<Sent> {
         self.log.lock().unwrap().clone()
     }

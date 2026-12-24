@@ -1,5 +1,0 @@
-Kurzes Update zum Release 2.4:
-
-Migration testen
-deploy.sh anpassen
-Fragen gern hier im Thread.

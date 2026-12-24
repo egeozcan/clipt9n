@@ -12,6 +12,7 @@ use super::exchange::{exchange, lenient, present, stop_event, Api, Call, Event, 
 use super::{ChatReply, ChatRequest, Learned, LlmProvider, OnEvent};
 use crate::config::ProviderEndpoint;
 use crate::error::TranslateError;
+use crate::memory::{KeyMark, Memory};
 
 /// Output cap for a normal request (required by the Messages API). Current
 /// models think by default and those tokens count against it, so it has to
@@ -251,6 +252,10 @@ impl LlmProvider for AnthropicProvider {
 
     fn learned(&self) -> Option<&Learned> {
         Some(&self.learned)
+    }
+
+    fn key_mark(&self, memory: &Memory) -> KeyMark {
+        memory.mark(&self.api_key)
     }
 
     /// One attempt with a small cap (required by the Messages API).

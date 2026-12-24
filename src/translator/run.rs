@@ -11,13 +11,16 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use super::job::{is_quiet, is_quiet_term, JobParts, PartCount, Phase, Progress, Translated};
-use super::{is_likelier_answer, post_process, strip_unopened_thinking, Action, Translator};
+use super::{
+    is_likelier_answer, post_process, shows_nothing, strip_unopened_thinking, Action, Translator,
+};
 use crate::checks::{self, check, Checked, Finding, Issue, Level, Scope};
 use crate::error::TranslateError;
 use crate::llm::templates::render;
 use crate::llm::{ChatReply, ChatRequest, MaxWait, Repeats, StreamEvent, MAX_REPLY_CHARS};
-use crate::markup::Template;
-use crate::scan::{is_cjk, is_unspaced, shows_nothing};
+use crate::memory::suspect::is_suspicious;
+use crate::memory::{Example, ExampleSource};
+use crate::scan::{is_cjk, is_unspaced};
 use crate::spans;
 use crate::split::{last_sentence, sentences, split, weight};
 
@@ -34,13 +37,6 @@ const MAX_CONTEXT: usize = 500;
 
 /// Around the thoughts of a model.
 const THOUGHTS: [&str; 2] = ["<think>", "</think>"];
-
-/// Goes after a prompt whose text has the tags of a [`Template`].
-const TAG_RULE: &str = "The text contains numbered tags such as <1>word</1>. Keep each tag \
-    exactly once, around the matching words. Keep one output line per input line.";
-/// The same after an own prompt, which may ask for a summary or a list.
-const TAG_RULE_FOR_OWN: &str = "The text contains numbered tags such as <1>word</1>. Keep each \
-    tag exactly once, around the matching words, if the result still has them.";
 
 /// Pauses of a job with several parts.
 #[derive(Debug, Clone, Copy)]
@@ -76,21 +72,11 @@ struct Piece<'a> {
     after: &'a str,
     system: String,
     scope: Scope<'a>,
-    /// The formatting of the source, if it can come back.
-    markup: Option<&'a Template>,
-}
-
-impl<'a> Piece<'a> {
-    /// The source, with tags if it is formatted.
-    fn sent(&self) -> &'a str {
-        self.markup.map_or(self.source, Template::tagged)
-    }
 }
 
 /// A reply that can be used.
 struct Attempt {
     text: String,
-    html: Option<String>,
     checked: Checked,
 }
 
@@ -117,16 +103,15 @@ struct Memory {
 }
 
 impl Translator<'_> {
-    /// Run `action` on `text`, which `markup` is the formatting of. Finished
-    /// parts go to `parts`, and those it already holds aren't sent again.
+    /// Run `action` on `text`. Finished parts go to `parts`, and those it
+    /// already holds aren't sent again.
     pub async fn run(
         &self,
         action: &Action,
         text: &str,
-        markup: Option<&Template>,
         parts: &JobParts,
     ) -> Result<Translated, TranslateError> {
-        let pieces = self.pieces(action, text, markup)?;
+        let pieces = self.pieces(action, text)?;
         let several = pieces.len() > 1;
         let mut results: Vec<Option<Translated>> = pieces
             .iter()
@@ -214,8 +199,7 @@ impl Translator<'_> {
         text: &str,
         parts: &JobParts,
     ) -> Result<PartCount, TranslateError> {
-        // Formatting makes no difference: what has any is in one part.
-        let pieces = self.pieces(action, text, None)?;
+        let pieces = self.pieces(action, text)?;
         let is_missing = |piece: &Piece| parts.find(&piece.system, piece.source).is_none();
         let first = pieces.iter().position(is_missing).unwrap_or(0);
         let before = pieces[..first].iter();
@@ -234,7 +218,6 @@ impl Translator<'_> {
         &'p self,
         action: &'p Action,
         text: &'p str,
-        markup: Option<&'p Template>,
     ) -> Result<Vec<Piece<'p>>, TranslateError> {
         let inputs = self.resolve_template_inputs(action)?;
         // Once and for the whole text: short parts are guessed wrong.
@@ -247,8 +230,6 @@ impl Translator<'_> {
             || vec![(text, "")],
             |parts| parts.iter().map(|part| (part.text, part.after)).collect(),
         );
-        // Tags and lines are only compared as a whole.
-        let markup = markup.filter(|m| cut.len() == 1 && (whole || split(m.tagged()).len() == 1));
         cut.into_iter()
             .map(|(source, after)| {
                 let mut terms = self.glossary.matching_entries(
@@ -261,18 +242,13 @@ impl Translator<'_> {
                 let context = inputs.context(&glossary).with_source_language(
                     language.as_deref().and_then(crate::glossary::language_name),
                 );
-                let mut system = render(self.templates, inputs.kind, &context)?;
-                if markup.is_some_and(Template::has_tags) {
-                    let rule = if whole { TAG_RULE_FOR_OWN } else { TAG_RULE };
-                    system = format!("{}\n\n{rule}", system.trim_end());
-                }
+                let system = render(self.templates, inputs.kind, &context)?;
                 terms.retain(|entry| !is_quiet_term(&entry.source, &self.quiet));
                 Ok(Piece {
                     source,
                     after,
                     system,
                     scope: Scope::of(action, self.templates, from, terms),
-                    markup,
                 })
             })
             .collect()
@@ -294,12 +270,35 @@ impl Translator<'_> {
             translator: self,
             piece,
             earlier: &earlier,
+            examples: self.examples,
+            shown_examples: Vec::new(),
             patient: several,
             shown,
             repeats,
             resent: false,
         };
-        let mut best = match asker.ask(&piece.system, memory).await {
+        let first = asker.ask(&piece.system, memory).await;
+        // They can mislead, so no second request has any.
+        asker.examples = None;
+        if let Ok(attempt) = &first {
+            if is_suspicious(piece.source, &attempt.text, &asker.shown_examples) {
+                tracing::info!("the reply may be a copy of an example");
+                // It is asked for even if no repeats are left: this reply is
+                // never delivered, and few parts have examples.
+                repeats.take();
+                shown.again();
+                return match asker.ask(&piece.system, memory).await {
+                    Ok(second) => Ok(Outcome::Done(finish(piece, second, several))),
+                    Err(
+                        error @ (TranslateError::Declined
+                        | TranslateError::EmptyReply
+                        | TranslateError::IncompleteReply),
+                    ) if several => Ok(Outcome::Failed(error)),
+                    Err(error) => Err(error),
+                };
+            }
+        }
+        let mut best = match first {
             Ok(first) => first,
             Err(error @ TranslateError::Declined) if several => {
                 return Ok(Outcome::Failed(error));
@@ -360,6 +359,9 @@ struct Asker<'a> {
     translator: &'a Translator<'a>,
     piece: &'a Piece<'a>,
     earlier: &'a [(&'a str, &'a str)],
+    examples: Option<&'a dyn ExampleSource>,
+    /// Those that went along with the last request.
+    shown_examples: Vec<Example>,
     /// Whether to sit out a rate limit and to send again after a broken
     /// connection. Not worth it if there is a usable reply already.
     patient: bool,
@@ -373,6 +375,10 @@ impl Asker<'_> {
     async fn ask(&mut self, system: &str, memory: &mut Memory) -> Result<Attempt, TranslateError> {
         let pauses = self.translator.pauses;
         loop {
+            self.shown_examples = self.examples.map_or_else(Vec::new, |examples| {
+                let context = self.earlier.iter().map(|(a, b)| weight(a) + weight(b));
+                examples.for_part(self.piece.source, context.sum())
+            });
             let waiting = Mutex::new(None);
             let reply = self.send(system, memory.works, &waiting).await;
             let waiting: Option<Instant> = waiting.into_inner().unwrap_or(None);
@@ -425,12 +431,16 @@ impl Asker<'_> {
                 self.shown.waiting(until);
             }
         };
-        let mut request = ChatRequest::new(system, self.piece.sent());
-        request.earlier = self.earlier;
+        let mut request = ChatRequest::new(system, self.piece.source);
+        let examples = self.shown_examples.iter();
+        let mut earlier: Vec<_> = examples.map(|e| (&e.source[..], &e.target[..])).collect();
+        // Last, so that the text goes on from it.
+        earlier.extend(self.earlier);
+        request.earlier = &earlier;
         request.max_reply_chars = match self.piece.scope.level {
             Level::OwnTemplate | Level::Custom => MAX_REPLY_CHARS,
             // Unmarked thoughts count until their end shows what they are.
-            _ => (4 * weight(self.piece.sent())).max(20_000),
+            _ => (4 * weight(self.piece.source)).max(20_000),
         };
         request.repeats = Some(self.repeats);
         if works && self.patient {
@@ -448,48 +458,25 @@ impl Asker<'_> {
         } = self.piece;
         // An own instruction may ask for a code block.
         let built_in = !matches!(scope.level, Level::OwnTemplate | Level::Custom);
-        let sent = self.piece.sent();
-        let reply_text = strip_unopened_thinking(reply.text.trim(), sent, system, !built_in);
+        let reply_text = strip_unopened_thinking(reply.text.trim(), source, system, !built_in);
         let mut text = post_process(reply_text, source);
         if built_in {
             text = spans::without_fence(&text, source).trim().to_string();
         }
         text = without_earlier(&text, source, self.earlier).to_string();
-        // Before anything is compared, so that no check sees a tag.
-        let mut html = None;
-        let mut leftover = None;
-        if let Some(markup) = self.piece.markup {
-            let reply = text;
-            (html, text) = match markup.merge(&reply) {
-                Some((html, text)) => (Some(html), text),
-                None => {
-                    tracing::info!("the reply doesn't fit the formatting of the text");
-                    (None, markup.plain(&reply))
-                }
-            };
-            leftover = markup.leftover(source, &reply, &text);
-        }
         // Nothing is left of `""` or a bare "Translation:" either. Delivered,
         // it would delete the text it stands for.
         if text.chars().all(shows_nothing) {
             return Err(TranslateError::EmptyReply);
         }
         let mut checked = check(source, &text, scope);
-        checked.findings.extend(leftover.map(|piece| Finding {
-            issue: Issue::Marker(piece),
-            near: None,
-        }));
         if !reply.sure {
             checked.findings.push(Finding {
                 issue: Issue::UnknownEnd,
                 near: None,
             });
         }
-        Ok(Attempt {
-            text,
-            html,
-            checked,
-        })
+        Ok(Attempt { text, checked })
     }
 }
 
@@ -561,8 +548,7 @@ impl Attempt {
     /// thoughts have no end.
     fn without_markers<'a>(&'a self, piece: &Piece<'a>) -> &'a str {
         let markers = self.checked.findings.iter().filter_map(|f| match &f.issue {
-            // A piece of a numbered tag doesn't end the answer.
-            Issue::Marker(marker) if checks::is_of_chat(marker) => Some(marker.as_str()),
+            Issue::Marker(marker) => Some(marker.as_str()),
             _ => None,
         });
         let markers: Vec<&str> = markers.collect();
@@ -750,11 +736,7 @@ impl Shown<'_> {
 
 /// What the user gets for this part.
 fn finish(piece: &Piece<'_>, attempt: Attempt, several: bool) -> Translated {
-    let Attempt {
-        text,
-        html,
-        checked,
-    } = attempt;
+    let Attempt { text, checked } = attempt;
     let mut findings = checked.findings;
     let refused = findings.iter().any(|f| f.issue == Issue::Refusal);
     // The words can be wrong, but so short a reply isn't this part either.
@@ -767,11 +749,7 @@ fn finish(piece: &Piece<'_>, attempt: Attempt, several: bool) -> Translated {
             finding.near.get_or_insert_with(start);
         }
     }
-    Translated {
-        text,
-        findings,
-        html,
-    }
+    Translated { text, findings }
 }
 
 /// The original text in place of a result.
@@ -782,7 +760,6 @@ fn in_source(piece: &Piece<'_>) -> Translated {
             issue: Issue::LeftInSource,
             near: Some(checks::first_words(piece.source)),
         }],
-        html: None,
     }
 }
 
@@ -853,8 +830,6 @@ fn from<'t>(text: &'t str, unit: &'t str) -> &'t str {
 fn join(source: &str, pieces: &[Piece<'_>], results: Vec<Translated>) -> Translated {
     let mut joined = Translated::default();
     for (piece, result) in pieces.iter().zip(results) {
-        // Only a text in one part has any.
-        joined.html = result.html;
         joined.text.push_str(&result.text);
         joined.text.push_str(&gap(piece, &result.text));
         for finding in result.findings {

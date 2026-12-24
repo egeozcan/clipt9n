@@ -285,7 +285,7 @@ impl ProviderEndpoint {
 /// path), and where the key is read from (storage + account / variable /
 /// file). A typed key, or a 401 repair, is valid only for the connection
 /// it was entered for or failed on; any mismatch means it is not.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Deserialize, Serialize)]
 pub struct ConnectionId {
     pub provider: String,
     pub base_url: String,

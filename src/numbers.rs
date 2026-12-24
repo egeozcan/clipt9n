@@ -892,9 +892,7 @@ pub(crate) fn missing(
     if !source.chars().any(|c| digit(c).is_some()) {
         return Vec::new();
     }
-    let covered = languages
-        .iter()
-        .all(|code| code.is_some_and(|code| COVERED.contains(&code)));
+    let covered = are_covered(languages);
     let (source, output) = (normalize(source), normalize(output));
     let wanted = numbers(&source, covered);
     let got = numbers(&output, covered);
@@ -985,6 +983,11 @@ pub(crate) fn missing(
     places.into_iter().map(written).collect()
 }
 
+fn are_covered(languages: [Option<&str>; 2]) -> bool {
+    let mut languages = languages.iter().flatten();
+    languages.clone().count() == 2 && languages.all(|code| COVERED.contains(code))
+}
+
 /// What the numbers of a text can mean, with the parts of those that the
 /// other text has split.
 fn values_and_parts<'a>(numbers: &'a [Number], other: &Alone) -> HashSet<&'a Value> {
@@ -1007,6 +1010,25 @@ fn moment_is_there(number: &Number, have: &HashSet<&Value>) -> bool {
     (a <= 12 || there(a) || twelve_hours) && (b <= 12 || there(b))
 }
 
+/// How often `text` has a number that [`missing`] named, on its own and in
+/// digits, but maybe written in another way. The 25 in 2025 isn't one.
+pub(crate) fn count(text: &str, number: &str, languages: [Option<&str>; 2]) -> usize {
+    let covered = are_covered(languages);
+    let (text, number) = (normalize(text), normalize(number));
+    let (wanted, got) = (numbers(&number, covered), numbers(&text, covered));
+    let (Some(number), alone) = (wanted.first(), Alone::new(&got)) else {
+        return 0;
+    };
+    let is_it = |n: &&Number| n.values.iter().any(|value| number.values.contains(value));
+    let count = got.iter().filter(is_it).count();
+    if count > 0 {
+        return count;
+    }
+    // "December 24" for 24.12.
+    let have = got.iter().flat_map(|n| &n.values).collect();
+    usize::from(number.is_split(&alone) || moment_is_there(number, &have))
+}
+
 /// Whether `text` holds a number that [`missing`] named.
 pub(crate) fn mentions(text: &str, number: &str) -> bool {
     normalize(text).iter().collect::<String>().contains(number)
@@ -1018,6 +1040,26 @@ mod tests {
 
     fn lost(from: &str, to: &str, source: &str, output: &str) -> Vec<String> {
         missing(source, output, [Some(from), Some(to)], false)
+    }
+
+    #[test]
+    fn a_number_is_counted_on_its_own() {
+        for (number, text, times) in [
+            ("25", "Es kostet 25 Euro.", 1),
+            ("25", "25 Stühle zu 25,00 Euro", 2),
+            ("25", "3. Januar 2025, 1.250 Euro, 0171 2512345", 0),
+            ("1,234", "1.234 Euro, 1234 Stück", 2),
+            ("16 billion", "160亿", 1),
+            ("16 billion", "16 Millionen", 0),
+            ("24.12.", "24. Dezember", 1),
+            ("24.12.", "23. Dezember", 0),
+            ("24", "24.12.2026", 1),
+            ("25", "fünfundzwanzig", 0),
+            ("25", "", 0),
+        ] {
+            let languages = [Some("en"), Some("de")];
+            assert_eq!(count(text, number, languages), times, "{number}: {text}");
+        }
     }
 
     #[test]

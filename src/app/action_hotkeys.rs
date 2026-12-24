@@ -250,14 +250,11 @@ impl super::ClipApp {
                 return;
             }
         };
-        let (markup, misses_formatting) = snapshot.formatting();
         let job = Job {
             review: run.output == Output::Review,
             // The picker keeps starting on the action last used there.
             remember: false,
             replaces,
-            markup,
-            misses_formatting,
             ..Job::new(&run, request, snapshot.selected_text, mark)
         };
         self.last_translation_at = Some(std::time::Instant::now());
