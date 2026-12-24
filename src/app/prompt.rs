@@ -8,7 +8,7 @@ use egui::{Key, ViewportCommand};
 
 use crate::desktop_io::{CapturePurpose, SelectionSnapshot};
 use crate::translator::Action;
-use crate::ui::{custom_prompt as prompt_custom, prompt, size_confirm, translating};
+use crate::ui::{custom_prompt as prompt_custom, prompt, result, size_confirm, translating};
 
 use super::held::{HeldWork, Job, Request};
 use super::keys::{Command, PickerKey};
@@ -51,14 +51,25 @@ impl super::ClipApp {
         self.show_window_with_current_prompt_text(ctx);
     }
 
+    /// Read the selection for a shortcut.
+    pub(super) fn capture(
+        &mut self,
+        purpose: CapturePurpose,
+        copy_delay_ms: u64,
+    ) -> Result<SelectionSnapshot, crate::error::TranslateError> {
+        let copy_delay = Duration::from_millis(copy_delay_ms);
+        let captured = self.desktop_io.capture_selection(purpose, copy_delay);
+        self.captured_at = Some(std::time::Instant::now());
+        captured
+    }
+
     pub(super) fn show_window_from_selection(&mut self, ctx: &egui::Context) {
         self.prompt_model.notice = None;
         self.prompt_model.clipboard_offer = false;
-        let copy_delay = Duration::from_millis(self.cfg.hotkey.selection.copy_delay_ms);
-        match self
-            .desktop_io
-            .capture_selection(CapturePurpose::Picker, copy_delay)
-        {
+        match self.capture(
+            CapturePurpose::Picker,
+            self.cfg.hotkey.selection.copy_delay_ms,
+        ) {
             Ok(snapshot) => self.open_picker_with(ctx, snapshot),
             Err(e) => {
                 // Fail closed, but never silently: nothing is armed
@@ -97,6 +108,8 @@ impl super::ClipApp {
         self.prompt_model.clipboard_text = snapshot.selected_text;
         self.prompt_model.source_kind = if snapshot.last_highlighted {
             prompt::SourceKind::LastHighlighted
+        } else if snapshot.maybe_unselected {
+            prompt::SourceKind::MaybeUnselected
         } else {
             prompt::SourceKind::Selection
         };
@@ -139,13 +152,19 @@ impl super::ClipApp {
     }
 
     pub(super) fn replace_selection_inline(&mut self, ctx: &egui::Context) {
-        let copy_delay = Duration::from_millis(self.cfg.hotkey.replace.copy_delay_ms);
-        match self
-            .desktop_io
-            .capture_selection(CapturePurpose::Replace, copy_delay)
-        {
-            // Not known to be selected now: the user sees it first.
-            Ok(snapshot) if snapshot.last_highlighted => self.open_picker_with(ctx, snapshot),
+        match self.capture(
+            CapturePurpose::Replace,
+            self.cfg.hotkey.replace.copy_delay_ms,
+        ) {
+            // Not known to be selected now: the user sees it first, and
+            // Enter does what this shortcut would have done.
+            Ok(snapshot) if snapshot.last_highlighted => {
+                let slot = pure::inline_slot(self.state.last_slot, &self.cfg);
+                self.open_picker_with(ctx, snapshot);
+                let id = usize::from(slot).checked_sub(1);
+                let id = id.and_then(|i| crate::actions::STANDARD_IDS.get(i));
+                self.picker_focus = id.and_then(|id| self.row_of(id));
+            }
             Ok(snapshot) => {
                 let slot = pure::inline_slot(self.state.last_slot, &self.cfg);
                 let run = self.standard_run(slot);
@@ -167,8 +186,12 @@ impl super::ClipApp {
                             action_label,
                             overlay_label,
                         };
+                        // The result of a long text is only copied, as after
+                        // the picker.
+                        let long = pure::requires_size_confirm(&snapshot.selected_text, &self.cfg);
                         let job = Job {
                             replaces: true,
+                            review: long && self.prompt_model.review,
                             ..Job::new(run, request, snapshot.selected_text, mark)
                         };
                         self.send_selection(ctx, job, snapshot.target);
@@ -337,6 +360,7 @@ impl super::ClipApp {
                 self.key_arming.late_focus.settled();
                 // This Enter, still held, doesn't run the row either.
                 let _ = self.execute(ctx);
+                self.picker_search.enter_again = true;
                 Some(PickerKey::IntoList)
             }
             key => key,
@@ -513,7 +537,6 @@ impl super::ClipApp {
             review: job.review,
             replaces: job.replaces,
             selection: self.prompt_model.source_kind != prompt::SourceKind::Clipboard,
-            refines: super::review::refines(retry_of.as_deref()),
             large: pure::requires_size_confirm(&job.source_text, &self.cfg),
             origin_change: retry_origin_change(&job, retry_of.as_deref()),
             confirm_id: self.size_confirm_seq,
@@ -574,10 +597,10 @@ impl super::ClipApp {
                     self.app_state = AppState::EnteringCustom { model };
                     return;
                 }
-                match retry_of {
-                    Some(item) => self.put_back(ctx, *item, true),
-                    None => self.dismiss_to_idle(ctx),
+                if let Some(item) = retry_of {
+                    self.hold(*item);
                 }
+                self.dismiss_to_idle(ctx);
             }
         }
     }
@@ -660,17 +683,11 @@ impl super::ClipApp {
 
     /// Cancel the running job (picker or inline). Bumping the generation
     /// drops its outcome on arrival; a retried Problem goes back to held
-    /// work untouched, a result that was to be changed back to Review.
+    /// work untouched.
     pub(super) fn cancel_translation(&mut self, ctx: &egui::Context) {
-        let state = std::mem::replace(&mut self.app_state, AppState::Idle);
-        let (gen, retry_of, visible) = match state {
-            AppState::Translating {
-                gen,
-                retry_of,
-                visible,
-                ..
-            } => (gen, retry_of, visible),
-            AppState::TranslatingInline { gen, .. } => (gen, None, false),
+        let (gen, retry_of) = match std::mem::replace(&mut self.app_state, AppState::Idle) {
+            AppState::Translating { gen, retry_of, .. } => (gen, retry_of),
+            AppState::TranslatingInline { gen, .. } => (gen, None),
             other => {
                 self.app_state = other;
                 return;
@@ -685,9 +702,70 @@ impl super::ClipApp {
             new_gen = self.dispatch_gen,
             "user cancelled translation"
         );
-        match retry_of {
-            Some(item) => self.put_back(ctx, *item, visible),
-            None => self.dismiss_to_idle(ctx),
+        if let Some(item) = retry_of {
+            self.hold(*item);
+        }
+        self.dismiss_to_idle(ctx);
+    }
+
+    pub(super) fn update_showing_result(
+        &mut self,
+        ui: &mut egui::Ui,
+        item: HeldWork,
+        banner: Option<String>,
+    ) {
+        let ctx = &ui.ctx().clone();
+        let Some(text) = item.text() else {
+            self.show_item(item, banner);
+            return;
+        };
+        let model = result::ResultModel {
+            original: matches!(item.kind, super::held::HeldKind::Original),
+            result_text: text.to_string(),
+            action_label: item.job.action_label.clone(),
+            source_char_count: item.job.source_text.chars().count(),
+            source_text: item.job.source_text.clone(),
+            banner: banner.clone(),
+            item_id: item.id,
+        };
+        let click = result::draw(ui, &model);
+        // Esc is never destructive: the result goes to Held work. Enter
+        // copies only when no focused control (Source, a button) owns it.
+        let key = if ctx.input(|i| i.key_pressed(Key::Escape)) {
+            Some(result::ResultOutcome::Later)
+        } else if result::copy_enabled(ctx) && crate::ui::widgets::unowned_enter(ctx) {
+            // Enter copies only once the result is actually visible.
+            Some(result::ResultOutcome::Copy)
+        } else {
+            None
+        };
+        self.app_state = AppState::ShowingResult { item, banner };
+        // `execute` even when the view stays (a failed Copy): the key is
+        // disarmed, so a held Enter doesn't retry the copy on repeat.
+        if let Some(outcome) = click.or(key).filter(|_| self.execute(ctx)) {
+            self.apply_result_outcome(ctx, outcome);
+        }
+    }
+
+    /// Effects of the Review result window, separated from drawing.
+    pub(super) fn apply_result_outcome(
+        &mut self,
+        ctx: &egui::Context,
+        outcome: result::ResultOutcome,
+    ) {
+        match outcome {
+            result::ResultOutcome::Later => self.later(ctx),
+            result::ResultOutcome::Discard => {
+                tracing::info!("result discarded");
+                self.dismiss_to_idle(ctx);
+            }
+            result::ResultOutcome::Copy => {
+                if let AppState::ShowingResult { item, .. } =
+                    std::mem::replace(&mut self.app_state, AppState::Idle)
+                {
+                    self.copy_result(ctx, item);
+                }
+            }
         }
     }
 

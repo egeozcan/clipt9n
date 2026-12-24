@@ -101,7 +101,10 @@ impl super::ClipApp {
                 model.notice = notice;
                 self.app_state = super::AppState::EnteringCustom { model };
             } else if let Some(item) = retry_of {
-                self.show_item(*item, notice);
+                self.app_state = super::AppState::ShowingProblem {
+                    item: *item,
+                    status: notice,
+                };
             } else {
                 self.prompt_model.notice = notice;
                 if matches!(self.app_state, super::AppState::Idle) {
@@ -331,18 +334,8 @@ impl super::ClipApp {
         }
         // The job is settled from here on; the retried Problem (if any) is
         // superseded by this outcome, which reuses its id.
-        let state = std::mem::replace(&mut self.app_state, super::AppState::Idle);
+        self.app_state = super::AppState::Idle;
         let TranslationOutcome { result, job, .. } = outcome;
-        if let super::AppState::Translating {
-            retry_of: Some(item),
-            ..
-        } = state
-        {
-            if super::review::refines(Some(&item)) {
-                self.finish_refinement(ctx, *item, job, result, visible);
-                return;
-            }
-        }
         match result {
             Ok(text) => self.deliver_result(ctx, job, text, visible),
             Err(e) => self.deliver_problem(ctx, job, &e, visible),
@@ -356,7 +349,7 @@ impl super::ClipApp {
         tracing::info!(slot = job.slot, "translation complete");
         let review = job.review;
         if review {
-            let item = self.held_item(job, HeldKind::result(text, None));
+            let item = self.held_item(job, HeldKind::Result { text, reason: None });
             self.present_or_hold(ctx, item, None, visible, "Result ready");
             return;
         }
@@ -370,7 +363,7 @@ impl super::ClipApp {
                 self.dismiss_to_idle(ctx);
             }
             Err(reason) => {
-                let item = self.held_item(job, HeldKind::result(text, None));
+                let item = self.held_item(job, HeldKind::Result { text, reason: None });
                 self.present_or_hold(ctx, item, Some(reason), visible, "Result held");
             }
         }
@@ -423,7 +416,7 @@ impl super::ClipApp {
 
     /// Visible job: put the item on screen. Hidden job: hold it and send
     /// one notification — held work never steals focus.
-    pub(super) fn present_or_hold(
+    fn present_or_hold(
         &mut self,
         ctx: &egui::Context,
         item: HeldWork,

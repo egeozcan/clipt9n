@@ -312,6 +312,12 @@ pub trait Platform {
         true
     }
 
+    /// How long the system's event that is being handled has waited for this
+    /// thread. Zero where that isn't known.
+    fn event_waited(&self) -> std::time::Duration {
+        std::time::Duration::ZERO
+    }
+
     /// Look at the keys now: one that is up isn't stuck. Called between the
     /// waits for them, because a key that is down in two waits and wasn't
     /// seen to come up in between counts as stuck.

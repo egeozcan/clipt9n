@@ -14,7 +14,7 @@ use super::golden_tests::settle;
 use super::held::HeldKind;
 use super::AppState;
 use crate::actions::Actions;
-use crate::desktop_io::{PasteDisposition, SelectionCheck};
+use crate::desktop_io::{CapturePurpose, PasteDisposition, SelectionCheck};
 use crate::hotkeys::{HotkeyEvent, HotkeyRegistrar};
 use crate::platform::SelectionRead;
 use crate::platform::{Gestures, NativeSelection, NativeWrite, NoWrite, SelectionAutomation};
@@ -281,6 +281,74 @@ fn text_highlighted_last_is_shown_before_an_action_gets_it() {
         let sent = f.sent().remove(0);
         assert!(sent.system.contains("Shorten it."), "{}", sent.system);
         assert_eq!(f.pastes(), 0);
+    }
+}
+
+/// Editors copy the line of the caret when nothing is selected. If that
+/// can't be ruled out, the user sees the text before an action gets it.
+#[test]
+fn a_line_that_may_not_be_selected_is_shown_before_an_action_gets_it() {
+    let ask = "does = \"ask\"\n";
+    for output in ["", "output = \"review\"\n", "output = \"replace\"\n", ask] {
+        for line in ["password = hunter2", "password = hunter2\n"] {
+            let mut list = mail(output).replace(
+                "[[action]]\nid = \"mail\"",
+                "[[action]]\nid = \"slot_1\"\n[[action]]\nid = \"mail\"",
+            );
+            if output == ask {
+                let instruction = "does = \"instruction\"\ninstruction = \"Shorten it.\"\n";
+                list = list.replace(instruction, "");
+            }
+            let (mut f, _) = app(&list, "");
+            {
+                let mut desktop = f.desktop.lock().unwrap();
+                desktop.native = SelectionRead::Empty;
+                desktop.selection = Some(line.into());
+            }
+            f.press_shortcut();
+            let case = format!("{output:?} {line:?}");
+            assert!(matches!(f.app.app_state, AppState::Showing), "{case}");
+            assert_eq!(f.app.prompt_model.clipboard_text, line);
+            assert_eq!(f.app.prompt_model.source_kind, SourceKind::MaybeUnselected);
+            assert_eq!(f.clipboard().as_deref(), Some(TEXT));
+            assert!(f.sent().is_empty(), "{case}");
+
+            // Enter runs this action, Esc none.
+            let ctx = ctx();
+            frame(&mut f.app, &ctx, vec![]);
+            frame(&mut f.app, &ctx, vec![]);
+            f.press(&ctx, egui::Key::Enter);
+            if output == ask {
+                assert_eq!(f.state(), "entering_custom", "{case}");
+                continue;
+            }
+            settle(&mut f.app);
+            let sent = f.sent().remove(0);
+            assert!(sent.system.contains("Shorten it."), "{}", sent.system);
+            assert_eq!(f.pastes(), 0);
+        }
+    }
+    // Several lines are a selection, whatever the app says.
+    let (mut f, _) = app(&mail(""), "");
+    f.desktop.lock().unwrap().native = SelectionRead::Empty;
+    f.desktop.lock().unwrap().selection = Some("a\nb".into());
+    f.press_shortcut();
+    settle(&mut f.app);
+    assert_eq!(f.texts(), ["a\nb"]);
+}
+
+/// Pictures and tables, for example, only matter where text is replaced.
+#[test]
+fn a_selection_is_read_for_what_becomes_of_the_result() {
+    for (output, replaces) in [
+        ("", false),
+        ("output = \"review\"\n", false),
+        ("output = \"replace\"\n", true),
+    ] {
+        let (mut f, _) = app(&mail(output), "");
+        f.press_shortcut();
+        let purpose = f.desktop.lock().unwrap().purpose;
+        assert_eq!(purpose, Some(CapturePurpose::Action { replaces }));
     }
 }
 
@@ -733,7 +801,18 @@ impl Pressed {
     }
 
     fn press(&mut self, id: u32) {
+        self.press_at(id, std::time::Instant::now());
+    }
+
+    fn press_at(&mut self, id: u32, at: std::time::Instant) {
         let state = HotKeyState::Pressed;
+        let event = GlobalHotKeyEvent { id, state };
+        self.system.send(HotkeyEvent { event, at }).unwrap();
+        self.f.app.drain_channels(&ctx());
+    }
+
+    fn release(&mut self, id: u32) {
+        let state = HotKeyState::Released;
         let event = GlobalHotKeyEvent { id, state };
         self.system.send(HotkeyEvent::now(event)).unwrap();
         self.f.app.drain_channels(&ctx());
@@ -860,6 +939,61 @@ fn the_apps_own_paste_keys_run_no_other_action() {
     assert_eq!(p.f.pastes(), 1);
     assert!(matches!(p.f.app.app_state, AppState::Idle));
     assert_eq!(p.f.desktop.lock().unwrap().captures, 1);
+    assert_eq!(p.receivers(), [GATEWAY]);
+}
+
+/// The key repeats, and without Shift it is another shortcut on the same
+/// letter, with another provider.
+#[test]
+fn the_rest_of_a_held_shortcut_runs_no_other_action() {
+    let list = private("").replacen("key = \"C\"", "key = \"K\"", 1);
+    let without_shift = hotkey("K").replace("shift = true", "shift = false");
+    let at = list.find("fix_grammar").unwrap();
+    let list = format!(
+        "{}{}",
+        &list[..at],
+        list[at..].replacen(&hotkey("K"), &without_shift, 1)
+    );
+    let mut p = pressed(&list);
+    // Held until the app gave up, then Shift came up first.
+    p.f.desktop.lock().unwrap().selection = None;
+    p.press(p.k);
+    p.f.desktop.lock().unwrap().selection = Some(SELECTED.into());
+    p.press(p.c);
+    assert!(matches!(p.f.app.app_state, AppState::Idle));
+    // Now the letter too: the system reports both.
+    p.release(p.k);
+    p.release(p.c);
+    p.press(p.c);
+    settle(&mut p.f.app);
+    assert_eq!(p.receivers(), ["main"]);
+}
+
+/// Pressed twice, then the user went to another window: the second press
+/// was not meant for what is selected there.
+#[test]
+fn a_press_from_before_the_end_of_a_capture_reads_nothing() {
+    let mut p = pressed(&private(""));
+    p.f.app.replace_hotkey_id = Some(77);
+    p.f.app.selection_hotkey_id = Some(78);
+    p.f.app.prompt_hotkey_id = Some(79);
+    let earlier = std::time::Instant::now();
+    p.f.desktop.lock().unwrap().selection = None;
+    p.press(p.k);
+    p.f.desktop.lock().unwrap().selection = Some(SELECTED.into());
+    let captures = p.f.desktop.lock().unwrap().captures;
+    for id in [p.k, p.c, 77, 78] {
+        p.press_at(id, earlier);
+        assert!(matches!(p.f.app.app_state, AppState::Idle), "{id}");
+    }
+    assert_eq!(p.f.desktop.lock().unwrap().captures, captures);
+    assert_eq!(p.receivers(), Vec::<String>::new());
+    // The picker with the clipboard's text reads no window.
+    p.press_at(79, earlier);
+    assert!(matches!(p.f.app.app_state, AppState::Showing));
+    p.f.app.dismiss_to_idle(&ctx());
+    p.press(p.k);
+    settle(&mut p.f.app);
     assert_eq!(p.receivers(), [GATEWAY]);
 }
 

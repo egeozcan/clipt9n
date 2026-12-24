@@ -5,7 +5,7 @@
 
 use std::path::PathBuf;
 use std::sync::{mpsc, Arc, Mutex, RwLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use global_hotkey::{GlobalHotKeyEvent, HotKeyState};
@@ -80,6 +80,8 @@ pub(super) struct FakeDesktop {
     pub(super) initial_delayed_render: bool,
     /// How often the app pressed the copy keys.
     pub(super) captures: usize,
+    /// What the last selection was read for.
+    pub(super) purpose: Option<crate::desktop_io::CapturePurpose>,
     /// The shortcut the system sees when the app next presses its copy or
     /// paste keys, while the user still holds modifiers.
     pub(super) fires: Option<(crossbeam_channel::Sender<HotkeyEvent>, u32)>,
@@ -131,6 +133,7 @@ impl Default for FakeDesktop {
             check: SelectionCheck::Same,
             check_copies: false,
             copy_during_check: None,
+            purpose: None,
             calls: Vec::new(),
         }
     }
@@ -150,9 +153,12 @@ impl FakeDesktop {
             if crate::desktop_io::may_be_own_keystroke(id) {
                 return;
             }
+            // X11 is only asked every 50 ms, so it can come after the end
+            // of the capture.
+            let at = Instant::now() + Duration::from_millis(50);
             for state in [HotKeyState::Pressed, HotKeyState::Released] {
                 let event = GlobalHotKeyEvent { id, state };
-                system.send(HotkeyEvent::now(event)).unwrap();
+                system.send(HotkeyEvent { event, at }).unwrap();
             }
         }
     }
@@ -329,6 +335,7 @@ impl crate::desktop_io::DesktopIo for FakeDesktopIo {
         purpose: crate::desktop_io::CapturePurpose,
         copy_delay: Duration,
     ) -> Result<crate::desktop_io::SelectionSnapshot, crate::error::TranslateError> {
+        self.0.lock().unwrap().purpose = Some(purpose);
         // The production capture logic, over the in-memory clipboard.
         crate::desktop_io::capture_with(
             || Ok(FakeCapture(Arc::clone(&self.0))),
@@ -468,6 +475,8 @@ pub(super) fn test_app(glossary_path: PathBuf) -> super::ClipApp {
         runtime,
         hotkey_rx,
         hotkey_backlog: Default::default(),
+        held_shortcut: Default::default(),
+        captured_at: None,
         result_tx,
         result_rx,
         // Never the real clipboard in tests.
@@ -499,7 +508,6 @@ pub(super) fn test_app(glossary_path: PathBuf) -> super::ClipApp {
         dispatch_gen: 0,
         last_translation_at: None,
         size_confirm_seq: 0,
-        review_window: None,
         reduced_motion: false,
         pending_preview: false,
         previous_app_pid: None,

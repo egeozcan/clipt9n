@@ -447,6 +447,25 @@ impl Platform for WindowsPlatform {
         }
     }
 
+    fn event_waited(&self) -> std::time::Duration {
+        #[cfg(target_os = "windows")]
+        {
+            use windows_sys::Win32::System::SystemInformation::GetTickCount;
+            use windows_sys::Win32::UI::WindowsAndMessaging::GetMessageTime;
+            // SAFETY: no arguments. The time is that of the message this
+            // thread took last, which is the one it is handling.
+            let (now, posted) = unsafe { (GetTickCount(), GetMessageTime()) };
+            // Both start over after 49 days. A message a moment "newer" than
+            // now, or an absurd age, is no age.
+            let age = now.wrapping_sub(posted as u32);
+            std::time::Duration::from_millis(if age < 60_000 { age.into() } else { 0 })
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            std::time::Duration::ZERO
+        }
+    }
+
     fn keys_released(&self) -> bool {
         #[cfg(target_os = "windows")]
         {

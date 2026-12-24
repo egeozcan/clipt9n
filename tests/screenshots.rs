@@ -162,12 +162,6 @@ fn render_settings_actions() {
 /// History and Setup only (editor windows migrated to the palette).
 #[test]
 #[ignore]
-fn render_review_screens() {
-    render_review();
-}
-
-#[test]
-#[ignore]
 fn render_history_setup_screens() {
     render_history_and_setup();
 }
@@ -510,12 +504,11 @@ fn render_transient_windows() {
         banner: None,
         item_id: 1,
         original: false,
-        tools: None,
     };
     shoot_themed("05_review", Vec2::new(520.0, 380.0), {
         let rm = rm.clone();
         move |ui| {
-            let _ = ui::result::draw(ui, &mut rm.clone());
+            let _ = ui::result::draw(ui, &rm);
         }
     });
     let rm = ui::result::ResultModel {
@@ -526,7 +519,7 @@ fn render_transient_windows() {
         "05b_review_copy_failed",
         Vec2::new(520.0, 380.0),
         move |ui| {
-            let _ = ui::result::draw(ui, &mut rm.clone());
+            let _ = ui::result::draw(ui, &rm);
         },
     );
 
@@ -540,7 +533,6 @@ fn render_transient_windows() {
         review: false,
         replaces: false,
         selection: false,
-        refines: false,
         large: true,
         origin_change: None,
         confirm_id: 0,
@@ -1153,158 +1145,4 @@ fn render_settings_glossary_templates() {
             let _ = ui::templates::draw(ui, &mut t);
         },
     );
-}
-
-/// The Review window with its tools, in every state.
-fn render_review() {
-    use ui::result::{Changes, Next, Refine, ResultModel, Tools};
-    let refine = || Refine::To("api.anthropic.com".into());
-    let base = ResultModel {
-        result_text: "I went to the office yesterday, and the meeting was cancelled because \
-                      nobody came. Can we meet on Thursday instead?"
-            .into(),
-        action_label: "Fix grammar".into(),
-        source_char_count: 126,
-        source_text: "I has went to the office yesterday and the meeting were cancelled \
-                      becouse nobody have came. Can we meet on thursday instead?"
-            .into(),
-        item_id: 1,
-        tools: Some(Tools {
-            refine: refine(),
-            ..Default::default()
-        }),
-        ..Default::default()
-    };
-    let field = egui::Id::unique("screenshot editor");
-    let with = |tools: Tools| ResultModel {
-        tools: Some(tools),
-        ..base.clone()
-    };
-    let changes = |open, from: &str, to: &str| ResultModel {
-        result_text: to.into(),
-        source_text: from.into(),
-        source_char_count: from.chars().count(),
-        tools: Some(Tools {
-            changes: Some(Changes {
-                from: from.into(),
-                mostly_from: 0.8,
-                open,
-            }),
-            refine: refine(),
-            ..Default::default()
-        }),
-        ..base.clone()
-    };
-    let (wrong, right) = (base.source_text.as_str(), base.result_text.as_str());
-    for (name, model) in [
-        ("30_review_tools", base.clone()),
-        ("34_changes", changes(true, wrong, right)),
-        ("35_changes_off", changes(false, wrong, right)),
-        (
-            "36_changes_de",
-            changes(
-                true,
-                "Sehr geehrte Frau Müller,\nich habe gestern mit den Kunde gesprochen und er ist \
-                 einverstanden mit das Angebot. Bitte prüfen sie die Kunden Rechnung von letzter \
-                 woche.",
-                "Sehr geehrte Frau Müller,\n\nich habe gestern mit dem Kunden gesprochen, und er \
-                 ist mit dem Angebot einverstanden. Bitte prüfen Sie die Kundenrechnung von \
-                 letzter Woche.",
-            ),
-        ),
-        (
-            "37_changes_tr",
-            changes(
-                true,
-                "Yarın toplantıya gelemiyecem çünki arabam bozuldu, kusura bakmayın. Istanbul \
-                 ofisi kapali.",
-                "Yarın toplantıya gelemeyeceğim çünkü arabam bozuldu, kusura bakmayın. İstanbul \
-                 ofisi kapalı.",
-            ),
-        ),
-        ("38_changes_none", changes(true, right, right)),
-        (
-            "40_refined_went_back",
-            ResultModel {
-                tools: Some(Tools {
-                    version: 1,
-                    next: Some(Next::Service),
-                    switches_to_next: true,
-                    ..changes(true, wrong, right).tools.unwrap()
-                }),
-                ..base.clone()
-            },
-        ),
-        (
-            "41_refine_off",
-            with(Tools {
-                refine: Refine::Off("Too long to change in one step".into()),
-                ..Default::default()
-            }),
-        ),
-        (
-            "42_refine_failed",
-            ResultModel {
-                banner: Some(
-                    "Couldn't change the text: api.anthropic.com didn't answer. Your text is \
-                     unchanged."
-                        .into(),
-                ),
-                ..changes(true, wrong, right)
-            },
-        ),
-        (
-            "43_refine_elsewhere",
-            with(Tools {
-                refine: Refine::To("https://llm-gateway.intern.example.com:8443".into()),
-                ..Default::default()
-            }),
-        ),
-        (
-            "39_changes_mostly",
-            changes(
-                true,
-                "Just wanted to check whether you had a chance to look at the thing.",
-                "Have you been able to review our document?",
-            ),
-        ),
-        (
-            "31_review_edited",
-            with(Tools {
-                version: 1,
-                refine: refine(),
-                ..Default::default()
-            }),
-        ),
-        (
-            "32_review_went_back",
-            with(Tools {
-                version: 1,
-                next: Some(Next::User),
-                switches_to_next: true,
-                refine: refine(),
-                ..Default::default()
-            }),
-        ),
-        (
-            "33_review_editor",
-            with(Tools {
-                editing: Some(field),
-                version: 1,
-                refine: refine(),
-                ..Default::default()
-            }),
-        ),
-    ] {
-        for (narrow, width) in [("", 520.0), ("_416", 416.0)] {
-            let model = model.clone();
-            shoot_themed(
-                &format!("{name}{narrow}"),
-                Vec2::new(width, 420.0),
-                move |ui| {
-                    let _ = ui::result::draw(ui, &mut model.clone());
-                },
-            );
-        }
-    }
 }

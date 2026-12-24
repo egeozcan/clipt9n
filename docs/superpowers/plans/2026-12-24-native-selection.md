@@ -265,10 +265,11 @@ rest, a write that timed out could never be confirmed.
 ### 5.3 `desktop_io.rs`
 
 ```rust
-pub enum CapturePurpose { Picker, Replace }
+pub enum CapturePurpose { Picker, Replace, Action { replaces: bool } } // Action: the shortcut of the user's own action
 pub struct SelectionSnapshot {
     pub selected_text: String, pub html: Option<String>, pub target: DesktopTarget,
     pub last_highlighted: bool, // from PRIMARY: only the picker may use it
+    pub maybe_unselected: bool, // maybe the caret's line: an action shows it in the picker first
 }
 pub struct DesktopTarget { identity: Option<DestinationIdentity>, recheck: Recheck }
 enum Recheck {
@@ -340,7 +341,8 @@ wait for the keys → identity                            keys still held: a nat
 read_selection()                                        bounded: AX 300 ms in total, UIA 400 ms
 ├─ Protected                                → error ProtectedField, no copy, no paste
 ├─ Empty                                    → like Unavailable: some apps say so wrongly, a copy settles it.
-│                                             Replace: a copy that may be the caret's line → AppReportsNoSelection
+│                                             Replace: a copy that may be the caret's line → AppReportsNoSelection,
+│                                             Action: → maybe_unselected
 ├─ Text, focused                              the live selection
 │  ├─ may_be_cut, and Picker or
 │  │  gestures ≠ CopyAndPaste               → copy route; without a copy: its error
@@ -359,6 +361,7 @@ read_selection()                                        bounded: AX 300 ms in to
    ├─ ClipboardNotPlain, Picker, PRIMARY    → use PRIMARY, last_highlighted
    └─ otherwise                             → error; PRIMARY is not used
 Replace, whatever the route: loses_content(text, html) → Never(Objects), unless it is Never already
+Action: like Replace if it replaces, otherwise like Picker
 ```
 
 - **`last_highlighted` never goes out unseen.** Replace in an X11 terminal opens the picker with the text instead of sending
@@ -373,6 +376,8 @@ Replace, whatever the route: loses_content(text, html) → Never(Objects), unles
   - The system says that nothing is selected (macOS, UIA): one line without HTML, or a whole line, → `AppReportsNoSelection` for Replace.
     Other copies are used as before, because some apps say so wrongly.
   - Windows browsers are not asked (§5.7), so there the result is inserted at the caret. One undo removes it. The README says so.
+  - An action's shortcut sends the text at once, whatever becomes of the result. So wherever the system's answer raises this doubt,
+    it opens the picker with the text instead (`maybe_unselected`). If the system says nothing at all, there is no doubt to raise.
 - *`loses_content(text, html)`* (in `markup.rs`, pure): the text contains U+FFFC, U+FFF9 to U+FFFB (RichEdit's table rows) or U+0007
   (Word's table cells), or the HTML contains `img`, `picture`,
   `svg`, `canvas`, `video`, `audio`, `iframe`, `object`, `embed`, `table`, `hr` or a form control. An `img` whose `alt` is
@@ -391,7 +396,7 @@ geany, gnome-builder, emacs, gvim, Kiro, Antigravity, Neovide. macOS needs no su
 ### 5.5 Replace decision tree (`replace_selection_inline`, `finish_inline`)
 
 ```text
-after capture:  last_highlighted            → picker
+after capture:  last_highlighted            → picker, on the standard action that Replace would run
                 over confirm_size_threshold → size confirmation, then an ordinary picker job
 result has findings              → hold, `Result not pasted` (checked translations); nothing written, not even checked
 result == source (same_text)     → "Nothing to change"; history as usual

@@ -118,7 +118,12 @@ What the automated tests can't cover: real shortcuts, real keychains and screen 
 |----|-------|----------|--------|
 | macOS, Windows, X11 | Give an action a shortcut and press it with text selected in a browser, an editor and a terminal | Copy, Review and Replace each do what the action says; nothing is sent without a selection | [ ] |
 | macOS, Windows, X11 | Give one action the letter K and another, with another provider, the letter C; hold K's shortcut for 0.1 s and for 1 s | K's action runs, C's never | [ ] |
-| macOS, Windows, X11 | With more than nine actions, start the app, press the picker's shortcut and quickly type two letters and Enter; repeat with the window already used once | It never runs an action you didn't mean: if the footer says `selects the first`, Enter only selects. Later openings need one Enter | [ ] |
+| macOS, Windows, X11 | With more than nine actions, start the app, press the picker's shortcut and quickly type two letters and Enter; repeat with the window already used once | It never runs an action you didn't mean: it runs the one you typed, or Enter only selects a row, the footer says `Enter again to run`, a screen reader says so too, and the next Enter runs it | [ ] |
+| macOS, Windows, X11 | The same list: start the app, press the picker's shortcut and then only Enter, after about half a second and after a second; repeat with the window already used once | At the first opening a fast Enter may only select the row, the footer says `Enter again to run`, and the next one runs it. After a second, and at later openings, one Enter is enough | [ ] |
+| macOS, Windows, X11 | With nine actions or fewer, start the app, press the picker's shortcut and Enter as fast as you can | One Enter runs the selected row, at the first opening too | [ ] |
+| macOS, Windows, X11 | Give one action `Ctrl+Alt+Shift+K` and another `Ctrl+Alt+K`; hold the first for 2 s, let go of Shift, then of the rest | The second action never runs | [ ] |
+| macOS, X11 | Put the cursor in a line in Obsidian or overleaf.com, select nothing, press an action's shortcut | The picker opens with the line, `Maybe nothing is selected`; nothing is sent before Enter | [ ] |
+| Windows | The same | Known limit: the line is sent | [ ] |
 | macOS, Windows, X11 | Choose a shortcut another app has, then Save | Settings stays open on it, "Saved. … is used by another app."; tray amber until it is changed | [ ] |
 | macOS | Choose a shortcut macOS itself uses | Note what happens: macOS may not report it | [ ] |
 | Windows | Choose `Ctrl+Alt+S` with a Polish keyboard layout | The AltGr note is shown | [ ] |
@@ -129,7 +134,7 @@ What the automated tests can't cover: real shortcuts, real keychains and screen 
 
 ## Selected text matrix
 
-"Replace" is `Cmd+Option+U` (`Super+Alt+U` on Windows and Linux), "Translate" is `Cmd+Option+Y` (`Super+Alt+Y`).
+"Replace" is `Cmd+Option+U` (`Super+Alt+U` on Windows and Linux), "Translate" is `Cmd+Option+Y` (`Ctrl+Alt+Y`).
 
 Before each row, put `Guten Morgen` into the app and copy something formatted from a web page. Mark each row with `OS / date / result`.
 

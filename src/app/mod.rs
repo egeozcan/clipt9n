@@ -15,7 +15,6 @@ mod action_shortcut_tests;
 mod action_tests;
 pub(crate) mod atomic;
 mod channels;
-mod draft;
 #[cfg(test)]
 mod flow_tests;
 mod glossary;
@@ -28,12 +27,7 @@ mod late_focus;
 mod prompt;
 mod providers;
 mod pure;
-#[cfg(test)]
-mod refine_tests;
 mod replace;
-mod review;
-#[cfg(test)]
-mod review_tests;
 mod settings;
 mod setup;
 mod templates;
@@ -101,9 +95,8 @@ enum AppState {
         /// editor with the draft, blur doesn't dismiss, and the guard
         /// treats it as the user's open draft.
         custom_draft: Option<prompt_custom::CustomPromptModel>,
-        /// Set when the send retries a held Problem (Cancel / blur put it
-        /// back into held work) or changes a result (Cancel goes back to
-        /// Review, blur holds it).
+        /// Set when the send retries a held Problem: Cancel / blur put the
+        /// Problem back into held work.
         retry_of: Option<Box<held::HeldWork>>,
     },
     /// Translation in flight. `visible` is false after a blur hid the
@@ -113,8 +106,7 @@ enum AppState {
         job: held::Job,
         started_at: std::time::Instant,
         visible: bool,
-        /// The held Problem this job retries, or the result whose text it
-        /// changes; restored on Cancel.
+        /// The held Problem this job retries; restored on Cancel.
         retry_of: Option<Box<held::HeldWork>>,
     },
     /// Background translation for inline replacement. Runs hidden; a
@@ -309,6 +301,9 @@ pub struct ClipApp {
     hotkey_rx: CrossbeamReceiver<HotkeyEvent>,
     /// Taken from `hotkey_rx`, to be handled before what is still in it.
     hotkey_backlog: std::collections::VecDeque<HotkeyEvent>,
+    held_shortcut: crate::hotkeys::HeldShortcut,
+    /// When a shortcut last finished reading a selection.
+    captured_at: Option<std::time::Instant>,
     result_tx: mpsc::Sender<translation::TranslationOutcome>,
     result_rx: mpsc::Receiver<translation::TranslationOutcome>,
 
@@ -421,8 +416,6 @@ pub struct ClipApp {
     last_translation_at: Option<std::time::Instant>,
     /// Bumped per size confirmation; salts its preview scroll state.
     size_confirm_seq: u64,
-    /// The open Review window, for its height.
-    review_window: Option<review::ReviewWindow>,
 
     /// Whether the user has reduced motion enabled at OS level. Queried
     /// once at construction; the translating overlay reads this to decide
@@ -611,6 +604,8 @@ impl ClipApp {
             runtime,
             hotkey_rx,
             hotkey_backlog: Default::default(),
+            held_shortcut: Default::default(),
+            captured_at: None,
             result_tx,
             result_rx,
             desktop_io,
@@ -641,7 +636,6 @@ impl ClipApp {
             dispatch_gen: 0,
             last_translation_at: None,
             size_confirm_seq: 0,
-            review_window: None,
             reduced_motion,
             pending_preview: false,
             previous_app_pid: None,
@@ -692,6 +686,18 @@ impl ClipApp {
         self.key_arming.filter(&mut raw_input.events);
         if self.app_state.has_modal() {
             keys::strip_window_shortcuts(&mut raw_input.events);
+        }
+        if matches!(self.app_state, AppState::Showing) {
+            let events = &mut raw_input.events;
+            let search = &mut self.picker_search;
+            if self
+                .key_arming
+                .hold_back_blind_keys(self.last_focus, events)
+            {
+                search.enter_again = true;
+            } else if events.iter().any(keys::is_press) {
+                search.enter_again = false;
+            }
         }
         let routed = keys::route_keys(
             self.app_state.label(),

@@ -28,6 +28,7 @@
   In terminals, remote desktops and virtual machines, and if the selection
   contains pictures or tables, the result is copied instead; on Windows and
   Linux also in editors with a built-in terminal. A notification says why.
+  In terminals on Linux, the picker opens instead.
 - Selected text can be read while the clipboard holds formatted text or web
   content, which is then put back, on Linux also a picture. Password fields are
   not read.

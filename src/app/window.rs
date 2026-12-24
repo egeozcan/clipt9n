@@ -28,6 +28,8 @@ use crate::platform::Platform;
 pub(super) const CUSTOM_SIZE: Vec2 = crate::ui::custom_prompt::SIZE;
 /// Translating progress.
 pub(super) const TRANSLATING_SIZE: Vec2 = Vec2::new(520.0, 176.0);
+/// Review result.
+pub(super) const REVIEW_SIZE: Vec2 = Vec2::new(520.0, 380.0);
 /// Size confirm.
 pub(super) const SIZE_CONFIRM_SIZE: Vec2 = Vec2::new(520.0, 340.0);
 /// Size confirm for a retry whose connection changed: the pinned
@@ -488,10 +490,7 @@ impl super::ClipApp {
             | AppState::TranslatingInline { visible: true, .. } => {
                 Want::Transient(TRANSLATING_SIZE)
             }
-            AppState::ShowingResult { .. } => {
-                let height = self.review_window.map_or(0.0, |review| review.height);
-                Want::Transient(Vec2::new(crate::ui::result::WIDTH, height))
-            }
+            AppState::ShowingResult { .. } => Want::Transient(REVIEW_SIZE),
             AppState::ShowingProblem { .. } => Want::Transient(PROBLEM_SIZE),
             AppState::ShowingHeld { .. } => Want::Transient(HELD_SIZE),
             AppState::ConfirmingQuit { .. } | AppState::ConfirmingTrayHide { .. } => {
@@ -633,11 +632,6 @@ impl super::ClipApp {
                 // Same as the modal's Cancel.
                 self.dismiss_modal_to_idle(ctx);
             }
-            // The edits are kept with the result.
-            AppState::ShowingResult { .. } => {
-                self.previous_app_pid = None;
-                self.later(ctx);
-            }
             _ => match blur_action(&self.app_state) {
                 // Custom (and its size-confirm) keep the draft on screen.
                 BlurAction::Stay => {}
@@ -680,7 +674,6 @@ impl super::ClipApp {
     /// per frame, so state transitions while visible resize in the same
     /// frame.
     pub(super) fn apply_window_size(&mut self, ctx: &egui::Context) {
-        self.measure_review(ctx);
         if !super::wants_window(&self.app_state) {
             return;
         }
