@@ -16,6 +16,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
+use clipt9n::checks::{Finding, Issue};
 use clipt9n::config::Config;
 use clipt9n::glossary::GlossaryEntry;
 use clipt9n::history::store::HistoryEntry;
@@ -486,10 +487,30 @@ fn render_transient_windows() {
         provider_model: "Anthropic · claude-sonnet-4-5".into(),
         elapsed: Duration::from_millis(1400),
         reduced_motion: false,
+        progress: Default::default(),
     };
-    shoot_themed("04_translating", Vec2::new(520.0, 176.0), move |ui| {
-        let _ = ui::translating::draw(ui, &tm);
-    });
+    let part = ui::translating::ProgressView {
+        part: Some((3, 12)),
+        fraction: Some(0.21),
+        ..Default::default()
+    };
+    let wait = ui::translating::ProgressView {
+        step: ui::translating::Step::Waiting { seconds: 18 },
+        ..part.clone()
+    };
+    for (name, progress) in [
+        ("04_translating", Default::default()),
+        ("04b_translating_part", part),
+        ("04c_translating_wait", wait),
+    ] {
+        let tm = ui::translating::TranslatingModel {
+            progress,
+            ..tm.clone()
+        };
+        shoot_themed(name, Vec2::new(520.0, 176.0), move |ui| {
+            let _ = ui::translating::draw(ui, &tm);
+        });
+    }
 
     // Review result.
     let rm = ui::result::ResultModel {
@@ -502,6 +523,7 @@ fn render_transient_windows() {
                       Danke und viele Grüße aus Berlin!"
             .into(),
         banner: None,
+        check: None,
         item_id: 1,
         original: false,
     };
@@ -511,6 +533,31 @@ fn render_transient_windows() {
             let _ = ui::result::draw(ui, &rm);
         }
     });
+    let number = |n: &str| Finding {
+        issue: Issue::Number(n.into()),
+        near: Some("The laptop costs…".into()),
+    };
+    let missing = Finding {
+        issue: Issue::Missing,
+        near: None,
+    };
+    for (name, findings, banner) in [
+        ("05c_review_check", vec![number("1,234.56")], None),
+        (
+            "05d_review_check_copy_failed",
+            vec![number("1,234.56"), number("7"), number("8"), missing],
+            Some(ui::result::COPY_FAILED.into()),
+        ),
+    ] {
+        let rm = ui::result::ResultModel {
+            check: ui::check::CheckView::new(&findings),
+            banner,
+            ..rm.clone()
+        };
+        shoot_themed(name, Vec2::new(520.0, 380.0), move |ui| {
+            let _ = ui::result::draw(ui, &rm);
+        });
+    }
     let rm = ui::result::ResultModel {
         banner: Some(ui::result::COPY_FAILED.into()),
         ..rm
@@ -538,6 +585,17 @@ fn render_transient_windows() {
         origin_change: None,
         confirm_id: 0,
     };
+    let parts = ui::size_confirm::SizeConfirmModel {
+        parts: Some((6, 12)),
+        ..sm.clone()
+    };
+    shoot_themed(
+        "06c_size_confirm_parts",
+        Vec2::new(520.0, 340.0),
+        move |ui| {
+            let _ = ui::size_confirm::draw(ui, &parts);
+        },
+    );
     let replace = ui::size_confirm::SizeConfirmModel {
         replaces: true,
         selection: true,
@@ -562,6 +620,7 @@ fn render_transient_windows() {
             action_label: action.into(),
             snippet: snippet.into(),
             is_problem: problem,
+            check: status == "Check result",
             can_retry: problem,
             can_open_settings: problem && status == "Key rejected",
             destination: "sends to api.anthropic.com".into(),
@@ -575,6 +634,13 @@ fn render_transient_windows() {
                 "Result ready",
                 "Translate to English",
                 "Good morning. Please send me the invoice as soon as it is ready.",
+            ),
+            item(
+                4,
+                false,
+                "Check result",
+                "Translate to English",
+                "The laptop costs 1.324,56 euros.",
             ),
             item(
                 2,
@@ -606,20 +672,38 @@ fn render_transient_windows() {
         can_retry: true,
         retry_line: "Retry Translate to English — sends to api.anthropic.com".into(),
         origin_change: None,
+        kept_line: None,
+        stopped: false,
         status: None,
         item_id: 1,
     };
+    let stopped = ui::held::ProblemModel {
+        cause: "Cancelled before it was finished".into(),
+        kept_line: Some("6 of 12 parts are done and kept. Retry continues from there.".into()),
+        stopped: true,
+        ..pm.clone()
+    };
+    shoot_themed("16b_stopped", Vec2::new(520.0, 380.0), move |ui| {
+        let _ = ui::held::draw_problem(ui, &stopped);
+    });
     shoot_themed("16_problem", Vec2::new(520.0, 380.0), move |ui| {
         let _ = ui::held::draw_problem(ui, &pm);
     });
 
     // Quit with held work.
-    let qm = ui::held::QuitModel {
-        body: "Quit and discard 2 held results or failed requests?".into(),
-    };
-    shoot_themed("17_quit", ui::tray_modal::TRAY_HIDE_MODAL_SIZE, move |ui| {
-        let _ = ui::held::draw_quit(ui, &qm);
-    });
+    let all = "Quit, stop Translate to English and discard 2 held results or failed requests?";
+    for (name, body) in [
+        (
+            "17_quit",
+            "Quit and discard 2 held results or failed requests?",
+        ),
+        ("17b_quit_job", all),
+    ] {
+        let qm = ui::held::QuitModel { body: body.into() };
+        shoot_themed(name, ui::tray_modal::TRAY_HIDE_MODAL_SIZE, move |ui| {
+            let _ = ui::held::draw_quit(ui, &qm);
+        });
+    }
 
     // Tray hide.
     let tm = ui::tray_modal::TrayHideModel {

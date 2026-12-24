@@ -1224,17 +1224,21 @@ pub fn pill_button(ui: &mut Ui, tone: Tone, label: &str) -> Response {
 /// The height [`banner`] takes for `message` at `width` — for windows that
 /// size themselves to their content.
 pub fn banner_height(ctx: &Context, width: f32, message: &str) -> f32 {
-    let (pad_x, pad_y) = (space::M, 10.0);
-    let text_x = pad_x + ICON_SIZE + space::S;
+    let pad_y = 10.0;
     let galley = ctx.fonts_mut(|f| {
         f.layout(
             message.to_owned(),
             FontId::proportional(size::BODY),
             Color32::PLACEHOLDER,
-            (width - text_x - pad_x).max(40.0),
+            banner_text_width(width),
         )
     });
     galley.size().y.max(ICON_SIZE) + 2.0 * pad_y
+}
+
+/// How much of the `width` of a [`banner`] its text has.
+pub fn banner_text_width(width: f32) -> f32 {
+    (width - 2.0 * space::M - ICON_SIZE - space::S).max(40.0)
 }
 
 pub fn banner(ui: &mut Ui, tone: Tone, message: &str) -> Response {
@@ -1254,7 +1258,7 @@ pub fn banner(ui: &mut Ui, tone: Tone, message: &str) -> Response {
         message.to_owned(),
         FontId::proportional(size::BODY),
         p.ink,
-        (width - text_x - pad_x).max(40.0),
+        banner_text_width(width),
     );
     let first_row_h = galley.rows.first().map_or(ICON_SIZE, |r| r.height());
     let height = galley.size().y.max(ICON_SIZE) + 2.0 * pad_y;

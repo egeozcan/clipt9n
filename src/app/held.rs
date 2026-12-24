@@ -287,11 +287,16 @@ pub(super) struct HeldWork {
 impl HeldWork {
     pub(super) fn status(&self) -> &'static str {
         match &self.kind {
-            HeldKind::Result { findings, .. } if !findings.is_empty() => "Check result",
+            HeldKind::Result { .. } if self.is_damaged() => "Check result",
             HeldKind::Result { .. } => "Result ready",
             HeldKind::Problem { cause, .. } => cause.status(),
             HeldKind::Original => "Original text",
         }
+    }
+
+    /// A result that looks damaged.
+    pub(super) fn is_damaged(&self) -> bool {
+        matches!(&self.kind, HeldKind::Result { findings, .. } if !findings.is_empty())
     }
 
     /// The text that Review shows and Copy copies; a Problem has none.
@@ -858,16 +863,21 @@ impl super::ClipApp {
                             (true, cause.needs_settings(), item.job.source_text.as_str())
                         }
                     };
+                    let kept = item.job.finished_parts();
+                    let sends = kept.map_or("sends to".into(), |parts| {
+                        format!("{parts} parts are done, sends the rest to")
+                    });
                     HeldItemView {
                         id: item.id,
                         status: item.status().to_string(),
                         action_label: item.job.action_label.clone(),
                         snippet: snippet(text),
                         is_problem,
+                        check: item.is_damaged(),
                         can_retry: item.can_retry(),
                         can_open_settings,
                         destination: match self.retry_config(&item.job) {
-                            Ok(cfg) => format!("sends to {}", origin_of(&cfg)),
+                            Ok(cfg) => format!("{sends} {}", origin_of(&cfg)),
                             Err(_) => "can't be sent right now".into(),
                         },
                     }
@@ -931,6 +941,7 @@ impl super::ClipApp {
                     return;
                 };
                 match &item.kind {
+                    HeldKind::Result { .. } if item.is_damaged() => self.show_item(item, None),
                     HeldKind::Result { .. } | HeldKind::Original => self.copy_result(ctx, item),
                     HeldKind::Problem { .. } => {
                         if let Err(e) = self.desktop_io.write_clipboard(&item.job.source_text) {
@@ -1091,6 +1102,16 @@ impl super::ClipApp {
             can_retry: item.can_retry(),
             retry_line,
             origin_change,
+            kept_line: item.job.finished_parts().map(|parts| {
+                // Another application may have the focus by then.
+                let then = if item.job.replaces {
+                    " and copies the result"
+                } else {
+                    ""
+                };
+                format!("{parts} parts are done and kept. Retry continues from there{then}.")
+            }),
+            stopped: *cause == ProblemCause::Stopped,
             status,
             item_id: item.id,
         }

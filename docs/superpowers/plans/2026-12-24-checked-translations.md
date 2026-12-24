@@ -36,7 +36,8 @@ streams. Judging quality with a model. Keeping a non-glossary term identical acr
 
 The bar is an `egui::ProgressBar` without animation, named "Translation progress", and never moves backwards. The status line's
 accessible name stays exactly `Translation in progress` for one request (tests pin it) and becomes `Translation in progress, part 3
-of 12` for several, so a screen reader hears each part, not each tick. Esc / Cancel work at every point, including during a wait.
+of 12` for several, so a screen reader hears each part, not each tick. A wait adds `, rate limited`, without the seconds. Esc /
+Cancel work at every point, including during a wait.
 
 ### 2.2 Results
 
@@ -82,9 +83,15 @@ missing paragraph), several-part jobs name the start of the part, one-part jobs 
 | Part declined, or returned empty or cut off twice | `a part could not be processed and is still the original text` |
 
 **Room for it.** Copy is enabled only when everything fits (`result::copy_enabled`). This plan adds **no window size**: Review
-gets one from review-that-learns, whose `wanted_height` measures the banner. Until that lands, 520×380 has to do: each line is
-cut with `…` instead of wrapping (full text as tooltip and accessible name), and while Source is open the banner shows one finding
-and the count, and the Source block takes what is left, 40 to 84 pt. A test holds Copy enabled in the worst case.
+gets one from review-that-learns, whose `wanted_height` measures the banner. Until that lands, 520×380 has to do. The banner takes
+the first of these that leaves the result card 72 pt: whole lines; lines cut with `…`; one line and the count; with a second
+banner and Source open, two rows, `Check before you use it (5 possible problems):` and the first finding. The full text is the
+tooltip and the accessible name. The Source block takes what is left, 40 to 84 pt. A test holds Copy enabled in the worst case.
+
+The gravest findings come first, in the order refusal, text that is gone or untranslated, cut short, added, changed, glossary.
+
+**Held work** marks a damaged result with a yellow `Check result` and has no Copy button there, only Show: it is copied where the
+warning can be read.
 
 **Glossary warnings do not repeat.** When the user copies a result whose only findings are glossary terms, those entries are
 not checked again until the glossary changes or the app quits. The terms still go to the model.
@@ -92,8 +99,8 @@ not checked again until the glossary changes or the app quits. The terms still g
 ### 2.3 A job that fails
 
 Service failures (network, silence, 5xx, 429, 4xx) end the job in the existing Problem view. If parts are done, one line is
-added above the retry line: `6 of 12 parts are done and kept. Retry continues from there.` Finished parts live in memory with
-the held item, exactly as long as it. An inline job with finished parts is held the same way as `KeyMissing` is today
+added above the retry line: `6 of 12 parts are done and kept. Retry continues from there.`, and in Held work `6 of 12 parts are
+done, sends the rest to api.openai.com`. Finished parts live in memory with the held item, exactly as long as it. An inline job with finished parts is held the same way as `KeyMissing` is today
 (`repair_only: false`); its Retry copies the result and never pastes. Its notification, like that of every hidden job, adds
 `6 of 12 parts are kept in Held work.`
 

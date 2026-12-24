@@ -2,12 +2,16 @@
 //! modal, and translating overlay. Extracted from `app/mod.rs` Step 5
 //! of the improvement plan.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use egui::{Key, ViewportCommand};
 
+use crate::checks::{Level, Scope};
 use crate::desktop_io::{CapturePurpose, SelectionSnapshot};
-use crate::translator::Action;
+use crate::llm::templates::Templates;
+use crate::translator::{Action, Phase};
+use crate::ui::check::CheckView;
+use crate::ui::translating::{ProgressView, Step};
 use crate::ui::{custom_prompt as prompt_custom, prompt, result, size_confirm, translating};
 
 use super::held::{HeldKind, HeldWork, Job, ProblemCause, Request};
@@ -598,6 +602,7 @@ impl super::ClipApp {
             provider_model: provider_model(&job.cfg),
             elapsed: started_at.elapsed(),
             reduced_motion: self.reduced_motion,
+            progress: progress_view(&job, &self.templates, Instant::now()),
         };
         let click = translating::draw(ui, &model);
         let cancelled_by_key = ctx.input(|i| i.key_pressed(Key::Escape));
@@ -634,6 +639,7 @@ impl super::ClipApp {
             provider_model: provider_model(&job.cfg),
             elapsed: started_at.elapsed(),
             reduced_motion: self.reduced_motion,
+            progress: progress_view(&job, &self.templates, Instant::now()),
         };
         let click = translating::draw(ui, &model);
         let cancelled_by_key = ctx.input(|i| i.key_pressed(Key::Escape));
@@ -717,6 +723,10 @@ impl super::ClipApp {
             source_char_count: item.job.source_text.chars().count(),
             source_text: item.job.source_text.clone(),
             banner: banner.clone(),
+            check: match &item.kind {
+                HeldKind::Result { findings, .. } => CheckView::new(findings),
+                _ => None,
+            },
             item_id: item.id,
         };
         let click = result::draw(ui, &model);
@@ -852,6 +862,31 @@ pub(super) fn provider_model(cfg: &crate::config::Config) -> String {
         translating::provider_display(&cfg.provider.kind),
         cfg.provider.model
     )
+}
+
+/// Letters from which on a single request is worth a progress bar.
+const BAR_FROM: usize = 1_000;
+
+/// How far `job` is, for its progress window.
+pub(super) fn progress_view(job: &Job, templates: &Templates, now: Instant) -> ProgressView {
+    let progress = job.parts.progress();
+    let step = match progress.phase {
+        Phase::Waiting { until } if until > now => Step::Waiting {
+            seconds: (until - now).as_secs_f32().ceil() as u64,
+        },
+        Phase::Again => Step::Again,
+        Phase::Working | Phase::Waiting { .. } => Step::Working,
+    };
+    let part = (progress.parts > 1).then_some((progress.part, progress.parts));
+    // Nobody knows how long the result of an own instruction gets.
+    let level = Scope::of(&job.action, templates, None, Vec::new()).level;
+    let known = !matches!(level, Level::OwnTemplate | Level::Custom);
+    let long = job.source_text.chars().nth(BAR_FROM - 1).is_some();
+    ProgressView {
+        step,
+        part,
+        fraction: (known && long).then_some(progress.fraction),
+    }
 }
 
 /// `(previous, now)` when `job` retries a held Problem whose routing

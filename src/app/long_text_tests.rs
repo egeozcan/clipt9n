@@ -17,9 +17,12 @@ use super::{AppState, ClipApp};
 use crate::checks::{Finding, Issue};
 use crate::error::TranslateError;
 use crate::glossary::{Glossary, GlossaryEntry};
+use crate::llm::templates::{TemplateKind, Templates};
+use crate::llm::{ChatReply, ChatRequest, OnEvent, StreamEvent};
 use crate::ui::held::{HeldListOutcome, ProblemOutcome};
 use crate::ui::result::{ResultOutcome, CLIPBOARD_CHANGED};
 use crate::ui::size_confirm::SizeConfirmOutcome;
+use crate::ui::translating::{ProgressView, Step};
 
 enum Reply {
     /// A result with nothing missing.
@@ -28,9 +31,11 @@ enum Reply {
     Fails(u16),
     /// It never comes.
     Silence,
+    /// The provider asks to wait for so many seconds.
+    Busy(u64),
     Panics,
 }
-use Reply::{Fails, Good, Panics, Silence, Text};
+use Reply::{Busy, Fails, Good, Panics, Silence, Text};
 
 /// Where a request went, and its text.
 type Sent = (String, String);
@@ -49,18 +54,32 @@ struct Scripted {
 
 #[async_trait]
 impl crate::llm::LlmProvider for Scripted {
-    async fn complete(&self, _: &str, user: &str) -> Result<String, TranslateError> {
+    async fn complete(&self, _: &str, _: &str) -> Result<String, TranslateError> {
+        unreachable!("the app streams")
+    }
+
+    async fn stream(
+        &self,
+        request: &ChatRequest<'_>,
+        on: OnEvent<'_>,
+    ) -> Result<ChatReply, TranslateError> {
+        let user = request.user;
         let sent = (self.to.clone(), user.to_string());
         self.shared.sent.lock().unwrap().push(sent);
         let reply = self.shared.replies.lock().unwrap().pop_front();
         match reply.unwrap_or(Good) {
-            Good => Ok(translated(user)),
-            Text(text) => Ok(text.into()),
+            Good => Ok(translated(user).into()),
+            Text(text) => Ok(text.to_string().into()),
             Fails(status) => Err(TranslateError::Provider {
                 status,
                 message: String::new(),
             }),
             Silence => std::future::pending().await,
+            Busy(seconds) => {
+                let until = Instant::now() + Duration::from_secs(seconds);
+                on(StreamEvent::Waiting { until });
+                std::future::pending().await
+            }
             Panics => panic!("scripted"),
         }
     }
@@ -238,6 +257,17 @@ impl Long {
             panic!("not a problem");
         };
         (cause.clone(), item.job.finished_parts())
+    }
+
+    /// What the progress window shows after `seconds`.
+    fn progress_in(&self, seconds: u64) -> ProgressView {
+        let (AppState::Translating { job, .. } | AppState::TranslatingInline { job, .. }) =
+            &self.f.app.app_state
+        else {
+            panic!("{}", self.label());
+        };
+        let now = Instant::now() + Duration::from_secs(seconds);
+        super::prompt::progress_view(job, &self.f.app.templates, now)
     }
 
     fn findings(&self) -> Vec<Finding> {
@@ -453,6 +483,78 @@ fn the_size_question_counts_the_requests() {
     t.app().app_state = AppState::Idle;
     t.f.pick(2);
     assert_eq!(parts(&t), None, "one request, as ever");
+}
+
+// ---------------------------------------------------------------------
+// Progress
+// ---------------------------------------------------------------------
+
+#[test]
+fn the_progress_window_follows_the_parts() {
+    let mut t = long([
+        Good,
+        Good,
+        Text("The third chapter is not translated."),
+        Silence,
+    ]);
+    t.send(2, &chapters(&FIVE));
+    t.until_sent(4);
+    let view = t.progress_in(0);
+    assert_eq!((view.step, view.part), (Step::Again, Some((3, 5))));
+    let two_of_five = view.fraction.unwrap();
+    assert!((0.3..0.6).contains(&two_of_five), "{two_of_five}");
+    t.press(egui::Key::Escape);
+
+    // It goes on where it was.
+    t.then([Good, Silence]);
+    t.retry();
+    t.until_sent(6);
+    let view = t.progress_in(0);
+    assert_eq!((view.step, view.part), (Step::Working, Some((4, 5))));
+    assert!(view.fraction.unwrap() > two_of_five);
+}
+
+/// Cancel works during the wait too, and a wait that is over isn't counted
+/// below zero.
+#[test]
+fn a_wait_is_counted_down_and_can_be_cancelled() {
+    let mut t = long([Good, Busy(600)]);
+    t.send(2, &chapters(&FIVE));
+    t.until_sent(2);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let seconds = loop {
+        if let Step::Waiting { seconds } = t.progress_in(0).step {
+            break seconds;
+        }
+        assert!(Instant::now() < deadline, "no wait");
+        std::thread::sleep(Duration::from_millis(2));
+    };
+    assert!((500..=600).contains(&seconds), "{seconds}");
+    assert_eq!(t.progress_in(601).step, Step::Working);
+    t.press(egui::Key::Escape);
+    assert_eq!(t.problem().1.as_deref(), Some("1 of 5"));
+}
+
+/// Nobody knows how long the result of an own instruction or template gets.
+#[test]
+fn only_a_text_of_some_length_has_a_bar() {
+    let sentence = "The two of them walked along the river. ";
+    for (text, bar) in [(sentence.repeat(2), false), (sentence.repeat(30), true)] {
+        for edited in [false, true] {
+            let mut t = long([Silence]);
+            t.app().cfg.ui.confirm_size_threshold = usize::MAX;
+            if edited {
+                let kind = TemplateKind::Translate;
+                let source = format!("{}\nBe brief.", kind.built_in_source());
+                let edited = Templates::built_in().with_source(kind, &source, "x".as_ref());
+                t.app().templates = Arc::new(edited.unwrap());
+            }
+            t.send(2, &text);
+            let view = t.progress_in(0);
+            assert_eq!((view.step, view.part), (Step::Working, None));
+            assert_eq!(view.fraction.is_some(), bar && !edited);
+        }
+    }
 }
 
 // ---------------------------------------------------------------------
