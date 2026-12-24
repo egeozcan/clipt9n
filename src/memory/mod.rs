@@ -10,6 +10,11 @@
 //!   why [`Entry`] and [`Suggestion`] leave theirs out when they are
 //!   formatted for debugging.
 
+#[cfg(test)]
+mod corpus;
+pub mod secret;
+mod words;
+
 use serde::{Deserialize, Serialize};
 
 use crate::config::{ConnectionId, GlossaryConfig};
