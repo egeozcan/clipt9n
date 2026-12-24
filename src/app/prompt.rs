@@ -4,7 +4,7 @@
 
 use std::time::{Duration, Instant};
 
-use egui::{Key, ViewportCommand};
+use egui::Key;
 
 use crate::checks::{Level, Scope};
 use crate::desktop_io::{CapturePurpose, SelectionSnapshot};
@@ -15,7 +15,7 @@ use crate::ui::translating::{ProgressView, Step};
 use crate::ui::{custom_prompt as prompt_custom, prompt, result, size_confirm, translating};
 
 use super::held::{HeldKind, HeldWork, Job, ProblemCause, Request};
-use super::keys::{Command, PickerKey};
+use super::keys::{Command, KeyRest, PickerKey};
 use super::pure;
 use super::AppState;
 
@@ -29,6 +29,7 @@ impl super::ClipApp {
     /// The clipboard's plain text becomes the picker's source, marked
     /// against the clipboard as it is now.
     fn load_clipboard_source(&mut self) {
+        self.prompt_model.forget_screen();
         self.prompt_model.notice = None;
         self.prompt_model.clipboard_offer = false;
         // Revision first, then text: a copy landing in between makes the
@@ -68,6 +69,7 @@ impl super::ClipApp {
     }
 
     pub(super) fn show_window_from_selection(&mut self, ctx: &egui::Context) {
+        self.prompt_model.forget_screen();
         self.prompt_model.notice = None;
         self.prompt_model.clipboard_offer = false;
         match self.capture(
@@ -107,6 +109,7 @@ impl super::ClipApp {
     /// The picker with captured text, which is marked against the
     /// clipboard as it is now.
     pub(super) fn open_picker_with(&mut self, ctx: &egui::Context, snapshot: SelectionSnapshot) {
+        self.prompt_model.forget_screen();
         self.prompt_model.notice = None;
         self.prompt_model.clipboard_offer = false;
         self.prompt_model.clipboard_text = snapshot.selected_text;
@@ -282,7 +285,13 @@ impl super::ClipApp {
         }
     }
 
-    fn show_window_with_current_prompt_text(&mut self, ctx: &egui::Context) {
+    pub(super) fn show_window_with_current_prompt_text(&mut self, ctx: &egui::Context) {
+        self.prepare_picker();
+        self.bring_to_front(ctx);
+    }
+
+    /// A new picker session for the text in the model, not visible yet.
+    pub(super) fn prepare_picker(&mut self) {
         self.pending_preview = false;
         self.prompt_model.empty_hint = Some(self.empty_hint());
         self.fill_picker_rows();
@@ -310,7 +319,6 @@ impl super::ClipApp {
             .collect();
         drop(g); // release the read lock before mutating other state.
 
-        pure::reset_focus_loss_latch(&mut self.has_been_focused);
         self.initial_focus_pending = true;
         // A new picker session: focus starts on the last-used slot.
         self.picker_focus = None;
@@ -319,8 +327,6 @@ impl super::ClipApp {
         // State before visibility: `set_window_visible` sizes the window
         // for the state it is about to show.
         self.app_state = AppState::Showing;
-        self.set_window_visible(ctx, true);
-        ctx.send_viewport_cmd(ViewportCommand::Focus);
     }
 
     pub(super) fn update_showing(&mut self, ui: &mut egui::Ui) {
@@ -353,7 +359,18 @@ impl super::ClipApp {
         } else {
             None
         };
-        let held_label = self.held_button_label();
+        // The way to held work doesn't come back here, and an edited text
+        // would be gone. The next picker has it again.
+        let held_label = if self.prompt_model.source_edited {
+            None
+        } else {
+            self.held_button_label()
+        };
+        self.prompt_model.caution = self.key_rest.as_ref().and_then(KeyRest::says);
+        if self.key_rest.as_ref().is_some_and(KeyRest::has_typed) {
+            // What is said about that is newer.
+            self.prompt_model.notice = None;
+        }
         let mut focused_slot = None;
         // One command per pass; the picker's keys come routed out of the
         // input while it has the search field.
@@ -362,9 +379,10 @@ impl super::ClipApp {
             Command::History(_) => None,
         });
         // With letters missing, the first match may not be what was meant.
-        self.picker_search.enter_selects = self.key_arming.late_focus.letters_may_be_missing();
+        let missing = self.key_arming.late_focus.letters_may_be_missing();
+        self.picker_search.enter_selects = missing;
         let key = match key {
-            Some(PickerKey::RunFirst { .. }) if self.picker_search.enter_selects => {
+            Some(PickerKey::RunFirst { .. }) if missing => {
                 self.key_arming.late_focus.settled();
                 // This Enter, still held, doesn't run the row either.
                 let _ = self.execute(ctx);
@@ -427,6 +445,7 @@ impl super::ClipApp {
         // that keeps the picker (a rate-limited pick, the Review toggle),
         // so a held key can't send on a later repeat.
         let outcome = outcome.filter(|_| self.execute(ctx));
+        let outcome = outcome.filter(|outcome| self.is_meant(*outcome));
         match outcome {
             Some(prompt::PromptOutcome::Pick(n)) => {
                 // dispatch() may transition to any of the new states; restore
@@ -434,12 +453,16 @@ impl super::ClipApp {
                 self.app_state = AppState::Showing;
                 // Shift forces review for this pick; it never turns the
                 // session's "Review before copying" off.
-                self.pending_preview = (shift_held || self.prompt_model.review)
-                    && !self.prompt_model.clipboard_text.is_empty();
+                self.pending_preview =
+                    (shift_held || self.prompt_model.review) && self.prompt_model.is_armed();
                 self.dispatch(ctx, n);
             }
             Some(prompt::PromptOutcome::Cancel) => {
-                self.dismiss_to_idle(ctx);
+                if self.back_from_screen_problem() {
+                    self.app_state = AppState::Showing;
+                } else {
+                    self.dismiss_to_idle(ctx);
+                }
             }
             Some(prompt::PromptOutcome::OpenHeld) => self.open_held_list(true),
             Some(prompt::PromptOutcome::ClearSearch) => {
@@ -455,6 +478,11 @@ impl super::ClipApp {
                 self.app_state = AppState::Showing;
                 self.use_clipboard_text(ctx);
             }
+            Some(prompt::PromptOutcome::Screen(action)) => {
+                self.app_state = AppState::Showing;
+                self.on_screen_action(ctx, action);
+            }
+            Some(prompt::PromptOutcome::EditSource) => self.edit_screen_text(),
             Some(prompt::PromptOutcome::SetReview(on)) => {
                 self.prompt_model.review = on;
                 self.app_state = AppState::Showing;
@@ -463,6 +491,14 @@ impl super::ClipApp {
                 self.app_state = AppState::Showing;
             }
         }
+    }
+
+    /// Whether what was done in the picker counts: not while the user may be
+    /// typing for another app, see [`KeyRest`].
+    fn is_meant(&self, outcome: prompt::PromptOutcome) -> bool {
+        use prompt::PromptOutcome::{Cancel, ClearSearch, SetReview};
+        matches!(outcome, Cancel | ClearSearch | SetReview(_))
+            || self.key_rest.as_ref().is_none_or(KeyRest::runs)
     }
 
     pub(super) fn update_entering_custom(
@@ -554,8 +590,8 @@ impl super::ClipApp {
             // Destination stated up front, for fresh sends and retries.
             destination: job.origin.clone(),
             review: job.review,
+            source: self.prompt_model.source_kind,
             replaces: job.replaces,
-            selection: self.prompt_model.source_kind != prompt::SourceKind::Clipboard,
             large: pure::requires_size_confirm(&job.source_text, &self.cfg),
             parts: *parts,
             origin_change: retry_origin_change(job, retry_of.as_deref()),
@@ -612,6 +648,9 @@ impl super::ClipApp {
                 }
                 if let Some(item) = retry_of {
                     self.hold(*item);
+                } else if self.is_screen_job(&job) {
+                    self.show_picker_again(ctx);
+                    return;
                 }
                 self.dismiss_to_idle(ctx);
             }
@@ -737,6 +776,9 @@ impl super::ClipApp {
             let item = self.held_item(job, kind);
             self.present_or_hold(ctx, item, None, visible, "Stopped");
             return;
+        } else if self.is_screen_job(&job) {
+            self.show_picker_again(ctx);
+            return;
         }
         self.dismiss_to_idle(ctx);
     }
@@ -858,9 +900,7 @@ impl super::ClipApp {
                 (Key::Num8, 8),
                 (Key::Num9, 9),
             ] {
-                if self.prompt_model.clipboard_text.is_empty()
-                    || prompt::searchable(&self.prompt_model)
-                {
+                if !self.prompt_model.is_armed() || prompt::searchable(&self.prompt_model) {
                     break;
                 }
                 // The physical key when reported: Shift+1 arrives as

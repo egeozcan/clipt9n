@@ -12,7 +12,8 @@
 //!
 //! When the window is shorter than its natural height the view
 //! compresses in a fixed order ([`Compression`]): the glossary line
-//! folds into a `Glossary N` pill, the preview shrinks to one line, the
+//! folds into a `Glossary N` pill, the preview shrinks to one line (a
+//! screen text to three first), the
 //! group headers become 4px gaps, and only then does the slot list
 //! scroll. The destination row and the hints are never dropped. Below
 //! [`metrics::TINY_BELOW`] the [tiny layout](draw_tiny) keeps just the
@@ -29,6 +30,8 @@ use egui::{
 
 use crate::actions::PickerRow;
 use crate::config::Config;
+use crate::screen_text::{ScreenAction, ScreenProblem};
+use crate::ui::screen_text::{self, CardRows};
 use crate::ui::theme::{self, size, space, text, Palette, RADIUS_CARD, RADIUS_CONTROL};
 use crate::ui::widgets::{self, Icon, Kind, Tone};
 
@@ -45,6 +48,9 @@ pub enum SourceKind {
     LastHighlighted,
     /// Maybe only the line of the caret.
     MaybeUnselected,
+    /// Read from a part of the screen. Nobody has seen this text yet, so it
+    /// is always shown.
+    Screen,
 }
 
 impl SourceKind {
@@ -54,6 +60,7 @@ impl SourceKind {
             SourceKind::Selection => "Selected text",
             SourceKind::LastHighlighted => "Last highlighted text",
             SourceKind::MaybeUnselected => "Maybe nothing is selected",
+            SourceKind::Screen => "Screen text",
         }
     }
 }
@@ -90,6 +97,47 @@ pub struct PromptModel {
     /// (registered shortcuts, a visible menu-bar icon). `None` → derived
     /// from the config.
     pub empty_hint: Option<String>,
+    /// Why no text could be read from the screen. Shown instead of the
+    /// actions, also when there is an older text to go back to.
+    pub screen_problem: Option<ScreenProblem>,
+    /// What to know about a screen text before sending it.
+    pub source_note: Option<String>,
+    /// Say that this command can have a shortcut. Gives way to a note.
+    pub screen_hint: bool,
+    /// The user has changed the screen text: from now on it is their work.
+    pub source_edited: bool,
+    /// The keys don't do what they always do.
+    pub caution: Option<Caution>,
+}
+
+/// What the keys do in a picker that opened by itself while the user was
+/// typing for another app.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Caution {
+    /// Nothing but moving the selection, and what was typed did nothing.
+    Ignored,
+    /// The same, but the search field has taken what was typed, or another app.
+    Choose,
+    /// Enter works, the digits don't.
+    OnlyEnter,
+}
+
+impl Caution {
+    /// The line at the top. The hints at the bottom say the rest.
+    pub fn text(self) -> Option<&'static str> {
+        match self {
+            Caution::Ignored => Some("Typing was ignored. Choose with ↑ ↓ or the mouse."),
+            Caution::Choose => Some("Choose with ↑ ↓ or the mouse."),
+            Caution::OnlyEnter => None,
+        }
+    }
+}
+
+impl PromptModel {
+    /// There is a text to send, and it is what the picker shows.
+    pub fn is_armed(&self) -> bool {
+        !self.clipboard_text.is_empty() && self.screen_problem.is_none()
+    }
 }
 
 /// What the user did in the picker this frame.
@@ -106,6 +154,10 @@ pub enum PromptOutcome {
     /// **Use clipboard text** on the empty fallback picker: load the
     /// clipboard's plain text as the source.
     UseClipboard,
+    /// A button about reading text from the screen.
+    Screen(ScreenAction),
+    /// **Edit text** in the card of a screen text.
+    EditSource,
     /// Esc with something in the search field: back to the whole list.
     ClearSearch,
 }
@@ -349,6 +401,8 @@ pub mod metrics {
     /// Source card: padding, meta row, gap, preview line.
     pub const CARD_PAD: f32 = 10.0;
     pub const CARD_META: f32 = 20.0;
+    /// The same with the Edit text button in it.
+    pub const CARD_META_EDIT: f32 = 24.0;
     pub const CARD_META_GAP: f32 = 4.0;
     pub const PREVIEW_LINE: f32 = 18.0;
     /// Glossary line.
@@ -375,6 +429,8 @@ pub enum Compression {
     Full,
     /// Glossary line folded into a `Glossary N` pill in the source card.
     NoGlossaryLine,
+    /// A screen text shows three lines instead of six.
+    ShortPreview,
     /// Preview limited to one line.
     OnePreviewLine,
     /// Group headers replaced by a 4px gap; rows at the compact height.
@@ -386,9 +442,10 @@ pub enum Compression {
     Scroll,
 }
 
-const LEVELS: [Compression; 6] = [
+const LEVELS: [Compression; 7] = [
     Compression::Full,
     Compression::NoGlossaryLine,
+    Compression::ShortPreview,
     Compression::OnePreviewLine,
     Compression::FlatGroups,
     Compression::OneLineDestination,
@@ -400,6 +457,8 @@ const LEVELS: [Compression; 6] = [
 struct Plan {
     level: Compression,
     preview_lines: usize,
+    /// Lines of the source card for a screen text (then `preview_lines` is 0).
+    screen: Option<CardRows>,
     card: f32,
     glossary_line: bool,
     dest: f32,
@@ -582,6 +641,15 @@ fn dest_height(
     (h, stacked)
 }
 
+/// Height of the first row of the source card.
+fn card_meta(editable: bool) -> f32 {
+    if editable {
+        m::CARD_META_EDIT
+    } else {
+        m::CARD_META
+    }
+}
+
 fn plan(
     ctx: &egui::Context,
     cfg: &Config,
@@ -595,7 +663,15 @@ fn plan(
     } else {
         2
     };
-    let preview_lines = if cfg.ui.show_preview {
+    let screen = (model.source_kind == SourceKind::Screen).then(|| {
+        let max = match level {
+            Compression::Full | Compression::NoGlossaryLine => 6,
+            Compression::ShortPreview => 3,
+            _ => 1,
+        };
+        screen_text::card_rows(ctx, model, inner_w - 2.0 * m::CARD_PAD, max)
+    });
+    let preview_lines = if cfg.ui.show_preview && screen.is_none() {
         wrapped_rows(
             ctx,
             &preview_flat(&model.clipboard_text),
@@ -607,8 +683,10 @@ fn plan(
         0
     };
     let card = 2.0 * m::CARD_PAD
-        + m::CARD_META
-        + if preview_lines > 0 {
+        + card_meta(screen.is_some())
+        + if let Some(rows) = &screen {
+            m::CARD_META_GAP + rows.height()
+        } else if preview_lines > 0 {
             m::CARD_META_GAP + preview_lines as f32 * m::PREVIEW_LINE
         } else {
             0.0
@@ -632,6 +710,7 @@ fn plan(
     Plan {
         level,
         preview_lines,
+        screen,
         card,
         glossary_line: level == Compression::Full && !model.glossary_hits.is_empty(),
         dest,
@@ -653,15 +732,22 @@ fn plan(
 /// the display's work area; anything shorter compresses.
 pub fn picker_size(ctx: &egui::Context, cfg: &Config, model: &PromptModel) -> egui::Vec2 {
     let w = picker_width(cfg);
-    if model.clipboard_text.is_empty() {
-        // The fallback banner and **Use clipboard text** come on top of
-        // the plain empty state.
-        let mut h = m::EMPTY_HEIGHT;
+    if !model.is_armed() {
+        // The fallback banner and the buttons come on top of the plain
+        // empty state.
+        let mut h = match &model.screen_problem {
+            Some(problem) => {
+                widgets::HEADER_HEIGHT
+                    + screen_text::problem_height(ctx, problem)
+                    + widgets::footer_height(ctx)
+            }
+            None => m::EMPTY_HEIGHT + theme::control_height(ctx) + space::S,
+        };
         if let Some(notice) = &model.notice {
             h += widgets::banner_height(ctx, w - 2.0 * m::PAD_X, notice) + 2.0 * space::S;
         }
         if model.clipboard_offer {
-            h += theme::control_height(ctx);
+            h += theme::control_height(ctx) + space::S;
         }
         return vec2(w, h.ceil());
     }
@@ -743,7 +829,7 @@ pub fn draw_searching(
         let full = ui.max_rect();
         search.field_focused = false;
         search.shown.clear();
-        if model.clipboard_text.is_empty() {
+        if !model.is_armed() {
             draw_empty(ui, cfg, model, held_label, focus_target, &mut out);
         } else if full.height() < m::TINY_BELOW {
             draw_tiny(
@@ -839,7 +925,7 @@ fn draw_empty(
     focus_target: Option<u8>,
     out: &mut Option<PromptOutcome>,
 ) {
-    header(ui, None, held_label, out);
+    header(ui, model.caution.and_then(Caution::text), held_label, out);
     let notice = model.notice.as_deref();
     let sel = &cfg.hotkey.selection;
     let body = match &model.empty_hint {
@@ -850,14 +936,25 @@ fn draw_empty(
         ),
         None => "Copy some text, then summon clipt9n again.".to_owned(),
     };
+    // Under a problem there may be an older text, which Esc brings back.
+    let esc = if model.clipboard_text.is_empty() {
+        "close"
+    } else {
+        "back"
+    };
     widgets::with_footer(
         ui,
-        &[("Esc", "close")],
+        &[("Esc", esc)],
         |ui| {
             if let Some(notice) = notice {
                 egui::Frame::new()
                     .inner_margin(egui::Margin::symmetric(m::PAD_X as i8, space::S as i8))
                     .show(ui, |ui| widgets::banner(ui, Tone::Accent, notice));
+            }
+            if let Some(problem) = &model.screen_problem {
+                let clicked = screen_text::draw_problem(ui, problem, focus_target.is_some());
+                *out = clicked.map(PromptOutcome::Screen).or(*out);
+                return;
             }
             ui.vertical_centered(|ui| {
                 ui.add_space(space::S);
@@ -872,6 +969,10 @@ fn draw_empty(
                     if use_clipboard.clicked() {
                         *out = Some(PromptOutcome::UseClipboard);
                     }
+                    ui.add_space(space::S);
+                }
+                if widgets::button(ui, Kind::Secondary, screen_text::START, None).clicked() {
+                    *out = Some(PromptOutcome::Screen(ScreenAction::Start));
                 }
             });
         },
@@ -914,6 +1015,9 @@ fn hints(
     );
     if search.enter_again {
         return vec![hint("Enter", "again to run"), esc];
+    }
+    if matches!(model.caution, Some(Caution::Ignored | Caution::Choose)) {
+        return vec![hint("↑ ↓", "choose"), esc];
     }
     let blocked = |at: usize| list.rows[shown[at]].blocked.is_some();
     let send = if digits == 1 && blocked(0) {
@@ -959,7 +1063,11 @@ fn hints(
     } else {
         [review, esc]
     });
-    hints.extend(editor);
+    if model.caution == Some(Caution::OnlyEnter) {
+        hints.remove(0);
+    } else {
+        hints.extend(editor);
+    }
     hints
 }
 
@@ -976,7 +1084,9 @@ fn draw_full(
 ) {
     // A status (e.g. a rate-limited pick) replaces the subtitle; the
     // notice banner is the empty state's.
-    let notice = model.notice.as_deref().or(model.list_notice.as_deref());
+    let caution = model.caution.and_then(Caution::text);
+    let notice = model.notice.as_deref().or(caution);
+    let notice = notice.or(model.list_notice.as_deref());
     header(ui, notice, held_label, out);
     let list = List::new(cfg, model);
     let in_field = ui.memory(|mem| mem.has_focus(find_id()));
@@ -1003,7 +1113,7 @@ fn draw_full(
                     .layout(Layout::top_down(Align::Min)),
             );
             ui.spacing_mut().item_spacing = vec2(space::S, 0.0);
-            source_card(&mut ui, cfg, model, &plan);
+            source_card(&mut ui, cfg, model, &plan, out);
             ui.add_space(m::GAP);
             if plan.glossary_line {
                 glossary_line(&mut ui, &model.glossary_hits);
@@ -1079,7 +1189,13 @@ pub(crate) fn elided(
     ui.painter().layout_job(job)
 }
 
-fn source_card(ui: &mut Ui, cfg: &Config, model: &PromptModel, plan: &Plan) {
+fn source_card(
+    ui: &mut Ui,
+    cfg: &Config,
+    model: &PromptModel,
+    plan: &Plan,
+    out: &mut Option<PromptOutcome>,
+) {
     let p = theme::palette(ui);
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), plan.card), Sense::hover());
     ui.painter().rect(
@@ -1090,7 +1206,8 @@ fn source_card(ui: &mut Ui, cfg: &Config, model: &PromptModel, plan: &Plan) {
         StrokeKind::Inside,
     );
     let inner = rect.shrink(m::CARD_PAD);
-    let meta = Rect::from_min_size(inner.min, vec2(inner.width(), m::CARD_META));
+    let meta_size = vec2(inner.width(), card_meta(plan.screen.is_some()));
+    let meta = Rect::from_min_size(inner.min, meta_size);
     // Meta row: kind · language · count … warnings.
     let mut row = ui.new_child(
         UiBuilder::new()
@@ -1109,22 +1226,35 @@ fn source_card(ui: &mut Ui, cfg: &Config, model: &PromptModel, plan: &Plan) {
     row.add(
         egui::Label::new(text::caption(format!("{chars} chars")).color(p.ink_3)).selectable(false),
     );
+    let fits = |row: &Ui, pill: &str| widgets::pill_width(row, pill) <= row.available_width();
     row.with_layout(Layout::right_to_left(Align::Center), |row| {
+        if plan.screen.is_some()
+            && widgets::pill_button(row, Tone::Neutral, screen_text::EDIT).clicked()
+        {
+            *out = Some(PromptOutcome::EditSource);
+        }
         if should_warn_large_paste(&model.clipboard_text, cfg) {
-            widgets::pill(row, Tone::Warn, "Large — you'll confirm first");
+            const LARGE: &str = "Large — you'll confirm first";
+            if fits(row, LARGE) {
+                widgets::pill(row, Tone::Warn, LARGE);
+            } else {
+                widgets::pill(row, Tone::Warn, "Large").on_hover_text(LARGE);
+            }
         }
         if !model.glossary_hits.is_empty() && !plan.glossary_line {
-            widgets::pill(
-                row,
-                Tone::Neutral,
-                &format!("Glossary {}", model.glossary_hits.len()),
-            )
-            .on_hover_text(glossary_summary(&model.glossary_hits));
+            let label = format!("Glossary {}", model.glossary_hits.len());
+            if fits(row, &label) {
+                widgets::pill(row, Tone::Neutral, &label)
+                    .on_hover_text(glossary_summary(&model.glossary_hits));
+            }
         }
     });
+    let top = meta.bottom() + m::CARD_META_GAP;
+    let area = Rect::from_min_max(pos2(inner.left(), top), inner.max);
+    if let Some(rows) = &plan.screen {
+        screen_text::draw_rows(ui, area, model, rows);
+    }
     if plan.preview_lines > 0 {
-        let top = meta.bottom() + m::CARD_META_GAP;
-        let area = Rect::from_min_max(pos2(inner.left(), top), inner.max);
         let flat = preview_flat(&model.clipboard_text);
         let galley = elided(
             ui,
@@ -1188,6 +1318,10 @@ fn review_checkbox(
     let mut shown = model.review || shift;
     if shift {
         widgets::kbd(ui, "Shift").on_hover_text("Shift is held: this pick opens Review result");
+    } else {
+        // The checkbox keeps its id, and with it the focus that Shift+Tab
+        // gave it, when Shift is released.
+        ui.skip_ahead_auto_ids(1);
     }
     let resp = widgets::checkbox(ui, &mut shown, label)
         .on_hover_text("You see the result after it's sent, before it's copied");
@@ -2017,8 +2151,17 @@ fn draw_tiny(
     let inner = full.shrink2(vec2(space::M, space::XS));
     let top = Rect::from_min_size(inner.min, vec2(inner.width(), m::TINY_LINE));
     let hint = Rect::from_min_max(pos2(inner.left(), inner.bottom() - m::TINY_LINE), inner.max);
+    let mut list_top = top.bottom();
+    if model.source_kind == SourceKind::Screen {
+        let area = Rect::from_min_size(
+            pos2(inner.left(), list_top),
+            vec2(inner.width(), m::PREVIEW_LINE),
+        );
+        screen_text::draw_rows(ui, area, model, &CardRows::ONE);
+        list_top = area.bottom();
+    }
     let list = Rect::from_min_max(
-        pos2(inner.left(), top.bottom()),
+        pos2(inner.left(), list_top),
         pos2(inner.right(), hint.top()),
     );
 
@@ -2090,6 +2233,10 @@ fn draw_tiny(
             .layout(Layout::left_to_right(Align::Center)),
         |ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
+            if let Some(caution) = model.caution.and_then(Caution::text) {
+                ui.add(egui::Label::new(text::small(caution)).selectable(false));
+                return;
+            }
             widgets::kbd(ui, "Up");
             widgets::kbd(ui, "Down");
             ui.add(egui::Label::new(text::small("more").color(p.ink_3)).selectable(false));
@@ -2325,6 +2472,25 @@ mod tests {
     }
 
     #[test]
+    fn hints_name_only_keys_that_work() {
+        let cfg = Config::default();
+        let keys = |caution| -> Vec<String> {
+            let model = PromptModel {
+                caution,
+                ..PromptModel::default()
+            };
+            let list = List::new(&cfg, &model);
+            let hints = hints(&cfg, &model, &list, &Search::default(), false);
+            hints.into_iter().map(|(keys, _)| keys).collect()
+        };
+        assert_eq!(keys(None), ["1–7", "Enter", "Shift", "Esc", "8"]);
+        for typing in [Caution::Ignored, Caution::Choose] {
+            assert_eq!(keys(Some(typing)), ["↑ ↓", "Esc"]);
+        }
+        assert_eq!(keys(Some(Caution::OnlyEnter)), ["Enter", "Shift", "Esc"]);
+    }
+
+    #[test]
     fn middle_ellipsis_keeps_both_ends() {
         assert_eq!(middle_ellipsis("abcdefghij", 20), "abcdefghij");
         let s = middle_ellipsis("translate.internal.example.com:8443", 15);
@@ -2359,6 +2525,7 @@ mod tests {
         assert_eq!(SourceKind::LastHighlighted.label(), "Last highlighted text");
         let caret_line = SourceKind::MaybeUnselected.label();
         assert_eq!(caret_line, "Maybe nothing is selected");
+        assert_eq!(SourceKind::Screen.label(), "Screen text");
     }
 }
 

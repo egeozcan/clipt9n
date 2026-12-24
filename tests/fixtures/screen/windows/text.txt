@@ -1,0 +1,170 @@
+=== board@1
+[]
+Waiting	Working on it	Finished
+
+Order new door signs
+
+Translate the visitor guide
+Text
+
+Replace batteries in smoke alarms
+
+Call the roofer about the leak	Repaint the bicycle stand
+Urgent
+=== chat@1
+[]
+Mara Lindqvist 09:41
+
+Hey, did you get the contract from the agency? They said they sent it yesterday evening.
+
+Yes, it arrived this moming. I still have to check paragraph four, because the dates look wrong.
+
+09:43
+Mara Lindqvist 09:44
+Good catch!
+Can we call them at two?
+Sure å
+09:45
+=== cols@2
+[]
+City council approves new tram line after long debate
+By Jonas Weber • 24 December • 4 min read
+
+The council voted on Tuesday to build the tram line that residents have been asking for since the bus service was cut three years ago. Work is due to start in spring.
+
+Opponents had argued that the project was too expensive and that the money should go to schools instead. A last-minute amendment was rejected.
+
+The mayor called the decision a turning point. Shop owners along the route are worried about two years of building sites in front of their doors.
+
+Compensation is planned, but the details will only be settled after the summer break, a spokeswoman said.
+=== darkmail@2
+[]
+Travel desk
+Your booking is confirmed
+
+Ines Duarte
+Notes from the workshop
+
+Garage Holm
+Your car is ready
+
+Your booking is confirmed
+
+The train to Lisbon leaves at seven in the evening from platform nine. Please be there twenty minutes earlier with a valid passport.
+
+Show ticket
+=== de@1
+[]
+Ihre Bestellung wurde versandt
+Sehr geehrte Frau Yildiz,
+
+vielen Dank für Ihre Bestellung vom 19. Dezember. Wir haben die Ware heute an den Paketdienst übergeben; die Zustellung dauert üblichemeise zwei bis drei Werktage. Größere Artikel werden getrennt verschickt.
+
+• Schreibtischlampe „Höhe", 2 Stück
+• Übergangsstück für Steckdosen
+
+Rückfragen? Schreiben Sie uns oder rufen Sie uns an: 030 23125 617.
+
+Mit freundlichen Grüßen
+Ihr Team vom Lichthaus Köln
+=== dialog@2
+[]
+Do you want to save the changes you made to "Quarterly report.docx"?
+
+Your changes will be lost if you don't save them. A recovery copy is kept for seven days in the folder that you chose under Settings.
+
+Don't ask me again
+
+Don't save	Cancel	Save
+=== el@1
+[doubtful, missing]
+H 7tapaweiia	cutoctcDÆi. H TtapåÖ0Gt1 ötapxei tpetg éog
+itévte ngépeg. Av öev'	epcaipog: -:påvte gag.
+=== fahrplan@1
+[]
+Nächste Abfahrten
+06:12 Hamburg Hbf	Regionalzug nach Lübeck	Gleis 7a
+06:25	Berlin Gesundbrunnen Schnellzug über Wittenberge	Gleis 14
+06:41	Kiel	Fällt heute aus	Gleis 5
+07:03	Köln Messe,Deutz	Umleitung über Münster: etwa 40 Minuten später Gleis 11
+=== jnews@2
+[missing]
+<	-fco
+hRiD
+=== menu@1
+[]
+New document	Ctrl+N
+Open recent
+H Save a copy...	Ctrl+Shift+S
+print	Ctrl + p
+Close window	Alt+F4
+=== nested@2
+[]
+Salt that remembers the summer
+
+Researchers have found a way to store heat from summer sun and release it months later, without the losses that made earlier attempts pointless.
+
+The material looks like coarse salt. When it is dried it holds energy, and a little water is enough to set that energy free again.
+
+A test house near the coast has run on it since October. Its owners say they forget that it is there.
+
+Most read
+Why bread went out of fashion
+A bridge that sings in the wind
+Letters from an empty office
+=== news@1
+[]
+Trains back on schedule
+After buo days of delays, services are running normally again, the operator said.
+
+Storm waming lifted
+The coast guard has reopened the harbour. Ferries leave every hour from noon.
+
+Museum opens late
+Visitors can see the new exhibition until ten at night on Fridays.
+=== paper@1
+[]
+Flood waters recede after a week of heavy rain
+
+The river had been rising since the early hours, and by noon the Iota-er meadow was under water. Farmers moved their animals to higher ground while volumteers filled sandbags near the old bridge.
+Nobody expected the rain to last for a viole week. The mayor asked residents to alnid the valley road until further notice.
+In the evening the sky finally cleared. Engineers inspected the dam and foumd no damage, although one of the pumps had stopped working during the night. Schools will open again on Monday. Buses follow the normal timetable, but the ferry stays closed for repairs.
+=== paper@2
+[]
+Flood waters recede after a week of heavy rain
+
+The river had been rising since the early hours, and by noon the lower meadow was under water. Farmers moved their animals to higher ground while volunteers filled sandbags near the old bridge.
+Nobody expected the rain to last for a whole week. The mayor asked residents to avoid the valley road until further notice.
+In the evening the sky finally cleared. Engineers inspected the dam and found no damage, although one of the pumps had stopped working during the night. Schools will open again on Monday. Buses follow the normal timetable, but the ferry stays closed for repairs.
+=== settings@1
+[]
+O General	General
+
+Notifications
+Privacy
+
+Display
+i About
+
+Start when I log in
+The app opens hidden in the menu bar.
+
+Language
+Changes apply after a restart.
+Check for updates automatically
+Once a day, and only on unmetered connections.
+Storage used
+
+English (I-JK) •
+1.4 GB of 5 GB
+=== table@1
+[]
+Date	Description of the transaction	Reference or booking text	Amount
+02.129026	Monthly rent for the apartment	Standing order, December 2026	-1250.00
+05.129026	Supermarket on Hill Street	Card payment with contactless	-48.17
+15.129026	Salary from Tarnholt Limited	Transfer, reference TH-2212	3741000
+=== trnews@1
+[]
+Boğazda vapur seferleri yeniden başladı
+Yoğun sis nedeniyle durdurulan seferler öğleden sonra yeniden başladı. Yetkililer, yolcuların iskeleye gitmeden önce güncel tarifeyi kontrol etmesini istedi.
+Akşam saatlerinde rüzgârın güçlenmesi bekleniyor. Bazı hatlarda gecikmeler yaşanabilir.

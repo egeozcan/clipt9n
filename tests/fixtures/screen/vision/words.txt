@@ -1,0 +1,646 @@
+=== agenda@2
+look Normal en de fr it es pt zh ko ja ru uk th vi ar
+whole
+G 13.628571 12.401377 128.37143 43.59862 9 March
+whole
+G 13.809736 103.01257 144.19026 130.98743 10 March
+whole
+G 194 14 672 46 Board meeting in the harbour office
+whole
+G 188.10002 53.746033 646.95 95.26984 Visit from the insurance company
+whole
+G 192 104 604 134 Inspection of the northern pier
+whole
+G 191.55 140 567.6 182 Lunch with the new captain
+whole
+G 718 14 786 42 Tove
+whole
+G 720 60 792 86 Marit
+whole
+G 718 104 774 130 Ivar
+whole
+G 718 150 786 176 Tove
+unread 0
+=== board@1
+look Normal en de fr it es pt zh ko ja ru uk th vi ar
+whole
+G 16.241379 19.23077 63.31034 34.846153 Waiting
+whole
+G 27.224136 53.5 141.75862 67.63846 Order new door signs
+whole
+G 28.793106 70.761536 68.01724 83.253845 Office
+whole
+G 27.224136 116 180.98276 130.1 Call the roofer about the leak
+whole
+G 33.5 134.78462 68.01724 148.83846 Urgent
+whole
+G 249.98413 19.057594 331.63657 35.01933 Working on it
+whole
+G 257.96667 51.5 400.53333 70 Translate the visitor guide
+whole
+G 265.7069 70.761536 292.3793 84.815384 Text
+whole
+G 261 115.25373 397.5 130.5 Repaint the bicycle stand
+whole
+G 265.7069 134.78462 306.5 147.27692 Outside
+whole
+G 483.59677 16.976522 537.3342 33.977325 Finished
+whole
+G 491.63794 52 675.2069 69.2 Replace batteries in smoke alarms
+whole
+G 496.34482 70.761536 534 84.815384 Safety
+unread 0
+=== chat@1
+look Normal en de fr it es pt zh ko ja ru uk th vi ar
+whole
+G 15.758621 7.268818 118.34483 19.5 Mara Lindqvist 09:41
+whole
+G 19.379313 33.76344 310.24136 52 Hey, did you get the contract from the agency?
+whole
+G 19.37931 50.5 276.44827 68.68817 They said they sent it yesterday evening.
+whole
+G 223.66667 90.5 508.3333 111.666664 es, it arrived this morning. I still have to check
+whole
+G 223.66669 107 506 128 aragraph four, because the dates look wrong.
+whole
+G 470.73602 142.04681 520.264 153.09297 09:43 VV
+whole
+G 15.758621 155.39784 118.34482 167.5 Mara Lindqvist 09:44
+whole
+G 19.379313 183 97.82758 196.5 Good catch!
+whole
+G 19.37931 221.5 178.68965 237.5 Can we call them at two?
+whole
+G 463.4263 258.69794 516.7117 277.30206 Sure de
+whole
+G 471.9655 293.8925 520.2414 304.73117 09:45 V V
+unread 0
+=== cols@2
+look Normal en de fr it es pt zh ko ja ru uk th vi ar
+whole
+G 15.504345 12 1118.7328 64.388885 City council approves new tram line after long debate
+whole
+G 12.448282 70.5 495.3017 101.05556 By Jonas Weber • 24 December • 4 min read
+whole
+G 12.448273 128.55556 669.49567 165.22223 The council voted on Tuesday to build the tram line
+whole
+G 12.448278 168 669.4957 205 that residents have been asking for since the bus
+whole
+G 12.448271 208 669.49567 245 service was cut three years ago. Work is due to start in
+whole
+G 12.448278 250.77777 104.12931 284.3889 spring.
+whole
+G 15.50433 308.83334 669.49567 342.44446 Opponents had argued that the project was too
+whole
+G 12.448265 348.55554 669.49567 382.16666 expensive and that the money should go to schools
+whole
+G 718.3923 131.61111 1302.0948 162.16667 instead. A last-minute amendment was rejected.
+whole
+G 721.4483 192.72223 1378.4957 223.27777 The mayor called the decision a turning point. Shop
+whole
+G 721.44824 229 1381.5518 263 owners along the route are worried about two years of
+whole
+G 721.4483 269 1161.5172 303 building sites in front of their doors.
+whole
+G 721.44824 330 1378.4957 364 Compensation is planned, but the details will only be
+whole
+G 721.4483 369.94446 1360.1594 404 settled after the summer break, a spokeswoman said.
+unread 0
+=== columns3@1
+look Normal en de fr it es pt zh ko ja ru uk th vi ar
+whole
+G 6.965521 6.8931293 177.65517 29.221375 Morning at the pier
+whole
+G 6.965515 41 346.6207 58.5 The harbour office opens at seven, but the ferry crew
+whole
+G 5.2413826 67 369.0345 86 arrives long before that. They check the ropes, count the
+whole
+G 5.2413826 94.48855 338 113.5 life jackets and write the weather into a small green
+whole
+G 6.965515 121.96947 331.10345 141 book. Nobody has asked for the book in years, yet
+whole
+G 6.965513 147.5 365.5862 166.62596 every page is filled in, because the captain believes that
+whole
+G 5.2413864 175 167.31033 194.10687 habits keep a ship afloat.
+whole
+G 405.2414 8.5 536.2759 27.503819 Bread and jam
+whole
+G 405.24136 39.5 758.68964 58.5 On Fridays the café next to the pier sells the bread that
+whole
+G 406.9655 67 763.86206 86 was left over during the week. It is cut into thick slices,
+whole
+G 405.2414 94.48855 762.13794 111.66412 toasted twice and served with onion jam. Tourists think
+whole
+G 405.24136 121.96947 767.31036 141 it is a local recipe, and the owner has stopped correcting
+whole
+G 405.2414 149.45038 734.5517 166.62595 them since the regional newspaper printed a whole
+whole
+G 405.2414 175 512.13794 192.5 column about it.
+unread 0
+=== darkmail@2
+look Normal en de fr it es pt zh ko ja ru uk th vi ar
+whole
+G 25.431042 48 172.27586 74.02941 Travel desk
+whole
+G 25.431038 79.76471 327.7586 111.30882 Your booking is confirmed
+whole
+G 22.551727 145.7206 172.27586 172 Ines Duarte
+whole
+G 25.175476 177.07388 319.40646 206.29166 Notes from the workshop
+whole
+G 25.403984 243.06345 192.45808 272.0542 Garage Holm
+whole
+G 24.654785 271.21222 224.88312 306.8949 Your car is ready
+whole
+G 450.03333 32.571426 900.93335 83 Your booking is confirmed
+whole
+G 457.3276 99.838234 1223.2241 131.38235 The train to Lisbon leaves at seven in the evening from platform
+whole
+G 455.6 132.85715 1251.6333 166.28572 nine. Please be there twenty minutes earlier with a valid passport.
+whole
+G 489 220 632.9655 243.22058 Show ticket
+unread 0
+=== de@1
+look Normal en de fr it es pt zh ko ja ru uk th vi ar
+whole
+G 6 8.4 247.19998 24 Ihre Bestellung wurde versandt
+whole
+G 7.2000046 40.8 153.59999 55.199997 Sehr geehrte Frau Yildiz,
+whole
+G 7.199999 72 524.4 86.5 vielen Dank für Ihre Bestellung vom 19. Dezember. Wir haben die Ware heute an den Pa-
+whole
+G 4.2750053 90 527.4 109 ketdienst übergeben; die Zustellung dauert üblicherweise zwei bis drei Werktage. Größere
+whole
+G 7.2000065 111.5 207.6 125 Artikel werden getrennt verschickt.
+whole
+G 10.800001 141.5 178.8 157.2 • Schreibtischlampe „Höhe"
+whole
+G 175.15463 141.44147 229.24536 157.35852 ', 2 Stück
+whole
+G 10.800003 158.4 212.4 176.5 • Übergangsstück für Steckdosen
+whole
+G 7.199999 193 417.6 207.6 Rückfragen? Schreiben Sie uns oder rufen Sie uns an: 030 23125 617.
+whole
+G 7.200001 225.5 147.59999 237.6 Mit freundlichen Grüßen
+whole
+G 4.800001 241 175.2 257 Ihr Team vom Lichthaus Köln
+unread 0
+=== dialog@2
+look Normal en de fr it es pt zh ko ja ru uk th vi ar
+whole
+G 176.63792 61.894737 839.1164 98 Do you want to save the changes you made to
+whole
+G 187.71667 87.666664 539.39166 131 Quarterly report.docx"?
+whole
+G 174.39224 151 946.9095 181 Your changes will be lost if you don't save them. A recovery copy is
+whole
+G 174.39224 182.8134 908.7328 214.16267 kept for seven days in the folder that you chose under Settings.
+whole
+G 182.886 245.07242 446.64493 280.18057 • Don't ask me again
+whole
+G 558.2438 325.30923 691.06226 353.81036 Don't save
+whole
+G 724.5862 326.1244 814.4138 352.9952 Cancel
+whole
+G 859.2811 328.24527 922.25336 353.11356 Save
+unread 0
+=== docs@1
+look Normal en de fr it es pt zh ko ja ru uk th vi ar
+whole
+G 5.214615 3.143608 102.98582 26.289726 Getting started
+whole
+G 3.3275852 33.8 47.394398 50.975 Install
+whole
+G 5.1579475 58.3935 62.80757 81.72316 First trip
+whole
+G 5.243534 87.23333 55.05819 108.225 Tickets
+whole
+G 5.243536 113.95 64.63793 134.94167 Refunds
+whole
+G 5.1536655 142.25308 80.05538 163.88858 Timetables
+whole
+G 7.1442375 173.06097 60.82128 190.3307 Contact
+whole
+G 212.16595 5.175001 306.04742 29.983334 Refunds
+whole
+G 212.16597 47 832.93317 68.15 The harbour office opens at seven, but the ferry crew arrives long before that. They check the
+whole
+G 210.25 70 857.8405 91.05 ropes, count the life jackets and write the weather into a small green book. Nobody has asked for
+whole
+G 210.25 92.958336 859.7565 116 the book in years, yet every page is filled in, because the captain believes that habits keep a ship
+whole
+G 210.25 115.85833 258.1487 136.85 afloat.
+whole
+G 208.33405 154 834.8491 175.01666 If a trip is cancelled by us, the full price is paid back within 14 days. A fee of 4.50 is kept if you
+whole
+G 212.12462 174.81953 321.41632 198.1138 cancel yourself.
+unread 0
+=== el@1
+look Normal en de fr it es pt zh ko ja ru uk th vi ar
+whole
+D 7.000002 7 413 24 H MagaYVENia DaS ÉXEL aNOOTaNEÍ. H MagáOn SIGOHEI TOEIS
+whole
+D 6.999998 31 379 48 ÉUS NÉVTE NUÉgES. Av dEv práde eynaioos, yoáte pas.
+look Inside en de fr it es pt zh ko ja ru uk th vi ar
+whole
+G 10.000002 8 411 24 H TOÇOYYENO OUS EXEL ANOOTAEL. H ЛOOCOO0N OLAQHEL TOEL
+whole
+G 7.999996 31 379 47 ÉCC MÉVTE NHÉDEC. Av SEv btáogI eyxaiowc. уогте нас.
+unread 0
+=== fahrplan@1
+look Normal en de fr it es pt zh ko ja ru uk th vi ar
+whole
+G 6.771551 5.256199 164.16379 25.5 Nächste Abfahrten
+whole
+G 12.547415 39.768593 55.86638 57.024796 06:12
+whole
+G 70.24633 38.061802 167.11143 60.16961 Hamburg Hbf
+whole
+G 12.491318 66.96996 53.034546 85.906075 06:25
+whole
+G 73.19397 67 221.92241 86 Berlin Gesundbrunnen
+whole
+G 11.103449 95.85124 55.86638 114.545456 06:41
+whole
+G 65.97414 95.85124 106.405174 113.10744 Kiel
+whole
+G 9.62639 123.09799 55.899475 143.38135 07:03
+whole
+G 65.97414 123 197.375 142 Köln Messe/Deutz
+whole
+G 242.13794 38.330578 413.96982 60 Regionalzug nach Lübeck
+whole
+G 239.25 65.333336 431.875 90.190475 Schnellzug über Wittenberge
+whole
+G 242.13794 94.41322 340.32758 113.10744 Fällt heute aus
+whole
+G 239.25002 117.809525 563.0833 145.5 Umleitung über Münster, etwa 40 Minuten später
+whole
+G 581.46985 38.330578 639.22845 57.024796 Gleis 7a
+whole
+G 582.81 66.77612 639.3322 86.099915 Gleis 14
+whole
+G 581.46985 92.975204 632.0086 113.10744 Gleis 5
+whole
+G 575.694 123 637.7845 140.5 Gleis 11
+unread 0
+=== jnews@2
+look Normal en de fr it es pt zh ko ja ru uk th vi ar
+whole
+G 13.816811 15.9096775 358.82327 58.227272 新しい橋が来月開通
+whole
+G 10.687511 81.69678 1049.775 122.564514 市は、川の両岸を結ぶ新しい橋が来月十日に開通すると発表した。工事は予定より
+whole
+G 16.163795 130.53871 288.4138 163.56818 三週間早く終わった。
+whole
+G 10.6875305 189.34839 1054.3125 230.21613 開通後は、駅から病院までの所要時間が半分になる見込みだ。自転車と歩行者のた
+whole
+G 16.163795 238.19032 370.5582 274.0742 めの専用の道も設けられる。
+unread 0
+=== lessons@1
+look Normal en de fr it es pt zh ko ja ru uk th vi ar
+whole
+G 6.899172 4.7037163 65.10083 25.296284 Monday
+whole
+G 6 85 65 104 Tuesday
+whole
+G 5.958645 136.8199 88.04136 156.1801 Wednesday
+whole
+G 110.9794 4.954376 153.0206 24.045624 09:00
+whole
+G 111 31 153 51 10:00
+whole
+G 109.980125 56.9572 153.01988 77.0428 11:15
+whole
+G 111 84 153 103 09:00
+whole
+G 110 111 152 128 10:00
+whole
+G 109.96475 135.91548 153.03525 154.08452 09:00
+whole
+G 175 6 220 23 Maths
+whole
+G 173.97992 31.93732 230.02008 50.062683 English
+whole
+G 174 60 198 76 Art
+whole
+G 173 85 230 104 Biology
+whole
+G 174 110 226 130 History
+whole
+G 173.72902 136.25021 222.27098 155.74979 Sports
+whole
+G 250.97992 5.9241047 315.02008 23.075897 Room 12
+whole
+G 251 33 306 50 Room 4
+whole
+G 250.86108 58.650772 293.13892 76.34923 Hall B
+whole
+G 251.95331 84.84772 307.0467 102.15228 Room 7
+whole
+G 251.94138 110.78005 315.05862 128.21996 Room 12
+whole
+G 251 137 285 155 Gym
+unread 0
+=== lyrics@1
+look Normal en de fr it es pt zh ko ja ru uk th vi ar
+whole
+G 6.000002 7 230 26 the tide went out and took the key
+whole
+G 6 31 218 49 the door was left for you and me
+whole
+G 6 55 234 74 we knocked and nobody was home
+whole
+G 6 79 220 96 so we went back across the foam
+unread 0
+=== marks@1
+look Normal en de fr it es pt zh ko ja ru uk th vi ar
+whole
+G 8 6 76 24 Feature
+whole
+G 7.970703 43.839085 106.0293 62.16092 Offline maps
+whole
+G 7 81 56 98 Traffic
+whole
+G 8 117 70 137 Storage
+whole
+G 7.963932 154.86966 69.036064 172.13034 Devices
+whole
+G 7.8509445 191.49342 71.149055 211.50658 Support
+whole
+G 8 229 130 248 Price per month
+whole
+G 172.9489 6.85462 221.0511 24.145382 Basic
+whole
+G 174 44 197 61 NO
+whole
+G 174 116 214 136 2 GB
+whole
+G 175 155 187 171 1
+whole
+G 174 192 219 209 Email
+whole
+G 173 227 203 247 0 €
+whole
+G 264 6 303 24 Plus
+whole
+G 263 44 292 61 Yes
+whole
+G 263 81 298 98 Live
+whole
+G 263.85593 117.57536 313.14407 135.42464 50 GB
+whole
+G 265 156 277 171 5
+whole
+G 262 188 378 212 Phone + email
+whole
+G 264 228 293 247 4 €
+unread 0
+=== menu@1
+look Normal en de fr it es pt zh ko ja ru uk th vi ar
+whole
+G 47.941822 17.6622 139.05818 34.3378 New document
+whole
+G 44 48 124 63 Open recent
+whole
+G 23.944626 77.65196 135.05537 96.34804 I Save a copy...
+whole
+G 23 121 79 139 = Print
+whole
+G 32.98694 148.9231 115.01306 163.0769 Close window
+whole
+D 225.97617 17.940247 266.02383 34.059753 CtrI+N
+whole
+D 193.95421 75.75721 267.04578 90.24279 Ctrl+Shift+S
+whole
+D 228 120 266 133 CtrI+P
+whole
+D 224.92015 148.77345 267.07983 164.22655 Alt+F4
+unread 0
+=== nested@2
+look Normal en de fr it es pt zh ko ja ru uk th vi ar
+whole
+G 13.028017 13 720.9634 63.230766 Salt that remembers the summer
+whole
+G 13.028013 77.56044 567.21985 124.13187 Researchers have found a way to store heat from
+whole
+G 9.452599 113 560.069 160 summer sun and release it months later, without
+whole
+G 9.452572 152.79121 542.19183 196 the losses that made earlier attempts pointless.
+whole
+G 9.452587 213.6923 531.4655 250 The material looks like coarse salt. When it is
+whole
+G 13.028027 245.93405 595.8233 285.34067 dried it holds energy, and a little water is enough to
+whole
+G 631.5776 84.72527 931.9138 124.13187 set that energy free again.
+whole
+G 631.5776 134.87912 1157.1659 174.28572 A test house near the coast has run on it since
+whole
+G 631.5776 177.86813 1200.0712 214 October. Its owners say they forget that it is there.
+whole
+G 1289.3773 34.26926 1411.1011 67.11536 Most read
+whole
+G 1289.4569 88 1621.9719 121 Why bread went out of fashion
+whole
+G 1293.0323 134.87912 1621.972 178 A bridge that sings in the wind
+whole
+G 1289.4569 195.78021 1596.944 232 Letters from an empty office
+unread 0
+=== news@1
+look Normal en de fr it es pt zh ko ja ru uk th vi ar
+whole
+G 7.2758656 75 183.72414 91.22034 Trains back on schedule
+whole
+G 7.2758656 92.5 208.93103 112 After two days of delays, services are
+whole
+G 5.793104 110.38983 203 128.08475 running normally again, the operator
+whole
+G 5.793104 129.55933 35.448277 142.8305 said.
+whole
+G 231.17241 73.5 379.44827 92.694916 Storm warning lifted
+whole
+G 229.68965 91 418 112 The coast guard has reopened the
+whole
+G 229.68967 108.91525 413.55173 128.08475 harbour. Ferries leave every hour
+whole
+G 229.65373 129.41142 290.51868 144.45299 from noon.
+whole
+G 455.06897 77.94915 595.931 91.22034 Museum opens late
+whole
+G 453.5862 94 640.4138 107.5 Visitors can see the new exhibition
+whole
+G 455.06897 107.44068 606.31036 128.08475 until ten at night on Fridays.
+unread 0
+=== paper@1
+look Normal en de fr it es pt zh ko ja ru uk th vi ar
+whole
+G 7.9439774 6.5 429.61636 28 Flood waters recede after a week of heavy rain
+whole
+G 17.91595 39.33913 307.10345 55.026085 The river had been rising since the early hours, and by
+whole
+G 326.9025 40.33518 364.2311 54.030037 notice.
+whole
+G 6.5194073 53.5 308.528 69.5 noon the lower meadow was under water. Farmers moved
+whole
+G 338.44397 55 627.6315 69.5 In the evening the sky finally cleared. Engineers
+whole
+G 5.0948257 69.28696 309.95258 86.5 their animals to higher ground while volunteers filled
+whole
+G 325.62283 69.28696 630.4806 86.5 inspected the dam and found no damage, although one of
+whole
+G 6.5194016 86.4 157.52371 102.08696 sandbags near the old bridge.
+whole
+G 325.62283 84.973915 577.77155 103.51305 the pumps had stopped working during the night.
+whole
+G 19.340513 100.5 308.528 118 Nobody expected the rain to last for a whole week. The
+whole
+G 336.86987 98.96765 629.20105 120.58327 Schools will open again on Monday. Buses follow the
+whole
+G 6.5194073 117.77391 308.528 133.5 mayor asked residents to avoid the valley road until further
+whole
+G 327.04742 116.347824 604.8384 133.5 normal timetable, but the ferry stays closed for repairs.
+unread 0
+=== paper@2
+look Normal en de fr it es pt zh ko ja ru uk th vi ar
+whole
+G 15.974146 13 857.99567 58 Flood waters recede after a week of heavy rain
+whole
+G 35.556038 77 614.62067 108 The river had been rising since the early hours, and by
+whole
+G 653.7845 77.2477 729.31464 105.13761 notice.
+whole
+G 13.1767235 107.926605 617.4181 136 noon the lower meadow was under water. Farmers moved
+whole
+G 678.9612 107.926605 1258.0259 139 In the evening the sky finally cleared. Engineers
+whole
+G 10.379295 144 614.62067 166.4954 their animals to higher ground while volunteers filled
+whole
+G 653.7845 138.6055 1260.8232 172.0734 inspected the dam and found no damage, although one of
+whole
+G 13.176733 174.86238 309.70258 200 sandbags near the old bridge.
+whole
+G 653.7845 166 1157.319 203 the pumps had stopped working during the night.
+whole
+G 41.150867 199.9633 620.2155 233.4312 Nobody expected the rain to last for a whole week. The
+whole
+G 673.3664 202.75229 1258.0259 236.22018 Schools will open again on Monday. Buses follow the
+whole
+G 13.176712 236 617.4181 267 mayor asked residents to avoid the valley road until further
+whole
+G 653.7845 236 1210.4698 267 normal timetable, but the ferry stays closed for repairs.
+unread 0
+=== schedule@1
+look Normal en de fr it es pt zh ko ja ru uk th vi ar
+whole
+G 7.000002 8 257 24 08:30 - 09:15 Doors open and coffee
+whole
+G 8 31 244 47 09:15 - 10:00 How ropes are made
+whole
+G 8.000002 53 234 69 10:15 - 11:00 Knots for beginners
+whole
+G 8.000002 76 208 91 11:15 - 12:00 Boats that sank
+unread 0
+=== search@2
+look Normal en de fr it es pt zh ko ja ru uk th vi ar
+whole
+G 11.949364 13.8773575 435.05484 45.726414 lighthouse keeper jobs near me
+whole
+G 11.949364 59.660378 391.14767 87.528305 lighthouse for sale by owner
+whole
+G 11.949369 99.471695 379.173 129.33018 lighthouse hotel with sauna
+whole
+G 11.949364 141.27359 403.12234 171.13208 lighthouse lamp replacement
+unread 0
+=== settings@1
+look Normal en de fr it es pt zh ko ja ru uk th vi ar
+whole
+G 6.1932087 13.117554 63.66455 25.882446 • General
+whole
+G 7.61207 38.4 93.06465 52.5 4 Notifications
+whole
+G 24.39265 64.90724 67.8789 79.09276 Privacy
+whole
+G 7.3997803 90.62266 68.061424 106.57734 • Display
+whole
+G 7.521055 116.503235 52.53067 131.09677 i About
+whole
+G 186.85606 7.330717 254.23013 24.669281 General
+whole
+G 185.52156 42.5 284.98276 56.6 Start when I log in
+whole
+G 185.70833 55.5 380.70834 72 The app opens hidden in the menu bar.
+whole
+G 185.48056 88.634285 241.59703 102.96572 Language
+whole
+G 186.92241 104 334.01294 118.2 Changes apply after a restart.
+whole
+G 186.92241 133.5 360.6293 150.5 Check for updates automatically
+whole
+G 193.83334 147.5 426.75 164 ince a day, and only on unmetered connections.
+whole
+G 186.84035 182.16019 259.8493 197.03983 Storage used
+whole
+G 537.13794 95.8 618.38794 111.2 English (UK) ~
+whole
+G 534.18713 179.07317 619.93787 198.72684 1.4 GB of 5 GB
+unread 0
+=== table@1
+look Normal en de fr it es pt zh ko ja ru uk th vi ar
+whole
+G 21.103447 15.590361 58.344826 33.524097 Date
+whole
+G 21.023758 63.5262 103.94176 83.53404 02.12.2026
+whole
+G 19.724136 113.53615 103.86207 134.22891 05.12.2026
+whole
+G 18.317505 161.71297 103.88939 183.99788 15.12.2026
+whole
+G 128.68965 5.933735 268 25.246986 Description of the
+whole
+G 128.68965 23.86747 218.34483 41.801205 transaction
+whole
+G 130.06897 55.5 270.7586 75 Monthly rent for the
+whole
+G 128.6212 73.25266 205.9995 93.12083 apartment
+whole
+G 128.68965 103.87952 272.13794 123.192764 Supermarket on Hill
+whole
+G 128.54343 122.75627 177.11174 140.1835 Street
+whole
+G 128.68965 152 276.27588 173 Salary from Tarnholt
+whole
+G 128.61035 171.22896 183.94138 189.65659 Limited
+whole
+G 330.06897 5.933735 496.9655 26.626507 Reference or booking
+whole
+G 327.31033 23.86747 363.17242 43.18072 text
+whole
+G 330.04977 55.491035 443.1916 76.3945 Standing order,
+whole
+G 330.06897 72 447.31033 91.5 December 2026
+whole
+G 328.68967 103.87952 465.2414 126 Card payment with
+whole
+G 330.06897 121.81325 412.82758 139.747 contactless
+whole
+G 330.06897 152 499.72415 173 Transfer, reference TH-
+whole
+G 328.63443 169.98926 368.74487 190.89629 2212
+whole
+G 525.931 15.590361 589.37933 33.524097 Amount
+whole
+G 521.6058 63.264435 596.4632 87.934364 -1,250.00
+whole
+G 545.2414 112.156624 596.2759 135.60843 -48.17
+whole
+G 528.36865 158.23734 597.97614 187.47351 3,410.00
+unread 0
+=== trnews@1
+look Normal en de fr it es pt zh ko ja ru uk th vi ar
+whole
+G 8.241375 6.962265 392.82758 28.5 Bogazda vapur seferleri yeniden bagladi
+whole
+D 0.22917175 31.854546 518.74585 80.58182 yoguasi nodeny turdon aneo eonr tatey onta enioesnagadl. коког,
+whole
+G 6.976303 86.5 558.5539 103.037735 Aksam saatlerinde rüzgârin güçlenmesi bekleniyor. Bazi hatlarda gecikmeler yasanabilir.
+unread 0

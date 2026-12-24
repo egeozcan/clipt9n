@@ -12,9 +12,7 @@ impl super::ClipApp {
     /// rather than discarding whatever the user has typed.
     pub(super) fn dispatch_edit_glossary(&mut self, ctx: &egui::Context) {
         if matches!(self.app_state, super::AppState::ShowingGlossary { .. }) {
-            super::pure::reset_focus_loss_latch(&mut self.has_been_focused);
-            self.set_window_visible(ctx, true);
-            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            self.bring_to_front(ctx);
             crate::platform::current().activate_app();
             return;
         }
@@ -27,9 +25,7 @@ impl super::ClipApp {
         let model = self.build_glossary_model();
 
         self.app_state = super::AppState::ShowingGlossary { model };
-        super::pure::reset_focus_loss_latch(&mut self.has_been_focused);
-        self.set_window_visible(ctx, true);
-        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        self.bring_to_front(ctx);
         crate::platform::current().activate_app();
     }
 

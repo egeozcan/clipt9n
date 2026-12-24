@@ -151,7 +151,7 @@ impl Output {
     }
 }
 
-/// The shortcut of one action.
+/// The shortcut of one action, or of `[screen]`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ActionHotkey {
@@ -164,6 +164,16 @@ pub struct ActionHotkey {
 }
 
 impl ActionHotkey {
+    /// What the card of `[screen]` starts with.
+    pub fn for_screen() -> Self {
+        Self {
+            modifier: "cmd".into(),
+            option: true,
+            shift: true,
+            key: "T".into(),
+        }
+    }
+
     pub fn display(&self) -> String {
         crate::config::hotkey_combo_display(&self.modifier, self.option, self.shift, &self.key)
     }
@@ -493,11 +503,26 @@ impl<T> Item<T> {
     }
 }
 
+/// `[screen]`: translating from the screen. It is in this file because an
+/// older version refuses to start with a name it doesn't know in config.toml.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Screen {
+    /// `None` is off, as without the table.
+    hotkey: Option<ActionHotkey>,
+    /// Names this version doesn't know: kept and written back.
+    extra: toml::Table,
+}
+
+/// What `[screen]` is called where shortcuts are compared, and on its card.
+pub const SCREEN_NAME: &str = "Translate from the screen";
+
 /// The whole list, and the extra connections its actions use.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Actions {
     pub rows: Vec<Item<Entry>>,
     pub connections: Vec<Item<ProviderConfig>>,
+    /// Only if there is something in it.
+    screen: Option<Item<Screen>>,
     /// Top-level names this version doesn't know: kept and written back.
     extra: toml::Table,
 }
@@ -655,6 +680,48 @@ impl Actions {
             .iter()
             .filter_map(Item::ok)
             .find(|entry| entry.id == id)
+    }
+
+    /// The shortcut of `[screen]`, also one that can't be used.
+    pub fn screen_hotkey(&self) -> Option<&ActionHotkey> {
+        self.screen.as_ref()?.ok()?.hotkey.as_ref()
+    }
+
+    pub fn usable_screen_hotkey(&self) -> Option<&ActionHotkey> {
+        self.screen_hotkey().filter(|h| h.problem().is_none())
+    }
+
+    /// The usable one, for comparing it with others.
+    pub fn screen_binding(&self) -> Option<crate::config::NamedBinding> {
+        let hotkey = self.usable_screen_hotkey()?;
+        Some(crate::config::NamedBinding {
+            name: SCREEN_NAME.into(),
+            display: hotkey.display(),
+            native: hotkey.native(),
+        })
+    }
+
+    /// Why the shortcut of `[screen]` is off although something is there.
+    pub fn screen_problem(&self) -> Option<String> {
+        match self.screen.as_ref()? {
+            Item::Ok(screen) => screen.hotkey.as_ref()?.problem(),
+            Item::Broken { why, .. } => Some(why.clone()),
+        }
+    }
+
+    /// Turn the shortcut of `[screen]` on or off, also one in the file that
+    /// can't be read.
+    pub fn set_screen_hotkey(&mut self, hotkey: Option<ActionHotkey>) {
+        let mut extra = match self.screen.take() {
+            Some(Item::Ok(screen)) => screen.extra,
+            Some(Item::Broken {
+                raw: toml::Value::Table(table),
+                ..
+            }) => table,
+            _ => toml::Table::new(),
+        };
+        extra.remove("hotkey");
+        self.screen = Screen { hotkey, extra }.if_any().map(Item::Ok);
     }
 
     /// The usable connection of this provider type.
@@ -1214,6 +1281,7 @@ impl Actions {
         if raw_rows.is_empty() {
             return Err("there is no [[action]] in it".into());
         }
+        let raw_screen = table.remove("screen");
         let mut rows: Vec<Item<Entry>> = Vec::new();
         for raw in raw_rows {
             let item = match parse_entry(&raw) {
@@ -1233,6 +1301,7 @@ impl Actions {
         Ok(Self {
             rows,
             connections: parse_connections(raw_connections, dir, cfg),
+            screen: raw_screen.and_then(parse_screen),
             extra: table,
         })
     }
@@ -1285,9 +1354,18 @@ impl Actions {
             action: Vec<Row<'a>>,
             #[serde(skip_serializing_if = "Vec::is_empty")]
             connection: Vec<toml::Value>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            screen: Option<toml::Value>,
             #[serde(flatten)]
             extra: &'a toml::Table,
         }
+        let failed =
+            |e: toml::ser::Error| TranslateError::Config(format!("writing actions.toml: {e}"));
+        let screen = match &self.screen {
+            Some(Item::Ok(screen)) => Some(screen.to_value().map_err(failed)?),
+            Some(Item::Broken { raw, .. }) => Some(raw.clone()),
+            None => None,
+        };
         let file = File {
             action: self
                 .rows
@@ -1305,10 +1383,10 @@ impl Actions {
                     Item::Broken { raw, .. } => raw.clone(),
                 })
                 .collect(),
+            screen,
             extra: &self.extra,
         };
-        toml::to_string_pretty(&file)
-            .map_err(|e| TranslateError::Config(format!("writing actions.toml: {e}")))
+        toml::to_string_pretty(&file).map_err(failed)
     }
 
     /// Write the list, but only over the version `baseline` describes.
@@ -1493,6 +1571,42 @@ fn parse_entry(raw: &toml::Value) -> Result<Entry, String> {
     match entry.problem() {
         Some(why) => Err(why),
         None => Ok(entry),
+    }
+}
+
+impl Screen {
+    fn if_any(self) -> Option<Self> {
+        (self.hotkey.is_some() || !self.extra.is_empty()).then_some(self)
+    }
+
+    fn to_value(&self) -> Result<toml::Value, toml::ser::Error> {
+        let mut table = self.extra.clone();
+        if let Some(hotkey) = &self.hotkey {
+            table.insert("hotkey".into(), toml::Value::try_from(hotkey)?);
+        }
+        Ok(toml::Value::Table(table))
+    }
+}
+
+/// `[screen]`. A mistake in it switches off only its shortcut.
+fn parse_screen(raw: toml::Value) -> Option<Item<Screen>> {
+    let Some(table) = raw.as_table() else {
+        let why = "\"screen\" must be written as [screen].".into();
+        return Some(Item::Broken { raw, why });
+    };
+    let mut extra = table.clone();
+    match extra.remove("hotkey").map(ActionHotkey::deserialize) {
+        Some(Err(e)) => {
+            let why = format!(
+                "The shortcut in actions.toml can't be read: {}.",
+                e.message().trim().trim_end_matches('.')
+            );
+            Some(Item::Broken { raw, why })
+        }
+        read => {
+            let hotkey = read.and_then(Result::ok);
+            Screen { hotkey, extra }.if_any().map(Item::Ok)
+        }
     }
 }
 
@@ -2722,6 +2836,73 @@ glossary = false
             loaded.problem.unwrap().message(),
             "actions.toml: \"acton\" is unknown and was ignored."
         );
+    }
+
+    #[test]
+    fn the_shortcut_for_the_screen_is_off_without_a_table_and_goes_round() {
+        let keys = |list: &Actions| list.usable_screen_hotkey().map(ActionHotkey::display);
+        assert_eq!(keys(&parse(ONE)), None);
+        assert_eq!(parse(&format!("{ONE}[screen]\n")), parse(ONE));
+
+        let text = "[screen]\nsince = 2026-01-01\n\
+                    hotkey = { modifier = \"cmd\", option = true, shift = true, key = \"T\" }\n";
+        let mut list = parse(&format!("{ONE}{text}"));
+        let on = ActionHotkey::for_screen();
+        assert_eq!(keys(&list), Some(on.display()));
+        assert_eq!(list.screen_problem(), None);
+        assert_eq!(parse(&list.to_toml().unwrap()), list);
+
+        // Off: what this version doesn't know stays.
+        list.set_screen_hotkey(None);
+        let off = list.to_toml().unwrap();
+        assert!(!off.contains("hotkey"), "{off}");
+        assert!(off.contains("since = 2026-01-01"), "{off}");
+        list.set_screen_hotkey(Some(on.clone()));
+        assert_eq!(list, parse(&format!("{ONE}{text}")));
+
+        let mut plain = parse(ONE);
+        plain.set_screen_hotkey(Some(on));
+        assert_eq!(parse(&plain.to_toml().unwrap()), plain);
+        plain.set_screen_hotkey(None);
+        assert_eq!(plain, parse(ONE), "no table is left");
+    }
+
+    #[test]
+    fn a_mistake_in_the_table_for_the_screen_switches_off_only_its_shortcut() {
+        let hotkey = |keys: &str| format!("{ONE}[screen]\nhotkey = {keys}\n");
+        for (text, why) in [
+            (
+                format!("screen = 5\n{ONE}"),
+                "\"screen\" must be written as [screen].",
+            ),
+            (
+                format!("{ONE}[[screen]]\n"),
+                "\"screen\" must be written as [screen].",
+            ),
+            (
+                hotkey("\"cmd+t\""),
+                "The shortcut in actions.toml can't be read: invalid type: string \"cmd+t\", \
+                 expected struct ActionHotkey.",
+            ),
+            (
+                hotkey("{ modifier = \"cmd\" }"),
+                "The shortcut in actions.toml can't be read: missing field `key`.",
+            ),
+            (
+                hotkey("{ modifier = \"cmd\", option = true, key = \"F5\" }"),
+                "The shortcut key \"F5\" is not a single letter A–Z.",
+            ),
+        ] {
+            let mut list = parse(&text);
+            assert_eq!(ids(&list), ["rewrite"], "{text}");
+            assert_eq!(list.screen_problem().as_deref(), Some(why), "{text}");
+            assert_eq!(list.usable_screen_hotkey(), None);
+            // Kept as it is until it is set again.
+            assert_eq!(parse(&list.to_toml().unwrap()), list, "{text}");
+            list.set_screen_hotkey(Some(ActionHotkey::for_screen()));
+            assert_eq!(list.screen_problem(), None);
+            assert!(parse(&list.to_toml().unwrap()).screen_binding().is_some());
+        }
     }
 
     #[test]

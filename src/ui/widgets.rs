@@ -1162,6 +1162,12 @@ fn tone_colors(p: &Palette, tone: Tone) -> (Color32, Color32) {
     }
 }
 
+/// Width of a [`pill`].
+pub fn pill_width(ui: &Ui, label: &str) -> f32 {
+    let font = theme::strong_font(ui.ctx(), size::CAPTION);
+    layout(ui, label, font, Color32::PLACEHOLDER).size().x + 2.0 * space::S + 2.0
+}
+
 /// What a [`banner`] is painted on.
 pub fn banner_fill(ui: &Ui, tone: Tone) -> Color32 {
     tone_colors(theme::palette(ui), tone).0

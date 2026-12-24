@@ -325,6 +325,7 @@ impl super::ClipApp {
         self.prompt_model.actions = self.actions.rows_for_picker(&self.cfg);
         self.prompt_model.list_notice = self.actions_problem.as_ref().map(|p| p.message());
         self.prompt_model.last_slot = self.last_row();
+        self.prompt_model.screen_hint &= self.actions.screen_hotkey().is_none();
     }
 
     /// Number of the picker's row for action `id`.

@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- **Translate from the screen.** Choose **Translate from screen…** in the menu
+  bar and drag over text that can't be selected, for example in a picture, a
+  video or a dialog. The text is read on your device and opens in the picker,
+  where you can check and edit it before anything is sent. The picture never
+  leaves your device and isn't kept. macOS asks for a permission; Linux needs
+  Tesseract and a screenshot tool. A shortcut for it can be turned on in
+  Settings › Hotkeys.
+- It can miss text or misread a number without saying so, so compare before you
+  send something important.
+- On Windows, reading from the screen has only been tested automatically so
+  far. Please report problems.
 - **Long texts and a warning for obvious damage.** Texts of more than about
   5,000 characters are sent in parts. The progress window shows how far it is,
   and the question before a large text how many requests it takes. If a part

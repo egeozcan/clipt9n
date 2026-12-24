@@ -10,7 +10,9 @@ use egui::{
 };
 
 use super::{field_width, note, request_leave, Form, SettingsModel, SettingsOutcome, FIELD_MAX};
-use crate::actions::{self, Actions, Does, Entry, Item, Loaded, Output, Problem, PROVISIONAL};
+use crate::actions::{
+    self, ActionHotkey, Actions, Does, Entry, Item, Loaded, Output, Problem, PROVISIONAL,
+};
 use crate::app::atomic::FileBaseline;
 use crate::config::{Config, ConnectionId, NativeCombo};
 use crate::hotkeys::Taken;
@@ -20,7 +22,7 @@ use crate::ui::theme::{self, size, space, text, RADIUS_CARD, RADIUS_CONTROL};
 use crate::ui::widgets::{self, Icon, Kind, Tone};
 
 mod connections;
-mod shortcut;
+pub(super) mod shortcut;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Focus {
@@ -32,6 +34,8 @@ enum Focus {
     /// The shortcut of an action, and the letter in it.
     Shortcut(u64),
     Letter(u64),
+    /// The card on the Hotkeys page.
+    Screen,
     /// The first field to fill in the open row.
     Fields,
     Undo,
@@ -69,6 +73,8 @@ pub struct ActionsForm {
     pub no_shortcuts: bool,
     /// The form stayed open after a Save because of a refused shortcut.
     just_saved: bool,
+    /// The keys on the card of `[screen]` while it is off.
+    screen_keys: ActionHotkey,
     /// Identity of each row while the form is open: focus, the open row
     /// and the undo history of its fields follow it when it moves.
     keys: Vec<u64>,
@@ -105,7 +111,9 @@ impl ActionsForm {
             .problem
             .as_ref()
             .and_then(|problem| problem.file_conflict(loaded.baseline));
+        let screen_keys = loaded.actions.screen_hotkey().cloned();
         Self {
+            screen_keys: screen_keys.unwrap_or_else(ActionHotkey::for_screen),
             original: loaded.actions.clone(),
             keys_of: loaded.actions.clone(),
             list: loaded.actions,
@@ -194,33 +202,41 @@ impl ActionsForm {
         self.problem_at(cfg).map(|(_, why)| why)
     }
 
-    /// The same, unless the fields it is about are open and say it.
+    /// The same, unless the fields it is about are open on this page and
+    /// say it.
     pub(super) fn problem_out_of_sight(&self, cfg: &Config) -> Option<String> {
-        self.problem_at(cfg)
-            .filter(|(key, _)| {
-                let shown = self.open == Some(*key) || self.open_with_connection(*key);
-                !shown
-            })
-            .map(|(_, why)| why)
+        match self.problem_at(cfg)? {
+            (None, why) => Some(format!("{why} Fix it on the Hotkeys page.")),
+            (Some(key), why) => {
+                let shown = self.open == Some(key) || self.open_with_connection(key);
+                (!shown).then_some(why)
+            }
+        }
     }
 
-    /// The same for another page, with where to go. Two shortcuts with the
-    /// same keys can be told apart `on_hotkeys` as well.
+    /// The same for another page, with where to go. The Hotkeys page has a
+    /// card of its own for the screen, and two shortcuts with the same keys
+    /// can be told apart there as well.
     pub(super) fn problem_elsewhere(&self, cfg: &Config, on_hotkeys: bool) -> Option<String> {
-        let why = self.first_problem(cfg)?;
-        let here = on_hotkeys && self.incomplete(cfg).is_none();
-        Some(if here {
-            why
-        } else {
-            format!("{why} Fix it on the Actions page.")
-        })
+        let (row, why) = self.problem_at(cfg)?;
+        let page = match row {
+            None if on_hotkeys => return None,
+            None => "Hotkeys",
+            Some(_) if on_hotkeys && self.incomplete(cfg).is_none() => return Some(why),
+            Some(_) => "Actions",
+        };
+        Some(format!("{why} Fix it on the {page} page."))
     }
 
-    fn problem_at(&self, cfg: &Config) -> Option<(u64, String)> {
-        self.incomplete(cfg).or_else(|| self.shortcut_conflict(cfg))
+    /// With the row it is about, or none for the card of `[screen]`.
+    fn problem_at(&self, cfg: &Config) -> Option<(Option<u64>, String)> {
+        self.incomplete(cfg)
+            .map(|(key, why)| (Some(key), why))
+            .or_else(|| self.invalid_screen_shortcut().map(|why| (None, why)))
+            .or_else(|| self.shortcut_conflict(cfg))
     }
 
-    /// The first field that has to be filled in.
+    /// The first field on this page that has to be filled in.
     fn incomplete(&self, cfg: &Config) -> Option<(u64, String)> {
         let mut rows = self.list.rows.iter().zip(&self.keys);
         let incomplete = rows.find_map(|(row, key)| {
@@ -381,6 +397,18 @@ impl ActionsForm {
     }
 }
 
+/// The shortcuts of the Hotkeys page, for those that come after them.
+pub(super) fn taken(model: &SettingsModel) -> Taken {
+    let live = match &model.running {
+        Some(running) => &running.hotkeys,
+        None => &model.original.hotkey,
+    };
+    Taken {
+        live: live.bindings(),
+        saved: model.cfg.hotkey.bindings(),
+    }
+}
+
 /// What a click on the page changes, once its rows are drawn.
 enum Change {
     Toggle(u64),
@@ -420,17 +448,9 @@ pub(super) fn draw(
 ) {
     let mut change = None;
     let cfg = &model.config_as_saved();
-    let live = match &model.running {
-        Some(running) => &running.hotkeys,
-        None => &model.original.hotkey,
-    };
-    let taken = Taken {
-        live: live.bindings(),
-        saved: cfg.hotkey.bindings(),
-    };
     let page = Page {
         cfg,
-        shortcuts: model.actions.shortcut_notes(cfg, &taken),
+        shortcuts: model.actions.shortcut_notes(cfg, &taken(model)),
     };
     draw_problem(ui, model, outcome);
     connections::draw_missing(ui, &model.actions, cfg, &mut change);

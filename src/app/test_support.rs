@@ -14,6 +14,7 @@ use super::AppState;
 use crate::desktop_io::SelectionCheck;
 use crate::hotkeys::HotkeyEvent;
 use crate::platform::{Gestures, NativeWrite, SelectionRead};
+use crate::screen_text::{ReadControl, ReadRequest, ScreenAccess, ScreenReader, ScreenText};
 
 struct NoopProvider;
 
@@ -435,6 +436,97 @@ impl crate::desktop_io::DesktopIo for FakeDesktopIo {
     }
 }
 
+/// What a [`FakeReader`] answers, and what it was asked.
+#[derive(Default)]
+pub(super) struct FakeScreen {
+    /// macOS without the permission.
+    pub(super) no_access: bool,
+    /// Outcomes of the next readings. Without one, the user is still choosing
+    /// the area until the reading is cancelled.
+    pub(super) results:
+        std::collections::VecDeque<Result<ScreenText, crate::screen_text::ScreenTextError>>,
+    pub(super) requests: Vec<ReadRequest>,
+    /// Readings that were cancelled while the user was choosing.
+    pub(super) stopped: usize,
+    pub(super) asked_for_access: usize,
+    pub(super) opened_languages: usize,
+    /// The window in front, if the system tells.
+    pub(super) front: Option<u64>,
+    /// Keys are down that our window doesn't know of.
+    pub(super) keys_down: bool,
+    /// What was last asked for our window; at first it gets the focus.
+    pub(super) shown_without_focus: bool,
+    /// How often our visible window was given the focus.
+    pub(super) took_focus: usize,
+    /// Whether our window is in front, whatever the frames say.
+    pub(super) in_front: Option<bool>,
+}
+
+#[derive(Clone, Default)]
+pub(super) struct FakeReader(pub(super) Arc<Mutex<FakeScreen>>);
+
+impl ScreenReader for FakeReader {
+    fn access(&self) -> ScreenAccess {
+        if self.0.lock().unwrap().no_access {
+            ScreenAccess::Missing
+        } else {
+            ScreenAccess::Allowed
+        }
+    }
+
+    fn request_access(&self) {
+        self.0.lock().unwrap().asked_for_access += 1;
+    }
+
+    fn open_language_settings(&self) -> Result<(), crate::error::TranslateError> {
+        self.0.lock().unwrap().opened_languages += 1;
+        Ok(())
+    }
+
+    fn front_window(&self) -> Option<u64> {
+        self.0.lock().unwrap().front
+    }
+
+    fn wants_focus(&self, wants: bool) {
+        self.0.lock().unwrap().shown_without_focus = !wants;
+    }
+
+    fn take_focus(&self) {
+        self.0.lock().unwrap().took_focus += 1;
+    }
+
+    fn is_in_front(&self) -> Option<bool> {
+        self.0.lock().unwrap().in_front
+    }
+
+    fn keys_released(&self) -> bool {
+        !self.0.lock().unwrap().keys_down
+    }
+
+    fn read(
+        &self,
+        request: &ReadRequest,
+        control: &ReadControl,
+    ) -> Result<ScreenText, crate::screen_text::ScreenTextError> {
+        let next = {
+            let mut fake = self.0.lock().unwrap();
+            fake.requests.push(request.clone());
+            fake.results.pop_front()
+        };
+        if let Some(result) = next {
+            if result != Err(crate::screen_text::ScreenTextError::Cancelled) {
+                control.captured();
+            }
+            return result;
+        }
+        while !control.is_cancelled() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        self.0.lock().unwrap().stopped += 1;
+        Err(crate::screen_text::ScreenTextError::Cancelled)
+    }
+}
+
 /// `test_app` with a [`FakeDesktop`] installed; returns the shared handle.
 pub(super) fn test_app_with_desktop(
     glossary_path: PathBuf,
@@ -489,6 +581,8 @@ pub(super) fn test_app(glossary_path: PathBuf) -> super::ClipApp {
         history: None,
         history_disabled: Arc::new(std::sync::atomic::AtomicBool::new(true)),
         startup_hotkeys: crate::config::HotkeyConfig::default(),
+        // Never the real screen in tests.
+        screen: super::screen::ScreenState::new(Arc::new(FakeReader::default())),
         action_hotkeys: Default::default(),
         history_warned: std::sync::atomic::AtomicBool::new(false),
         secrets: Box::new(crate::secrets::EnvSecrets::new("CLIPT9N_TEST_KEY")),
@@ -535,6 +629,7 @@ pub(super) fn test_app(glossary_path: PathBuf) -> super::ClipApp {
         paste_hinted: std::collections::HashSet::new(),
         source_mark: super::held::ClipboardMark::default(),
         key_arming: super::keys::KeyArming::default(),
+        key_rest: None,
         pending_commands: Vec::new(),
         input_view: None,
         last_focus: super::keys::FocusKind::Other,

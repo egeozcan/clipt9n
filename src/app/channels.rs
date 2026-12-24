@@ -6,7 +6,6 @@ use crate::platform::Platform;
 
 use global_hotkey::HotKeyState;
 
-use super::pure;
 use super::AppState;
 use crate::error::TranslateError;
 use crate::hotkeys::HotkeyEvent;
@@ -19,6 +18,8 @@ pub(super) enum HotkeyAction {
     History,
     Selection,
     Replace,
+    /// Translating from the screen.
+    Screen,
     /// The shortcut of an action, by the id of the registration.
     Action(u32),
     Unknown(u32),
@@ -30,6 +31,7 @@ struct HotkeyIds {
     history: Option<u32>,
     selection: Option<u32>,
     replace: Option<u32>,
+    screen: Option<u32>,
     actions: Vec<u32>,
 }
 
@@ -43,6 +45,8 @@ impl HotkeyIds {
             HotkeyAction::Selection
         } else if self.replace == Some(id) {
             HotkeyAction::Replace
+        } else if self.screen == Some(id) {
+            HotkeyAction::Screen
         } else if self.actions.contains(&id) {
             HotkeyAction::Action(id)
         } else {
@@ -60,6 +64,7 @@ impl super::ClipApp {
         while let Ok(outcome) = self.result_rx.try_recv() {
             self.handle_translation_done(outcome, ctx);
         }
+        self.follow_screen_read(ctx, std::time::Instant::now());
         // Glossary reload requests (SIGHUP, tray menu in M7)
         let mut reload_requested = false;
         while self.glossary_reload_rx.try_recv().is_ok() {
@@ -86,11 +91,14 @@ impl super::ClipApp {
             tracing::info!("shortcut ignored: the key is still held for another one");
             return;
         }
+        self.screen.shortcut_used(at);
         let action = self.hotkey_ids().action(event.id);
         // Pressed while the app was reading a selection: by now another
         // window may be in front, whose text nobody meant.
         let reads = match action {
             HotkeyAction::Selection | HotkeyAction::Replace | HotkeyAction::Action(_) => true,
+            // Nothing is read before the user drags over it.
+            HotkeyAction::Screen => false,
             HotkeyAction::Prompt | HotkeyAction::History | HotkeyAction::Unknown(_) => false,
         };
         if reads && self.captured_at.is_some_and(|end| at < end) {
@@ -115,6 +123,7 @@ impl super::ClipApp {
 
     fn on_hotkey_released(&mut self, id: u32, at: Instant) {
         self.held_shortcut.released(id);
+        self.screen.shortcut_used(at);
         self.key_arming.late_focus.shortcut_released(at);
         if let Some(letter) = self.letter_of(self.hotkey_ids().action(id)) {
             self.key_arming.release_letter(letter);
@@ -127,6 +136,7 @@ impl super::ClipApp {
             history: self.history_hotkey_id,
             selection: self.selection_hotkey_id,
             replace: self.replace_hotkey_id,
+            screen: self.action_hotkeys.screen(),
             actions: self.action_hotkeys.ids(),
         }
     }
@@ -136,17 +146,25 @@ impl super::ClipApp {
     /// only from Idle and anything already open is focused.
     pub(super) fn on_hotkey(&mut self, ctx: &egui::Context, action: HotkeyAction) {
         match action {
-            HotkeyAction::Prompt => self.summon(ctx, |app| app.show_window(ctx)),
+            HotkeyAction::Prompt => self.summon_picker(ctx),
             // No gate here: `summon_history` owns it, so the tray
             // menu and this path can't drift apart.
-            HotkeyAction::History => self.summon_history(ctx),
-            HotkeyAction::Selection => self.summon(ctx, |app| app.show_window_from_selection(ctx)),
-            HotkeyAction::Replace => {
-                if matches!(self.app_state, AppState::Idle) {
-                    self.replace_selection_inline(ctx);
-                }
+            HotkeyAction::History => {
+                self.stop_screen_read();
+                self.summon_history(ctx);
             }
-            HotkeyAction::Action(hotkey) => self.run_action_shortcut(ctx, hotkey),
+            HotkeyAction::Selection => self.past_screen_text(ctx, |app| {
+                app.summon(ctx, |app| app.show_window_from_selection(ctx));
+            }),
+            HotkeyAction::Replace => self.past_screen_text(ctx, |app| {
+                if matches!(app.app_state, AppState::Idle) {
+                    app.replace_selection_inline(ctx);
+                }
+            }),
+            HotkeyAction::Screen => self.translate_from_screen(ctx, true),
+            HotkeyAction::Action(hotkey) => {
+                self.past_screen_text(ctx, |app| app.run_action_shortcut(ctx, hotkey));
+            }
             HotkeyAction::Unknown(event_id) => {
                 tracing::debug!(event_id, "ignoring hotkey event from unregistered ID");
             }
@@ -167,12 +185,13 @@ impl super::ClipApp {
         }
     }
 
-    fn letter_of(&self, action: HotkeyAction) -> Option<egui::Key> {
+    pub(super) fn letter_of(&self, action: HotkeyAction) -> Option<egui::Key> {
         let shortcuts = &self.startup_hotkeys;
         let letter = match action {
             HotkeyAction::Prompt => &shortcuts.key,
             HotkeyAction::History => &shortcuts.history.key,
             HotkeyAction::Selection => &shortcuts.selection.key,
+            HotkeyAction::Screen => &self.actions.usable_screen_hotkey()?.key,
             HotkeyAction::Action(hotkey) => {
                 let entry = self.actions.entry(self.action_hotkeys.action(hotkey)?)?;
                 &entry.usable_hotkey()?.key
@@ -269,9 +288,13 @@ impl super::ClipApp {
             // Tray not active; silently discard.
             return;
         }
+        if id != crate::tray::ID_TRANSLATE {
+            self.stop_screen_read();
+        }
         match id.as_str() {
-            // Same gate as the hotkey path (`summon`).
-            crate::tray::ID_TRANSLATE => self.summon(ctx, |app| app.show_window(ctx)),
+            // Same gate as the hotkey path.
+            crate::tray::ID_TRANSLATE => self.summon_picker(ctx),
+            crate::tray::ID_SCREEN => self.translate_from_screen(ctx, false),
             crate::tray::ID_HISTORY => self.summon_history(ctx),
             crate::tray::ID_GLOSSARY_EDIT => self.dispatch_edit_glossary(ctx),
             crate::tray::ID_GLOSSARY_OPEN => self.dispatch_open_glossary(),
@@ -344,9 +367,7 @@ impl super::ClipApp {
         // the window has no Dock icon to click, so the tray menu's
         // "Re-run setup wizard" item is the only re-focus path.
         if matches!(self.app_state, AppState::SetupWizard { .. }) {
-            pure::reset_focus_loss_latch(&mut self.has_been_focused);
-            self.set_window_visible(ctx, true);
-            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            self.bring_to_front(ctx);
             crate::platform::current().activate_app();
             return;
         }
@@ -364,9 +385,7 @@ impl super::ClipApp {
         let mut model = self.rerun_setup_model(keychain_available);
         super::setup::seed_setup_verification(&mut self.setup_verification_gen, &mut model);
         self.app_state = AppState::SetupWizard { model };
-        pure::reset_focus_loss_latch(&mut self.has_been_focused);
-        self.set_window_visible(ctx, true);
-        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        self.bring_to_front(ctx);
         crate::platform::current().activate_app();
     }
 }
@@ -439,10 +458,11 @@ mod tests {
             history: Some(11),
             selection: Some(12),
             replace: Some(13),
+            screen: Some(16),
             actions: vec![13, 14],
         };
         assert_eq!(
-            [10, 11, 12, 13, 14, 15].map(|id| ids.action(id)),
+            [10, 11, 12, 13, 14, 15, 16].map(|id| ids.action(id)),
             [
                 HotkeyAction::Prompt,
                 HotkeyAction::History,
@@ -450,6 +470,7 @@ mod tests {
                 HotkeyAction::Replace,
                 HotkeyAction::Action(14),
                 HotkeyAction::Unknown(15),
+                HotkeyAction::Screen,
             ]
         );
     }
