@@ -15,6 +15,8 @@ use crate::scan::{digit, is_cjk, is_word, line_ranges};
 use crate::spans::{self, Often};
 use crate::translator::Action;
 
+pub(crate) mod solved;
+
 /// How much of a result can be compared with its source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Level {
