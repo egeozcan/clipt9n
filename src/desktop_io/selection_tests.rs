@@ -488,6 +488,16 @@ fn a_live_selection_is_replaced_without_the_clipboard_where_the_app_allows_it() 
 }
 
 #[test]
+fn an_app_that_says_nothing_is_selected_is_asked_by_copying() {
+    let desk = desk();
+    *desk.read.borrow_mut() = SelectionRead::Empty;
+    let snapshot = desk.capture(CapturePurpose::Replace).unwrap();
+    assert_eq!(snapshot.selected_text, SOURCE);
+    assert_eq!(snapshot.target.recheck, Recheck::Copy);
+    assert_eq!(desk.count("ctrl+c"), 1);
+}
+
+#[test]
 fn a_live_selection_of_white_space_is_no_text() {
     let desk = desk();
     desk.selects(live(" \n"));
@@ -853,6 +863,7 @@ fn a_native_check_needs_the_same_text_at_the_same_place() {
     };
     assert_eq!(check(text(elsewhere)), SelectionCheck::Different);
     assert_eq!(check(text(highlighted(SOURCE))), SelectionCheck::Different);
+    assert_eq!(check(SelectionRead::Empty), SelectionCheck::Different);
     assert_eq!(check(SelectionRead::Unavailable), SelectionCheck::Different);
     assert_eq!(check(SelectionRead::Protected), SelectionCheck::Different);
 }
@@ -942,12 +953,9 @@ fn after_a_paste_the_os_says_whether_the_text_is_gone() {
         assert_eq!(desk.count("ctrl+c"), 0, "a copy could overtake the paste");
         outcome
     };
-    let caret = NativeSelection {
-        range: Some((15, 0)),
-        ..live("")
-    };
+    assert_eq!(outcome(SelectionRead::Empty), PasteDisposition::Confirmed);
     assert_eq!(
-        outcome(SelectionRead::Text(caret)),
+        outcome(SelectionRead::Text(live("something else"))),
         PasteDisposition::Confirmed
     );
     assert_eq!(

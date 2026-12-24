@@ -7,7 +7,7 @@
 //! captured source. Whatever can't be established counts as "no".
 
 use std::borrow::Cow;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::error::TranslateError;
 use crate::platform::{
@@ -546,7 +546,9 @@ pub(crate) fn capture_with<C: DesktopClipboard, P: Platform + ?Sized>(
         SelectionRead::Text(highlighted) => {
             capture_by_copy(copy, platform, purpose, Some(highlighted.text))
         }
-        SelectionRead::Unavailable => capture_by_copy(copy, platform, purpose, None),
+        SelectionRead::Empty | SelectionRead::Unavailable => {
+            capture_by_copy(copy, platform, purpose, None)
+        }
     };
     let captured = captured.map_err(|error| match error {
         TranslateError::EmptyOrNonTextClipboard => TranslateError::NoSelectedText,
@@ -796,6 +798,8 @@ pub(crate) fn write_selection_with<P: Platform + ?Sized>(
 /// How long an app may take to act on a paste, and how often to look.
 const PASTE_SETTLES: Duration = Duration::from_millis(300);
 const PASTE_SETTLES_POLL: Duration = Duration::from_millis(25);
+/// An app that is slow to answer doesn't get all those looks.
+const PASTE_ANSWER_LIMIT: Duration = Duration::from_secs(1);
 
 /// What became of a paste that was sent. Only the OS is asked: another
 /// synthetic copy could overtake a slow paste. An app that doesn't answer
@@ -809,6 +813,7 @@ fn paste_outcome<P: Platform + ?Sized>(
     let Recheck::Native { range } = target.recheck else {
         return PasteDisposition::Pasted;
     };
+    let started = Instant::now();
     let mut outcome = PasteDisposition::Pasted;
     let polls = PASTE_SETTLES.as_millis() / PASTE_SETTLES_POLL.as_millis();
     for _ in 0..polls {
@@ -821,13 +826,15 @@ fn paste_outcome<P: Platform + ?Sized>(
                     PasteDisposition::Confirmed
                 }
             }
+            // It had the source selected before.
+            SelectionRead::Empty => PasteDisposition::Confirmed,
             _ => PasteDisposition::Pasted,
         };
         if platform.active_destination_identity() != target.identity {
             // Whatever was read may belong to another app.
             return PasteDisposition::Pasted;
         }
-        if outcome == PasteDisposition::Confirmed {
+        if outcome == PasteDisposition::Confirmed || started.elapsed() > PASTE_ANSWER_LIMIT {
             break;
         }
     }

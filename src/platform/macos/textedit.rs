@@ -1,0 +1,164 @@
+//! Reading and replacing in a real app: TextEdit.
+//!
+//! It takes over the desktop, so it runs only with
+//! `CLIPT9N_DESKTOP_TESTS=1`, and only if the test process has the
+//! Accessibility permission. It says which of these happened.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{Duration, Instant};
+
+use super::{ax, is_process_trusted, post_cmd, MacOsPlatform};
+use crate::desktop_io::{
+    CapturePurpose, DesktopIo, PasteDisposition, SelectionCheck, SystemDesktopIo,
+};
+use crate::platform::{NativeSelection, NativeWrite, Platform, SelectionRead};
+use crate::state::SelectionMode;
+
+const KEY_Z: u16 = 0x06;
+const COPY_DELAY: Duration = Duration::from_millis(500);
+
+const BEFORE: &str = "Hallo 🌍, Guten Morgen!\nZweite Zeile\n";
+const AFTER: &str = "Hallo 🌍, Good morning!\nZweite Zeile\n";
+/// "Guten Morgen" in UTF-16 units.
+const WORDS: (usize, usize) = (10, 12);
+
+/// Also a notice in the summary of a GitHub workflow, which wants it at the
+/// start of a line.
+fn say(what: &str) {
+    println!("\n::notice title=TextEdit::TEXTEDIT: {what}");
+}
+
+fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !done() {
+        assert!(Instant::now() < deadline, "never happened: {what}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+fn textedit_processes() -> Vec<String> {
+    let found = Command::new("pgrep").args(["-x", "TextEdit"]).output();
+    let found = String::from_utf8(found.expect("pgrep").stdout).unwrap();
+    found.lines().map(str::to_string).collect()
+}
+
+/// The document, and TextEdit if it wasn't running before.
+struct Document {
+    path: PathBuf,
+    running_before: Vec<String>,
+}
+
+impl Document {
+    fn open(path: &Path) -> Self {
+        std::fs::write(path, BEFORE).unwrap();
+        let document = Self {
+            path: path.into(),
+            running_before: textedit_processes(),
+        };
+        let status = Command::new("open")
+            .args(["-a", "TextEdit"])
+            .arg(path)
+            .status();
+        assert!(status.expect("open").success());
+        document
+    }
+}
+
+impl Drop for Document {
+    fn drop(&mut self) {
+        for pid in textedit_processes() {
+            if !self.running_before.contains(&pid) {
+                let _ = Command::new("kill").arg(pid).status();
+            }
+        }
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+fn select_words() {
+    assert!(ax::test_support::select(WORDS.0, WORDS.1), "selecting");
+}
+
+fn shows(text: &str) -> bool {
+    ax::test_support::whole_text().as_deref() == Some(text)
+}
+
+#[test]
+fn textedit_is_read_and_replaced_in_place_and_by_pasting() {
+    if std::env::var("CLIPT9N_DESKTOP_TESTS").as_deref() != Ok("1") {
+        println!("TEXTEDIT: SKIPPED, CLIPT9N_DESKTOP_TESTS is not 1");
+        return;
+    }
+    if !is_process_trusted() {
+        say("SKIPPED, no Accessibility permission");
+        return;
+    }
+    let name = format!("clipt9n-textedit-{}.txt", std::process::id());
+    let _document = Document::open(&std::env::temp_dir().join(name));
+    wait_until("the document has the focus", || shows(BEFORE));
+
+    // In place, without the clipboard.
+    let platform = MacOsPlatform;
+    let revision = platform.clipboard_revision();
+    select_words();
+    let expected = SelectionRead::Text(NativeSelection {
+        text: "Guten Morgen".into(),
+        range: Some(WORDS),
+        focused: true,
+        writable: true,
+        web: false,
+    });
+    wait_until("the selection is read", || {
+        platform.read_selection() == expected
+    });
+    let target = platform.active_destination_identity().expect("a focus");
+    assert_eq!(
+        platform.write_selection(&target, "Guten Abend", "Good evening"),
+        NativeWrite::NotWritten,
+        "another text is selected"
+    );
+    assert_eq!(
+        platform.write_selection(&target, "Guten Morgen", "Good morning"),
+        NativeWrite::Replaced
+    );
+    assert!(shows(AFTER));
+    assert_eq!(platform.clipboard_revision(), revision, "no clipboard");
+
+    // macOS doesn't promise that this can be undone, so it is only noted.
+    post_cmd(KEY_Z).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !shows(BEFORE) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let undone = shows(BEFORE);
+    if !undone {
+        assert!(ax::test_support::select(WORDS.0, "Good morning".len()));
+        let back = platform.write_selection(&target, "Good morning", "Guten Morgen");
+        assert_eq!(back, NativeWrite::Replaced);
+    }
+
+    // The same by copying and pasting.
+    let mut io = SystemDesktopIo::new(SelectionMode::Copy);
+    io.write_clipboard("mine").unwrap();
+    select_words();
+    let snapshot = io
+        .capture_selection(CapturePurpose::Replace, COPY_DELAY)
+        .unwrap();
+    assert_eq!(snapshot.selected_text, "Guten Morgen");
+    assert_eq!(io.read_clipboard_text().unwrap(), "mine");
+    let (target, source) = (&snapshot.target, &snapshot.selected_text);
+    assert_eq!(
+        io.check_selection(target, source, COPY_DELAY),
+        SelectionCheck::Same
+    );
+    io.write_clipboard("Good morning").unwrap();
+    assert_eq!(
+        io.paste_if_target_current(target, source).unwrap(),
+        PasteDisposition::Pasted
+    );
+    wait_until("the paste arrives", || shows(AFTER));
+
+    let undone = if undone { "undoes" } else { "doesn't undo" };
+    say(&format!("RAN, Cmd+Z {undone} a replacement in place"));
+}

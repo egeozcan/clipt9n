@@ -89,6 +89,17 @@ jobs:
           toolchain: 1.97.1
       - name: cargo test
         run: cargo test --locked --all-features
+      - name: select and replace in TextEdit
+        shell: bash # with pipefail, unlike the default
+        timeout-minutes: 10
+        env:
+          CLIPT9N_DESKTOP_TESTS: "1"
+        # Without the Accessibility permission the test does nothing but say
+        # so. The runner image decides whether a test process has it.
+        run: |
+          cargo test --locked --all-features --lib -- \
+            --nocapture platform::macos::textedit 2>&1 | tee textedit.log
+          grep "TEXTEDIT: \(RAN\|SKIPPED, no Accessibility permission\)" textedit.log
 
   test-linux:
     name: test (Linux, X11)

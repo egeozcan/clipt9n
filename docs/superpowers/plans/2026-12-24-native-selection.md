@@ -167,7 +167,7 @@ pub struct NativeSelection {
     /// Web content: a copy may carry HTML worth keeping.
     pub web: bool,
 }
-pub enum SelectionRead { Text(NativeSelection), Protected, Unavailable }
+pub enum SelectionRead { Text(NativeSelection), Protected, Empty, Unavailable } // Empty: the control answers "nothing selected"
 /// Keystrokes that are harmless in the focused app.
 pub enum Gestures {
     CopyAndPaste,
@@ -286,8 +286,9 @@ trait DesktopIo {
 - `paste_if_target_current` is `send_chord(Paste, identity)` and has no wait of its own, so no 500 ms can pass between the
   selection check and the paste.
 - `same_text(a, b)`: equal after CRLF/CR → LF and dropping one trailing line break. Native writes compare exactly.
-- After a paste with `Recheck::Native`, the OS is polled for 300 ms: source no longer selected → `Confirmed`,
-  still selected → `NotAccepted`, no answer → `Pasted`. With `Recheck::Copy` the answer is `Pasted`: another copy could
+- After a paste with `Recheck::Native`, the OS is polled for 300 ms: source no longer selected or
+  `Empty` → `Confirmed`, still selected → `NotAccepted`, no answer → `Pasted`. The polling ends after 1 s at the latest,
+  however slowly the app answers. With `Recheck::Copy` the answer is `Pasted`: another copy could
   overtake a slow paste, so none is sent.
 
 ### 5.4 Capture decision tree
@@ -295,6 +296,7 @@ trait DesktopIo {
 ```text
 read_selection()                                        bounded: AX 300 ms in total, UIA 400 ms
 ├─ Protected                                → error ProtectedField, no copy, no paste
+├─ Empty                                    → like Unavailable: some apps say so wrongly, a copy settles it
 ├─ Text, focused                              the live selection
 │  ├─ Picker                                → use it; clipboard untouched
 │  ├─ writable                              → use it, Recheck::Native; clipboard untouched
@@ -368,16 +370,17 @@ check_selection
   route and the paste, as in 0.2.0. Only an app that doesn't answer for a full second loses the paste; today it can hold the
   main thread for 6 s per call.
 - `read_selection`: focused element → subrole `AXSecureTextField` → `Protected`; non-empty `AXSelectedText` →
-  `Text`, `focused: true`, range from `AXSelectedTextRange`. An empty string is `Unavailable`, not "nothing
-  selected": some apps report it wrongly, and the copy settles it.
+  `Text`, `focused: true`, range from `AXSelectedTextRange`. An empty string is `Empty`: at capture the copy settles it.
+  Several selected pieces (`AXSelectedTextRanges`) are `Unavailable`, because only a copy has all of them.
 - `web`: role `AXWebArea`, or the element lists `AXDOMIdentifier`/`AXDOMClassList` (WebKit and Chromium do).
 - `writable`: not web, not a terminal, role `AXTextField`/`AXTextArea`/`AXComboBox`, range known, and
   `AXUIElementIsAttributeSettable(AXSelectedText)`.
 - `write_selection` works on the `AXUIElement` retained in the identity, not on "whatever has focus now", so a
-  late focus change can't redirect it. `AxControl` implements `TextControl` with `AXNumberOfCharacters`,
+  late focus change can't redirect it. Write and read-back together have 2 s. `AxControl` implements `TextControl` with `AXNumberOfCharacters`,
   `AXStringForRange` and `AXSelectedText`; `kAXErrorCannotComplete` on the write is `MayStillArrive`.
 - Terminals by bundle id (Terminal, iTerm2, Alacritty, kitty, WezTerm, Ghostty, Warp, Hyper, Tabby) →
-  `CopyOnly(Unsafe)`. Today a replacement there types the result into the shell.
+  `CopyOnly(Unsafe)`. Today a replacement there types the result into the shell. An app without a bundle id is judged by
+  its name, like on X11.
 - Rich clipboard: exactly one pasteboard item, at most 4 MB, and every type on an allowlist: the plain types,
   `public.html`, `public.rtf`, `com.apple.webarchive`, `com.apple.WebKit.custom-pasteboard-data`, `public.url`,
   `public.url-name`, `org.chromium.*`, `org.mozilla.*`. Files, `org.nspasteboard.*` (passwords), remote-clipboard and
@@ -658,11 +661,11 @@ its format is kept because the control applies the format at the start of the se
   `FakeInput` with the device's id). Each row therefore starts by checking that the server's current keymap is the one
   it wants to test. The client re-reads the keymap when the server announces a change.
 - **TextEdit** (`platform::macos`, only with `CLIPT9N_DESKTOP_TESTS=1`, so a developer's `cargo test` opens nothing): open a
-  temporary `.txt`, select two words through `AXSelectedTextRange`, `read_selection`, `write_selection`, read back, `Cmd+Z`, read back;
-  then capture and paste through the copy route. GitHub's image script grants `/bin/bash` Accessibility in both permission
+  temporary `.txt`, select two words through `AXSelectedTextRange`, `read_selection`, `write_selection`, read back, `Cmd+Z`, read back
+  (noted in the output, not required: macOS doesn't promise it); then capture and paste through the copy route. GitHub's image script grants `/bin/bash` Accessibility in both permission
   databases and event posting in the user's, but whether a test started by `cargo` counts as covered can only be seen there.
   So the test asks `AXIsProcessTrusted()` and prints `TEXTEDIT: RAN` or `TEXTEDIT: SKIPPED, no Accessibility permission` as a
-  workflow notice. It never changes the permission database. **Before step 3 is merged, the log is read:** if it ran, the step
+  workflow notice. The step fails if neither line is there. It never changes the permission database. **Before step 3 is merged, the log is read:** if it ran, the step
   is blocking from then on; if not, the manual script below is the only evidence for macOS writes, and the changelog calls them
   new.
 - **Windows child process** (new `src/platform/windows_control_tests.rs`, because

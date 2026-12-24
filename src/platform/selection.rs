@@ -28,6 +28,9 @@ pub enum SelectionRead {
     Text(NativeSelection),
     /// A password field: nothing may be read, copied or pasted.
     Protected,
+    /// The focused control answers that nothing is selected. Some apps say
+    /// so although something is, so a capture asks again by copying.
+    Empty,
     /// The OS can't say. Not the same as "nothing is selected".
     Unavailable,
 }
@@ -282,6 +285,15 @@ pub(crate) fn is_terminal(app: &str) -> bool {
     lower.contains("terminal") || lower.ends_with("term") || is_listed(app, TERMINALS)
 }
 
+/// A macOS app by its bundle id, or by its name if it runs without a
+/// bundle. Pasting there would type the result into the shell.
+pub(crate) fn is_mac_terminal(bundle_id: Option<&str>, name: Option<&str>) -> bool {
+    let Some(id) = bundle_id else {
+        return name.is_some_and(is_terminal);
+    };
+    is_terminal(id) || id.starts_with("com.googlecode.iterm2") || id.starts_with("dev.warp.")
+}
+
 pub(crate) fn is_editor_with_terminal(app: &str) -> bool {
     app.to_ascii_lowercase().starts_with("jetbrains-") || is_listed(app, EDITORS_WITH_TERMINAL)
 }
@@ -289,6 +301,7 @@ pub(crate) fn is_editor_with_terminal(app: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::{Cell, RefCell};
 
     #[test]
     fn apps_are_known_by_name_whatever_the_case_or_prefix() {
@@ -304,7 +317,38 @@ mod tests {
             assert!(!is_terminal(app) && !is_editor_with_terminal(app), "{app}");
         }
     }
-    use std::cell::{Cell, RefCell};
+
+    #[test]
+    fn mac_terminals_are_known_by_bundle_id() {
+        for id in [
+            "com.apple.Terminal",
+            "com.googlecode.iterm2",
+            "org.alacritty",
+            "net.kovidgoyal.kitty",
+            "com.github.wez.wezterm",
+            "com.mitchellh.ghostty",
+            "dev.warp.Warp-Stable",
+            "co.zeit.hyper",
+            "org.tabby",
+        ] {
+            assert!(is_mac_terminal(Some(id), None), "{id}");
+        }
+        for id in [
+            "com.apple.TextEdit",
+            "com.apple.Notes",
+            "com.apple.Safari",
+            "com.google.Chrome",
+            "com.tinyspeck.slackmacgap",
+            "com.microsoft.VSCode",
+            "com.microsoft.Word",
+        ] {
+            // The name can be anything if there is an id.
+            assert!(!is_mac_terminal(Some(id), Some("kitty")), "{id}");
+        }
+        assert!(is_mac_terminal(None, Some("alacritty")));
+        assert!(!is_mac_terminal(None, Some("java")));
+        assert!(!is_mac_terminal(None, None));
+    }
 
     #[derive(Clone, Copy, PartialEq)]
     enum Behaviour {

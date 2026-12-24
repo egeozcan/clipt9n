@@ -39,6 +39,15 @@ impl DestinationIdentity {
         Self(DestinationIdentityInner::MacOs(identity))
     }
 
+    #[cfg(target_os = "macos")]
+    fn macos(&self) -> Option<&macos::MacOsDestinationIdentity> {
+        match &self.0 {
+            DestinationIdentityInner::MacOs(identity) => Some(identity),
+            #[cfg(test)]
+            DestinationIdentityInner::Test { .. } => None,
+        }
+    }
+
     #[cfg(target_os = "linux")]
     fn from_x11(focus: x11::Focus) -> Self {
         Self(DestinationIdentityInner::X11(focus))
@@ -412,6 +421,10 @@ pub trait Platform {
         }
     }
 }
+
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
+#[allow(dead_code)] // Each system uses its own part.
+mod formats;
 
 #[cfg(target_os = "macos")]
 mod macos;
