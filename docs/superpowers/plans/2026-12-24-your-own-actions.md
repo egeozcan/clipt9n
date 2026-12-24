@@ -58,10 +58,12 @@ the first` in the field.
 
 One case needs a second Enter. The new window gets the keyboard only after it is drawn: 50 to 120 ms after the shortcut
 was let go, but 170 to 280 ms at the first opening. What is typed in between is lost: of `re` the search gets `e`, and its first
-match may be another action with another provider. So if the focus came more than 150 ms after the shortcut (counted
+match may be another action with another provider. So if the focus came more than 120 ms after the shortcut (counted
 from its release if that came first; if it came after the focus, nothing is lost) and the first letter within 250 ms of
 the focus, Enter only selects the first match, the footer says `selects the first`, and the next Enter runs it
-(`late_focus.rs`). Otherwise one Enter, as in the table.
+(`late_focus.rs`). Otherwise one Enter, as in the table. A slow later opening counts too: at 130 ms, `t` of `tr` was lost
+and the first match for `r` ran. Not covered: if every letter is lost, nothing was searched, and Enter runs the row that
+has the focus, as it does without typing.
 
 Nothing runs without Enter, a digit or a click, not even a single remaining match. Matching ignores case and accents and
 looks at name and language code: start of name, start of a word, anywhere. `↓` moves into the list. `Cmd/Ctrl+F` focuses

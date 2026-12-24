@@ -9,8 +9,9 @@
 use std::time::{Duration, Instant};
 
 /// Faster than most people type after letting go of a shortcut. Openings
-/// after the first take 50 to 120 ms (X11, without a GPU).
-const PROMPT_FOCUS: Duration = Duration::from_millis(150);
+/// after the first take 50 to 120 ms (X11, without a GPU), few of them
+/// longer. At 130 ms a letter was seen to be lost.
+const PROMPT_FOCUS: Duration = Duration::from_millis(120);
 /// A first letter that comes later than this after the focus was typed
 /// with the window in sight.
 const TYPED_BLIND: Duration = Duration::from_millis(250);
@@ -114,6 +115,8 @@ mod tests {
                 assert!(!doubt(Some(60), focus, letter), "{focus} {letter}");
             }
         }
+        // A slow later one, in which the first of two letters was lost.
+        assert!(doubt(Some(60), 60 + 130, 60 + 130));
         // No report of a release: only the press is known.
         assert!(!doubt(None, 80, 90));
         assert!(doubt(None, 260, 300));
