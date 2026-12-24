@@ -491,6 +491,15 @@ fn text_highlighted_last_opens_the_picker_and_sends_nothing() {
 }
 
 #[test]
+fn a_missing_permission_is_not_called_a_missing_selection() {
+    let f = fixture();
+    let denied = crate::error::TranslateError::AccessibilityPermissionDenied;
+    let notice = f.app.selection_failed_notice(&denied, true);
+    assert!(notice.contains("Accessibility permission"), "{notice}");
+    assert!(!notice.contains("Select the text"), "{notice}");
+}
+
+#[test]
 fn a_protected_field_says_so_and_sends_nothing() {
     let mut f = fixture();
     f.set(|d| {

@@ -116,6 +116,9 @@ instead of `was copied`. Reasons:
   "select the text and try again")
 - `NoSelectedText`: `no text is selected`
 - `KeysHeld`: `the shortcut keys are still pressed; release them and try again`
+- `AccessibilityPermissionDenied` (macOS, asked before anything else): the notification says `Accessibility permission is not granted`,
+  the picker also where to turn it on. Without the permission every question to the OS stays unanswered, which would read as
+  "no text is selected"
 - `ClipboardNotPlain`, reworded: `the clipboard holds content that clipt9n can't put back, so it was left untouched`
 
 **Long selections, one rule for both plans:** above `[ui] confirm_size_threshold`, Replace asks first, however many

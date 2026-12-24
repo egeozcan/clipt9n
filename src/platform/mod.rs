@@ -209,6 +209,13 @@ pub trait Platform {
         SelectionAutomation::Supported
     }
 
+    /// Whether the user lets this app read selections and send keystrokes
+    /// at all. Without it (macOS) every other question here goes
+    /// unanswered, as if nothing were selected. Never opens a dialog.
+    fn ensure_selection_permission(&self) -> Result<(), TranslateError> {
+        Ok(())
+    }
+
     /// Read the selected text of the focused app through the OS, without
     /// touching the clipboard. Bounded: an app that doesn't answer in time
     /// is `Unavailable`.

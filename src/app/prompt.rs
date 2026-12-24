@@ -117,6 +117,14 @@ impl super::ClipApp {
             // Selecting it again would change nothing.
             return format!("{}.", crate::notify::capitalize(&e.to_string()));
         }
+        if matches!(
+            e,
+            crate::error::TranslateError::AccessibilityPermissionDenied
+        ) {
+            return "No selected text was read, because clipt9n doesn't have the Accessibility \
+                    permission. Turn it on in System Settings → Privacy & Security → Accessibility."
+                .into();
+        }
         format!(
             "No selected text was read ({}). Select the text and try again — {}",
             crate::notify::error_presentation(e),

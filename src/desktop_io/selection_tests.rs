@@ -37,6 +37,8 @@ struct DeskState {
     /// The clipboard changes while its formats are read.
     write_during_rich_snapshot: Cell<bool>,
     native_write: Cell<NativeWrite>,
+    /// The user lets the app read selections.
+    permission: Cell<bool>,
     /// What the OS says is selected after a paste.
     read_after_paste: RefCell<Option<SelectionRead>>,
     /// The focus moves here with the paste.
@@ -61,6 +63,7 @@ fn desk() -> Desk {
         rich: RefCell::new(None),
         write_during_rich_snapshot: Cell::new(false),
         native_write: Cell::new(NativeWrite::Replaced),
+        permission: Cell::new(true),
         read_after_paste: RefCell::new(None),
         focus_after_paste: Cell::new(None),
     }))
@@ -162,6 +165,14 @@ impl DesktopClipboard for Desk {
 }
 
 impl Platform for Desk {
+    fn ensure_selection_permission(&self) -> Result<(), TranslateError> {
+        if self.permission.get() {
+            Ok(())
+        } else {
+            Err(TranslateError::AccessibilityPermissionDenied)
+        }
+    }
+
     fn read_selection(&self) -> SelectionRead {
         self.note("read");
         self.read.borrow().clone()
@@ -438,6 +449,21 @@ fn a_protected_field_is_neither_copied_nor_read() {
         ));
         assert_eq!(*desk.log.borrow(), ["read"]);
     }
+}
+
+#[test]
+fn without_the_permission_the_user_is_told_so() {
+    let desk = desk();
+    desk.permission.set(false);
+    // Whatever else would be said about the clipboard.
+    desk.plain.set(false);
+    for purpose in [CapturePurpose::Picker, CapturePurpose::Replace] {
+        assert!(matches!(
+            desk.capture(purpose),
+            Err(TranslateError::AccessibilityPermissionDenied)
+        ));
+    }
+    assert!(desk.log.borrow().is_empty(), "nothing is read or sent");
 }
 
 #[test]

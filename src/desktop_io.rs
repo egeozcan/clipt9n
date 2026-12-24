@@ -522,6 +522,7 @@ pub(crate) fn capture_with<C: DesktopClipboard, P: Platform + ?Sized>(
     mode: SelectionMode,
     copy_delay: Duration,
 ) -> Result<SelectionSnapshot, TranslateError> {
+    platform.ensure_selection_permission()?;
     let read = match mode {
         SelectionMode::Auto => platform.read_selection(),
         SelectionMode::Copy => SelectionRead::Unavailable,
