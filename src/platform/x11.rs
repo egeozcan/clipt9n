@@ -213,6 +213,27 @@ pub(super) fn keys_released() -> bool {
     released().unwrap_or(false)
 }
 
+/// Whether the user has pressed a key, and it isn't Esc. Without an answer
+/// nobody has.
+pub(super) fn is_typing() -> bool {
+    const XK_ESCAPE: u32 = 0xff1b;
+    let typing = || -> Result<bool, ReplyError> {
+        let Ok((conn, _)) = connect() else {
+            return Ok(false);
+        };
+        let down = keys_down(&conn)?;
+        let (first, last) = (conn.setup().min_keycode, conn.setup().max_keycode);
+        let map = conn
+            .get_keyboard_mapping(first, last - first + 1)?
+            .reply()?;
+        let esc = (first..=last)
+            .zip(map.keysyms.chunks(map.keysyms_per_keycode.max(1).into()))
+            .any(|(code, symbols)| is_down(&down, code) && symbols.contains(&XK_ESCAPE));
+        Ok(!esc && any_held(&down))
+    };
+    typing().unwrap_or(false)
+}
+
 /// Modifiers that would turn `Ctrl+C` into another shortcut. Caps Lock
 /// (`LOCK`) and Num Lock (`M2`) don't.
 fn changes_shortcuts(mods: ModMask) -> bool {

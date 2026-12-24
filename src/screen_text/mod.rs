@@ -202,6 +202,8 @@ pub enum ScreenTextError {
     TimedOut,
     /// The window of the screenshot tool was open already.
     ToolIsOpen,
+    /// A key other than Esc ended the selection. The tool on X11 takes any.
+    KeyPressed,
     Failed(Stage),
 }
 
@@ -356,6 +358,9 @@ impl ScreenProblem {
                 "Close the open screenshot window, then try again.",
                 None,
             ),
+            ScreenTextError::KeyPressed => {
+                problem("A key stopped the selection", "Drag again.", None)
+            }
             ScreenTextError::Failed(stage) => {
                 let what = match stage {
                     Stage::Capture => "screenshot tool",
@@ -524,6 +529,9 @@ mod tests {
             open.body,
             "Close the open screenshot window, then try again."
         );
+        let key = problem(ScreenTextError::KeyPressed, System::Linux);
+        assert_eq!(key.title, "A key stopped the selection");
+        assert_eq!(labels(&key), ["Try again"]);
         for (stage, what) in [
             (Stage::Capture, "The screenshot tool"),
             (Stage::Recognise, "The text recognition"),

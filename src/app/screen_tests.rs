@@ -798,6 +798,7 @@ fn every_problem_is_shown_with_its_buttons() {
         ScreenTextError::NoTextLanguage(maim),
         ScreenTextError::NoLanguages,
         ScreenTextError::ToolIsOpen,
+        ScreenTextError::KeyPressed,
         ScreenTextError::TimedOut,
         ScreenTextError::Failed(Stage::Capture),
     ] {

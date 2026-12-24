@@ -351,6 +351,26 @@ fn esc_cancels() {
     assert!(start.elapsed() < UNATTENDED);
 }
 
+#[test]
+fn a_key_that_isnt_esc_is_told_apart() {
+    let Some(screen) = screen("a_key_that_isnt_esc_is_told_apart") else {
+        return;
+    };
+    let reader = SystemScreenReader::new(|| true);
+    for (symbol, expected) in [
+        (LETTER_T, ScreenTextError::KeyPressed),
+        (ESC, ScreenTextError::Cancelled),
+    ] {
+        let key = screen.keycode(symbol);
+        let read = reading(&reader, false, || {
+            screen.wait_for_selection();
+            screen.event(KEY_PRESS_EVENT, key, (0, 0));
+        });
+        screen.event(KEY_RELEASE_EVENT, key, (0, 0));
+        assert_eq!(read, Err(expected));
+    }
+}
+
 /// Another command of the user ends a selection, and the next one works.
 #[test]
 fn a_cancelled_selection_makes_way_for_the_next() {

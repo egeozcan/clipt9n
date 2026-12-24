@@ -16,8 +16,9 @@ pub const SYSTEM: System = System::Linux;
 /// How long the user may take to choose an area.
 const CHOOSING: Duration = Duration::from_secs(120);
 /// GNOME Screenshot hands the request over to a window of its own that is open
-/// already, and ends at once. Nobody has cancelled anything by then.
-const NOBODY_CHOSE: Duration = Duration::from_millis(600);
+/// already, and ends at once, in 25 ms on a busy computer. Before anybody can
+/// cancel, it takes at least 400 ms.
+const NOBODY_CHOSE: Duration = Duration::from_millis(200);
 /// Nothing is on the screen while Tesseract says which languages it has.
 const LISTING: Duration = Duration::from_secs(4);
 
@@ -231,7 +232,13 @@ impl Capture {
                 // `-t 0`: otherwise a click takes the whole window under it.
                 let options = ["-s", "-u", "-t", "0", "-f", "png"];
                 let taken = run(Command::new("maim").args(options))?;
-                judge(&taken, &taken.stdout)?;
+                judge(&taken, &taken.stdout).map_err(|error| match error {
+                    // It says so for any key.
+                    ScreenTextError::Cancelled if crate::platform::x11::is_typing() => {
+                        ScreenTextError::KeyPressed
+                    }
+                    error => error,
+                })?;
                 whole(taken)?
             }
             Tool::SlurpAndGrim => {
@@ -535,7 +542,7 @@ mod tests {
             );
         }
         // Nobody has seen the selection yet, let alone cancelled it.
-        let at_once = Duration::from_millis(400);
+        let at_once = Duration::from_millis(100);
         let ended = |tool, picture| classify(tool, at_once, true, picture, "");
         assert_eq!(
             ended(Tool::GnomeScreenshot, b""),

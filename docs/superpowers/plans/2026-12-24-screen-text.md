@@ -247,6 +247,7 @@ reachable, and nothing is armed. The first button has focus. **Try again** start
 | Linux, no capture tool | `A screenshot tool is missing` | `Install maim, then try again: sudo apt install maim` (tool by session, command by distribution) | Copy command, Try again |
 | Linux, no tesseract | `Text recognition is missing` | `Install Tesseract, then try again: sudo apt install tesseract-ocr` | Copy command, Try again |
 | Windows, no OCR language at all | `Windows can't read text yet` | `Add a language with optical character recognition in Windows language settings, then try again.` | Open language settings, Try again |
+| X11: a key other than Esc ended the selection (`maim` takes any) | `A key stopped the selection` | `Drag again.` | Try again |
 | Longer than 60 s | `Reading took too long` | `Try a smaller area.` | Try again |
 | Anything else | `The screen couldn't be read` | `The screenshot tool stopped unexpectedly. Try again.` (or `The text recognition stopped…`; the detail goes to the log) | Try again |
 
@@ -346,7 +347,7 @@ pub struct ReadControl { cancelled: Arc<AtomicBool>, captured: Box<dyn Fn() + Se
 pub struct ScreenText { pub text: String, pub doubtful: bool, pub missing: bool, pub not_installed: Option<String> }
 pub enum ScreenTextError {
     Cancelled, NoAccess, NoCaptureTool(Install), NoTextEngine(Install), NoTextLanguage(Install), NoLanguages,
-    NothingFound { looked_for: Vec<String> }, Unreadable { installed: Vec<String> }, TimedOut, ToolIsOpen, Failed(Stage),
+    NothingFound { looked_for: Vec<String> }, Unreadable { installed: Vec<String> }, TimedOut, ToolIsOpen, KeyPressed, Failed(Stage),
 }
 pub struct Install { pub what: String, pub command: Option<String> } // command for the known distributions
 pub enum Stage { Capture, Recognise }
@@ -511,7 +512,9 @@ output)` is a pure function with the cases of §2.4 as its tests. On Linux the c
   KDE: `spectacle`; GNOME: `gnome-screenshot`; otherwise `slurp` then `grim -g … -`. The first installed one is used; if
   none, the message names the first of its row. `spectacle` gets `-i` (a process of its own): without it, a window of it that is
   open already takes the request, and the picture never comes. An older one that doesn't know the option is started again without.
-  `gnome-screenshot` has no such option; if it ends within 600 ms without a file, the message says to close the open window.
+  `gnome-screenshot` has no such option; if it ends within 200 ms without a file, the message says to close the open window. With a
+  window open it takes 25 ms, also on a busy computer, and the quickest Esc comes after 400 ms.
+- `maim` ends at any key and says "cancelled". If a key is down then that isn't Esc, the message says what happened.
 - `maim` gets `-t 0`, and a picture that is under 8 pixels both ways is a click: nothing was chosen, as after Esc.
 - `tesseract stdin stdout -l <codes> --psm 3 -c tessedit_create_tsv=1` (some language folders lack the config file `tsv`),
   picture as PGM on stdin, **`OMP_THREAD_LIMIT=1`** in the child's
