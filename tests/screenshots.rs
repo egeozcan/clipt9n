@@ -678,6 +678,24 @@ fn render_own_actions() {
         let size = ui::prompt::picker_size(&mctx, &cfg, &model);
         shoot_themed(name, size, picker(cfg, model, None));
     }
+    // Searching: matches, none, and an action used last that has no digit.
+    for (name, n, query, last) in [
+        ("22_search_matches", 40, "ku", 3),
+        ("22b_search_none", 12, "xyz", 3),
+        ("22c_last_used_far", 14, "", 13),
+    ] {
+        let cfg = Config::default();
+        let model = with_actions(&actions_toml(n), &cfg, last);
+        let size = ui::prompt::picker_size(&mctx, &cfg, &model);
+        shoot_themed(name, size, searching_picker(cfg, model, query));
+    }
+    let cfg = Config::default();
+    let model = with_actions(&actions_toml(40), &cfg, 13);
+    shoot_themed(
+        "22d_search_480",
+        Vec2::new(520.0, 480.0),
+        searching_picker(cfg, model, ""),
+    );
     // Something in the file needs a look, and a pick that couldn't run.
     let cfg = Config::default();
     let mut model = with_actions(
@@ -700,6 +718,24 @@ fn render_own_actions() {
         size,
         picker(cfg, model, Some("Held (2)")),
     );
+}
+
+/// The picker after typing `query`.
+fn searching_picker(
+    cfg: Config,
+    model: PromptModel,
+    query: &'static str,
+) -> impl FnMut(&mut egui::Ui) + Clone + 'static {
+    let mut search = ui::prompt::Search::default();
+    let mut frame = 0;
+    move |ui| {
+        let target = (frame == 0).then_some(model.last_slot.unwrap_or(1));
+        if frame == 1 && !query.is_empty() {
+            ui.input_mut(|i| i.events.push(egui::Event::Text(query.into())));
+        }
+        frame += 1;
+        let _ = ui::prompt::draw_searching(ui, &cfg, &model, None, &mut search, target, &mut None);
+    }
 }
 
 fn picker(

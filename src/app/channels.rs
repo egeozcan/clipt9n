@@ -99,7 +99,27 @@ impl super::ClipApp {
                 tracing::debug!(event_id, "ignoring hotkey event from unregistered ID");
             }
         }
+        self.mute_letter_of(action);
         self.forget_previous_app_if_replaced();
+    }
+
+    /// Whoever holds a shortcut a moment too long doesn't mean its letter
+    /// for the window that just opened: it would start a search, or land in
+    /// a text field.
+    fn mute_letter_of(&mut self, action: HotkeyAction) {
+        if !super::wants_window(&self.app_state) {
+            return;
+        }
+        let shortcuts = &self.startup_hotkeys;
+        let letter = match action {
+            HotkeyAction::Prompt => &shortcuts.key,
+            HotkeyAction::History => &shortcuts.history.key,
+            HotkeyAction::Selection => &shortcuts.selection.key,
+            HotkeyAction::Replace | HotkeyAction::Unknown(_) => return,
+        };
+        if let Some(key) = egui::Key::from_name(&letter.to_ascii_uppercase()) {
+            self.key_arming.mute_letter(key);
+        }
     }
 
     /// The glossary a commit naming `file` installs: `None` when it

@@ -389,6 +389,8 @@ pub struct ClipApp {
     /// The slot row that last held keyboard focus in this picker session
     /// — where focus returns after Held work's Back (`None` → last used).
     picker_focus: Option<u8>,
+    /// The picker's search field, empty at every summon.
+    picker_search: crate::ui::prompt::Search,
 
     /// Monotonically-increasing dispatch counter. Each translation captures
     /// this value at dispatch time; outcomes whose gen ≠ current are dropped
@@ -594,6 +596,7 @@ impl ClipApp {
             has_been_focused: false,
             initial_focus_pending: false,
             picker_focus: None,
+            picker_search: Default::default(),
             dispatch_gen: 0,
             last_translation_at: None,
             size_confirm_seq: 0,
@@ -987,6 +990,15 @@ impl ClipApp {
         self.key_arming.set_control_focused(control_focused);
         self.last_focus = match &self.app_state {
             AppState::ShowingHistory { model } => keys::FocusKind::History(model.focus),
+            AppState::Showing
+                if crate::ui::prompt::searchable(&self.prompt_model)
+                    && !self.prompt_model.clipboard_text.is_empty() =>
+            {
+                keys::FocusKind::Picker {
+                    searching: self.picker_search.is_active(),
+                    field_focused: self.picker_search.field_focused,
+                }
+            }
             _ => keys::FocusKind::Other,
         };
     }

@@ -295,8 +295,10 @@ would then send the gateway's key, and the text, to api.openai.com.
 
 ### 3.3 Picker
 
-- `PromptModel` gains `actions: Vec<PickerRow>` and `query: String`. Empty `actions` means the standard eight from the
-  config, so existing constructors and tests compile unchanged. `last_slot`, the focus target and
+- `PromptModel` gains `actions: Vec<PickerRow>`. Empty means the standard eight from the config, so existing
+  constructors and tests compile unchanged. What changes while the picker is open is in `Search` (the query, the rows on
+  screen, whether the field has the keyboard).
+  `last_slot`, the focus target and
   `PromptOutcome::Pick(u8)` keep their types and mean the position in the list (the editor stops at 99 actions).
   `dispatch(position)` looks up the row and calls `prepare`. While filtering, the view maps a visible number back to its
   position.
@@ -304,9 +306,9 @@ would then send the gateway's key, and the text, to api.openai.com.
 - Only with more than nine actions, the picker's keys go through the raw-input router of `app/keys.rs`, as History's do:
 
   ```rust
-  pub enum PickerKey { Run { n: u8, review: bool }, RunFirst { review: bool } }
+  pub enum PickerKey { Run { n: u8, review: bool }, RunFirst { review: bool }, IntoList }
   /// In batch order. A digit key runs or types by the text that follows it (§2.1). A run drops the rest of the batch.
-  pub fn route_picker(query: &str, field_focused: bool, events: &mut Vec<Event>) -> Option<PickerKey>;
+  pub fn route_picker(searching: bool, field_focused: bool, events: &mut Vec<Event>) -> Option<PickerKey>;
   ```
 
   egui-winit puts `Event::Text` right after its key in the same batch. Text that no field owns goes to the query and
@@ -314,7 +316,8 @@ would then send the gateway's key, and the text, to api.openai.com.
   arrive together use the updated list. Space and Enter stay with a focused row.
 - `KeyArming::mute_letter(key)` is called when a shortcut opens a window, with the shortcut's letter. Presses of that
   key (logical or physical) and the text right after them are dropped until its release, or a pause longer than
-  `REPEAT_GAP`. It never filters text today. This also protects the Custom editor.
+  `REPEAT_GAP`. It never filters text today: from now on every press it drops takes its text along, so a digit held
+  after it ran a row doesn't type either. This also protects the Custom editor.
 - `pub fn find(rows: &[PickerRow], query: &str) -> Vec<usize>` is pure. Accents are folded with a small table for Latin
   letters plus `to_lowercase`; no dependency.
 - `ui.ctx().accesskit_node_builder` sets the digit as keyboard shortcut. The match line is a `Role::Status`.

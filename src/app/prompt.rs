@@ -10,6 +10,7 @@ use crate::translator::Action;
 use crate::ui::{custom_prompt as prompt_custom, prompt, result, size_confirm, translating};
 
 use super::held::{HeldWork, Job, Request};
+use super::keys::{Command, PickerKey};
 use super::pure;
 use super::AppState;
 
@@ -249,6 +250,7 @@ impl super::ClipApp {
         self.initial_focus_pending = true;
         // A new picker session: focus starts on the last-used slot.
         self.picker_focus = None;
+        self.picker_search = prompt::Search::default();
         // State before visibility: `set_window_visible` sizes the window
         // for the state it is about to show.
         self.app_state = AppState::Showing;
@@ -285,14 +287,23 @@ impl super::ClipApp {
         };
         let held_label = self.held_button_label();
         let mut focused_slot = None;
-        let click = prompt::draw_with_held(
+        // One command per pass; the picker's keys come routed out of the
+        // input while it has the search field.
+        let key = self.take_commands().into_iter().find_map(|c| match c {
+            Command::Picker(key) => Some(key),
+            Command::History(_) => None,
+        });
+        self.picker_search.into_list = key == Some(PickerKey::IntoList);
+        let click = prompt::draw_searching(
             ui,
             &self.cfg,
             &self.prompt_model,
             held_label.as_deref(),
+            &mut self.picker_search,
             focus_target,
             &mut focused_slot,
         );
+        let routed = key.and_then(|key| self.picked_by_key(key));
         // Kept while focus sits elsewhere (the Held control, the Review
         // toggle): the last slot focused is the one to come back to.
         if focused_slot.is_some() {
@@ -302,12 +313,13 @@ impl super::ClipApp {
         // Read off the event that activated the pick — not the end-of-pass
         // modifier state, which has already lost a Shift released in the
         // same input batch.
-        let (outcome, shift_held) = match click {
-            Some(click) => (
+        let (outcome, shift_held) = match (click, routed) {
+            (Some(click), _) => (
                 Some(click),
                 crate::ui::widgets::activation_modifiers(ctx).shift,
             ),
-            None => match self.handle_keys_showing(ctx) {
+            (None, Some((n, review))) => (Some(prompt::PromptOutcome::Pick(n)), review),
+            (None, None) => match self.handle_keys_showing(ctx) {
                 Some((key, modifiers)) => (Some(key), modifiers.shift),
                 None => (None, false),
             },
@@ -331,6 +343,14 @@ impl super::ClipApp {
                 self.dismiss_to_idle(ctx);
             }
             Some(prompt::PromptOutcome::OpenHeld) => self.open_held_list(true),
+            Some(prompt::PromptOutcome::ClearSearch) => {
+                self.app_state = AppState::Showing;
+                self.picker_search = prompt::Search::default();
+                // Back to the row it opened on.
+                self.picker_focus = None;
+                self.initial_focus_pending = true;
+                ctx.request_repaint();
+            }
             Some(prompt::PromptOutcome::UseClipboard) => {
                 self.app_state = AppState::Showing;
                 self.use_clipboard_text(ctx);
@@ -665,6 +685,19 @@ impl super::ClipApp {
         }
     }
 
+    /// The row a routed key runs, and whether it opens Review: looked up in
+    /// the rows on screen after the field took this pass's text.
+    fn picked_by_key(&self, key: PickerKey) -> Option<(u8, bool)> {
+        let search = &self.picker_search;
+        let (at, review) = match key {
+            PickerKey::Run { n, review } => (usize::from(n) - 1, review),
+            PickerKey::RunFirst { review } => (search.is_active().then_some(0)?, review),
+            PickerKey::IntoList => return None,
+        };
+        let row = *search.shown.get(at).filter(|_| at < 9)?;
+        Some((u8::try_from(row + 1).ok()?, review))
+    }
+
     /// The picker's own keys, with the modifiers of the event that fired.
     fn handle_keys_showing(
         &self,
@@ -672,7 +705,12 @@ impl super::ClipApp {
     ) -> Option<(prompt::PromptOutcome, egui::Modifiers)> {
         ctx.input(|i| {
             if i.key_pressed(Key::Escape) {
-                return Some((prompt::PromptOutcome::Cancel, i.modifiers));
+                let outcome = if self.picker_search.query.is_empty() {
+                    prompt::PromptOutcome::Cancel
+                } else {
+                    prompt::PromptOutcome::ClearSearch
+                };
+                return Some((outcome, i.modifiers));
             }
             // No global Enter handler: a slot row is always focused after
             // show_window (initial_focus_pending), and egui's Sense::click
@@ -689,7 +727,9 @@ impl super::ClipApp {
                 (Key::Num8, 8),
                 (Key::Num9, 9),
             ] {
-                if self.prompt_model.clipboard_text.is_empty() {
+                if self.prompt_model.clipboard_text.is_empty()
+                    || prompt::searchable(&self.prompt_model)
+                {
                     break;
                 }
                 // The physical key when reported: Shift+1 arrives as

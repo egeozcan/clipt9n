@@ -3,12 +3,16 @@
 
 use clipt9n::actions::Actions;
 use clipt9n::config::Config;
-use clipt9n::ui::prompt::{draw_with_held, picker_size, PromptModel};
+use clipt9n::ui::prompt::{
+    draw_searching, draw_with_held, last_compression, picker_size, Compression, PromptModel,
+    PromptOutcome, Search,
+};
 use clipt9n::ui::theme;
 use egui::accesskit::{Action, Role};
 use egui::{Rect, Vec2};
 use egui_kittest::kittest::{by, NodeT, Queryable};
 use egui_kittest::Harness;
+use std::sync::{Arc, Mutex};
 
 const SOURCE: &str = "Guten Morgen. Bitte sende mir die Rechnung, sobald sie fertig ist. \
     Danke und viele Grüße aus Berlin! Wir sehen uns am Donnerstag im Büro.";
@@ -174,4 +178,253 @@ fn a_notice_about_the_file_is_announced() {
     let h = show(cfg, model, size);
     let node = h.get(by().role(Role::Status).label(text));
     assert!(node.rect().right() <= size.x);
+}
+
+// --- more actions than digits ---
+
+struct State {
+    search: Search,
+    focus_target: Option<u8>,
+    focused: Option<u8>,
+    outcome: Option<PromptOutcome>,
+}
+
+/// The picker with its search field, as the app draws it.
+fn searching(cfg: Config, model: PromptModel, size: Vec2) -> (Harness<'static>, Arc<Mutex<State>>) {
+    let state = Arc::new(Mutex::new(State {
+        search: Search::default(),
+        focus_target: model.last_slot,
+        focused: None,
+        outcome: None,
+    }));
+    let s2 = Arc::clone(&state);
+    let mut h = Harness::builder()
+        .with_size(size)
+        .with_context_setup(theme::install)
+        .build_ui(move |ui| {
+            let rect = ui.ctx().content_rect();
+            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+            child.set_clip_rect(rect);
+            let s = &mut *s2.lock().unwrap();
+            let target = s.focus_target.take();
+            s.focused = None;
+            let outcome = draw_searching(
+                &mut child,
+                &cfg,
+                &model,
+                None,
+                &mut s.search,
+                target,
+                &mut s.focused,
+            );
+            s.outcome = outcome.or(s.outcome);
+        });
+    h.set_size(size);
+    settle(&mut h);
+    (h, state)
+}
+
+fn settle(h: &mut Harness<'_>) {
+    for _ in 0..8 {
+        h.run();
+    }
+}
+
+fn type_text(h: &mut Harness<'_>, text: &str) {
+    h.event(egui::Event::Text(text.into()));
+    settle(h);
+}
+
+fn status(h: &Harness<'_>) -> String {
+    let node = h.get(by().role(Role::Status));
+    let label = node.accesskit_node().data().label().map(str::to_owned);
+    label.unwrap_or_default()
+}
+
+fn tops(h: &Harness<'_>, n: usize) -> Vec<f32> {
+    (1..=n).map(|i| row(h, &format!("Own {i}")).top()).collect()
+}
+
+#[test]
+fn a_long_list_keeps_field_line_and_destination_in_every_size() {
+    for compact in [false, true] {
+        for n in [10, 12, 40] {
+            let cfg = config(compact);
+            let model = model(&list(n), &cfg);
+            let natural = natural_size(&cfg, &model);
+            assert!(natural.y <= 800.0, "{n}: {natural:?}");
+            for height in [natural.y, 480.0] {
+                let size = Vec2::new(natural.x, height);
+                let (mut h, state) = searching(cfg.clone(), model.clone(), size);
+                let what = format!("{n} actions, compact {compact}, {height}");
+                let field = h
+                    .get(by().role(Role::TextInput).label("Find an action"))
+                    .rect();
+                let line = h
+                    .get(by().role(Role::Status).label(&format!("{n} actions")))
+                    .rect();
+                assert!(field.bottom() <= line.top() + 0.5, "{what}");
+                let first = row(&h, "Own 1");
+                assert!(line.bottom() <= first.top() + 0.5, "{what}");
+                assert!(
+                    field.top() >= h.get_by_label("Review before copying").rect().bottom() - 0.5
+                );
+                if height == natural.y {
+                    assert_eq!(last_compression(&h.ctx), Some(Compression::Full), "{what}");
+                    for i in 1..=n.min(12) {
+                        let r = row(&h, &format!("Own {i}"));
+                        assert!(r.bottom() <= height - 36.0, "row {i} of {what}: {r:?}");
+                    }
+                }
+                // Every row can be reached with the arrows, inside the list.
+                for i in 2..=n {
+                    h.key_press(egui::Key::ArrowDown);
+                    settle(&mut h);
+                    assert_eq!(state.lock().unwrap().focused, Some(i as u8), "{what}");
+                    let r = row(&h, &format!("Own {i}"));
+                    assert!(
+                        r.top() >= line.bottom() - 0.5 && r.bottom() <= height - 36.0,
+                        "row {i} of {what} at {r:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// An action without a digit that was used last is offered once more below
+/// the field. Nothing else moves.
+#[test]
+fn rows_stay_in_place_whatever_was_used_last() {
+    let cfg = config(false);
+    let mut model = model(&list(14), &cfg);
+    let size = natural_size(&cfg, &model);
+    let (h, state) = searching(cfg.clone(), model.clone(), size);
+    let before = tops(&h, 9);
+    assert_eq!(state.lock().unwrap().focused, Some(1));
+    assert_eq!(status(&h), "14 actions");
+
+    model.last_slot = Some(13);
+    assert_eq!(natural_size(&cfg, &model), size);
+    let (mut h, state) = searching(cfg, model, size);
+    assert_eq!(tops(&h, 9), before);
+    let line = h.get(by().role(Role::Button).label("Own 13, last used"));
+    assert!(line.is_focused());
+    assert_eq!(state.lock().unwrap().focused, Some(13));
+    assert!(h.query_by_role(Role::Status).is_none());
+    h.key_press(egui::Key::Enter);
+    settle(&mut h);
+    assert_eq!(state.lock().unwrap().outcome, Some(PromptOutcome::Pick(13)));
+}
+
+const NAMES: &str = r#"
+[[action]]
+id = "slot_4"
+[[action]]
+id = "slot_1"
+[[action]]
+id = "a"
+name = "Kundenmail DE"
+does = "translate"
+language = "German"
+[[action]]
+id = "b"
+name = "Reply to Kundenmail"
+does = "instruction"
+instruction = "x"
+"#;
+
+fn named_list() -> String {
+    NAMES.to_owned() + &list(9)
+}
+
+#[test]
+fn typing_finds_actions_and_says_what_it_found() {
+    let cfg = config(false);
+    let model = model(&named_list(), &cfg);
+    let size = natural_size(&cfg, &model);
+    let (mut h, state) = searching(cfg, model, size);
+    let field = by().role(Role::TextInput).label("Find an action");
+    assert!(!h.get(field.clone()).is_focused());
+
+    type_text(&mut h, "k");
+    type_text(&mut h, "un");
+    assert!(
+        h.get(field.clone()).is_focused(),
+        "typing goes to the field"
+    );
+    assert_eq!(state.lock().unwrap().search.query, "kun");
+    assert_eq!(state.lock().unwrap().search.shown, [2, 3]);
+    assert_eq!(status(&h), "2 actions. First: Kundenmail DE");
+    let shortcut = |h: &Harness<'_>, name: &str| {
+        let node = h.get(by().role(Role::Button).label(name));
+        node.accesskit_node()
+            .data()
+            .keyboard_shortcut()
+            .map(str::to_owned)
+    };
+    assert_eq!(shortcut(&h, "Kundenmail DE").as_deref(), Some("1"));
+    assert_eq!(shortcut(&h, "Reply to Kundenmail").as_deref(), Some("2"));
+    assert!(h.query_by_label("English").is_none(), "matches only");
+    assert!(h.query_by_label("Translate to").is_none(), "no groups");
+
+    // Accents and case don't matter; one match doesn't run by itself.
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    type_text(&mut h, "TURK");
+    assert_eq!(status(&h), "1 action: Türkçe");
+    assert_eq!(state.lock().unwrap().outcome, None);
+
+    type_text(&mut h, "xyz");
+    assert_eq!(status(&h), "No action matches \"TURKxyz\"");
+    assert_eq!(state.lock().unwrap().search.shown, Vec::<usize>::new());
+
+    // Back to all of them with the field's own button.
+    h.get_by_label("Clear search").click();
+    settle(&mut h);
+    assert_eq!(state.lock().unwrap().search.shown.len(), 13);
+    assert_eq!(status(&h), "13 actions");
+}
+
+/// From a row, typing goes on where the search text ends, and Backspace
+/// takes its last letter.
+#[test]
+fn typing_continues_from_the_list() {
+    let cfg = config(false);
+    let model = model(&named_list(), &cfg);
+    let size = natural_size(&cfg, &model);
+    let (mut h, state) = searching(cfg, model, size);
+    type_text(&mut h, "own");
+    assert_eq!(state.lock().unwrap().search.shown.len(), 9);
+    state.lock().unwrap().search.into_list = true;
+    settle(&mut h);
+    assert_eq!(state.lock().unwrap().focused, Some(5), "the first match");
+    h.key_press(egui::Key::ArrowDown);
+    settle(&mut h);
+    assert_eq!(state.lock().unwrap().focused, Some(6));
+    type_text(&mut h, " 7");
+    assert_eq!(state.lock().unwrap().search.query, "own 7");
+    assert_eq!(status(&h), "1 action: Own 7");
+    state.lock().unwrap().search.into_list = true;
+    settle(&mut h);
+    h.key_press(egui::Key::Backspace);
+    settle(&mut h);
+    assert_eq!(state.lock().unwrap().search.query, "own ");
+}
+
+#[test]
+fn the_window_keeps_its_size_while_searching() {
+    let cfg = config(false);
+    let model = model(&list(12), &cfg);
+    let size = natural_size(&cfg, &model);
+    let (mut h, _) = searching(cfg, model, size);
+    let line = h.get_by_label("12 actions").rect();
+    type_text(&mut h, "own 1");
+    let after = h.get(by().role(Role::Status)).rect();
+    assert_eq!((line.top(), line.bottom()), (after.top(), after.bottom()));
+    // Own 1, Own 10, Own 11, Own 12: the first one takes the first place.
+    let first = row(&h, "Own 1");
+    assert!(
+        (first.top() - after.bottom() - 4.0).abs() < 1.0,
+        "{first:?}"
+    );
 }

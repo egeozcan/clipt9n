@@ -514,3 +514,192 @@ fn the_picker_starts_on_the_action_used_last() {
     f.write(&own(1));
     assert_eq!(focus(&mut f).as_deref(), Some("Own 1"));
 }
+
+// --- more actions than digits ---
+
+/// A key with the text it writes, as egui-winit delivers it.
+fn types(key: egui::Key, text: &str) -> Vec<egui::Event> {
+    vec![
+        key_event(key, true, egui::Modifiers::NONE),
+        egui::Event::Text(text.into()),
+        key_event(key, false, egui::Modifiers::NONE),
+    ]
+}
+
+impl Fixture {
+    fn open_picker(&mut self, ctx: &egui::Context) {
+        self.app.last_translation_at = None;
+        self.desktop.lock().unwrap().external_copy(TEXT);
+        self.app.on_hotkey(ctx, HotkeyAction::Prompt);
+        frame(&mut self.app, ctx, vec![]);
+    }
+
+    /// The instruction of the request sent last.
+    fn last_done(&self) -> String {
+        let sent = self.sent();
+        let last = sent.last().expect("nothing was sent");
+        let all = format!("{}{}", last.system, last.text);
+        let from = all.find("Do ").expect("an own instruction");
+        all[from..].split_inclusive('.').next().unwrap().to_owned()
+    }
+}
+
+/// Fourteen own actions, the last two with names to look for.
+fn long_list() -> String {
+    own(14)
+        .replace("\"Own 13\"", "\"Kürzen\"")
+        .replace("\"Own 14\"", "\"Kundenmail DE\"")
+}
+
+/// Fast typing: letters and Enter in one frame, with nothing in the field
+/// before. The new first match runs, not the row that had the focus.
+#[test]
+fn a_last_letter_and_enter_in_one_batch_run_the_new_first_match() {
+    let mut f = app_on_file(&long_list());
+    let ctx = ctx();
+    f.open_picker(&ctx);
+    let mut batch = types(egui::Key::K, "k");
+    batch.extend(types(egui::Key::U, "u"));
+    batch.extend(types(egui::Key::N, "n"));
+    batch.push(key_event(egui::Key::Enter, true, egui::Modifiers::NONE));
+    frame(&mut f.app, &ctx, batch);
+    settle(&mut f.app);
+    assert_eq!(f.sent().len(), 1);
+    assert_eq!(f.last_done(), "Do 14.");
+    assert_eq!(f.app.state.last_action.as_deref(), Some("own-14"));
+}
+
+#[test]
+fn digits_run_the_matches_and_letters_never_send() {
+    let mut f = app_on_file(&long_list());
+    let ctx = ctx();
+    // Without a search the digits are the rows.
+    f.open_picker(&ctx);
+    frame(&mut f.app, &ctx, types(egui::Key::Num2, "2"));
+    settle(&mut f.app);
+    assert_eq!(f.last_done(), "Do 2.");
+
+    f.open_picker(&ctx);
+    frame(&mut f.app, &ctx, types(egui::Key::K, "k"));
+    frame(&mut f.app, &ctx, vec![]);
+    assert_eq!(f.app.picker_search.shown, [12, 13]);
+    assert!(matches!(f.app.app_state, AppState::Showing));
+    frame(&mut f.app, &ctx, types(egui::Key::Num2, "2"));
+    settle(&mut f.app);
+    assert_eq!(f.last_done(), "Do 14.", "the second match");
+
+    // A digit without a match, and Enter without any.
+    f.open_picker(&ctx);
+    assert_eq!(f.app.picker_search.query, "", "every picker starts empty");
+    frame(&mut f.app, &ctx, types(egui::Key::K, "k"));
+    frame(&mut f.app, &ctx, types(egui::Key::Num3, "3"));
+    frame(&mut f.app, &ctx, types(egui::Key::X, "x"));
+    f.press(&ctx, egui::Key::Enter);
+    assert!(matches!(f.app.app_state, AppState::Showing));
+    assert_eq!(f.app.picker_search.query, "kx");
+    assert_eq!(f.sent().len(), 2);
+}
+
+#[test]
+fn shift_opens_review_from_the_search_too() {
+    let mut f = app_on_file(&long_list());
+    let ctx = ctx();
+    for events in [
+        vec![key_event(egui::Key::Enter, true, egui::Modifiers::SHIFT)],
+        vec![
+            egui::Event::Key {
+                key: egui::Key::Exclamationmark,
+                physical_key: Some(egui::Key::Num1),
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::SHIFT,
+            },
+            egui::Event::Text("!".into()),
+        ],
+    ] {
+        f.app.app_state = AppState::Idle;
+        f.open_picker(&ctx);
+        frame(&mut f.app, &ctx, types(egui::Key::K, "k"));
+        frame(&mut f.app, &ctx, events);
+        frame(
+            &mut f.app,
+            &ctx,
+            vec![
+                key_event(egui::Key::Enter, false, egui::Modifiers::NONE),
+                key_event(egui::Key::Num1, false, egui::Modifiers::NONE),
+            ],
+        );
+        settle(&mut f.app);
+        assert_eq!(f.last_done(), "Do 13.");
+        assert!(matches!(f.app.app_state, AppState::ShowingResult { .. }));
+    }
+}
+
+/// Esc clears the search first and goes back to the row the picker opened
+/// on; held down, it doesn't close the window as well.
+#[test]
+fn esc_clears_the_search_then_closes() {
+    let mut f = app_on_file(&long_list());
+    f.app.state.last_action = Some("own-3".into());
+    let ctx = ctx();
+    f.open_picker(&ctx);
+    let opened_on = frame_focus(&mut f.app, &ctx, vec![]);
+    assert_eq!(opened_on.as_deref(), Some("Own 3"));
+    let typed = frame_focus(&mut f.app, &ctx, types(egui::Key::K, "k"));
+    assert_eq!(typed.as_deref(), Some("Find an action"));
+    let esc = |pressed| key_event(egui::Key::Escape, pressed, egui::Modifiers::NONE);
+    frame(&mut f.app, &ctx, vec![esc(true)]);
+    frame(&mut f.app, &ctx, vec![esc(true)]);
+    assert!(matches!(f.app.app_state, AppState::Showing));
+    assert_eq!(f.app.picker_search.query, "");
+    assert_eq!(frame_focus(&mut f.app, &ctx, vec![esc(false)]), opened_on);
+    frame(&mut f.app, &ctx, vec![esc(true)]);
+    assert!(matches!(f.app.app_state, AppState::Idle));
+}
+
+#[test]
+fn the_arrows_move_from_the_field_into_the_list() {
+    let mut f = app_on_file(&long_list());
+    let ctx = ctx();
+    f.open_picker(&ctx);
+    frame(&mut f.app, &ctx, types(egui::Key::K, "k"));
+    let arrow = |pressed| key_event(egui::Key::ArrowDown, pressed, egui::Modifiers::NONE);
+    let first = frame_focus(&mut f.app, &ctx, vec![arrow(true), arrow(false)]);
+    assert_eq!(first.as_deref(), Some("Kürzen"));
+    frame(&mut f.app, &ctx, vec![arrow(true), arrow(false)]);
+    let second = frame_focus(&mut f.app, &ctx, vec![]);
+    assert_eq!(second.as_deref(), Some("Kundenmail DE"));
+    f.press(&ctx, egui::Key::Enter);
+    settle(&mut f.app);
+    assert_eq!(f.last_done(), "Do 14.", "Enter runs the focused row");
+}
+
+/// The picker's shortcut held a moment too long.
+#[test]
+fn the_shortcuts_letter_starts_no_search() {
+    let mut f = app_on_file(&long_list());
+    let ctx = ctx();
+    f.open_picker(&ctx);
+    let t = |pressed| key_event(egui::Key::T, pressed, egui::Modifiers::NONE);
+    for _ in 0..3 {
+        let held = vec![t(true), egui::Event::Text("t".into())];
+        frame(&mut f.app, &ctx, held);
+    }
+    assert_eq!(f.app.picker_search.query, "");
+    frame(&mut f.app, &ctx, vec![t(false)]);
+    frame(&mut f.app, &ctx, types(egui::Key::T, "t"));
+    assert_eq!(f.app.picker_search.query, "t");
+}
+
+/// Up to nine actions nothing listens to letters.
+#[test]
+fn a_short_list_has_no_search() {
+    let mut f = app_on_file(&own(9));
+    let ctx = ctx();
+    f.open_picker(&ctx);
+    frame(&mut f.app, &ctx, types(egui::Key::K, "k"));
+    f.press(&ctx, egui::Key::Num9);
+    settle(&mut f.app);
+    assert_eq!(f.app.picker_search.query, "");
+    assert_eq!(f.last_done(), "Do 9.");
+}

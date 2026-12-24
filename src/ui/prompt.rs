@@ -4,8 +4,9 @@
 //! [`PromptOutcome`] for the app to apply.
 //!
 //! Layout, top to bottom: header (brand, `Held (N)` control) · source
-//! card · glossary line · destination / review row · the actions, grouped
-//! by kind · footer hints. All section heights come from [`metrics`],
+//! card · glossary line · destination / review row · with more than nine
+//! actions the search field and a line about it · the actions, grouped by
+//! kind · footer hints. All section heights come from [`metrics`],
 //! so [`picker_size`] (the window size the app asks for) is computed
 //! from the same numbers the view lays out with.
 //!
@@ -98,6 +99,33 @@ pub enum PromptOutcome {
     /// **Use clipboard text** on the empty fallback picker: load the
     /// clipboard's plain text as the source.
     UseClipboard,
+    /// Esc with something in the search field: back to the whole list.
+    ClearSearch,
+}
+
+/// The picker's search field, for lists with more actions than digits
+/// ([`searchable`]). Kept by the app while the picker is open.
+#[derive(Debug, Clone, Default)]
+pub struct Search {
+    pub query: String,
+    /// The rows on screen in order, as indices into the list: the first
+    /// nine have the digits. Set by every draw.
+    pub shown: Vec<usize>,
+    /// The field has the keyboard. Set by every draw.
+    pub field_focused: bool,
+    /// One-shot: focus the first row.
+    pub into_list: bool,
+}
+
+impl Search {
+    pub fn is_active(&self) -> bool {
+        !self.query.trim().is_empty()
+    }
+}
+
+/// Whether the picker has the search field.
+pub fn searchable(model: &PromptModel) -> bool {
+    model.actions.len() > m::DIGITS
 }
 
 /// Static slot definitions.
@@ -201,6 +229,8 @@ struct List<'a> {
     rows: Cow<'a, [PickerRow]>,
     /// Neighbours of one kind: translations, or anything else.
     runs: Vec<(bool, Range<usize>)>,
+    /// The search field and the line below it.
+    searchable: bool,
 }
 
 impl<'a> List<'a> {
@@ -217,7 +247,11 @@ impl<'a> List<'a> {
                 _ => runs.push((row.translate, i..i + 1)),
             }
         }
-        Self { rows, runs }
+        Self {
+            rows,
+            runs,
+            searchable: searchable(model),
+        }
     }
 
     /// More headers than this say nothing about the order any more.
@@ -294,6 +328,8 @@ pub mod metrics {
     pub const DETAILS_W: f32 = 84.0;
     /// Rows that one digit runs.
     pub const DIGITS: usize = 9;
+    /// Gap below the search field, and below the line under it.
+    pub const FIND_GAP: f32 = 4.0;
     /// Most rows shown at once; a longer list scrolls.
     pub const MAX_ROWS: usize = 12;
     /// Group header ("Translate to") and its compressed replacement.
@@ -360,6 +396,8 @@ struct Plan {
     dest_one_line: bool,
     groups: bool,
     row: f32,
+    /// Search field and the line below it; 0 without them.
+    find: f32,
     list: f32,
 }
 
@@ -374,6 +412,7 @@ impl Plan {
             }
             + self.dest
             + m::GAP
+            + self.find
             + self.list
     }
 }
@@ -589,6 +628,11 @@ fn plan(
         dest_one_line,
         groups,
         row,
+        find: if list.searchable {
+            theme::control_height(ctx) + row + 2.0 * m::FIND_GAP
+        } else {
+            0.0
+        },
         list: list.height(row, groups),
     }
 }
@@ -661,9 +705,32 @@ pub fn draw_with_held(
     focus_target: Option<u8>,
     focused_slot: &mut Option<u8>,
 ) -> Option<PromptOutcome> {
+    draw_searching(
+        ui,
+        cfg,
+        model,
+        held_label,
+        &mut Search::default(),
+        focus_target,
+        focused_slot,
+    )
+}
+
+/// [`draw_with_held`] with the state of the search field.
+pub fn draw_searching(
+    ui: &mut Ui,
+    cfg: &Config,
+    model: &PromptModel,
+    held_label: Option<&str>,
+    search: &mut Search,
+    focus_target: Option<u8>,
+    focused_slot: &mut Option<u8>,
+) -> Option<PromptOutcome> {
     let mut out = None;
     widgets::transient_window(ui, |ui| {
         let full = ui.max_rect();
+        search.field_focused = false;
+        search.shown.clear();
         if model.clipboard_text.is_empty() {
             draw_empty(ui, cfg, model, held_label, focus_target, &mut out);
         } else if full.height() < m::TINY_BELOW {
@@ -672,6 +739,7 @@ pub fn draw_with_held(
                 cfg,
                 model,
                 held_label,
+                search,
                 focus_target,
                 focused_slot,
                 &mut out,
@@ -682,11 +750,14 @@ pub fn draw_with_held(
                 cfg,
                 model,
                 held_label,
+                search,
                 focus_target,
                 focused_slot,
                 &mut out,
             );
         }
+        // Read again: a row may have taken the focus in this pass.
+        search.field_focused = ui.memory(|mem| mem.has_focus(find_id()));
     });
     out
 }
@@ -794,14 +865,31 @@ fn draw_empty(
 
 /// The footer's hints in priority order (it drops from the end when
 /// narrow): the chevron on a row that asks already says it opens an editor.
-fn hints(cfg: &Config, model: &PromptModel, list: &List<'_>) -> Vec<(String, &'static str)> {
+fn hints(
+    cfg: &Config,
+    model: &PromptModel,
+    list: &List<'_>,
+    search: &Search,
+) -> Vec<(String, &'static str)> {
     let send = if should_warn_large_paste(&model.clipboard_text, cfg) {
         "send (you'll confirm first)"
     } else {
         "send now"
     };
-    let digits = list.rows.len().min(m::DIGITS);
-    let asks: Vec<usize> = (1..=digits).filter(|n| list.rows[n - 1].asks).collect();
+    let hint = |keys: &str, label: &'static str| (keys.to_owned(), label);
+    let searching = list.searchable && search.is_active();
+    let shown = if searching {
+        crate::actions::find(&list.rows, &search.query)
+    } else {
+        (0..list.rows.len()).collect()
+    };
+    let digits = shown.len().min(m::DIGITS);
+    if digits == 0 {
+        return vec![hint("Esc", "clears the search")];
+    }
+    let asks: Vec<usize> = (1..=digits)
+        .filter(|n| list.rows[shown[n - 1]].asks)
+        .collect();
     let up_to = |n: usize| match n {
         1 => "1".to_owned(),
         n => format!("1–{n}"),
@@ -817,21 +905,30 @@ fn hints(cfg: &Config, model: &PromptModel, list: &List<'_>) -> Vec<(String, &'s
         asks if asks.len() == digits => ((up_to(digits), opens_editor), None),
         _ => ((up_to(digits), "run now"), None),
     };
-    let mut hints = vec![
-        first,
-        ("Enter".to_owned(), "sends focused"),
-        ("Shift".to_owned(), "hold to review"),
-        ("Esc".to_owned(), "close"),
-    ];
+    let mut hints = vec![first];
+    if searching {
+        hints.push(hint("Enter", "runs the first"));
+        hints.push(hint("Esc", "clears the search"));
+        hints.push(hint("Shift", "hold to review"));
+    } else {
+        if list.searchable {
+            hints.push(hint("Type", "to find"));
+        }
+        hints.push(hint("Enter", "sends focused"));
+        hints.push(hint("Shift", "hold to review"));
+        hints.push(hint("Esc", "close"));
+    }
     hints.extend(editor);
     hints
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_full(
     ui: &mut Ui,
     cfg: &Config,
     model: &PromptModel,
     held_label: Option<&str>,
+    search: &mut Search,
     focus_target: Option<u8>,
     focused_slot: &mut Option<u8>,
     out: &mut Option<PromptOutcome>,
@@ -841,7 +938,7 @@ fn draw_full(
     let notice = model.notice.as_deref().or(model.list_notice.as_deref());
     header(ui, notice, held_label, out);
     let list = List::new(cfg, model);
-    let hint_list = hints(cfg, model, &list);
+    let hint_list = hints(cfg, model, &list, search);
     let hint_list: Vec<widgets::Hint<'_>> = hint_list
         .iter()
         .map(|(keys, label)| (keys.as_str(), *label))
@@ -872,10 +969,30 @@ fn draw_full(
             }
             destination_row(&mut ui, cfg, model, &list, &plan, out);
             ui.add_space(m::GAP);
+            let before = search.query.clone();
+            if list.searchable {
+                find_field(&mut ui, &list, search, focus_target);
+                ui.add_space(m::FIND_GAP);
+            }
+            let rows = Shown::new(&list, search, search.query != before);
+            if list.searchable {
+                line_below(
+                    &mut ui,
+                    model,
+                    &list,
+                    &rows,
+                    &plan,
+                    focus_target,
+                    focused_slot,
+                    out,
+                );
+                ui.add_space(m::FIND_GAP);
+            }
             slot_list(
                 &mut ui,
                 model,
                 &list,
+                &rows,
                 &plan,
                 focus_target,
                 focused_slot,
@@ -1224,66 +1341,285 @@ fn group_header(ui: &mut Ui, title: &str) {
     resp.widget_info(|| WidgetInfo::labeled(egui::Role::Label, true, &name));
 }
 
-fn slot_list(
+/// The rows on screen this frame.
+struct Shown {
+    /// Indices into the list, in the order shown.
+    rows: Vec<usize>,
+    /// What was searched for, to say that nothing was found.
+    query: String,
+    searching: bool,
+    /// The field has the keyboard, so Enter runs the first match.
+    enter_runs_first: bool,
+    /// The query changed: back to the top.
+    to_top: bool,
+    /// Focus the first row.
+    into_list: bool,
+}
+
+impl Shown {
+    fn new(list: &List<'_>, search: &mut Search, changed: bool) -> Self {
+        let searching = list.searchable && search.is_active();
+        let rows = if searching {
+            crate::actions::find(&list.rows, &search.query)
+        } else {
+            (0..list.rows.len()).collect()
+        };
+        search.shown.clone_from(&rows);
+        Self {
+            rows,
+            query: search.query.trim().to_owned(),
+            searching,
+            enter_runs_first: searching && search.field_focused,
+            to_top: changed,
+            into_list: std::mem::take(&mut search.into_list),
+        }
+    }
+}
+
+fn find_id() -> Id {
+    Id::unique("clipt9n.picker.find")
+}
+
+/// The search field's label and placeholder.
+pub const FIND_ACTION: &str = "Find an action";
+
+/// The search field. Text typed while something else has the keyboard
+/// belongs to it too: it takes the focus before it reads the input.
+fn find_field(ui: &mut Ui, list: &List<'_>, search: &mut Search, focus_target: Option<u8>) {
+    let id = find_id();
+    let has_focus = ui.memory(|mem| mem.has_focus(id));
+    let types = ui.input(|i| {
+        i.events.iter().any(|e| match e {
+            egui::Event::Text(_) => true,
+            egui::Event::Key {
+                key: egui::Key::Backspace,
+                pressed: true,
+                ..
+            } => !search.query.is_empty(),
+            _ => false,
+        })
+    });
+    // Back from another window to a row the search doesn't show.
+    let target_hidden = search.is_active()
+        && focus_target.is_some_and(|n| {
+            let shown = crate::actions::find(&list.rows, &search.query);
+            !shown.contains(&(usize::from(n) - 1))
+        });
+    if !has_focus && (types || target_hidden) {
+        ui.memory_mut(|mem| mem.request_focus(id));
+        let end = egui::text::CCursor::new(search.query.chars().count());
+        let mut state = egui::text_edit::TextEditState::load(ui.ctx(), id).unwrap_or_default();
+        state
+            .cursor
+            .set_char_range(Some(egui::text::CCursorRange::one(end)));
+        state.store(ui.ctx(), id);
+    }
+    // A child: the clear button coming and going must not move the rows.
+    let size = vec2(ui.available_width(), theme::control_height(ui.ctx()));
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    let mut ui = ui.new_child(UiBuilder::new().max_rect(rect));
+    let resp = widgets::search_field_with_hint(&mut ui, &mut search.query, id, FIND_ACTION);
+    resp.widget_info(|| WidgetInfo::labeled(egui::Role::TextInput, true, FIND_ACTION));
+    if resp.changed() {
+        // The hints were laid out for the old query.
+        ui.ctx().request_repaint();
+    }
+    search.field_focused = resp.has_focus();
+}
+
+/// "2 matches" as shown, and what a screen reader says to it.
+fn match_line(list: &List<'_>, rows: &Shown) -> (String, String) {
+    let count = |n: usize, one: &str, many: &str| match n {
+        1 => format!("1 {one}"),
+        n => format!("{n} {many}"),
+    };
+    if !rows.searching {
+        let text = count(list.rows.len(), "action", "actions");
+        return (text.clone(), text);
+    }
+    let n = rows.rows.len();
+    let spoken = match rows.rows.first().map(|i| list.rows[*i].name.as_str()) {
+        None => format!("No action matches \"{}\"", rows.query),
+        Some(first) if n == 1 => format!("1 action: {first}"),
+        Some(first) => format!("{n} actions. First: {first}"),
+    };
+    (count(n, "match", "matches"), spoken)
+}
+
+/// One line of fixed height below the field: how many actions there are, or
+/// match, or once more the action used last if it has no digit. The rows
+/// below never move.
+#[allow(clippy::too_many_arguments)]
+fn line_below(
     ui: &mut Ui,
     model: &PromptModel,
     list: &List<'_>,
+    rows: &Shown,
     plan: &Plan,
     focus_target: Option<u8>,
     focused_slot: &mut Option<u8>,
     out: &mut Option<PromptOutcome>,
 ) {
+    let last = far_last_used(model, list).filter(|_| !rows.searching);
+    if let Some(n) = last {
+        let row = SlotRow {
+            n,
+            place: Place::Repeated,
+            cap: Cap::None,
+            action: &list.rows[usize::from(n) - 1],
+            is_last: true,
+            height: plan.row,
+        };
+        if slot_row(ui, row, focus_target == Some(n), focused_slot) {
+            *out = Some(PromptOutcome::Pick(n));
+        }
+        return;
+    }
+    let p = theme::palette(ui);
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), plan.row), Sense::hover());
+    let (text, spoken) = match_line(list, rows);
+    ui.painter().text(
+        pos2(rect.left() + 8.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        text,
+        FontId::proportional(size::SMALL),
+        p.ink_3,
+    );
+    resp.widget_info(|| WidgetInfo::labeled(egui::Role::Status, true, &spoken));
+    if rows.searching {
+        ui.ctx().accesskit_node_builder(resp.id, |node| {
+            node.set_live(egui::accesskit::Live::Polite);
+        });
+    }
+}
+
+/// The action used last, if it is a row that no digit runs.
+fn far_last_used(model: &PromptModel, list: &List<'_>) -> Option<u8> {
+    model
+        .last_slot
+        .filter(|n| (m::DIGITS + 1..=list.rows.len()).contains(&usize::from(*n)))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn slot_list(
+    ui: &mut Ui,
+    model: &PromptModel,
+    list: &List<'_>,
+    rows: &Shown,
+    plan: &Plan,
+    focus_target: Option<u8>,
+    focused_slot: &mut Option<u8>,
+    out: &mut Option<PromptOutcome>,
+) {
+    // The line above the list repeats this one and takes its focus.
+    let repeated = far_last_used(model, list).filter(|_| list.searchable && !rows.searching);
+    let focus_target = focus_target.filter(|n| Some(*n) != repeated);
     if focus_target.is_some() {
         // Fresh summon: scroll the target into view even if it's the
         // slot we last scrolled to.
         ui.ctx().data_mut(|d| d.remove::<u8>(scrolled_to_id()));
     }
     let max_h = ui.available_height().min(plan.list);
-    egui::ScrollArea::vertical()
+    let mut area = egui::ScrollArea::vertical()
         .id_salt("clipt9n.picker.slots")
         .max_height(max_h)
         .auto_shrink([false, true])
-        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
-        .show(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 0.0;
-            for (ri, (translate, run)) in list.runs.iter().enumerate() {
-                if plan.groups {
-                    group_header(
-                        ui,
-                        if *translate {
-                            "Translate to"
-                        } else {
-                            "Transform"
-                        },
-                    );
-                } else if ri > 0 {
-                    ui.add_space(list.gap());
-                }
-                for i in run.clone() {
-                    let n = i as u8 + 1;
-                    let row = SlotRow {
-                        n,
-                        digit: (i < m::DIGITS).then_some(n),
-                        action: &list.rows[i],
-                        is_last: model.last_slot == Some(n),
-                        height: plan.row,
-                    };
-                    if slot_row(ui, row, focus_target == Some(n), focused_slot) {
-                        *out = Some(PromptOutcome::Pick(n));
-                    }
-                }
+        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded);
+    if rows.to_top {
+        area = area.vertical_scroll_offset(0.0);
+    }
+    area.show(ui, |ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let mut row = |ui: &mut Ui, at: usize, i: usize| {
+            let n = i as u8 + 1;
+            let row = SlotRow {
+                n,
+                place: Place::List,
+                cap: match at {
+                    0 if rows.enter_runs_first => Cap::FirstMatch,
+                    at if at < m::DIGITS => Cap::Digit(at as u8 + 1),
+                    _ => Cap::None,
+                },
+                action: &list.rows[i],
+                is_last: model.last_slot == Some(n),
+                height: plan.row,
+            };
+            let focus = focus_target == Some(n) || (at == 0 && rows.into_list);
+            if slot_row(ui, row, focus, focused_slot) {
+                *out = Some(PromptOutcome::Pick(n));
             }
-        });
+        };
+        if rows.searching {
+            // Best match first, whatever kind it is.
+            for (at, i) in rows.rows.iter().enumerate() {
+                row(ui, at, *i);
+            }
+            if rows.rows.is_empty() {
+                no_match(ui, &rows.query, plan.row);
+            }
+            return;
+        }
+        for (ri, (translate, run)) in list.runs.iter().enumerate() {
+            if plan.groups {
+                group_header(
+                    ui,
+                    if *translate {
+                        "Translate to"
+                    } else {
+                        "Transform"
+                    },
+                );
+            } else if ri > 0 {
+                ui.add_space(list.gap());
+            }
+            for i in run.clone() {
+                row(ui, i, i);
+            }
+        }
+    });
     if focused_slot.is_none() {
         ui.ctx().data_mut(|d| d.remove::<u8>(scrolled_to_id()));
     }
 }
 
+/// Shown only: the line below the field says it to a screen reader.
+fn no_match(ui: &mut Ui, query: &str, height: f32) {
+    let p = theme::palette(ui);
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
+    let galley = elided(
+        ui,
+        &format!("No action matches \"{query}\""),
+        FontId::proportional(size::BODY),
+        p.ink_2,
+        rect.width() - 16.0,
+        1,
+    );
+    let pos = pos2(rect.left() + 8.0, rect.center().y - galley.size().y / 2.0);
+    ui.painter().galley(pos, galley, p.ink_2);
+}
+
+/// Where a row is drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Place {
+    List,
+    /// Once more in the line below the search field.
+    Repeated,
+}
+
+/// The key that runs a row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Cap {
+    Digit(u8),
+    /// The digit 1, and Enter from the search field.
+    FirstMatch,
+    None,
+}
+
 struct SlotRow<'a> {
     /// Its number in the list.
     n: u8,
-    /// The digit that runs it.
-    digit: Option<u8>,
+    place: Place,
+    cap: Cap,
     action: &'a PickerRow,
     is_last: bool,
     height: f32,
@@ -1380,11 +1716,13 @@ fn slot_row(
     // A fixed id per slot: focus survives compression changes (group
     // headers appearing or not) and scrolling.
     let (_, rect) = ui.allocate_space(vec2(ui.available_width(), row.height));
-    let resp = ui.interact(
-        rect,
-        Id::unique("clipt9n.picker.slot").with(row.n),
-        Sense::click(),
-    );
+    let repeated = row.place == Place::Repeated;
+    let id = if repeated {
+        Id::unique("clipt9n.picker.last_used")
+    } else {
+        Id::unique("clipt9n.picker.slot").with(row.n)
+    };
+    let resp = ui.interact(rect, id, Sense::click());
     if should_focus {
         resp.request_focus();
     }
@@ -1396,7 +1734,7 @@ fn slot_row(
     // settles at fractional zoom (sub-pixel deltas keep the scroll
     // animation alive). `gained_focus` misses arrow-key moves, which
     // land between frames, so the last scrolled-to slot is remembered.
-    if focused {
+    if focused && !repeated {
         let key = scrolled_to_id();
         let prev = ui.ctx().data(|d| d.get_temp::<u8>(key));
         if prev != Some(row.n) {
@@ -1434,7 +1772,12 @@ fn slot_row(
         pos2(rect.left() + 8.0 + 10.0, rect.center().y),
         vec2(20.0, 20.0),
     );
-    if let Some(digit) = row.digit {
+    let digit = match row.cap {
+        Cap::Digit(digit) => Some(digit),
+        Cap::FirstMatch => Some(1),
+        Cap::None => None,
+    };
+    let key_cap = |cap: Rect, key: &str| {
         ui.painter().rect(
             cap,
             4,
@@ -1445,10 +1788,15 @@ fn slot_row(
         ui.painter().text(
             cap.center(),
             Align2::CENTER_CENTER,
-            digit.to_string(),
+            key,
             FontId::monospace(size::SMALL),
             p.ink_2,
         );
+    };
+    if let Some(digit) = digit {
+        key_cap(cap, &digit.to_string());
+    } else if repeated {
+        key_cap(cap, "↵");
     }
 
     // Right side, measured before anything is placed.
@@ -1461,6 +1809,11 @@ fn slot_row(
         .layout_no_wrap(action.name.clone(), FontId::proportional(size::BODY), ink)
         .size()
         .x;
+    if row.cap == Cap::FirstMatch {
+        let r = Rect::from_center_size(pos2(right - 10.0, rect.center().y), vec2(20.0, 20.0));
+        key_cap(r, "↵");
+        right -= 20.0 + space::S;
+    }
     if action.asks && blocked.is_none() {
         let r = Rect::from_center_size(pos2(right - 7.0, rect.center().y), vec2(14.0, 14.0));
         widgets::paint_icon(ui.painter(), Icon::ChevronRight, r, p.ink_3);
@@ -1559,10 +1912,13 @@ fn slot_row(
             .truncate(),
     );
 
-    let name = row_name(action);
+    let mut name = row_name(action);
+    if repeated {
+        name.push_str(", last used");
+    }
     resp.widget_info(|| WidgetInfo::labeled(egui::Role::Button, blocked.is_none(), &name));
     ui.ctx().accesskit_node_builder(resp.id, |node| {
-        if let Some(digit) = row.digit {
+        if let Some(digit) = digit {
             node.set_keyboard_shortcut(digit.to_string());
         }
         if let Some(why) = blocked {
@@ -1588,11 +1944,13 @@ fn slot_row(
 /// Layout for frames under [`metrics::TINY_BELOW`] (in practice a stale
 /// frame during an async resize): one destination line with the review
 /// checkbox (and a compact held control), the slot list, one hint line.
+#[allow(clippy::too_many_arguments)]
 fn draw_tiny(
     ui: &mut Ui,
     cfg: &Config,
     model: &PromptModel,
     held_label: Option<&str>,
+    search: &mut Search,
     focus_target: Option<u8>,
     focused_slot: &mut Option<u8>,
     out: &mut Option<PromptOutcome>,
@@ -1623,7 +1981,12 @@ fn draw_tiny(
         )
         .inner;
     let dest = destination(cfg);
-    let actions = List::new(cfg, model);
+    let actions = List {
+        // No room for the field.
+        searchable: false,
+        ..List::new(cfg, model)
+    };
+    let rows = Shown::new(&actions, search, false);
     let full_text = format!("{}{}", dest_text(&dest), dest_suffix(actions.marked()));
     let g = elided(
         ui,
@@ -1657,6 +2020,7 @@ fn draw_tiny(
         &mut list_ui,
         model,
         &actions,
+        &rows,
         &plan,
         focus_target,
         focused_slot,
@@ -1871,7 +2235,7 @@ mod tests {
                     .collect(),
                 ..PromptModel::default()
             };
-            hints(&cfg, &model, &List::new(&cfg, &model))
+            hints(&cfg, &model, &List::new(&cfg, &model), &Search::default())
         };
         let short = |asks: &[bool]| {
             let hints = hints_for(asks);
