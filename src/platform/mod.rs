@@ -383,11 +383,12 @@ pub trait Platform {
         false
     }
 
-    /// Process that owns the foreground window, i.e. the one the
-    /// synthetic copy goes to. Captured before the copy. Windows:
-    /// `GetForegroundWindow` → `GetWindowThreadProcessId`.
-    fn copy_target_process(&self) -> Option<u32> {
-        None
+    /// Processes that the synthetic copy goes to: the one of the focused
+    /// control, and the one of the window around it. They differ in apps
+    /// built on a web view, where the browser's own process copies.
+    /// Captured before the copy.
+    fn copy_target_processes(&self) -> Vec<u32> {
+        Vec::new()
     }
 
     /// Process that owns the clipboard now. Windows: `GetClipboardOwner`

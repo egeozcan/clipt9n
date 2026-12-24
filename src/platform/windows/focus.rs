@@ -62,6 +62,12 @@ impl Focus {
         window_process(self.control as HWND)
     }
 
+    /// Those of the window and of the control, which may be another
+    /// program's.
+    pub(super) fn processes(&self) -> [Option<u32>; 2] {
+        [window_process(self.foreground as HWND), self.process()]
+    }
+
     pub(super) fn control_class(&self) -> String {
         class_name(self.control)
     }

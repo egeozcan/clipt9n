@@ -302,9 +302,11 @@ const EDITORS_WITH_TERMINAL: &[&str] = &[
     "neovide",
     "phpstorm64",
     "positron",
+    "powershell_ise",
     "pulsar",
     "pycharm64",
     "rider64",
+    "rstudio",
     "rubymine64",
     "rustrover64",
     "studio64",
@@ -313,6 +315,45 @@ const EDITORS_WITH_TERMINAL: &[&str] = &[
     "webstorm64",
     "windsurf",
     "zed",
+];
+
+/// Programs that show another computer in a window, or a virtual one. What
+/// is focused in there can't be told from outside, and it may well be a
+/// terminal.
+const REMOTE_DESKTOPS: &[&str] = &[
+    "anydesk",
+    "gnome-boxes",
+    "gnome-connections",
+    "krdc",
+    "msrdc",
+    "mstsc",
+    "nxplayer.bin",
+    "parsec",
+    "rdesktop",
+    "remmina",
+    "remote-viewer",
+    "rustdesk",
+    "teamviewer",
+    "tigervnc viewer",
+    "vinagre",
+    "virt-manager",
+    "virt-viewer",
+    "virtualbox machine",
+    "virtualboxvm",
+    "vmconnect",
+    "vmplayer",
+    "vmware",
+    "vmware-view",
+    "vmware-vmx",
+    "vncviewer",
+    "wfica",
+    "wfica32",
+    "wfica32_x64",
+    "wlfreerdp",
+    "x2goagent",
+    "x2goclient",
+    "xtightvncviewer",
+    "xtigervncviewer",
 ];
 
 /// Ignoring case, and with or without a prefix like `org.kde.`.
@@ -348,6 +389,39 @@ pub(crate) fn is_mac_terminal(bundle_id: Option<&str>, name: Option<&str>) -> bo
     is_terminal(id) || MAC_TERMINALS.iter().any(|start| lower.starts_with(start))
 }
 
+/// How the bundle ids of other such programs start: Screen Sharing, Citrix,
+/// Parallels, VMware Fusion, Windows App, UTM.
+const MAC_REMOTE_DESKTOPS: &[&str] = &[
+    "com.apple.remotedesktop",
+    "com.apple.screensharing",
+    "com.citrix.",
+    "com.microsoft.rdc.",
+    "com.parallels.",
+    "com.utmapp.",
+    "com.vmware.",
+    "org.vmware.",
+];
+
+pub(crate) fn is_remote_desktop(app: &str) -> bool {
+    let lower = app.to_ascii_lowercase();
+    // xfreerdp3; qemu-system-x86_64.
+    lower.starts_with("xfreerdp")
+        || lower.starts_with("qemu-system-")
+        || is_listed(app, REMOTE_DESKTOPS)
+}
+
+/// A macOS app, like [`is_mac_terminal`].
+pub(crate) fn is_mac_remote_desktop(bundle_id: Option<&str>, name: Option<&str>) -> bool {
+    let Some(id) = bundle_id else {
+        return name.is_some_and(is_remote_desktop);
+    };
+    let lower = id.to_ascii_lowercase();
+    is_remote_desktop(id)
+        || MAC_REMOTE_DESKTOPS
+            .iter()
+            .any(|start| lower.starts_with(start))
+}
+
 pub(crate) fn is_editor_with_terminal(app: &str) -> bool {
     app.to_ascii_lowercase().starts_with("jetbrains-") || is_listed(app, EDITORS_WITH_TERMINAL)
 }
@@ -363,7 +437,14 @@ mod tests {
             assert!(is_terminal(app), "{app}");
             assert!(!is_editor_with_terminal(app), "{app}");
         }
-        for app in ["Code", "VSCodium", "jetbrains-pycharm", "org.kde.kate"] {
+        for app in [
+            "Code",
+            "VSCodium",
+            "jetbrains-pycharm",
+            "org.kde.kate",
+            "rstudio",
+            "powershell_ise",
+        ] {
             assert!(is_editor_with_terminal(app), "{app}");
             assert!(!is_terminal(app), "{app}");
         }
@@ -408,6 +489,73 @@ mod tests {
         assert!(is_mac_terminal(None, Some("alacritty")));
         assert!(!is_mac_terminal(None, Some("java")));
         assert!(!is_mac_terminal(None, None));
+    }
+
+    #[test]
+    fn windows_into_other_computers_are_known_by_name() {
+        for app in [
+            // Windows
+            "mstsc",
+            "msrdc",
+            "vmconnect",
+            "vmware",
+            "VirtualBoxVM",
+            "wfica32",
+            "TeamViewer",
+            "AnyDesk",
+            "rustdesk",
+            "vncviewer",
+            // X11
+            "org.remmina.Remmina",
+            "remmina",
+            "xfreerdp",
+            "xfreerdp3",
+            "krdc",
+            "Remote-viewer",
+            "Virt-manager",
+            "gnome-connections",
+            "TigerVNC Viewer",
+            "VirtualBox Machine",
+            "Qemu-system-x86_64",
+        ] {
+            assert!(is_remote_desktop(app), "{app}");
+            assert!(!is_terminal(app) && !is_editor_with_terminal(app), "{app}");
+        }
+        for app in [
+            "chrome",
+            "slack",
+            "WINWORD",
+            "VirtualBox Manager",
+            "Code",
+            "",
+        ] {
+            assert!(!is_remote_desktop(app), "{app}");
+        }
+        for id in [
+            "com.apple.ScreenSharing",
+            "com.apple.RemoteDesktop",
+            "com.microsoft.rdc.macos",
+            "com.vmware.fusion",
+            "com.parallels.desktop.console",
+            "org.virtualbox.app.VirtualBoxVM",
+            "com.citrix.receiver.icaviewer.mac",
+            "com.teamviewer.TeamViewer",
+            "com.philandro.anydesk",
+            "com.carriez.rustdesk",
+            "com.utmapp.UTM",
+            "com.realvnc.vncviewer",
+        ] {
+            assert!(is_mac_remote_desktop(Some(id), None), "{id}");
+        }
+        for id in [
+            "com.apple.TextEdit",
+            "com.microsoft.Word",
+            "com.apple.Terminal",
+        ] {
+            assert!(!is_mac_remote_desktop(Some(id), Some("mstsc")), "{id}");
+        }
+        assert!(is_mac_remote_desktop(None, Some("qemu-system-aarch64")));
+        assert!(!is_mac_remote_desktop(None, None));
     }
 
     #[derive(Clone, Copy, PartialEq)]

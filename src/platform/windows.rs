@@ -1,6 +1,6 @@
 #![cfg_attr(not(target_os = "windows"), allow(dead_code))]
 
-use super::selection::{is_editor_with_terminal, is_terminal};
+use super::selection::{is_editor_with_terminal, is_remote_desktop, is_terminal};
 use super::{Gestures, NoWrite, Platform};
 
 mod edit_text;
@@ -196,36 +196,37 @@ const TERMINAL_CLASSES: &[&str] = &[
 ];
 
 /// Keystrokes that are harmless in an app, by the classes of its window and
-/// of the focused control, and the name of its program. One fact alone is
-/// not enough: Windows Terminal says it only on its outer window, and
-/// terminals made with Electron look like any other app but for the name.
-fn app_kind(window_class: &str, control_class: &str, program: Option<&str>) -> Gestures {
+/// of the focused control, and the names of their programs. One fact alone
+/// is not enough: Windows Terminal says it only on its outer window,
+/// terminals made with Electron look like any other app but for the name,
+/// and a control may belong to another program than the window around it.
+fn app_kind(classes: [&str; 2], programs: [Option<&str>; 2]) -> Gestures {
     let is_terminal_class = |class: &str| {
         TERMINAL_CLASSES
             .iter()
             .any(|t| t.eq_ignore_ascii_case(class))
     };
-    if is_terminal_class(window_class)
-        || is_terminal_class(control_class)
-        || program.is_some_and(is_terminal)
-    {
+    let any = |is: fn(&str) -> bool| programs.into_iter().flatten().any(is);
+    if classes.into_iter().any(is_terminal_class) || any(is_terminal) {
         // Ctrl+C interrupts whatever runs there.
-        return Gestures::Neither;
-    }
-    match program {
-        None => Gestures::CopyOnly(NoWrite::Unsafe),
-        Some(name) if is_editor_with_terminal(name) => Gestures::CopyOnly(NoWrite::BuiltInTerminal),
-        Some(_) => Gestures::CopyAndPaste,
+        Gestures::Neither
+    } else if programs.contains(&None) || any(is_remote_desktop) {
+        Gestures::CopyOnly(NoWrite::Unsafe)
+    } else if any(is_editor_with_terminal) {
+        Gestures::CopyOnly(NoWrite::BuiltInTerminal)
+    } else {
+        Gestures::CopyAndPaste
     }
 }
 
 #[cfg(target_os = "windows")]
 fn gestures_at(focus: focus::Focus) -> Gestures {
-    let program = focus.process().and_then(focus::program_name);
+    let programs = focus
+        .processes()
+        .map(|process| process.and_then(focus::program_name));
     app_kind(
-        &focus.window_class(),
-        &focus.control_class(),
-        program.as_deref(),
+        [&focus.window_class(), &focus.control_class()],
+        programs.each_ref().map(Option::as_deref),
     )
 }
 
@@ -559,19 +560,12 @@ impl Platform for WindowsPlatform {
         cfg!(target_os = "windows")
     }
 
-    fn copy_target_process(&self) -> Option<u32> {
-        #[cfg(target_os = "windows")]
-        {
-            // SAFETY: no arguments; returns NULL when no window is
-            // foreground, which `window_process` handles.
-            let hwnd =
-                unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
-            window_process(hwnd)
-        }
-        #[cfg(not(target_os = "windows"))]
-        {
-            None
-        }
+    #[cfg(target_os = "windows")]
+    fn copy_target_processes(&self) -> Vec<u32> {
+        let Some(focus) = focus::Focus::now() else {
+            return Vec::new();
+        };
+        focus.processes().into_iter().flatten().collect()
     }
 
     fn clipboard_owner_process(&self) -> Option<u32> {
@@ -938,12 +932,13 @@ mod tests {
         assert_eq!(encoded.last(), Some(&0));
     }
 
+    const TERMINAL: Gestures = Gestures::Neither;
+    const EDITOR: Gestures = Gestures::CopyOnly(NoWrite::BuiltInTerminal);
+    const UNKNOWN: Gestures = Gestures::CopyOnly(NoWrite::Unsafe);
+    const ORDINARY: Gestures = Gestures::CopyAndPaste;
+
     #[test]
     fn terminals_and_editors_are_known_by_any_of_three_facts() {
-        const TERMINAL: Gestures = Gestures::Neither;
-        const EDITOR: Gestures = Gestures::CopyOnly(NoWrite::BuiltInTerminal);
-        const UNKNOWN: Gestures = Gestures::CopyOnly(NoWrite::Unsafe);
-        const ORDINARY: Gestures = Gestures::CopyAndPaste;
         let electron = "Chrome_WidgetWin_1";
         for (window, control, program, expected) in [
             // The outer window's class.
@@ -1005,11 +1000,38 @@ mod tests {
             ),
             ("Notepad", "RichEditD2DPT", Some("Notepad"), ORDINARY),
             ("OpusApp", "_WwG", Some("WINWORD"), ORDINARY),
+            // Other systems in a window, with whatever runs there.
+            (
+                "TscShellContainerClass",
+                "IHWindowClass",
+                Some("mstsc"),
+                UNKNOWN,
+            ),
+            ("x", "x", Some("VirtualBoxVM"), UNKNOWN),
+            ("x", "x", Some("vmconnect"), UNKNOWN),
             // Nothing is known about it.
             ("x", "x", None, UNKNOWN),
         ] {
-            let kind = app_kind(window, control, program);
+            let kind = app_kind([window, control], [program; 2]);
             assert_eq!(kind, expected, "{window} {control} {program:?}");
+        }
+    }
+
+    #[test]
+    fn a_control_of_another_program_is_judged_with_the_window_around_it() {
+        for (window, control, expected) in [
+            (Some("MobaXterm"), Some("child"), TERMINAL),
+            (Some("ide"), Some("conhost"), TERMINAL),
+            (None, Some("cmd"), TERMINAL),
+            (Some("Code"), Some("msedgewebview2"), EDITOR),
+            (Some("Code"), Some("mstsc"), UNKNOWN),
+            (Some("olk"), None, UNKNOWN),
+            (None, Some("msedgewebview2"), UNKNOWN),
+            (Some("olk"), Some("msedgewebview2"), ORDINARY),
+        ] {
+            for programs in [[window, control], [control, window]] {
+                assert_eq!(app_kind(["x"; 2], programs), expected, "{programs:?}");
+            }
         }
     }
 

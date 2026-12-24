@@ -29,7 +29,7 @@ use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
 use x11rb::{CURRENT_TIME, NONE};
 
-use super::selection::{is_editor_with_terminal, is_terminal};
+use super::selection::{is_editor_with_terminal, is_remote_desktop, is_terminal};
 use super::{Chord, ChordResult, Gestures, NoWrite, RichClipboard};
 use crate::error::TranslateError;
 use keymap::{Beyond, Key, Keymap};
@@ -369,11 +369,11 @@ fn gestures_for(names: &[String]) -> Gestures {
     if names.iter().any(|name| is_terminal(name)) {
         // Ctrl+C interrupts whatever runs there.
         Gestures::Neither
+    } else if names.is_empty() || names.iter().any(|name| is_remote_desktop(name)) {
+        // An app without a name may be a terminal, too.
+        Gestures::CopyOnly(NoWrite::Unsafe)
     } else if names.iter().any(|name| is_editor_with_terminal(name)) {
         Gestures::CopyOnly(NoWrite::BuiltInTerminal)
-    } else if names.is_empty() {
-        // An app without a name may be a terminal.
-        Gestures::CopyOnly(NoWrite::Unsafe)
     } else {
         Gestures::CopyAndPaste
     }

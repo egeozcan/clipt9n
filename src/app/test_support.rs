@@ -56,6 +56,8 @@ pub(super) struct FakeDesktop {
     pub(super) owner_attribution: bool,
     /// Process owning the foreground window (the copy target).
     pub(super) foreground_pid: Option<u32>,
+    /// The focused control is another process'.
+    pub(super) web_view_pid: Option<u32>,
     /// Process owning the clipboard.
     pub(super) owner_pid: Option<u32>,
     /// The copied-from app's copy lands late: only after the first
@@ -106,6 +108,7 @@ impl Default for FakeDesktop {
             restores: 0,
             owner_attribution: false,
             foreground_pid: Some(41),
+            web_view_pid: None,
             owner_pid: None,
             late_selection: false,
             pending_selection: None,
@@ -135,7 +138,7 @@ impl FakeDesktop {
     fn land_late_selection(&mut self) {
         if let Some(selection) = self.pending_selection.take() {
             self.external_copy(&selection);
-            self.owner_pid = self.foreground_pid;
+            self.owner_pid = self.web_view_pid.or(self.foreground_pid);
         }
     }
 }
@@ -213,7 +216,7 @@ impl crate::platform::Platform for FakeCapture {
             d.pending_selection = d.selection.clone();
         } else if let Some(selection) = d.selection.clone() {
             d.external_copy(&selection);
-            d.owner_pid = d.foreground_pid;
+            d.owner_pid = d.web_view_pid.or(d.foreground_pid);
         }
         if let Some(write) = d.concurrent_write.clone() {
             d.owner_pid = Some(999);
@@ -244,8 +247,9 @@ impl crate::platform::Platform for FakeCapture {
         self.0.lock().unwrap().owner_attribution
     }
 
-    fn copy_target_process(&self) -> Option<u32> {
-        self.0.lock().unwrap().foreground_pid
+    fn copy_target_processes(&self) -> Vec<u32> {
+        let d = self.0.lock().unwrap();
+        d.foreground_pid.into_iter().chain(d.web_view_pid).collect()
     }
 
     fn clipboard_owner_process(&self) -> Option<u32> {

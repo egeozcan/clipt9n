@@ -1579,6 +1579,19 @@ fn windows_attribution_fails_closed_when_the_owner_is_unknown() {
     assert_eq!(desktop.lock().unwrap().restores, 0);
 }
 
+#[test]
+fn windows_attribution_accepts_a_copy_by_the_web_view_in_the_window() {
+    let (_dir, mut app, desktop) = new_app();
+    windows_like(&desktop);
+    with_clipboard(&desktop, "mine", "Hallo");
+    desktop.lock().unwrap().web_view_pid = Some(77);
+    app.on_hotkey(&ctx(), HotkeyAction::Selection);
+    assert!(matches!(app.app_state, AppState::Showing));
+    assert_eq!(app.prompt_model.clipboard_text, "Hallo");
+    let d = desktop.lock().unwrap();
+    assert_eq!(d.text.as_deref(), Some("mine"), "put back");
+}
+
 /// Finding: the text was read, *then* the owner checked. A foreign write
 /// during the copy delay was read; the intended app's late copy landed
 /// before the owner check, so ownership looked right and the foreign

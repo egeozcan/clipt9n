@@ -1073,10 +1073,10 @@ fn copy_selection<C: DesktopClipboard, P: Platform + ?Sized>(
         None => platform.active_destination_identity(),
     };
     let attribute = platform.clipboard_owner_attribution();
-    let copy_target = if attribute {
-        platform.copy_target_process()
+    let copy_targets = if attribute {
+        platform.copy_target_processes()
     } else {
-        None
+        Vec::new()
     };
     let (before_change_count, original) = if attribute {
         // Windows: formats, contents and the revision come from one
@@ -1186,7 +1186,7 @@ fn copy_selection<C: DesktopClipboard, P: Platform + ?Sized>(
             restore,
             platform,
             before_change_count,
-            copy_target,
+            &copy_targets,
             probe,
             CopyRequest {
                 from: from.as_ref(),
@@ -1271,7 +1271,7 @@ fn clipboard_still_ours<C: DesktopClipboard, P: Platform + ?Sized>(
 /// reveal a foreign write. The text that would be sent, its owner and its
 /// revision come from **one** snapshot (`read_attributed_clipboard_text`):
 /// the bytes must have been written by the process the copy was sent to
-/// (the foreground process captured before the copy), and the clipboard
+/// (one of those that had the focus before the copy), and the clipboard
 /// must still be at that revision when it is restored. An unchanged
 /// revision means nothing was written (restoring is harmless); our own
 /// ownership means only the probe is there. Anything else — an
@@ -1281,12 +1281,12 @@ fn finish_attributed_capture<C: DesktopClipboard, P: Platform + ?Sized>(
     restore: ClipboardRestoreGuard<'_, C, P>,
     platform: &P,
     before: Option<i64>,
-    copy_target: Option<u32>,
+    copy_targets: &[u32],
     probe: Option<String>,
     request: CopyRequest<'_>,
 ) -> Result<Copied, TranslateError> {
     let fail_closed = |restore: ClipboardRestoreGuard<'_, C, P>, why: &str| {
-        tracing::warn!(?copy_target, why, "skipping clipboard restore and send");
+        tracing::warn!(?copy_targets, why, "skipping clipboard restore and send");
         restore.disarm();
         Err(TranslateError::ClipboardChangedDuringCapture)
     };
@@ -1300,7 +1300,9 @@ fn finish_attributed_capture<C: DesktopClipboard, P: Platform + ?Sized>(
     let ours = snapshot.owner == Some(std::process::id());
     if written
         && !(ours && probe.is_some())
-        && (copy_target.is_none() || snapshot.owner != copy_target)
+        && !snapshot
+            .owner
+            .is_some_and(|owner| copy_targets.contains(&owner))
     {
         return fail_closed(restore, "clipboard owner isn't the copied-from app");
     }

@@ -20,7 +20,7 @@ use std::process::Command;
 
 pub(super) use ax::MacOsDestinationIdentity;
 
-use super::selection::is_mac_terminal;
+use super::selection::{is_mac_remote_desktop, is_mac_terminal};
 use super::{
     DestinationIdentity, Gestures, NativeWrite, NoWrite, Platform, RichClipboard, SelectionRead,
 };
@@ -202,8 +202,15 @@ impl Platform for MacOsPlatform {
 
     fn gestures(&self) -> Gestures {
         let focused = ax::focused_process().or_else(|| self.frontmost_app_pid());
-        if focused.is_some_and(is_terminal) {
-            // Cmd+C is harmless there, but a paste goes to the shell.
+        let is_risky = |process| {
+            is_app(process, |id, name| {
+                is_mac_terminal(id, name) || is_mac_remote_desktop(id, name)
+            })
+        };
+        if focused.is_some_and(is_risky) {
+            // Cmd+C is harmless in a terminal, but a paste goes to the
+            // shell. In a window into another computer, even Cmd+C may be
+            // an interrupt.
             Gestures::CopyOnly(NoWrite::Unsafe)
         } else {
             Gestures::CopyAndPaste
@@ -439,6 +446,11 @@ fn post_cmd(key: u16) -> Result<(), TranslateError> {
 
 /// Whether the app of this process is a terminal.
 fn is_terminal(process_id: i32) -> bool {
+    is_app(process_id, is_mac_terminal)
+}
+
+/// Whether `is` says so of the app's bundle id and name.
+fn is_app(process_id: i32, is: impl Fn(Option<&str>, Option<&str>) -> bool) -> bool {
     use objc::{class, non_null, send, send1, text_of, Pool};
     let _pool = Pool::new();
     // SAFETY: a class method that takes a pid_t and returns an
@@ -451,7 +463,7 @@ fn is_terminal(process_id: i32) -> bool {
         // SAFETY: both return an NSString or nil.
         let (bundle_id, name) =
             unsafe { (send(app, c"bundleIdentifier"), send(app, c"localizedName")) };
-        is_mac_terminal(text_of(bundle_id).as_deref(), text_of(name).as_deref())
+        is(text_of(bundle_id).as_deref(), text_of(name).as_deref())
     })
 }
 
