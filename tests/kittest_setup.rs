@@ -9,6 +9,9 @@ use egui_kittest::Harness;
 use std::sync::{Arc, Mutex};
 use zeroize::Zeroizing;
 
+#[path = "common/clipboard.rs"]
+mod clipboard;
+
 fn entry_model() -> SetupWizardModel {
     SetupWizardModel::new("anthropic", true, None)
 }
@@ -624,4 +627,33 @@ fn tab_focus_scrolls_each_control_into_the_body_clip_rect() {
         }
     }
     assert!(reached_key, "Tab never reached the API key field");
+}
+
+#[test]
+fn the_api_key_never_reaches_a_clipboard() {
+    for show_key in [false, true] {
+        let model = Arc::new(Mutex::new(SetupWizardModel {
+            key: Zeroizing::new("sk-ant-secret".into()),
+            show_key,
+            ..entry_model()
+        }));
+        let shown = Arc::clone(&model);
+        let mut harness = Harness::builder()
+            .with_context_setup(clipt9n::ui::theme::install)
+            .with_size(clipt9n::ui::setup::SETUP_WIZARD_INNER_SIZE)
+            .allow_missing_glyphs()
+            .build_ui(move |ui| {
+                let _ = draw(ui, &mut shown.lock().unwrap());
+            });
+        harness.run();
+        harness.get(by().role(Role::PasswordInput)).focus();
+        harness.run();
+        assert_eq!(clipboard::handed_out(&mut harness), [], "shown: {show_key}");
+        assert_eq!(&**model.lock().unwrap().key, "sk-ant-secret");
+
+        // It is all selected, and pasting is what the field is for.
+        harness.event(egui::Event::Paste("sk-ant-new".into()));
+        harness.run();
+        assert_eq!(&**model.lock().unwrap().key, "sk-ant-new");
+    }
 }
