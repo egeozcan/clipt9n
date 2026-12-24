@@ -495,6 +495,9 @@ impl super::ClipApp {
                 }
                 if let Some(item) = retry_of {
                     self.hold(*item);
+                } else if self.is_screen_job(&job) {
+                    self.show_picker_again(ctx);
+                    return;
                 }
                 self.dismiss_to_idle(ctx);
             }
@@ -586,9 +589,11 @@ impl super::ClipApp {
     /// drops its outcome on arrival; a retried Problem goes back to held
     /// work untouched.
     pub(super) fn cancel_translation(&mut self, ctx: &egui::Context) {
-        let (gen, retry_of) = match std::mem::replace(&mut self.app_state, AppState::Idle) {
-            AppState::Translating { gen, retry_of, .. } => (gen, retry_of),
-            AppState::TranslatingInline { gen, .. } => (gen, None),
+        let (gen, retry_of, job) = match std::mem::replace(&mut self.app_state, AppState::Idle) {
+            AppState::Translating {
+                gen, retry_of, job, ..
+            } => (gen, retry_of, Some(job)),
+            AppState::TranslatingInline { gen, .. } => (gen, None, None),
             other => {
                 self.app_state = other;
                 return;
@@ -605,6 +610,9 @@ impl super::ClipApp {
         );
         if let Some(item) = retry_of {
             self.hold(*item);
+        } else if job.is_some_and(|job| self.is_screen_job(&job)) {
+            self.show_picker_again(ctx);
+            return;
         }
         self.dismiss_to_idle(ctx);
     }

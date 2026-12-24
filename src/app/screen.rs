@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 use egui::ViewportCommand;
 
 use super::held::ClipboardMark;
+use super::held::Job;
 use super::keys::KeyRest;
 use super::{pure, AppState};
 use crate::platform::screen::SYSTEM;
@@ -500,8 +501,15 @@ impl super::ClipApp {
             ScreenProblem::new(error, SYSTEM, self.screen.access_asked);
     }
 
+    /// The text of `job` is the one from the screen in the picker. It exists
+    /// nowhere else, so cancelling the job must not lose it.
+    pub(super) fn is_screen_job(&self, job: &Job) -> bool {
+        self.prompt_model.source_kind == SourceKind::Screen
+            && self.prompt_model.clipboard_text == job.source_text
+    }
+
     /// The picker as it was, with the keyboard in it.
-    fn show_picker_again(&mut self, ctx: &egui::Context) {
+    pub(super) fn show_picker_again(&mut self, ctx: &egui::Context) {
         self.pending_preview = false;
         self.initial_focus_pending = true;
         self.app_state = AppState::Showing;
@@ -597,6 +605,8 @@ impl super::ClipApp {
         } else if model.text != self.prompt_model.clipboard_text {
             self.prompt_model.clipboard_text = model.text;
             self.prompt_model.source_edited = true;
+            // "Check the words": the user just did.
+            self.prompt_model.source_note = None;
         }
         self.show_window_with_current_prompt_text(ctx);
     }
@@ -630,6 +640,10 @@ impl super::ClipApp {
                         retry_of: None,
                         ..
                     }
+                    | AppState::ShowingHeld {
+                        from_picker: true,
+                        ..
+                    }
             )
     }
 
@@ -643,9 +657,11 @@ impl super::ClipApp {
                     custom_draft: Some(_),
                     ..
                 } => true,
-                AppState::Showing | AppState::ConfirmingSize { retry_of: None, .. } => {
-                    self.prompt_model.source_edited
-                }
+                AppState::Showing
+                | AppState::ConfirmingSize { retry_of: None, .. }
+                | AppState::ShowingHeld {
+                    from_picker: true, ..
+                } => self.prompt_model.source_edited,
                 _ => false,
             }
     }
@@ -661,7 +677,11 @@ impl super::ClipApp {
             let text = self.prompt_model.source_kind == SourceKind::Screen
                 && !self.prompt_model.clipboard_text.is_empty();
             let mark = self.source_mark.clone();
-            if text && !self.clipboard_changed(&mark) {
+            // Only for something to translate: a password manager empties the
+            // clipboard, and a copied picture can't be sent.
+            if text
+                && (!self.clipboard_changed(&mark) || self.snapshot_clipboard().trim().is_empty())
+            {
                 self.prompt_model.screen_problem = None;
                 if !ours {
                     // The user may have changed to another app since.
@@ -681,8 +701,9 @@ impl super::ClipApp {
     }
 
     /// Shortcuts that take the selection of the app in front (`run`). They
-    /// work as if a resting screen text weren't there. If nothing comes of
-    /// it, the text is still there afterwards.
+    /// work as if a resting screen text weren't there. It is still there
+    /// afterwards if no window comes of it. The empty picker, which says that
+    /// nothing was selected, takes its place.
     pub(super) fn past_screen_text(&mut self, ctx: &egui::Context, run: impl FnOnce(&mut Self)) {
         let ours = self.window_has_focus(ctx);
         self.stop_screen_read();
@@ -711,6 +732,21 @@ impl super::ClipApp {
             self.previous_app_pid = previous;
         } else if !super::wants_window(&self.app_state) {
             self.set_window_visible(ctx, false);
+        }
+    }
+
+    /// Quit and Alt+F4 don't close an edited text. It is not plain to see that
+    /// it was edited, so say why nothing happens.
+    pub(super) fn say_that_edits_are_open(&mut self) {
+        match &mut self.app_state {
+            AppState::Showing if self.prompt_model.source_edited => {
+                self.prompt_model.notice =
+                    Some("Your edited text is still open. Esc closes it.".into());
+            }
+            AppState::EditingSource { model } => {
+                model.notice = Some("Your edited text is still open.");
+            }
+            _ => {}
         }
     }
 

@@ -794,8 +794,10 @@ fn every_problem_is_shown_with_its_buttons() {
         },
         ScreenTextError::NoAccess,
         ScreenTextError::NoCaptureTool(maim.clone()),
-        ScreenTextError::NoTextEngine(maim),
+        ScreenTextError::NoTextEngine(maim.clone()),
+        ScreenTextError::NoTextLanguage(maim),
         ScreenTextError::NoLanguages,
+        ScreenTextError::ToolIsOpen,
         ScreenTextError::TimedOut,
         ScreenTextError::Failed(Stage::Capture),
     ] {
@@ -951,6 +953,83 @@ fn closing_the_window_closes_an_unedited_text_only() {
     t.app.prompt_model.source_edited = true;
     native_close(&mut t.app, &egui::Context::default());
     t.assert_text(TEXT);
+    let closes = "Your edited text is still open. Esc closes it.";
+    assert_eq!(t.app.prompt_model.notice.as_deref(), Some(closes));
+    // The list of held work belongs to the picker it was opened from.
+    let mut t = Test::with_text(TEXT);
+    t.app.open_held_list(true);
+    native_close(&mut t.app, &egui::Context::default());
+    assert_eq!(t.state(), "idle");
+}
+
+#[test]
+fn quit_says_why_it_waits_for_an_edited_text() {
+    let mut t = Test::with_text(TEXT);
+    t.app.prompt_model.source_edited = true;
+    t.app.request_quit(&ctx(BEHIND));
+    t.assert_text(TEXT);
+    assert!(!t.app.quitting);
+    assert!(t.app.prompt_model.notice.is_some());
+
+    let mut t = Test::with_text(TEXT);
+    t.app.edit_screen_text();
+    let AppState::EditingSource { model } = &mut t.app.app_state else {
+        panic!("{}", t.state());
+    };
+    assert_eq!(model.notice, None);
+    model.text = "Edited".into();
+    t.app.request_quit(&ctx(BEHIND));
+    let AppState::EditingSource { model } = &t.app.app_state else {
+        panic!("{}", t.state());
+    };
+    assert_eq!(model.notice, Some("Your edited text is still open."));
+}
+
+/// It exists nowhere else, so it must not go with the question or the job.
+#[test]
+fn cancelling_what_was_sent_brings_the_text_back() {
+    for edited in [false, true] {
+        let mut t = Test::with_size_question();
+        t.app.prompt_model.source_edited = edited;
+        t.press(egui::Key::Escape);
+        t.assert_text(TEXT);
+        assert_eq!(t.app.prompt_model.source_edited, edited);
+        assert_eq!(t.app.last_sent_visible, Some(true));
+
+        let mut t = Test::with_text(TEXT);
+        t.app.prompt_model.source_edited = edited;
+        t.press(egui::Key::Num1);
+        assert_eq!(t.state(), "translating");
+        t.press(egui::Key::Escape);
+        t.assert_text(TEXT);
+        // And it can be sent again.
+        t.app.last_translation_at = None;
+        t.press(egui::Key::Num1);
+        assert_eq!(t.state(), "translating");
+    }
+    // A text from the clipboard is still there, so the window closes as ever.
+    let mut t = Test::new();
+    t.app.on_hotkey(&ctx(BEHIND), HotkeyAction::Prompt);
+    t.press(egui::Key::Num1);
+    assert_eq!(t.state(), "translating");
+    t.press(egui::Key::Escape);
+    assert_eq!(t.state(), "idle");
+}
+
+/// A password manager clears the clipboard after a while.
+#[test]
+fn an_emptied_clipboard_doesnt_drop_the_text() {
+    for mut t in resting() {
+        let before = t.state();
+        t.blur();
+        let mut desktop = t.desktop.lock().unwrap();
+        desktop.text = None;
+        desktop.revision = desktop.revision.map(|n| n + 1);
+        drop(desktop);
+        t.app.on_hotkey(&ctx(BEHIND), HotkeyAction::Prompt);
+        assert_eq!(t.state(), before);
+        assert_eq!(t.app.prompt_model.clipboard_text, TEXT);
+    }
 }
 
 #[test]
@@ -1044,8 +1123,10 @@ fn the_log_says_nothing_about_the_text() {
 // ---------------------------------------------------------------------
 
 /// Each kind of view a screen text can rest in.
-fn resting() -> [Test; 2] {
-    [Test::with_text(TEXT), Test::with_size_question()]
+fn resting() -> [Test; 3] {
+    let mut held = Test::with_text(TEXT);
+    held.app.open_held_list(true);
+    [Test::with_text(TEXT), Test::with_size_question(), held]
 }
 
 #[test]

@@ -521,7 +521,7 @@ impl super::ClipApp {
             }
             _ => match blur_action(&self.app_state, self.prompt_model.blur_kind()) {
                 // Custom (and its size-confirm) keep the draft on screen.
-                BlurAction::Stay => {}
+                BlurAction::Stay => self.say_that_edits_are_open(),
                 BlurAction::Dismiss => {
                     self.previous_app_pid = None;
                     self.dismiss_to_idle(ctx);

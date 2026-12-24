@@ -301,6 +301,8 @@ pub struct SourceEditModel {
     pub text: String,
     /// Set on entry: the field takes the keyboard once.
     pub focus: bool,
+    /// Why the app is still here, after Quit.
+    pub notice: Option<&'static str>,
 }
 
 /// Draw the editor. Returns whether Done was clicked; Esc and Cmd+Enter are
@@ -308,7 +310,7 @@ pub struct SourceEditModel {
 pub fn draw_editor(ui: &mut Ui, model: &mut SourceEditModel) -> bool {
     let mut done = false;
     widgets::transient_window(ui, |ui| {
-        widgets::header(ui, EDIT, None, |_| {});
+        widgets::header(ui, EDIT, model.notice, |_| {});
         widgets::with_footer(
             ui,
             &[("Esc", "keep and go back")],

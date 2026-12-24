@@ -620,6 +620,7 @@ impl super::ClipApp {
             return;
         }
         if self.guard_open_work(ctx, "quit") {
+            self.say_that_edits_are_open();
             return;
         }
         if self.held.is_empty() {
