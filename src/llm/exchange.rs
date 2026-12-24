@@ -4,7 +4,7 @@
 //! server that ignores `stream` and answers with one JSON document, or
 //! refuses it, works as well.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use reqwest::{RequestBuilder, Response, StatusCode};
@@ -16,7 +16,7 @@ use super::client::{
     bounded_provider_error, retry_after, sanitize_provider_error, with_retry_notify, AttemptOutcome,
 };
 use super::sse::SseDecoder;
-use super::{ChatReply, Learned, MaxWait, OnEvent, StreamEvent};
+use super::{ChatReply, Learned, MaxWait, OnEvent, Repeats, StreamEvent};
 use crate::error::TranslateError;
 
 /// More reasoning than any model needs, in characters.
@@ -91,6 +91,7 @@ pub(super) struct Call<'a> {
     pub(super) stream: bool,
     pub(super) max_reply_chars: usize,
     pub(super) max_wait: MaxWait,
+    pub(super) repeats: Option<&'a Repeats>,
     pub(super) on: OnEvent<'a>,
 }
 
@@ -113,18 +114,28 @@ pub(super) async fn exchange<A: Api>(
         waited.store(true, Ordering::Relaxed);
         (call.on)(StreamEvent::Waiting { until });
     };
+    let attempts = AtomicUsize::new(0);
     let again = || {
         if waited.swap(false, Ordering::Relaxed) {
             (call.on)(StreamEvent::Resumed);
         }
-        attempt(api, call, &bodies)
+        let last = attempts.fetch_add(1, Ordering::Relaxed) == call.backoffs.len();
+        attempt(api, call, &bodies, last)
     };
     with_retry_notify(call.backoffs, &on_wait, again).await
 }
 
 type Outcome = AttemptOutcome<ChatReply, TranslateError>;
 
-async fn attempt<A: Api>(api: &A, call: &Call<'_>, bodies: &[Vec<u8>; 2]) -> Outcome {
+/// `last`: a failure isn't followed by another attempt.
+async fn attempt<A: Api>(api: &A, call: &Call<'_>, bodies: &[Vec<u8>; 2], last: bool) -> Outcome {
+    // The model has worked on this one, and will on the next.
+    let paid = |outcome| match outcome {
+        Outcome::Retry(error) if !last && !call.repeats.is_none_or(Repeats::take) => {
+            Outcome::Fatal(error)
+        }
+        outcome => outcome,
+    };
     let no_stream = &call.learned.no_stream;
     let mut stream = call.stream && !no_stream.load(Ordering::Relaxed);
     loop {
@@ -138,7 +149,7 @@ async fn attempt<A: Api>(api: &A, call: &Call<'_>, bodies: &[Vec<u8>; 2]) -> Out
             if call.stream && !stream {
                 no_stream.store(true, Ordering::Relaxed);
             }
-            return read::<A>(call, response).await;
+            return paid(read::<A>(call, response).await);
         }
         if status == StatusCode::TOO_MANY_REQUESTS {
             return rate_limited(call, retry_after(response.headers().get("Retry-After")));
@@ -148,7 +159,12 @@ async fn attempt<A: Api>(api: &A, call: &Call<'_>, bodies: &[Vec<u8>; 2]) -> Out
             stream = false;
             continue;
         }
-        return provider_error(status.as_u16(), message);
+        let outcome = provider_error(status.as_u16(), message);
+        // Only the gateway has stopped waiting.
+        return match status.as_u16() {
+            504 | 524 => paid(outcome),
+            _ => outcome,
+        };
     }
 }
 

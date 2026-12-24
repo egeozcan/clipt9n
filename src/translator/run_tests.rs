@@ -1296,6 +1296,61 @@ async fn a_rate_limit_is_waited_for_once_a_part_is_done() {
     assert_eq!(provider.sent().len(), 6);
 }
 
+/// However many reasons there are: as many as parts, and six more.
+#[tokio::test]
+async fn requests_are_repeated_only_so_often() {
+    let names: Vec<String> = (1..=8).map(|i| format!("chapter{i}")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let text = chapters(&names);
+    let dropped = || Fails(TranslateError::Network("closed".into()));
+    let half = |name: &str| {
+        let whole = foreign(&chapter(name));
+        Text(whole.lines().take(4).collect::<Vec<_>>().join("\n"))
+    };
+    // Seven parts use up fourteen.
+    let seven = || {
+        let parts = names[..7].iter();
+        parts.flat_map(|name| [dropped(), half(name), Good])
+    };
+    let setup = Setup::default();
+
+    // A damaged reply is shown with its warning.
+    let provider = Scripted::new(seven().chain([half(names[7])]));
+    let result = setup.run(&provider, &text).await.unwrap();
+    assert_eq!(issues(&result), [Issue::Missing]);
+    assert_eq!(provider.sent().len(), 22);
+
+    // A part without one ends the run, and only that is sent the next time.
+    for error in [
+        TranslateError::Network("closed".into()),
+        TranslateError::IncompleteReply,
+        TranslateError::EmptyReply,
+        TranslateError::Declined,
+    ] {
+        let expected = error.to_string();
+        let provider = Scripted::new(seven().chain([Fails(error)]));
+        let parts = JobParts::default();
+        let action = translate();
+        let run = || setup.run_with(&provider, &action, &text, &parts);
+        let error = run().await.unwrap_err();
+        assert_eq!(error.to_string(), expected);
+        assert_eq!(provider.sent().len(), 22);
+        assert_eq!(parts.progress().finished, 7);
+
+        provider.then([dropped(), half(names[7])]);
+        assert_eq!(run().await.unwrap(), foreign(&text).into());
+        assert_eq!(provider.sent().len(), 3);
+    }
+
+    // A server that can't be reached costs nothing.
+    let timeout = || Fails(TranslateError::Timeout);
+    let parts = names.iter();
+    let provider = Scripted::new(parts.flat_map(|name| [timeout(), half(name), Good]));
+    let result = setup.run(&provider, &text).await.unwrap();
+    assert_eq!(result, foreign(&text).into());
+    assert_eq!(provider.sent().len(), 24);
+}
+
 /// The damaged part is usable, so the job doesn't stop for a better one.
 #[tokio::test]
 async fn nothing_waits_for_a_second_request() {

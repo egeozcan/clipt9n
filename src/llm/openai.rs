@@ -293,6 +293,7 @@ impl OpenAiCompatibleProvider {
             stream,
             max_reply_chars: request.max_reply_chars,
             max_wait: request.max_wait,
+            repeats: request.repeats,
             on,
         };
         exchange(self, &call, body).await

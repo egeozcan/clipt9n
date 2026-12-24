@@ -13,7 +13,7 @@ use super::{post_process, strip_unopened_thinking, Action, Translator};
 use crate::checks::{self, check, Checked, Finding, Issue, Level, Scope};
 use crate::error::TranslateError;
 use crate::llm::templates::render;
-use crate::llm::{ChatReply, ChatRequest, MaxWait, StreamEvent, MAX_REPLY_CHARS};
+use crate::llm::{ChatReply, ChatRequest, MaxWait, Repeats, StreamEvent, MAX_REPLY_CHARS};
 use crate::scan::{is_cjk, is_unspaced};
 use crate::spans;
 use crate::split::{last_sentence, sentences, split, weight};
@@ -21,6 +21,9 @@ use crate::split::{last_sentence, sentences, split, weight};
 /// After this many second requests that brought nothing better a job
 /// makes no more.
 const MOST_IN_VAIN: usize = 2;
+/// So many requests more than it sends parts a job may send again after
+/// they were probably paid for.
+const MORE_REPEATS: usize = 6;
 /// Once a part is done, a job sits out a rate limit up to this long.
 const LONGEST_WAIT: Duration = Duration::from_secs(120);
 /// The most context sent along from the part before, on each side.
@@ -119,6 +122,7 @@ impl Translator<'_> {
             };
         });
 
+        let repeats = Repeats::new(pieces.len() - finished + MORE_REPEATS);
         let mut memory = Memory::default();
         let mut failed_before = false;
         for (i, piece) in pieces.iter().enumerate() {
@@ -145,7 +149,14 @@ impl Translator<'_> {
                 context(pieces[last].source, result)
             });
             let outcome = self
-                .part(piece, context.as_ref(), several, &shown, &mut memory)
+                .part(
+                    piece,
+                    context.as_ref(),
+                    several,
+                    &shown,
+                    &repeats,
+                    &mut memory,
+                )
                 .await?;
             results[i] = Some(match outcome {
                 Outcome::Done(result) => {
@@ -158,7 +169,9 @@ impl Translator<'_> {
                     result
                 }
                 // It isn't this part, then.
-                Outcome::Failed(error) if failed_before => return Err(error),
+                Outcome::Failed(error) if failed_before || repeats.left() == 0 => {
+                    return Err(error);
+                }
                 Outcome::Failed(error) => {
                     tracing::warn!(part = i + 1, error = %error.category(), "part left as it is");
                     failed_before = true;
@@ -223,6 +236,7 @@ impl Translator<'_> {
         context: Option<&(String, String)>,
         several: bool,
         shown: &Shown<'_>,
+        repeats: &Repeats,
         memory: &mut Memory,
     ) -> Result<Outcome, TranslateError> {
         let earlier: Vec<(&str, &str)> = context.iter().map(|(a, b)| (&a[..], &b[..])).collect();
@@ -232,6 +246,7 @@ impl Translator<'_> {
             earlier: &earlier,
             patient: several,
             shown,
+            repeats,
             resent: false,
         };
         let mut best = match asker.ask(&piece.system, memory).await {
@@ -243,7 +258,7 @@ impl Translator<'_> {
             Err(error @ (TranslateError::EmptyReply | TranslateError::IncompleteReply))
                 if several =>
             {
-                if memory.in_vain >= MOST_IN_VAIN {
+                if memory.in_vain >= MOST_IN_VAIN || !repeats.take() {
                     return Ok(Outcome::Failed(error));
                 }
                 shown.again();
@@ -268,7 +283,7 @@ impl Translator<'_> {
             best.checked.again = None;
         }
         let corrections = memory.corrections(&best.checked, piece.scope.level);
-        if !corrections.is_empty() {
+        if !corrections.is_empty() && repeats.take() {
             let asked_for_lines = best.checked.again.is_some();
             let system = format!(
                 "{}\n\nA previous attempt had these problems. Avoid them:\n{}",
@@ -299,6 +314,7 @@ struct Asker<'a> {
     /// connection. Not worth it if there is a usable reply already.
     patient: bool,
     shown: &'a Shown<'a>,
+    repeats: &'a Repeats,
     /// This part was already sent again because the connection broke.
     resent: bool,
 }
@@ -326,9 +342,12 @@ impl Asker<'_> {
                     self.shown.waiting(Instant::now() + pause);
                     pause
                 }
-                // Either way nobody has answered, or will.
-                Err(TranslateError::Network(_) | TranslateError::Timeout)
-                    if self.patient && !self.resent =>
+                // Either way nobody has answered, or will. After a
+                // timeout the server hasn't even got the text.
+                Err(error @ (TranslateError::Network(_) | TranslateError::Timeout))
+                    if self.patient
+                        && !self.resent
+                        && (matches!(error, TranslateError::Timeout) || self.repeats.take()) =>
                 {
                     self.resent = true;
                     pauses.dropped
@@ -363,6 +382,7 @@ impl Asker<'_> {
             // Unmarked thoughts count until their end shows what they are.
             _ => (4 * weight(self.piece.source)).max(20_000),
         };
+        request.repeats = Some(self.repeats);
         if works && self.patient {
             request.max_wait = MaxWait::Full(LONGEST_WAIT);
         }

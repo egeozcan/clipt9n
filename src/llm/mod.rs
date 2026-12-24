@@ -10,7 +10,7 @@ pub mod prompts;
 mod sse;
 pub mod templates;
 
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
@@ -31,6 +31,9 @@ pub struct ChatRequest<'a> {
     /// A longer reply is taken for a model that repeats itself.
     pub max_reply_chars: usize,
     pub max_wait: MaxWait,
+    /// What a job may still repeat. A single request only has the
+    /// provider's own limit.
+    pub repeats: Option<&'a Repeats>,
 }
 
 impl<'a> ChatRequest<'a> {
@@ -42,7 +45,36 @@ impl<'a> ChatRequest<'a> {
             user,
             max_reply_chars: MAX_REPLY_CHARS,
             max_wait: MaxWait::Capped(client::MAX_RETRY_AFTER),
+            repeats: None,
         }
+    }
+}
+
+/// How many requests a job may still send again although the one before was
+/// probably paid for: because the reply broke off or is damaged. One number
+/// for all reasons, or they would multiply.
+#[derive(Debug)]
+pub struct Repeats(AtomicUsize);
+
+impl Repeats {
+    pub fn new(most: usize) -> Self {
+        Self(AtomicUsize::new(most))
+    }
+
+    /// Use up one of them. False if there is none left.
+    pub fn take(&self) -> bool {
+        let less = |left: usize| left.checked_sub(1);
+        let before = self
+            .0
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, less);
+        if before == Ok(1) {
+            tracing::warn!("this job pays for no more repeated requests");
+        }
+        before.is_ok()
+    }
+
+    pub fn left(&self) -> usize {
+        self.0.load(Ordering::Relaxed)
     }
 }
 

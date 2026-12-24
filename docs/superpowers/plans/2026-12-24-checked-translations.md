@@ -124,6 +124,7 @@ pub struct ChatRequest<'a> {
     pub user: &'a str,
     pub max_reply_chars: usize, // a looping model
     pub max_wait: MaxWait,      // longest `Retry-After` to sit out
+    pub repeats: Option<&'a Repeats>, // what the job may still pay for twice (3.6)
 }
 /// What a provider instance found out about its server and model.
 #[derive(Default)] pub struct Learned { no_stream: AtomicBool, lines_in_vain: AtomicU8 }
@@ -158,7 +159,7 @@ Both real providers send `"stream": true` from `stream`; their `complete` calls 
   | `stop`, `end_turn`, `stop_sequence`, `eos`, `eos_token`, `complete` | complete |
   | `length`, `max_tokens`, `model_length`, `model_context_window_exceeded`, `continuation`, `repetition` | `IncompleteReply` |
   | anything with `content_filter`, `refusal`, `safety`, `sensitive`, `recitation`, `prohibited_content`, `blocklist`, `guardrail`, … | `Declined` |
-  | `error`, `insufficient_system_resource`, `network_error`, `abort`, `server_interrupted` | like status 503: retried |
+  | `error`, `insufficient_system_resource`, `network_error`, `abort`, `server_interrupted` | like status 503: retried, within the job's repeats (3.6) |
   | any other | the text, with the finding "the provider ended the reply for an unknown reason" (no second request) |
 
   Taken from the source code of OpenAI's, Anthropic's, Together's and Google's clients, vLLM, SGLang, TGI, llama.cpp, Ollama and
@@ -600,6 +601,18 @@ piece between them that isn't empty, after its thoughts. The length says nothing
 reply has Refusal, Not translated or Long, or has Missing or Short and the second has neither. Not seen: a clause gone from within
 a sentence; a sentence in scripts that don't mark its end (Thai), if it is under a tenth of the part.
 
+**At most N + 6 repeats.** N is the number of parts this run sends. One count, `Repeats`, goes with every request, so that the
+reasons don't multiply: without it a server that breaks off twice before each reply costs up to 9 requests per part. It covers what
+was probably paid for: second attempts; a part sent again after a dropped connection, an empty or a cut-off reply; and inside the
+provider a new try after a reply that ended with a "failed" reason or an error event, or after 504 or 524, where only the gateway
+gave up. So a run pays for at most 2N + 6 requests. Not counted, since the model has not worked: 429, other 5xx, a connection
+that wasn't made in time, a refused `stream`. They keep their own limits.
+
+When it is used up, a damaged reply is kept and shown with its warnings, without a second attempt; a part that brings no reply
+ends the run with its error, like any failed run, also where it would otherwise stay in the source language. Finished parts are
+kept, and Retry sends only the others, with a new count. The log says when it happens; the window doesn't. A text of one part
+never gets there: its own limits allow 5 repeats, and it has 7.
+
 **Repeated turn.** Some models begin with their last reply once more. If the reply starts with the `earlier` translation and the
 part doesn't start with its source, that is taken off; under 40 characters only if the reply also has too many lines.
 
@@ -622,7 +635,7 @@ only the warning rate of 3.5, not the higher one with a second request.
 | Declined (the provider says so) | Problem, as today | source text kept in place, flagged, job continues |
 | Empty reply | Problem | once more, then as Declined |
 | Cut off, runaway | Problem, as today | once more, then as Declined |
-| Two parts in a row end "as Declined" | – | Problem with that cause |
+| Two parts in a row end "as Declined", or one when the repeats are used up | – | Problem with that cause |
 | 5xx, overloaded; 401, 404, other 4xx, no key; worker panic | as today | as today, per part; finished parts are kept |
 
 A refusal in place of a part does not count towards the two in a row: the words can be wrong. A job of one part stores nothing in
@@ -749,14 +762,15 @@ average, which adds another 5 to 8 % to their cost.
 - Refusal twice: one request → `Ok` with the reply and `Refusal`; split and short → source in place; split and long → flagged.
 - Declined part or cut off twice → source in place; two in a row → error; one request declined → `Declined`.
 - 429 on part 1 → error at once, on part 3 → `Waiting`, then continues (injected delays). `NoReply` on part 4 → error after one
-  request. Dropped on part 4 twice → error; a second `run` with the same `JobParts` sends only 4…n, and the affected parts if the
+  request. N + 6 repeats used up → a damaged part keeps its warning, a failed one ends the run with every finished part kept.
+  Dropped on part 4 twice → error; a second `run` with the same `JobParts` sends only 4…n, and the affected parts if the
   glossary changed. The fraction never decreases.
 
 **Wiremock / raw `TcpListener`** (`tests/provider_stream.rs`; wiremock cannot stream slowly): SSE fixtures for Anthropic and
 OpenAI incl. usage chunk without choices after the finish reason, thinking blocks, refusal, length, mid-stream `overloaded_error`
 then success; finish reason, then an open connection → success; JSON body to a streamed request; 400 naming `stream` → second
 request without it, third call goes straight without; a reply dripping for 3 × the timeout succeeds; silence before headers and
-mid-stream → `NoReply`, one request; close mid-stream → `Network`; runaway → `IncompleteReply`; every reason of 3.1; text after a reason; `[DONE]` without one; `<think>` in the text; `</think>` alone after 500, 3,000 and 15,000 characters; odd side fields; `Retry-After: 60` capped / in full
+mid-stream → `NoReply`, one request; close mid-stream → `Network`; runaway → `IncompleteReply`; a server that breaks off twice before every reply → no more than N + 6 repeats; every reason of 3.1; text after a reason; `[DONE]` without one; `<think>` in the text; `</think>` alone after 500, 3,000 and 15,000 characters; odd side fields; `Retry-After: 60` capped / in full
 / over the limit, with the reported time; aborting the task closes the socket.
 
 **App flow tests:** flagged + visible → Review with warning, clipboard untouched, Enter copies and records history; flagged +

@@ -12,7 +12,7 @@ use clipt9n::glossary::Glossary;
 use clipt9n::llm::anthropic::AnthropicProvider;
 use clipt9n::llm::openai::OpenAiCompatibleProvider;
 use clipt9n::llm::templates::Templates;
-use clipt9n::llm::{ChatReply, ChatRequest, LlmProvider, MaxWait, StreamEvent};
+use clipt9n::llm::{ChatReply, ChatRequest, LlmProvider, MaxWait, Repeats, StreamEvent};
 use clipt9n::translator::{Action, JobParts, Translator};
 use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -795,6 +795,91 @@ async fn an_error_inside_a_stream_counts_like_its_status() {
             error => panic!("{error:?}"),
         }
     }
+}
+
+/// A reply that broke off was paid for. A server that didn't even begin
+/// one costs nothing.
+#[tokio::test]
+async fn a_job_limits_how_often_a_reply_may_break_off() {
+    let failed = || vec![Head(OK), openai_text("Ha"), openai_stop("error"), End];
+    let busy = |status: &'static str| vec![Head(status), Send("busy".into()), End];
+    let unavailable = || busy("HTTP/1.1 503 Service Unavailable");
+    let gateway = || busy("HTTP/1.1 504 Gateway Timeout");
+    for (script, may_repeat, requests, left) in [
+        (failed as fn() -> Vec<Step>, 0, 1, 0),
+        (failed, 1, 2, 0),
+        // The last attempt isn't followed by one.
+        (failed, 5, 3, 3),
+    ] {
+        let server = Server::start(vec![script(), script(), script()]).await;
+        let repeats = Repeats::new(may_repeat);
+        let request = ChatRequest {
+            repeats: Some(&repeats),
+            ..request()
+        };
+        let provider = server.openai(TIMEOUT);
+        let error = provider.stream(&request, &no_events).await.unwrap_err();
+        assert!(matches!(error, TranslateError::Provider { .. }));
+        assert_eq!(server.requests().len(), requests);
+        assert_eq!(repeats.left(), left);
+    }
+    for (script, requests) in [(unavailable(), 3), (gateway(), 1)] {
+        let server = Server::start(vec![script; 3]).await;
+        let repeats = Repeats::new(0);
+        let request = ChatRequest {
+            repeats: Some(&repeats),
+            ..request()
+        };
+        let provider = server.anthropic(TIMEOUT);
+        provider.stream(&request, &no_events).await.unwrap_err();
+        assert_eq!(server.requests().len(), requests);
+    }
+}
+
+/// Every reply breaks off twice before one arrives or the connection does.
+#[tokio::test]
+async fn the_worst_server_is_paid_for_a_few_requests() {
+    let part = |name: &str| {
+        let line = format!("On page 4,752 the {name} chapter tells how they walked. ");
+        vec![line.repeat(7).trim_end().to_string(); 7].join("\n")
+    };
+    let parts = ["first", "second", "third", "fourth"].map(part);
+    let failed = || vec![Head(OK), openai_text("On"), openai_stop("error"), End];
+    let dropped = || vec![Head(OK), openai_text("On")];
+    let reply = |text: &str| {
+        vec![
+            Head(OK),
+            openai_text(text),
+            openai_stop("stop"),
+            done(),
+            End,
+        ]
+    };
+    let nine = |part: &String| {
+        let wrong = part.replace("4,752", "7,452");
+        let mut scripts = Vec::new();
+        for last in [dropped(), reply(&wrong), reply(part)] {
+            scripts.extend([failed(), failed(), last]);
+        }
+        scripts
+    };
+    let server = Server::start(parts.iter().flat_map(nine).collect()).await;
+    let provider = server.openai(TIMEOUT);
+    let (config, templates) = (Config::default(), Templates::built_in());
+    let glossary = Glossary::empty();
+    let translator = Translator::new(&config, &provider, &templates, &glossary)
+        .with_pauses(Duration::from_millis(1));
+    let finished = JobParts::default();
+    let text = parts.join("\n\n");
+    let result = translator.run(&Action::FixGrammar, &text, &finished);
+    let error = result.await.unwrap_err();
+    assert!(matches!(
+        error,
+        TranslateError::Provider { .. } | TranslateError::Network(_)
+    ));
+    // At most one for each part, and four and six again.
+    assert_eq!(server.requests().len(), 12);
+    assert_eq!(finished.progress().finished, 1);
 }
 
 #[tokio::test]
