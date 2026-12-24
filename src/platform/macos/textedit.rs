@@ -32,9 +32,28 @@ fn say(what: &str) {
 fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(60);
     while !done() {
-        assert!(Instant::now() < deadline, "never happened: {what}");
+        if Instant::now() > deadline {
+            panic!("never happened: {what}\n{}", what_is_there());
+        }
         std::thread::sleep(Duration::from_millis(100));
     }
+}
+
+/// Which app is in front, and what it says about its focus. The text is
+/// shown only if it is TextEdit's.
+fn what_is_there() -> String {
+    let front = Command::new("/bin/sh")
+        .args(["-c", "lsappinfo info -only bundleid,name,pid $(lsappinfo front); lsappinfo visibleProcessList"])
+        .output();
+    let front = front.map(|front| String::from_utf8_lossy(&front.stdout).into_owned());
+    let textedit = textedit_processes();
+    let pids: Vec<i32> = textedit.iter().flat_map(|pid| pid.parse()).collect();
+    let in_textedit = ax::focused_process().is_some_and(|pid| pids.contains(&pid));
+    let text = ax::test_support::whole_text().filter(|_| in_textedit);
+    format!(
+        "front: {front:?}\nTextEdit: {pids:?}, its text: {text:?}\n{}",
+        ax::test_support::describe_focus(&pids)
+    )
 }
 
 fn textedit_processes() -> Vec<String> {
@@ -62,12 +81,16 @@ impl Document {
             path: path.into(),
             running_before: textedit_processes(),
         };
+        document.bring_to_front();
+        document
+    }
+
+    fn bring_to_front(&self) {
         let status = Command::new("open")
             .args(["-a", "TextEdit"])
-            .arg(path)
+            .arg(&self.path)
             .status();
         assert!(status.expect("open").success());
-        document
     }
 }
 
@@ -101,8 +124,17 @@ fn textedit_is_read_and_replaced_in_place_and_by_pasting() {
         return;
     }
     let name = format!("clipt9n-textedit-{}.txt", std::process::id());
-    let _document = Document::open(&std::env::temp_dir().join(name));
-    wait_until("the document has the focus", || shows(BEFORE));
+    let document = Document::open(&std::env::temp_dir().join(name));
+    let mut looks = 0;
+    wait_until("the document has the focus", || {
+        looks += 1;
+        if looks % 50 == 0 {
+            // Another window may have come up after it.
+            println!("{}", what_is_there());
+            document.bring_to_front();
+        }
+        shows(BEFORE)
+    });
 
     // In place, without the clipboard.
     let platform = MacOsPlatform;
