@@ -298,6 +298,12 @@ before packaging:
 scripts/package-linux.sh
 ```
 
+The tray icon appears on desktops that show StatusNotifierItem icons, such as
+KDE Plasma, Xfce and Cinnamon. GNOME needs the
+[AppIndicator extension](https://extensions.gnome.org/extension/615/appindicator-support/).
+Without a tray icon, `clipt9n --settings` opens Settings, and History has its
+own shortcut (`Super+Alt+H`).
+
 On Linux, inline replacement copies the result and asks you to paste it:
 clipt9n can't yet confirm there that the original text field still has focus,
 so it never pastes blindly.
