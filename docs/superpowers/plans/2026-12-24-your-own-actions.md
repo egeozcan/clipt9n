@@ -61,9 +61,19 @@ was let go, but 170 to 280 ms at the first opening. What is typed in between is 
 match may be another action with another provider. So if the focus came more than 120 ms after the shortcut (counted
 from its release if that came first; if it came after the focus, nothing is lost) and the first letter within 250 ms of
 the focus, Enter only selects the first match, the footer says `selects the first`, and the next Enter runs it
-(`late_focus.rs`). Otherwise one Enter, as in the table. A slow later opening counts too: at 130 ms, `t` of `tr` was lost
-and the first match for `r` ran. Not covered: if every letter is lost, nothing was searched, and Enter runs the row that
-has the focus, as it does without typing.
+(`late_focus.rs`). A slow later opening counts too: at 130 ms, `t` of `tr` was lost and the first match for `r` ran.
+
+If every letter is lost, nothing was searched, and Enter would run the row that has the focus. So after such a late focus,
+Enter or Space on a row does nothing within 250 ms of the focus. The row stays selected and the next Enter runs it. This
+means that the first opening after a start may need a second Enter if the first one comes within about half a second, also
+from someone who typed nothing: the window can't tell the two apart, and a wrong action may send the text to another
+provider. Digits and clicks always run at once. In every other case one Enter does it, as in the table.
+
+After an Enter that only selected a row, the footer says `Enter again to run` until the next key or click, and screen
+readers announce `Press Enter again to run.`
+
+All this is only for lists with the search field. In one of nine actions or fewer nobody types letters, and the shortcut plus
+Enter is the fastest way to repeat the last action: Enter always runs the focused row at once, as before.
 
 Nothing runs without Enter, a digit or a click, not even a single remaining match. Matching ignores case and accents and
 looks at name and language code: start of name, start of a word, anywhere. `↓` moves into the list. `Cmd/Ctrl+F` focuses
@@ -135,11 +145,14 @@ work, whatever the output says.
 |---|---|
 | Nothing selected, protected field, keys still held | Notification `No selected text read` with the reason. The clipboard is never used instead. The shortcut can be tried again at once. |
 | Only the last highlighted text is known (X11, native-selection §5.4) | The picker opens with that text, labelled `Last highlighted text`, and the focus on this action. Nothing is sent unseen. |
+| The text may be only the line of the caret: the app says that nothing is selected, or did not announce this text (native-selection §5.4) | The same, labelled `Maybe nothing is selected`. Where nothing is known about the selection (Windows browsers and editors), the text is sent; the README says so. |
 | Selection over `[ui] confirm_size_threshold` | Straight to the size question for this action, with its destination. For Replace its result line is native-selection's: `The selection stays as it is. The result is copied to your clipboard`. |
 | A request is running | Its progress window is shown. Nothing new is sent. |
 | Another clipt9n window is open | It comes to the front. Nothing is sent. |
 | Pressed again within 500 ms of sending | Ignored |
 | A shortcut on the C or V key arrives while clipt9n presses Ctrl+C or Ctrl+V itself, or up to 300 ms later | Ignored: it may be our own keystroke (native-selection §5.3, `own_keys.rs`), and would send the text to that action's provider. Any other shortcut is the user's. |
+| The letter is still held, but Shift is up: the system reports the shortcut without Shift | Ignored until the letter is up (`HeldShortcut`), or for 10 s if the system never says so. The same goes for the shortcuts of config.toml. |
+| Pressed while clipt9n was still reading a selection for an earlier press | Ignored: another window may be in front by now. The picker and history shortcuts, which read no window, work. |
 | Action asks for an instruction | The Custom editor opens with the selection |
 
 ### 2.3 Settings › Actions (replaces the Languages page)
@@ -367,6 +380,10 @@ The Replace shortcut keeps `pure::inline_slot` unchanged: `last_slot`, otherwise
 main connection with its model, whatever actions.toml says about that action. So giving Fix grammar another model or
 provider changes neither what the shortcut does nor where it sends.
 
+In a terminal on X11 it opens the picker instead (native-selection §5.4), on the row of that action. If the row was deleted or
+sends to another provider, the picker starts on the first standard action that sends to the main provider. If there is
+none, no row is selected: Enter runs nothing, `↓` selects the first row.
+
 ### 3.5 Shortcuts per action
 
 ```rust
@@ -481,7 +498,7 @@ config.toml.bak.` If `actions.toml` is a symlink, its target is written.
 |---|---|
 | checked-translations | `Action` is unchanged, so its levels apply: translate / grammar / rewrite as for the standard ones; own instructions like Custom: one request, never split, markers only. With a base prompt the user has changed, nothing is split either. `glossary.enabled = false` in the effective config also switches off the glossary check. |
 | Long selections | settled in native-selection §4: above `confirm_size_threshold` straight to the size question for the action asked for, on every path. Action shortcuts follow it. |
-| native-selection reads and replaces | One way for all shortcuts: `capture_selection` with the purpose Replace for `output = "replace"`, otherwise Picker; then `send_selection`, which asks if the text is long and else starts the request. It waits up to 1.5 s until the keys are up, so its own Ctrl+C can't become Ctrl+Alt+Shift+C, the shortcut of another action. Checked on X11 with an action on K and another on C, each with its own provider: K held for 0.05 to 1 s runs K and never C, and a paste never runs an action on V. |
+| native-selection reads and replaces | One way for all shortcuts: `capture_selection` with the purpose Action, which reads like Replace for `output = "replace"`, otherwise like Picker; then `send_selection`, which asks if the text is long and else starts the request. It waits up to 1.5 s until the keys are up, so its own Ctrl+C can't become Ctrl+Alt+Shift+C, the shortcut of another action. Checked on X11 with an action on K and another on C, each with its own provider: K held for 0.05 to 1 s runs K and never C, and a paste never runs an action on V. |
 | native-selection §5.4, `last_highlighted` | text from the X11 highlight only goes to the picker, also for action shortcuts (§2.2) |
 | native-selection §4: original stays reachable; Replace card | the same code (`deliver_replacement`) for actions that replace, so the same checks, notifications, held work and **Copy last replaced text**; the card's text is extended (§2.4) |
 | [screen-text](2026-12-24-screen-text.md): key `E` for Edit text | works with up to nine actions; above that, letters go to the field and the button stays |
@@ -681,6 +698,7 @@ its own small `weight()`.
 | Risk | Answer |
 |---|---|
 | Text goes to a provider the user forgot about | destination on the row, in the size question, at the shortcut; the Replace shortcut stays on the main connection |
+| The window changes right after the shortcut | Known limit: what counts is the window in front when the keys come up, if that is within 500 ms. So if the user keeps the modifiers down and switches windows in that time, the new window's selection is read. The wait is meant that way (native-selection §5.3): letting go of Alt+Tab is what switches the window, and the shortcut then belongs to the new one. After 500 ms another window is not read. |
 | Digits change after moving or deleting | only by the user's own action; the page numbers rows live; broken rows keep their place |
 | A letter typed by habit starts a search | only with more than nine actions; Esc clears; nothing is sent |
 | A variable named for an action gets another address's key later | blocked while the main connection uses it for another address; beyond that it is the user's own setting outside clipt9n |

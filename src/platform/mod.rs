@@ -2,6 +2,9 @@
 //! `#[cfg(target_os = …)]` and `#[cfg(unix)]` blocks in the codebase live
 //! inside this module (M8 grep-lint enforces this).
 
+use std::ops::Range;
+use std::time::Duration;
+
 use crate::error::TranslateError;
 
 #[allow(dead_code)] // Each system uses its own part.
@@ -312,6 +315,12 @@ pub trait Platform {
         true
     }
 
+    /// How long the system's event that is being handled has waited for this
+    /// thread. Zero where that isn't known.
+    fn event_waited(&self) -> std::time::Duration {
+        std::time::Duration::ZERO
+    }
+
     /// Look at the keys now: one that is up isn't stuck. Called between the
     /// waits for them, because a key that is down in two waits and wasn't
     /// seen to come up in between counts as stuck.
@@ -381,6 +390,19 @@ pub trait Platform {
     /// often. Where there is no revision (X11), the clipboard's owner.
     fn clipboard_mark(&self) -> Option<i64> {
         self.clipboard_revision()
+    }
+
+    /// Whether an app that pastes now can open the clipboard. Waits a moment
+    /// for another program that has it open. Only Windows locks everybody
+    /// else out.
+    fn clipboard_comes_free(&self) -> bool {
+        true
+    }
+
+    /// When after a copy the system itself opens the clipboard, with some
+    /// room around it. `None`: never, or it is in nobody's way.
+    fn clipboard_is_looked_at(&self) -> Option<Range<Duration>> {
+        None
     }
 
     /// Whether the clipboard holds nothing a synthetic copy + restore

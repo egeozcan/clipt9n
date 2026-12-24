@@ -70,6 +70,10 @@ struct DeskState {
     read_after_paste: RefCell<Option<SelectionRead>>,
     /// The focus moves here with the paste.
     focus_after_paste: Cell<Option<u64>>,
+    /// Another program has the clipboard open.
+    clipboard_in_use: Cell<bool>,
+    /// It writes this until the clipboard is free.
+    written_until_free: RefCell<Option<String>>,
 }
 
 fn desk() -> Desk {
@@ -106,6 +110,8 @@ fn desk() -> Desk {
         permission: Cell::new(true),
         read_after_paste: RefCell::new(None),
         focus_after_paste: Cell::new(None),
+        clipboard_in_use: Cell::new(false),
+        written_until_free: RefCell::new(None),
     }))
 }
 
@@ -172,8 +178,9 @@ impl Desk {
     /// Send the paste, then look at what became of it.
     fn paste(&self, target: &DesktopTarget) -> PasteDisposition {
         self.log.borrow_mut().clear();
-        match paste_if_target_current_with(self, target).unwrap() {
-            PasteDisposition::Pasted => {
+        let written = Some(self.revision.get());
+        match paste_if_target_current_with(self, target, written).unwrap() {
+            PasteDisposition::Sent => {
                 let sleep = &mut |time| self.now.set(self.now.get() + time);
                 paste_outcome(self, target, SOURCE, sleep, &|| self.now.get())
             }
@@ -350,6 +357,14 @@ impl Platform for Desk {
             }
         }
         Some(self.revision.get())
+    }
+
+    fn clipboard_comes_free(&self) -> bool {
+        self.note("clipboard free?");
+        if let Some(text) = self.written_until_free.take() {
+            self.write(&text, CopiedHtml::None);
+        }
+        !self.clipboard_in_use.get()
     }
 
     fn clipboard_is_empty(&self) -> Option<bool> {
@@ -579,7 +594,8 @@ fn a_key_pressed_after_the_wait_counts_as_changed() {
         desk.paste(&target(Recheck::Copy)),
         PasteDisposition::TargetChanged
     );
-    assert_eq!(*desk.log.borrow(), ["identity", "keys"], "one look, no key");
+    let looks = ["clipboard free?", "identity", "keys"];
+    assert_eq!(*desk.log.borrow(), looks, "one look, no key");
 }
 
 #[test]
@@ -636,8 +652,36 @@ fn keys_held_through_the_check_count_as_changed() {
 #[test]
 fn a_paste_only_looks_then_sends() {
     let desk = desk();
-    assert_eq!(desk.paste(&target(Recheck::Copy)), PasteDisposition::Pasted);
-    assert_eq!(*desk.log.borrow(), ["identity", "keys", "ctrl+v"]);
+    assert_eq!(desk.paste(&target(Recheck::Copy)), PasteDisposition::Sent);
+    // What may take a moment comes first.
+    assert_eq!(
+        *desk.log.borrow(),
+        ["clipboard free?", "identity", "keys", "ctrl+v"]
+    );
+}
+
+#[test]
+fn nothing_is_pasted_that_the_app_could_not_read_or_that_is_not_the_result() {
+    for (in_use, newer, expected) in [
+        (true, None, PasteDisposition::ClipboardInUse),
+        (false, Some("theirs"), PasteDisposition::ClipboardChanged),
+        (true, Some("theirs"), PasteDisposition::ClipboardChanged),
+    ] {
+        let desk = desk();
+        desk.clipboard_in_use.set(in_use);
+        *desk.written_until_free.borrow_mut() = newer.map(str::to_string);
+        assert_eq!(desk.paste(&target(Recheck::Copy)), expected);
+        assert_eq!(desk.count("ctrl+v"), 0);
+    }
+}
+
+#[test]
+fn a_copy_delay_keeps_the_paste_away_from_when_the_system_looks() {
+    let ms = Duration::from_millis;
+    for (delay, expected) in [(80, 80), (149, 149), (150, 280), (279, 280), (280, 280)] {
+        assert_eq!(clear_of(ms(delay), Some(ms(150)..ms(280))), ms(expected));
+        assert_eq!(clear_of(ms(delay), None), ms(delay));
+    }
 }
 
 // --------------------------------------------------------------------
@@ -805,6 +849,109 @@ fn a_line_that_the_app_did_not_announce_may_be_that_of_the_caret() {
         .capture_in(SelectionMode::Copy, CapturePurpose::Replace)
         .unwrap();
     assert_eq!(snapshot.target.recheck, Recheck::Copy);
+}
+
+/// An action's shortcut sends the text at once, so it says when this may be
+/// the line of the caret, whatever becomes of the result.
+#[test]
+fn an_action_hears_that_maybe_nothing_is_selected() {
+    let html = || CopiedHtml::Html("<b>Guten</b> Morgen".into());
+    let announced = |text| SelectionRead::Text(highlighted(text));
+    for replaces in [false, true] {
+        for (read, announces, copied, copied_html, expected) in [
+            // Says that nothing is selected.
+            (SelectionRead::Empty, false, SOURCE, CopiedHtml::None, true),
+            (SelectionRead::Empty, false, "a = 1;\n", html(), true),
+            (SelectionRead::Empty, false, SOURCE, html(), false),
+            (SelectionRead::Empty, false, "a\nb", CopiedHtml::None, false),
+            // Would have announced it.
+            (
+                SelectionRead::Unavailable,
+                true,
+                SOURCE,
+                CopiedHtml::None,
+                true,
+            ),
+            (SelectionRead::Unavailable, true, SOURCE, html(), false),
+            (
+                SelectionRead::Unavailable,
+                true,
+                "a\nb",
+                CopiedHtml::None,
+                false,
+            ),
+            (announced("Guten"), true, SOURCE, CopiedHtml::None, true),
+            (announced(SOURCE), true, SOURCE, CopiedHtml::None, false),
+            // Nothing is known.
+            (
+                SelectionRead::Unavailable,
+                false,
+                SOURCE,
+                CopiedHtml::None,
+                false,
+            ),
+        ] {
+            let what = format!("{read:?} {copied:?} {copied_html:?}, replaces: {replaces}");
+            let desk = desk();
+            desk.announces.set(announces);
+            *desk.read.borrow_mut() = read;
+            desk.copies(copied, copied_html);
+            let snapshot = desk.capture(CapturePurpose::Action { replaces }).unwrap();
+            assert_eq!(snapshot.selected_text, copied);
+            assert_eq!(snapshot.maybe_unselected, expected, "{what}");
+            assert!(replaces || snapshot.html.is_none(), "{what}");
+            assert_eq!(*desk.clipboard.borrow(), "mine");
+            // The picker shows any text first.
+            let snapshot = desk.capture(CapturePurpose::Picker).unwrap();
+            assert!(!snapshot.maybe_unselected);
+        }
+    }
+    // Reading the HTML takes time: only if it tells anything.
+    let desk = desk();
+    desk.copies(SOURCE, html());
+    desk.capture(CapturePurpose::Action { replaces: false })
+        .unwrap();
+    assert_eq!(desk.count("read html"), 0);
+}
+
+/// Apart from that, an action reads like the shortcut that does the same.
+#[test]
+fn an_action_reads_like_the_picker_or_like_replace() {
+    let html = CopiedHtml::Html("Guten <img src=\"x\"> Morgen".into());
+    let reads: [&dyn Fn(&DeskState); 5] = [
+        &|desk| {
+            desk.copies(SOURCE, html.clone());
+        },
+        &|desk| {
+            desk.selects(live(SOURCE));
+        },
+        &|desk| {
+            desk.selects(web(SOURCE)).copies(SOURCE, html.clone());
+        },
+        &|desk| {
+            desk.gestures.set(Gestures::Neither);
+            desk.selects(highlighted("ls -l"));
+        },
+        &|desk| {
+            desk.selects(highlighted("old"));
+            desk.plain.set(false);
+        },
+    ];
+    for (at, prepare) in reads.iter().enumerate() {
+        for (replaces, same_as) in [
+            (false, CapturePurpose::Picker),
+            (true, CapturePurpose::Replace),
+        ] {
+            let captured = [CapturePurpose::Action { replaces }, same_as].map(|purpose| {
+                let desk = desk();
+                prepare(&desk);
+                let captured = desk.capture(purpose);
+                let log = desk.log.borrow().clone();
+                (captured.map_err(|e| e.to_string()), log)
+            });
+            assert_eq!(captured[0], captured[1], "case {at}, replaces: {replaces}");
+        }
+    }
 }
 
 #[test]
@@ -1087,6 +1234,18 @@ fn a_selection_with_more_than_text_is_never_replaced() {
     let desk = self::desk();
     desk.copies(SOURCE, CopiedHtml::Unreadable);
     assert_eq!(recheck(&desk), never(NoWrite::Unsafe));
+}
+
+#[test]
+fn a_clipboard_that_was_never_used_is_as_good_as_any() {
+    let desk = desk();
+    desk.revision.set(0);
+    let snapshot = desk.capture(CapturePurpose::Replace).unwrap();
+    assert_eq!(snapshot.selected_text, SOURCE);
+    assert_eq!(*desk.clipboard.borrow(), "mine", "put back");
+
+    desk.revision.set(0);
+    assert_eq!(desk.check(&snapshot.target), SelectionCheck::Same);
 }
 
 #[test]
@@ -1529,7 +1688,7 @@ fn after_a_paste_the_os_says_whether_the_text_is_gone() {
     );
     assert_eq!(
         outcome(SelectionRead::Unavailable),
-        PasteDisposition::Pasted,
+        PasteDisposition::Sent,
         "no answer is no confirmation"
     );
     assert_eq!(
@@ -1545,12 +1704,12 @@ fn after_a_paste_the_os_says_whether_the_text_is_gone() {
     assert_eq!(desk.count("read"), 3);
     // Its focus is unknown by the time this one answers.
     desk.read_takes.set(Duration::from_millis(600));
-    assert_eq!(desk.paste(&target), PasteDisposition::Pasted);
+    assert_eq!(desk.paste(&target), PasteDisposition::Sent);
     assert_eq!(desk.count("read"), 1);
 
     // The user has moved on: nothing can be said about this app.
     let desk = self::desk();
     desk.selects(live(SOURCE));
     desk.focus_after_paste.set(Some(9));
-    assert_eq!(desk.paste(&target), PasteDisposition::Pasted);
+    assert_eq!(desk.paste(&target), PasteDisposition::Sent);
 }

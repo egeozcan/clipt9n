@@ -77,12 +77,27 @@ impl super::ClipApp {
 
     /// Only a press starts something, so one physical key press runs at
     /// most one app action.
-    fn on_hotkey_event(&mut self, ctx: &egui::Context, HotkeyEvent { event, at }: HotkeyEvent) {
+    fn on_hotkey_event(&mut self, ctx: &egui::Context, reported: HotkeyEvent) {
+        let HotkeyEvent { event, at } = reported;
         if event.state != HotKeyState::Pressed {
             return self.on_hotkey_released(event.id, at);
         }
-        self.key_arming.late_focus.shortcut_pressed(at);
+        if !self.held_shortcut.is_new_press(reported) {
+            tracing::info!("shortcut ignored: the key is still held for another one");
+            return;
+        }
         let action = self.hotkey_ids().action(event.id);
+        // Pressed while the app was reading a selection: by now another
+        // window may be in front, whose text nobody meant.
+        let reads = match action {
+            HotkeyAction::Selection | HotkeyAction::Replace | HotkeyAction::Action(_) => true,
+            HotkeyAction::Prompt | HotkeyAction::History | HotkeyAction::Unknown(_) => false,
+        };
+        if reads && self.captured_at.is_some_and(|end| at < end) {
+            tracing::info!("shortcut ignored: pressed before the last selection was read");
+            return;
+        }
+        self.key_arming.late_focus.shortcut_pressed(at);
         self.on_hotkey(ctx, action);
     }
 
@@ -99,6 +114,7 @@ impl super::ClipApp {
     }
 
     fn on_hotkey_released(&mut self, id: u32, at: Instant) {
+        self.held_shortcut.released(id);
         self.key_arming.late_focus.shortcut_released(at);
         if let Some(letter) = self.letter_of(self.hotkey_ids().action(id)) {
             self.key_arming.release_letter(letter);
