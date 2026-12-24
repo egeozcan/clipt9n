@@ -9,7 +9,7 @@ use clipt9n::secrets::Secrets;
 use clipt9n::Cli;
 use directories::ProjectDirs;
 use eframe::NativeOptions;
-use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager};
+use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 
 fn main() -> anyhow::Result<()> {
     init_tracing();
@@ -278,6 +278,16 @@ fn main() -> anyhow::Result<()> {
             tracing::warn!(error = %e, "failed to persist tray.visible=true after --show-tray");
         }
     }
+    // --selection is kept for later starts; the app reads it from there.
+    if let Some(mode) = cli.selection {
+        let mut s = clipt9n::state::State::load(&state_path);
+        if s.selection != mode {
+            s.selection = mode;
+            if let Err(e) = s.save(&state_path) {
+                tracing::warn!(error = %e, "failed to persist --selection; it has no effect");
+            }
+        }
+    }
 
     // The creator closure is `move`; hand it its own copy of the path
     // the config was actually loaded from so saves go back to that file.
@@ -430,6 +440,13 @@ fn install_hotkey_handler(
 ) {
     let ctx = ctx.clone();
     GlobalHotKeyEvent::set_event_handler(Some(move |ev: GlobalHotKeyEvent| {
+        if ev.state == HotKeyState::Released {
+            clipt9n::platform::current().note_released_keys();
+        }
+        if clipt9n::desktop_io::may_be_own_keystroke(ev.id) {
+            tracing::debug!("ignoring a shortcut set off by a keystroke of our own");
+            return;
+        }
         if tx.send(ev).is_ok() {
             ctx.request_repaint();
         }
@@ -477,6 +494,7 @@ mod tests {
             rewrite: false,
             custom: None,
             show_tray: false,
+            selection: None,
             config_path: Some(cfg_path.clone()),
             settings: false,
             glossary: false,

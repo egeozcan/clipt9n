@@ -23,10 +23,8 @@ DESKTOP
 cat > "$stage/share/doc/clipt9n/LINUX-RUNTIME.txt" <<'DOC'
 Runtime dependencies:
 - xdg-open: opens config and glossary files.
-- xdotool: selected-text copy and inline replacement on X11.
 
-Native Wayland selection automation is not supported. Use an X11 session for
-selected-text and inline-replacement hotkeys until a portal/compositor adapter
-is available. Clipboard-only translation remains available on Wayland.
+Reading and replacing selected text needs an X11 session. Translating the
+clipboard also works on Wayland.
 DOC
 echo "$stage"

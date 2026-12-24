@@ -18,7 +18,7 @@ use crate::ui::held::{
     HeldItemView, HeldListModel, HeldListOutcome, ProblemModel, ProblemOutcome, ProblemPrimary,
     QuitModel, QuitOutcome,
 };
-use crate::ui::result::COPY_FAILED;
+use crate::ui::result::{BEFORE_REPLACEMENT, COPY_FAILED};
 
 use super::pure;
 use super::AppState;
@@ -162,6 +162,9 @@ pub(super) enum HeldKind {
         /// target, so only repair (Open Settings) is offered.
         repair_only: bool,
     },
+    /// The text before a replacement that the app didn't confirm: the
+    /// job's source.
+    Original,
 }
 
 #[derive(Debug, Clone)]
@@ -176,6 +179,16 @@ impl HeldWork {
         match &self.kind {
             HeldKind::Result { .. } => "Result ready",
             HeldKind::Problem { cause, .. } => cause.status(),
+            HeldKind::Original => "Original text",
+        }
+    }
+
+    /// The text that Review shows and Copy copies; a Problem has none.
+    pub(super) fn text(&self) -> Option<&str> {
+        match &self.kind {
+            HeldKind::Result { text, .. } => Some(text),
+            HeldKind::Original => Some(&self.job.source_text),
+            HeldKind::Problem { .. } => None,
         }
     }
 
@@ -645,6 +658,7 @@ impl super::ClipApp {
                 .map(|item| {
                     let (is_problem, can_open_settings, text) = match &item.kind {
                         HeldKind::Result { text, .. } => (false, false, text.as_str()),
+                        HeldKind::Original => (false, false, item.job.source_text.as_str()),
                         HeldKind::Problem { cause, .. } => {
                             (true, cause.needs_settings(), item.job.source_text.as_str())
                         }
@@ -719,7 +733,7 @@ impl super::ClipApp {
                     return;
                 };
                 match &item.kind {
-                    HeldKind::Result { .. } => self.copy_result(ctx, item),
+                    HeldKind::Result { .. } | HeldKind::Original => self.copy_result(ctx, item),
                     HeldKind::Problem { .. } => {
                         if let Err(e) = self.desktop_io.write_clipboard(&item.job.source_text) {
                             tracing::warn!(error = %e, "copy original text failed");
@@ -750,7 +764,7 @@ impl super::ClipApp {
                             h.job.origin.clone(),
                             h.job.connection.clone(),
                         )),
-                        HeldKind::Result { .. } => None,
+                        HeldKind::Result { .. } | HeldKind::Original => None,
                     });
                 if let Some((cause, origin, connection)) = cause {
                     self.open_settings_for_repair(ctx, &cause, &origin, &connection);
@@ -784,6 +798,10 @@ impl super::ClipApp {
                 banner: banner.or_else(|| reason.clone()),
                 item,
             },
+            HeldKind::Original => AppState::ShowingResult {
+                banner: banner.or_else(|| Some(BEFORE_REPLACEMENT.into())),
+                item,
+            },
             HeldKind::Problem { .. } => AppState::ShowingProblem {
                 item,
                 status: banner,
@@ -791,19 +809,25 @@ impl super::ClipApp {
         };
     }
 
-    /// Copy a Result. Success: notify, history, hide. Failure: the Review
-    /// window with the copy-failed banner (Copy stays enabled) — B7.
+    /// Copy a Result or an Original. Success: notify, history (an Original
+    /// is no result), hide. Failure: the Review window with the copy-failed
+    /// banner (Copy stays enabled) — B7.
     pub(super) fn copy_result(&mut self, ctx: &egui::Context, item: HeldWork) {
-        let HeldKind::Result { text, .. } = &item.kind else {
+        let Some(text) = item.text() else {
             return;
         };
         match self.desktop_io.write_clipboard(text) {
             Ok(()) => {
-                if let Err(e) = crate::notify::translation_copied(&item.job.action_label, text) {
+                let notified = if matches!(item.kind, HeldKind::Original) {
+                    crate::notify::original_copied(&item.job.action_label)
+                } else {
+                    // History only after a successful copy.
+                    self.schedule_history_insert(&item.job, text);
+                    crate::notify::translation_copied(&item.job.action_label, text)
+                };
+                if let Err(e) = notified {
                     tracing::warn!(error = %e, "notification failed");
                 }
-                // History only after a successful copy.
-                self.schedule_history_insert(&item.job, text);
                 self.dismiss_to_idle(ctx);
             }
             Err(e) => {
