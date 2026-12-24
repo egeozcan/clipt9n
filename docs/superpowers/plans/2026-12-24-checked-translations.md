@@ -441,7 +441,7 @@ often, and such a rule found no real error in 1,528 texts.
 | `51,17` `1,575.76` `24.12.2026` | also its parts, if they are separate numbers there, one after the other: `51:17`, `1,575ドル76セント`, `24 December 2026`; for `41.5` the 41 is enough (`41時間半`), for `0.85` the 85 (cents) |
 | `24.12.` `20.30` `0430` | day and month, or hour and minute; months and hours up to 12 may be words, hours may differ by 12; `21.5.` is also `21.05` |
 | `8.30` `12.30 am` | also `20.30`, unless a word for the morning stands next to it; `0.30` |
-| `1990` | also `90`, the century (`1900s` → `20. Jahrhundert`), and + 543 (Thai years) |
+| `1990`, not `1,990` | also `90`, the century (`1900s` → `20. Jahrhundert`), and + 543 (Thai years) |
 | `5 pm` `5:30 p.m.` `下午5点` | also 17; an hour without either explains a new 17 (`at 5` → `um 17 Uhr`), `5 am` doesn't, nor does a 5 that is still there |
 | `75折` `7.5折` `8折` | also what is taken off: 25, 25, 20 |
 | `$2 ,600` `０．５` `1，686` `١٬٢٥٠٫٥` `५०` | normalised first: stray space, full-width and Arabic separators, digits of other scripts |
