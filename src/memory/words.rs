@@ -78,6 +78,37 @@ pub(super) fn push_folded(out: &mut String, c: char) {
     }
 }
 
+/// Appends the words of `text`, which comes from [`plain`], in lower case and
+/// without accents and signs, with one `_` after each. The caller puts the
+/// first `_`, so that a word list can say with it where a word begins and
+/// ends. Between a block and another letter a word ends too: "PIN码" is
+/// `_pin_码_`.
+pub(super) fn push_words(out: &mut String, text: &str) {
+    let mut last = None;
+    for c in text.chars() {
+        let is_mark = |c: char| matches!(c, '\u{300}'..='\u{36f}' | '\u{900}'..='\u{dff}');
+        if !c.is_alphanumeric() && !(last.is_some() && is_mark(c)) {
+            if last.take().is_some() {
+                out.push('_');
+            }
+            continue;
+        }
+        if last.is_some_and(|last| is_block(last) != is_block(c)) {
+            out.push('_');
+        }
+        push_folded(out, c);
+        last = Some(c);
+    }
+    if last.is_some() {
+        out.push('_');
+    }
+}
+
+/// The words of a list, which are parted by `|`.
+pub(super) fn each<'a>(lists: &'a [&'a str]) -> impl Iterator<Item = &'a str> {
+    lists.iter().flat_map(|list| list.split('|'))
+}
+
 /// A letter of a script that puts no space between a word and a foreign
 /// one: in "验证码是884213" and "비밀번호는1234입니다" the number is a word.
 pub(super) fn is_block(c: char) -> bool {

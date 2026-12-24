@@ -13,6 +13,8 @@
 #[cfg(test)]
 mod corpus;
 pub mod learn;
+pub mod opposite;
+mod opposite_words;
 pub mod secret;
 pub mod segment;
 pub mod similar;

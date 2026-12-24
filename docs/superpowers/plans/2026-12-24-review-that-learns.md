@@ -322,28 +322,38 @@ documentation in 1–10 %, news and posts in under 1 %.
 ### 5.4 Not the opposite
 
 Opposite sentences are just as similar ("has shipped" / "has not shipped"), and no threshold separates them. So an example is
-skipped, at no token cost, when the two sources differ in
+skipped, at no token cost, when the two sources differ in one of these (`opposite::may_differ`):
 
-- the number of negation words (`not`, `kein…`, `ne … pas`, `-me-/-maz`, `没`, `ません` …; "not only", 不过 or かもしれない don't count),
-- the number of words of denial (`refused`, `verboten`, `impossible`, `başarısız`, `禁止`, `失敗` …),
-- a word that one has only with `un-`, `in-`, `non-` … or `-siz`.
+1. **Denials:** their number (`not`, `kein…`, `ne … pas`, `-me-/-maz`, `没`, `ません`, and words such as `refused`, `verboten`,
+   `iptal`, `禁止`), or the words before and after them ("must register but needn't pay" / "needn't register but must pay").
+   "Not only", 不过, かもしれない or "don't forget" don't count.
+2. **A word turned around:** with `un-`, `in-`, `-siz`, or `ein-` for `aus-`.
+3. **A pair of opposites:** on/off, before/after, rise/fall, must/may, … (80–100 pairs per language).
+4. **Another party:** 210–260 words per language for people and organisations (tenant, employer, buyer, doctor, court …), and
+   in Chinese and Japanese any word ending in 人, 員, 者, 师. Also another noun after the first article: "The band pays" /
+   "The venue pays".
+5. **Exchanged places:** "The referee apologised to the coach" / "The coach apologised to the referee".
 
 The table covers six languages. **Other or unrecognised languages get no examples** until they have a table and a test.
 
 | Independent test | en | de | fr | tr | zh | ja |
 |---|---|---|---|---|---|---|
-| Negated sentences in public treebanks, recognised | 190/194 | 114/123 | 68/68 | 160/168 | 47/50 | 82/90 |
-| New pairs with a negation word, stopped | 5/5 | 5/5 | 5/5 | 5/5 | 4/4 | 5/5 |
-| New pairs with another denial, stopped | 2/3 | 2/3 | 2/3 | 0/3 | 1/3 | 2/3 |
-| New pairs with an antonym or other party, stopped | 0/4 | 0/4 | 0/4 | 0/4 | 0/4 | 0/4 |
-| New useful variants, kept | 8/8 | 8/8 | 8/8 | 8/8 | 7/7 | 8/8 |
+| Negated sentences in public treebanks, recognised | 189/194 | 115/123 | 68/68 | 164/168 | 47/50 | 85/90 |
+| New pairs with a negation word, stopped | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 |
+| … with the parties of contracts and daily life | 4/4 | 4/4 | 4/4 | 3/4 | 4/4 | 4/4 |
+| … with rarer parties (astronaut, striker) | 1/3 | 1/3 | 2/3 | 0/3 | 0/3 | 1/3 |
+| … with a denial at another place | 2/2 | 2/2 | 2/2 | 1/2 | 2/2 | 2/2 |
+| … with an antonym | 2/4 | 2/4 | 3/4 | 1/4 | 2/4 | 3/4 |
+| … with a denial by another verb (contradicted, lacks) | 0/4 | 0/4 | 1/4 | 0/4 | 0/4 | 0/4 |
+| New useful variants, kept | 8/8 | 8/8 | 7/8 | 8/8 | 8/8 | 7/8 |
 
-The treebank counts (Universal Dependencies, test parts) are those of the first word list, frozen beforehand; eight of the
-nine German misses are "nicht nur", as intended. The pairs were written after the final list and run once. On 1,711 matches
-of real translated strings the rule skipped 7 % and missed at least 5 opposites, 3 of them Turkish commands ("yapma").
+The new pairs were written after the rules were frozen and run once; by the author of the rules, so real texts may do worse.
+Most words they showed to be missing are in the lists now. On 1,144 matches of real translated strings (German, French,
+Turkish, Chinese) the rule skips 15 %; of 150 German and Turkish ones that it lets through none was an opposite, apart from
+options such as `--commit` and `--abort`. One comparison takes 0.1 to 0.2 ms, so only sentences found as similar are compared.
 
-**What it can't catch:** Tenant/Landlord, employer/employee, on/off, before/after, rise/fall, open/closed, "turned down".
-Section 5.5 catches some of these, and 5.7 counts them.
+**What it can't catch:** opposites by words that no list has ("withstood" / "gave way"), and rare parties in the middle of a
+sentence. `tests/corpora/memory/opposite.toml` holds the known ones. Section 5.5 catches some of these, and 5.7 counts them.
 
 ### 5.5 Choice, and never worse
 

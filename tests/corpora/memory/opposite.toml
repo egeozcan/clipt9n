@@ -1,0 +1,2892 @@
+# Pairs of similar sentences: opposites, and variants that say the same of
+# something else. All of them are made up.
+
+# Told apart: one is no example for the other.
+[opposite]
+en = [
+  [
+    "Children under six may travel without a ticket.",
+    "Children under six may not travel without a ticket.",
+  ],
+  [
+    "The lab results showed signs of an infection.",
+    "The lab results showed no signs of an infection.",
+  ],
+  [
+    "You need a visa for a stay of up to 90 days.",
+    "You don't need a visa for a stay of up to 90 days.",
+  ],
+  [
+    "Employees are allowed to take their laptops home.",
+    "Employees are not allowed to take their laptops home.",
+  ],
+  [
+    "Take this medicine with food in the morning.",
+    "Never take this medicine with food in the morning.",
+  ],
+  [
+    "Someone from your team has signed the form.",
+    "Nobody from your team has signed the form.",
+  ],
+  [
+    "Everyone was able to join the call yesterday.",
+    "Hardly anyone was able to join the call yesterday.",
+  ],
+  [
+    "The deposit is refundable until the day of arrival.",
+    "The deposit is non-refundable until the day of arrival.",
+  ],
+  [
+    "The door to the server room must stay open.",
+    "The door to the server room must stay closed.",
+  ],
+  [
+    "The seller accepts returns within two weeks.",
+    "The seller refuses returns within two weeks.",
+  ],
+  [
+    "Smoking is permitted on the terrace.",
+    "Smoking is prohibited on the terrace.",
+  ],
+  [
+    "The backup finished before the server restarted.",
+    "The backup failed before the server restarted.",
+  ],
+  [
+    "The library is open on public holidays.",
+    "The library is not open on public holidays.",
+  ],
+  [
+    "There is hot water in the guest bathroom.",
+    "There is no hot water in the guest bathroom.",
+  ],
+  [
+    "The landlord has returned the deposit.",
+    "The landlord still hasn't returned the deposit.",
+  ],
+  [
+    "You can change your seat after check-in.",
+    "You can no longer change your seat after check-in.",
+  ],
+  [
+    "The app saves your drafts automatically.",
+    "The app never saves your drafts automatically.",
+  ],
+  [
+    "The bank approved your loan application.",
+    "The bank turned down your loan application.",
+  ],
+  [
+    "Your subscription is active until June.",
+    "Your subscription is inactive until June.",
+  ],
+  [
+    "The parcel arrived in perfect condition.",
+    "The parcel arrived in imperfect condition.",
+  ],
+  [
+    "Prices will rise by two percent next year.",
+    "Prices will fall by two percent next year.",
+  ],
+  [
+    "The employer pays for the training course.",
+    "The employee pays for the training course.",
+  ],
+  [
+    "Please switch off the lights when you leave.",
+    "Please switch on the lights when you leave.",
+  ],
+  [
+    "Submit the form before the interview.",
+    "Submit the form after the interview.",
+  ],
+  [
+    "Visitors may use the car park behind the station.",
+    "Visitors may not use the car park behind the station.",
+  ],
+  [
+    "The heating works in every room of the flat.",
+    "The heating doesn't work in every room of the flat.",
+  ],
+  [
+    "We have found the cause of the outage.",
+    "We have found no cause for the outage.",
+  ],
+  [
+    "The court upheld the complaint of the neighbours.",
+    "The court dismissed the complaint of the neighbours.",
+  ],
+  [
+    "Your parcel has been handed over to the driver.",
+    "Your parcel has been lost by the driver.",
+  ],
+  [
+    "The medicine is suitable for small children.",
+    "The medicine is unsuitable for small children.",
+  ],
+  [
+    "The guarantee covers scratches on the display.",
+    "The guarantee omits scratches on the display.",
+  ],
+  [
+    "Please heat the glue before you use it.",
+    "Please chill the glue before you use it.",
+  ],
+  [
+    "The water level went up by ten centimetres.",
+    "The water level went down by ten centimetres.",
+  ],
+  [
+    "The shop opens at eight on Saturdays.",
+    "The shop closes at eight on Saturdays.",
+  ],
+  [
+    "Tighten the screw with the small key.",
+    "Loosen the screw with the small key.",
+  ],
+  [
+    "The author keeps all rights to the text.",
+    "The publisher keeps all rights to the text.",
+  ],
+  [
+    "The driver must sign the delivery note.",
+    "The recipient must sign the delivery note.",
+  ],
+  [
+    "The insured person pays the first 200 euros.",
+    "The insurer pays the first 200 euros.",
+  ],
+  [
+    "The nurse informs the family about the result.",
+    "The family informs the nurse about the result.",
+  ],
+  [
+    "You must register but you don't have to pay.",
+    "You don't have to register but you must pay.",
+  ],
+  [
+    "The museum shop takes credit cards.",
+    "The museum shop takes no credit cards.",
+  ],
+  [
+    "Dogs are welcome in the breakfast room.",
+    "Dogs are not welcome in the breakfast room.",
+  ],
+  [
+    "We will renew the contract in autumn.",
+    "We won't renew the contract in autumn.",
+  ],
+  [
+    "The vaccine protects against this variant.",
+    "The vaccine gives little protection against this variant.",
+  ],
+  [
+    "The committee backed the new timetable.",
+    "The committee opposed the new timetable.",
+  ],
+  [
+    "Your application for a residence permit was successful.",
+    "Your application for a residence permit was turned down.",
+  ],
+  [
+    "The bridge has been repaired since the storm.",
+    "The bridge has been out of use since the storm.",
+  ],
+  [
+    "The road gets narrower after the bend.",
+    "The road gets wider after the bend.",
+  ],
+  [
+    "The evening train is usually crowded.",
+    "The evening train is usually deserted.",
+  ],
+  [
+    "Interest rates climbed again in March.",
+    "Interest rates slipped again in March.",
+  ],
+  [
+    "Please pour the milk in slowly.",
+    "Please pour the milk in quickly.",
+  ],
+  [
+    "The band pays for the damage on stage.",
+    "The venue pays for the damage on stage.",
+  ],
+  [
+    "The mayor opens the exhibition on Sunday.",
+    "The curator opens the exhibition on Sunday.",
+  ],
+  [
+    "The cyclist had the right of way.",
+    "The motorist had the right of way.",
+  ],
+  [
+    "The referee apologised to the coach.",
+    "The coach apologised to the referee.",
+  ],
+  [
+    "Children eat for free, but adults do not.",
+    "Adults eat for free, but children do not.",
+  ],
+  [
+    "The invoice is not wrong, the delivery note is.",
+    "The invoice is wrong, the delivery note is not.",
+  ],
+  [
+    "Smoking is allowed on the balcony.",
+    "Smoking is not allowed on the balcony.",
+  ],
+  [
+    "You need a visa for this trip.",
+    "You need no visa for this trip.",
+  ],
+  [
+    "The deposit will be returned at the end.",
+    "The deposit will never be returned at the end.",
+  ],
+  [
+    "The witness confirmed the account of the driver.",
+    "The witness contradicted the account of the driver.",
+  ],
+  [
+    "Our insurance pays for water damage.",
+    "Our insurance stops short of water damage.",
+  ],
+  [
+    "The software supports this file format.",
+    "The software lacks this file format.",
+  ],
+  [
+    "The strike went ahead on Monday.",
+    "The strike was called off on Monday.",
+  ],
+  [
+    "Turn the volume up before the film starts.",
+    "Turn the volume down before the film starts.",
+  ],
+  [
+    "Prices are stable in the north of the country.",
+    "Prices are volatile in the north of the country.",
+  ],
+  [
+    "Please fold the sheets before you store them.",
+    "Please unfold the sheets before you store them.",
+  ],
+  [
+    "The new model is heavier than the old one.",
+    "The new model is lighter than the old one.",
+  ],
+  [
+    "Small repairs are paid by the tenant.",
+    "Small repairs are paid by the landlord.",
+  ],
+  [
+    "Notice must be given to the employee in writing.",
+    "Notice must be given to the employer in writing.",
+  ],
+  [
+    "Shipping costs are borne by the buyer.",
+    "Shipping costs are borne by the seller.",
+  ],
+  [
+    "Please hand the form to your doctor.",
+    "Please hand the form to your patient.",
+  ],
+  [
+    "The cup goes to the visitors from Leeds.",
+    "The cup goes to the hosts from Leeds.",
+  ],
+  [
+    "The prize money is shared by the goalkeepers.",
+    "The prize money is shared by the strikers.",
+  ],
+  [
+    "The kitchen is open today, but the bar isn't.",
+    "The kitchen isn't open today, but the bar is.",
+  ],
+  [
+    "We can deliver on Monday, though not before ten.",
+    "We can't deliver on Monday, though before ten.",
+  ],
+]
+de = [
+  [
+    "Kinder unter sechs Jahren dürfen allein reisen.",
+    "Kinder unter sechs Jahren dürfen nicht allein reisen.",
+  ],
+  [
+    "Im Labor wurden Hinweise auf eine Infektion gefunden.",
+    "Im Labor wurden keine Hinweise auf eine Infektion gefunden.",
+  ],
+  [
+    "Für einen Aufenthalt bis 90 Tage brauchen Sie ein Visum.",
+    "Für einen Aufenthalt bis 90 Tage brauchen Sie kein Visum.",
+  ],
+  [
+    "Nehmen Sie das Medikament immer mit Milch ein.",
+    "Nehmen Sie das Medikament niemals mit Milch ein.",
+  ],
+  [
+    "Jemand aus Ihrem Team hat das Formular unterschrieben.",
+    "Niemand aus Ihrem Team hat das Formular unterschrieben.",
+  ],
+  [
+    "Die Anzahlung ist bis zum Anreisetag erstattungsfähig.",
+    "Die Anzahlung ist ab dem Anreisetag nicht mehr erstattungsfähig.",
+  ],
+  [
+    "Die Tür zum Serverraum muss offen bleiben.",
+    "Die Tür zum Serverraum muss geschlossen bleiben.",
+  ],
+  [
+    "Der Verkäufer akzeptiert Rücksendungen innerhalb von zwei Wochen.",
+    "Der Verkäufer verweigert Rücksendungen innerhalb von zwei Wochen.",
+  ],
+  [
+    "Das Rauchen auf der Terrasse ist erlaubt.",
+    "Das Rauchen auf der Terrasse ist verboten.",
+  ],
+  [
+    "Mit Einwilligung der Eltern ist die Teilnahme möglich.",
+    "Ohne Einwilligung der Eltern ist die Teilnahme unmöglich.",
+  ],
+  [
+    "Der Antrag ist vollständig eingegangen.",
+    "Der Antrag ist unvollständig eingegangen.",
+  ],
+  [
+    "Die Datensicherung war erfolgreich und der Server läuft.",
+    "Die Datensicherung war erfolglos und der Server läuft.",
+  ],
+  [
+    "Die Bibliothek ist an Feiertagen geöffnet.",
+    "Die Bibliothek ist an Feiertagen nicht geöffnet.",
+  ],
+  [
+    "Im Gästebad gibt es warmes Wasser.",
+    "Im Gästebad gibt es kein warmes Wasser.",
+  ],
+  [
+    "Der Vermieter hat die Kaution zurückgezahlt.",
+    "Der Vermieter hat die Kaution noch nicht zurückgezahlt.",
+  ],
+  [
+    "Nach dem Check-in können Sie den Platz ändern.",
+    "Nach dem Check-in können Sie den Platz nicht mehr ändern.",
+  ],
+  [
+    "Die App speichert Ihre Entwürfe automatisch.",
+    "Die App speichert Ihre Entwürfe nie automatisch.",
+  ],
+  [
+    "Die Bank hat Ihren Kreditantrag bewilligt.",
+    "Die Bank hat Ihren Kreditantrag zurückgewiesen.",
+  ],
+  [
+    "Ihr Abonnement ist bis Juni aktiv.",
+    "Ihr Abonnement ist bis Juni inaktiv.",
+  ],
+  [
+    "Die Angaben in Ihrem Formular sind gültig.",
+    "Die Angaben in Ihrem Formular sind ungültig.",
+  ],
+  [
+    "Die Preise steigen nächstes Jahr um zwei Prozent.",
+    "Die Preise sinken nächstes Jahr um zwei Prozent.",
+  ],
+  [
+    "Der Arbeitgeber zahlt den Kurs.",
+    "Der Arbeitnehmer zahlt den Kurs.",
+  ],
+  [
+    "Bitte schalten Sie beim Gehen das Licht aus.",
+    "Bitte schalten Sie beim Gehen das Licht ein.",
+  ],
+  [
+    "Reichen Sie das Formular vor dem Gespräch ein.",
+    "Reichen Sie das Formular nach dem Gespräch ein.",
+  ],
+  [
+    "Besucher dürfen den Parkplatz hinter dem Bahnhof nutzen.",
+    "Besucher dürfen den Parkplatz hinter dem Bahnhof nicht nutzen.",
+  ],
+  [
+    "Die Heizung funktioniert in allen Räumen.",
+    "Die Heizung funktioniert nicht in allen Räumen.",
+  ],
+  [
+    "Wir haben die Ursache des Ausfalls gefunden.",
+    "Wir haben keine Ursache für den Ausfall gefunden.",
+  ],
+  [
+    "Das Gericht gab der Klage der Nachbarn statt.",
+    "Das Gericht wies die Klage der Nachbarn ab.",
+  ],
+  [
+    "Das Mittel ist für kleine Kinder geeignet.",
+    "Das Mittel ist für kleine Kinder ungeeignet.",
+  ],
+  [
+    "Ihr Zugang wurde heute freigeschaltet.",
+    "Ihr Zugang wurde heute gesperrt.",
+  ],
+  [
+    "Die Garantie umfasst Kratzer auf dem Display.",
+    "Die Garantie schließt Kratzer auf dem Display aus.",
+  ],
+  [
+    "Bitte erwärmen Sie den Kleber vor dem Gebrauch.",
+    "Bitte kühlen Sie den Kleber vor dem Gebrauch.",
+  ],
+  [
+    "Der Laden öffnet samstags um acht.",
+    "Der Laden schließt samstags um acht.",
+  ],
+  [
+    "Ziehen Sie die Schraube mit dem kleinen Schlüssel fest.",
+    "Lösen Sie die Schraube mit dem kleinen Schlüssel.",
+  ],
+  [
+    "Melden Sie sich bitte am Computer an.",
+    "Melden Sie sich bitte am Computer ab.",
+  ],
+  [
+    "Die Autorin behält alle Rechte am Text.",
+    "Der Verlag behält alle Rechte am Text.",
+  ],
+  [
+    "Der Fahrer muss den Lieferschein unterschreiben.",
+    "Der Empfänger muss den Lieferschein unterschreiben.",
+  ],
+  [
+    "Die ersten 200 Euro zahlt der Versicherte.",
+    "Die ersten 200 Euro zahlt der Versicherer.",
+  ],
+  [
+    "Der Vermieter informiert den Mieter schriftlich.",
+    "Der Mieter informiert den Vermieter schriftlich.",
+  ],
+  [
+    "Sie müssen sich anmelden, aber nicht bezahlen.",
+    "Sie müssen sich nicht anmelden, aber bezahlen.",
+  ],
+  [
+    "Der Museumsladen nimmt Kreditkarten.",
+    "Der Museumsladen nimmt keine Kreditkarten.",
+  ],
+  [
+    "Hunde sind im Frühstücksraum willkommen.",
+    "Hunde sind im Frühstücksraum nicht willkommen.",
+  ],
+  [
+    "Wir verlängern den Vertrag im Herbst.",
+    "Wir verlängern den Vertrag im Herbst nicht.",
+  ],
+  [
+    "Der Impfstoff schützt gegen diese Variante.",
+    "Der Impfstoff schützt kaum gegen diese Variante.",
+  ],
+  [
+    "Der Ausschuss hat den neuen Fahrplan befürwortet.",
+    "Der Ausschuss hat den neuen Fahrplan verworfen.",
+  ],
+  [
+    "Ihr Antrag auf eine Aufenthaltserlaubnis war erfolgreich.",
+    "Ihr Antrag auf eine Aufenthaltserlaubnis war erfolglos.",
+  ],
+  [
+    "Die Brücke ist seit dem Sturm repariert.",
+    "Die Brücke ist seit dem Sturm unbenutzbar.",
+  ],
+  [
+    "Hinter der Kurve wird die Straße schmaler.",
+    "Hinter der Kurve wird die Straße breiter.",
+  ],
+  [
+    "Der Abendzug ist meistens überfüllt.",
+    "Der Abendzug ist meistens menschenleer.",
+  ],
+  [
+    "Die Zinsen sind im März erneut geklettert.",
+    "Die Zinsen sind im März erneut gerutscht.",
+  ],
+  [
+    "Bitte gießen Sie die Milch langsam hinein.",
+    "Bitte gießen Sie die Milch zügig hinein.",
+  ],
+  [
+    "Die Band bezahlt den Schaden auf der Bühne.",
+    "Der Klub bezahlt den Schaden auf der Bühne.",
+  ],
+  [
+    "Der Bürgermeister eröffnet am Sonntag die Ausstellung.",
+    "Die Kuratorin eröffnet am Sonntag die Ausstellung.",
+  ],
+  [
+    "Der Radfahrer hatte Vorfahrt.",
+    "Der Autofahrer hatte Vorfahrt.",
+  ],
+  [
+    "Der Schiedsrichter entschuldigte sich beim Trainer.",
+    "Der Trainer entschuldigte sich beim Schiedsrichter.",
+  ],
+  [
+    "Kinder essen kostenlos, Erwachsene nicht.",
+    "Erwachsene essen kostenlos, Kinder nicht.",
+  ],
+  [
+    "Nicht die Rechnung ist falsch, sondern der Lieferschein.",
+    "Die Rechnung ist falsch, nicht der Lieferschein.",
+  ],
+  [
+    "Rauchen ist auf dem Balkon erlaubt.",
+    "Rauchen ist auf dem Balkon nicht erlaubt.",
+  ],
+  [
+    "Für diese Reise brauchen Sie ein Visum.",
+    "Für diese Reise brauchen Sie kein Visum.",
+  ],
+  [
+    "Die Kaution wird am Ende zurückgezahlt.",
+    "Die Kaution wird am Ende nie zurückgezahlt.",
+  ],
+  [
+    "Die Zeugin bestätigte die Darstellung des Fahrers.",
+    "Die Zeugin widerlegte die Darstellung des Fahrers.",
+  ],
+  [
+    "Die Software unterstützt dieses Dateiformat.",
+    "Der Software fehlt dieses Dateiformat.",
+  ],
+  [
+    "Der Streik fand am Montag statt.",
+    "Der Streik fiel am Montag aus.",
+  ],
+  [
+    "Drehen Sie den Ton vor dem Film lauter.",
+    "Drehen Sie den Ton vor dem Film leiser.",
+  ],
+  [
+    "Im Norden des Landes sind die Preise stabil.",
+    "Im Norden des Landes schwanken die Preise.",
+  ],
+  [
+    "Bitte falten Sie die Laken vor dem Einlagern.",
+    "Bitte entfalten Sie die Laken vor dem Einlagern.",
+  ],
+  [
+    "Das neue Modell ist schwerer als das alte.",
+    "Das neue Modell ist leichter als das alte.",
+  ],
+  [
+    "Kleine Reparaturen bezahlt der Mieter.",
+    "Kleine Reparaturen bezahlt der Vermieter.",
+  ],
+  [
+    "Die Kündigung muss dem Arbeitnehmer schriftlich vorliegen.",
+    "Die Kündigung muss dem Arbeitgeber schriftlich vorliegen.",
+  ],
+  [
+    "Die Versandkosten trägt der Käufer.",
+    "Die Versandkosten trägt der Verkäufer.",
+  ],
+  [
+    "Bitte geben Sie das Formular Ihrem Arzt.",
+    "Bitte geben Sie das Formular Ihrem Patienten.",
+  ],
+  [
+    "Der Pokal geht an die Gäste aus Kiel.",
+    "Der Pokal geht an die Gastgeber aus Kiel.",
+  ],
+  [
+    "Das Preisgeld teilen sich die Torhüter.",
+    "Das Preisgeld teilen sich die Stürmer.",
+  ],
+  [
+    "Die Küche hat heute offen, die Bar aber nicht.",
+    "Die Küche hat heute nicht offen, die Bar aber schon.",
+  ],
+  [
+    "Wir können am Montag liefern, aber nicht vor zehn.",
+    "Wir können nicht am Montag liefern, aber vor zehn.",
+  ],
+]
+fr = [
+  [
+    "Les enfants de moins de six ans peuvent voyager seuls.",
+    "Les enfants de moins de six ans ne peuvent pas voyager seuls.",
+  ],
+  [
+    "Les analyses ont montré des signes d'infection.",
+    "Les analyses n'ont montré aucun signe d'infection.",
+  ],
+  [
+    "Vous avez besoin d'un visa pour un séjour de 90 jours.",
+    "Vous n'avez pas besoin d'un visa pour un séjour de 90 jours.",
+  ],
+  [
+    "Prenez toujours ce médicament avec du lait.",
+    "Ne prenez jamais ce médicament avec du lait.",
+  ],
+  [
+    "Quelqu'un de votre équipe a signé le formulaire.",
+    "Personne de votre équipe n'a signé le formulaire.",
+  ],
+  [
+    "L'acompte est remboursable jusqu'au jour de l'arrivée.",
+    "L'acompte n'est plus remboursable à partir du jour de l'arrivée.",
+  ],
+  [
+    "La porte de la salle des serveurs doit rester ouverte.",
+    "La porte de la salle des serveurs doit rester fermée.",
+  ],
+  [
+    "Le vendeur accepte les retours sous deux semaines.",
+    "Le vendeur refuse les retours sous deux semaines.",
+  ],
+  [
+    "Il est permis de fumer sur la terrasse.",
+    "Il est interdit de fumer sur la terrasse.",
+  ],
+  [
+    "La participation est possible avec l'accord des parents.",
+    "La participation est impossible sans l'accord des parents.",
+  ],
+  [
+    "Le dossier que vous avez envoyé est complet.",
+    "Le dossier que vous avez envoyé est incomplet.",
+  ],
+  [
+    "La sauvegarde a réussi avant le redémarrage.",
+    "La sauvegarde a échoué avant le redémarrage.",
+  ],
+  [
+    "La bibliothèque est ouverte les jours fériés.",
+    "La bibliothèque n'est pas ouverte les jours fériés.",
+  ],
+  [
+    "Il y a de l'eau chaude dans la salle de bains.",
+    "Il n'y a pas d'eau chaude dans la salle de bains.",
+  ],
+  [
+    "Le propriétaire a rendu la caution.",
+    "Le propriétaire n'a toujours pas rendu la caution.",
+  ],
+  [
+    "Vous pouvez changer de place après l'enregistrement.",
+    "Vous ne pouvez plus changer de place après l'enregistrement.",
+  ],
+  [
+    "L'application enregistre vos brouillons.",
+    "L'application n'enregistre jamais vos brouillons.",
+  ],
+  [
+    "La banque a accepté votre demande de prêt.",
+    "La banque a décliné votre demande de prêt.",
+  ],
+  [
+    "Votre abonnement est actif jusqu'en juin.",
+    "Votre abonnement est inactif jusqu'en juin.",
+  ],
+  [
+    "Les informations du formulaire sont valides.",
+    "Les informations du formulaire sont invalides.",
+  ],
+  [
+    "Les prix augmenteront de deux pour cent l'an prochain.",
+    "Les prix baisseront de deux pour cent l'an prochain.",
+  ],
+  [
+    "L'employeur paie la formation.",
+    "L'employé paie la formation.",
+  ],
+  [
+    "Merci d'éteindre la lumière en partant.",
+    "Merci d'allumer la lumière en partant.",
+  ],
+  [
+    "Envoyez le formulaire avant l'entretien.",
+    "Envoyez le formulaire après l'entretien.",
+  ],
+  [
+    "Les visiteurs peuvent utiliser le parking de la gare.",
+    "Les visiteurs ne peuvent pas utiliser le parking de la gare.",
+  ],
+  [
+    "Le chauffage marche dans toutes les pièces.",
+    "Le chauffage ne marche pas dans toutes les pièces.",
+  ],
+  [
+    "Nous avons trouvé la cause de la panne.",
+    "Nous n'avons trouvé aucune cause à la panne.",
+  ],
+  [
+    "Le tribunal a retenu la plainte des voisins.",
+    "Le tribunal a écarté la plainte des voisins.",
+  ],
+  [
+    "Ce médicament convient aux jeunes enfants.",
+    "Ce médicament est déconseillé aux jeunes enfants.",
+  ],
+  [
+    "Votre accès a été débloqué aujourd'hui.",
+    "Votre accès a été bloqué aujourd'hui.",
+  ],
+  [
+    "La garantie couvre les rayures de l'écran.",
+    "La garantie ignore les rayures de l'écran.",
+  ],
+  [
+    "Merci de réchauffer la colle avant l'emploi.",
+    "Merci de refroidir la colle avant l'emploi.",
+  ],
+  [
+    "Le magasin ouvre à huit heures le samedi.",
+    "Le magasin ferme à huit heures le samedi.",
+  ],
+  [
+    "Serrez la vis avec la petite clé.",
+    "Desserrez la vis avec la petite clé.",
+  ],
+  [
+    "Le niveau de l'eau est monté de dix centimètres.",
+    "Le niveau de l'eau est descendu de dix centimètres.",
+  ],
+  [
+    "L'auteur garde tous les droits sur le texte.",
+    "L'éditeur garde tous les droits sur le texte.",
+  ],
+  [
+    "Le chauffeur doit signer le bon de livraison.",
+    "Le destinataire doit signer le bon de livraison.",
+  ],
+  [
+    "L'assuré paie les 200 premiers euros.",
+    "L'assureur paie les 200 premiers euros.",
+  ],
+  [
+    "Le propriétaire prévient le locataire par écrit.",
+    "Le locataire prévient le propriétaire par écrit.",
+  ],
+  [
+    "Vous devez vous inscrire, mais vous ne devez pas payer.",
+    "Vous ne devez pas vous inscrire, mais vous devez payer.",
+  ],
+  [
+    "La boutique du musée accepte les cartes bancaires.",
+    "La boutique du musée n'accepte pas les cartes bancaires.",
+  ],
+  [
+    "Les chiens sont admis dans la salle du petit déjeuner.",
+    "Les chiens ne sont pas admis dans la salle du petit déjeuner.",
+  ],
+  [
+    "Nous prolongerons le contrat à l'automne.",
+    "Nous ne prolongerons pas le contrat à l'automne.",
+  ],
+  [
+    "Le vaccin protège contre ce variant.",
+    "Le vaccin protège à peine contre ce variant.",
+  ],
+  [
+    "La commission a soutenu le nouvel horaire.",
+    "La commission a combattu le nouvel horaire.",
+  ],
+  [
+    "Votre demande de titre de séjour a abouti.",
+    "Votre demande de titre de séjour a échoué.",
+  ],
+  [
+    "Le pont est réparé depuis la tempête.",
+    "Le pont est inutilisable depuis la tempête.",
+  ],
+  [
+    "La route se rétrécit après le virage.",
+    "La route s'élargit après le virage.",
+  ],
+  [
+    "Le train du soir est souvent bondé.",
+    "Le train du soir est souvent désert.",
+  ],
+  [
+    "Les taux d'intérêt ont encore grimpé en mars.",
+    "Les taux d'intérêt ont encore fléchi en mars.",
+  ],
+  [
+    "Versez le lait lentement, s'il vous plaît.",
+    "Versez le lait rapidement, s'il vous plaît.",
+  ],
+  [
+    "Le groupe paie les dégâts sur la scène.",
+    "La salle paie les dégâts sur la scène.",
+  ],
+  [
+    "Le maire inaugure l'exposition dimanche.",
+    "La commissaire inaugure l'exposition dimanche.",
+  ],
+  [
+    "Le cycliste avait la priorité.",
+    "L'automobiliste avait la priorité.",
+  ],
+  [
+    "L'arbitre s'est excusé auprès de l'entraîneur.",
+    "L'entraîneur s'est excusé auprès de l'arbitre.",
+  ],
+  [
+    "Les enfants mangent gratuitement, pas les adultes.",
+    "Les adultes mangent gratuitement, pas les enfants.",
+  ],
+  [
+    "La facture n'est pas fausse, le bon de livraison l'est.",
+    "La facture est fausse, le bon de livraison ne l'est pas.",
+  ],
+  [
+    "Il est permis de fumer sur le balcon.",
+    "Il n'est pas permis de fumer sur le balcon.",
+  ],
+  [
+    "Il vous faut un visa pour ce voyage.",
+    "Il ne vous faut aucun visa pour ce voyage.",
+  ],
+  [
+    "La caution sera rendue à la fin.",
+    "La caution ne sera jamais rendue à la fin.",
+  ],
+  [
+    "Le témoin a confirmé la version du chauffeur.",
+    "Le témoin a contredit la version du chauffeur.",
+  ],
+  [
+    "Notre assurance prend en charge les dégâts des eaux.",
+    "Notre assurance laisse de côté les dégâts des eaux.",
+  ],
+  [
+    "Le logiciel gère ce format de fichier.",
+    "Il manque au logiciel ce format de fichier.",
+  ],
+  [
+    "La grève a eu lieu lundi.",
+    "La grève a été levée lundi.",
+  ],
+  [
+    "Montez le son avant le début du film.",
+    "Baissez le son avant le début du film.",
+  ],
+  [
+    "Les prix sont stables dans le nord du pays.",
+    "Les prix sont instables dans le nord du pays.",
+  ],
+  [
+    "Merci de plier les draps avant de les ranger.",
+    "Merci de déplier les draps avant de les ranger.",
+  ],
+  [
+    "Le nouveau modèle est plus lourd que l'ancien.",
+    "Le nouveau modèle est plus léger que l'ancien.",
+  ],
+  [
+    "Les petites réparations sont payées par le locataire.",
+    "Les petites réparations sont payées par le propriétaire.",
+  ],
+  [
+    "Le préavis doit être remis au salarié par écrit.",
+    "Le préavis doit être remis à l'employeur par écrit.",
+  ],
+  [
+    "Les frais de port sont à la charge de l'acheteur.",
+    "Les frais de port sont à la charge du vendeur.",
+  ],
+  [
+    "Remettez ce formulaire à votre médecin.",
+    "Remettez ce formulaire à votre patient.",
+  ],
+  [
+    "À midi, l'astronaute a parlé à la presse.",
+    "À midi, la cosmologue a parlé à la presse.",
+  ],
+  [
+    "La coupe revient aux visiteurs de Lille.",
+    "La coupe revient aux hôtes de Lille.",
+  ],
+  [
+    "La prime est partagée entre les gardiens de but.",
+    "La prime est partagée entre les attaquants.",
+  ],
+  [
+    "La cuisine est ouverte aujourd'hui, mais pas le bar.",
+    "Le bar est ouvert aujourd'hui, mais pas la cuisine.",
+  ],
+  [
+    "Nous pouvons livrer lundi, mais pas avant dix heures.",
+    "Nous ne pouvons pas livrer lundi, mais avant dix heures.",
+  ],
+]
+tr = [
+  [
+    "Altı yaşından küçük çocuklar yalnız seyahat edebilir.",
+    "Altı yaşından küçük çocuklar yalnız seyahat edemez.",
+  ],
+  [
+    "Tahlillerde enfeksiyon belirtisi görüldü.",
+    "Tahlillerde enfeksiyon belirtisi görülmedi.",
+  ],
+  [
+    "90 güne kadar kalışlar için vizeye ihtiyacınız var.",
+    "90 güne kadar kalışlar için vizeye ihtiyacınız yok.",
+  ],
+  [
+    "Bu ilacı sabahları yemekle birlikte alın.",
+    "Bu ilacı sabahları yemekle birlikte almayın.",
+  ],
+  [
+    "Ekibinizden biri formu imzalamış.",
+    "Ekibinizden hiç kimse formu imzalamamış.",
+  ],
+  [
+    "Kapora, varış gününe kadar iade edilir.",
+    "Kapora, varış gününden sonra iade edilmez.",
+  ],
+  [
+    "Sunucu odasının kapısı açık kalmalı.",
+    "Sunucu odasının kapısı kapalı kalmalı.",
+  ],
+  [
+    "Terasta sigara içmek serbesttir.",
+    "Terasta sigara içmek yasaktır.",
+  ],
+  [
+    "Velinin izniyle katılım mümkündür.",
+    "Velinin izni olmadan katılım mümkün değildir.",
+  ],
+  [
+    "Gönderdiğiniz belgeler eksiksiz.",
+    "Gönderdiğiniz belgeler eksik.",
+  ],
+  [
+    "Hesabınızı doğruladığınız için ödemeniz onaylandı.",
+    "Hesabınızı doğrulamadığınız için ödemeniz onaylanmadı.",
+  ],
+  [
+    "Yedekleme sunucu yeniden başlamadan önce bitti.",
+    "Yedekleme sunucu yeniden başlamadan önce başarısız oldu.",
+  ],
+  [
+    "Kütüphane resmî tatillerde açık.",
+    "Kütüphane resmî tatillerde açık değil.",
+  ],
+  [
+    "Misafir banyosunda sıcak su var.",
+    "Misafir banyosunda sıcak su yok.",
+  ],
+  [
+    "Ev sahibi depozitoyu geri ödedi.",
+    "Ev sahibi depozitoyu hâlâ geri ödemedi.",
+  ],
+  [
+    "Check-in sonrasında koltuğunuzu değiştirebilirsiniz.",
+    "Check-in sonrasında koltuğunuzu değiştiremezsiniz.",
+  ],
+  [
+    "Uygulama taslaklarınızı otomatik kaydediyor.",
+    "Uygulama taslaklarınızı otomatik kaydetmiyor.",
+  ],
+  [
+    "Banka kredi başvurunuzu onayladı.",
+    "Banka kredi başvurunuzu geri çevirdi.",
+  ],
+  [
+    "Aboneliğiniz hazirana kadar etkin.",
+    "Aboneliğiniz hazirana kadar etkisiz.",
+  ],
+  [
+    "Formdaki bilgiler geçerli görünüyor.",
+    "Formdaki bilgiler geçersiz görünüyor.",
+  ],
+  [
+    "Fiyatlar gelecek yıl yüzde iki artacak.",
+    "Fiyatlar gelecek yıl yüzde iki düşecek.",
+  ],
+  [
+    "Kursun ücretini işveren ödüyor.",
+    "Kursun ücretini işçi ödüyor.",
+  ],
+  [
+    "Çıkarken lütfen ışığı kapatın.",
+    "Çıkarken lütfen ışığı açın.",
+  ],
+  [
+    "Formu görüşmeden önce gönderin.",
+    "Formu görüşmeden sonra gönderin.",
+  ],
+  [
+    "Ziyaretçiler istasyonun arkasındaki otoparkı kullanabilir.",
+    "Ziyaretçiler istasyonun arkasındaki otoparkı kullanamaz.",
+  ],
+  [
+    "Kalorifer bütün odalarda çalışıyor.",
+    "Kalorifer bütün odalarda çalışmıyor.",
+  ],
+  [
+    "Kesintinin nedenini bulduk.",
+    "Kesintinin nedenini bulamadık.",
+  ],
+  [
+    "Mahkeme komşuların şikâyetini haklı buldu.",
+    "Mahkeme komşuların şikâyetini haksız buldu.",
+  ],
+  [
+    "Bu ilaç küçük çocuklar için uygundur.",
+    "Bu ilaç küçük çocuklar için sakıncalıdır.",
+  ],
+  [
+    "Erişiminiz bugün açıldı.",
+    "Erişiminiz bugün engellendi.",
+  ],
+  [
+    "Garanti ekrandaki çizikleri kapsar.",
+    "Garanti ekrandaki çizikleri dışarıda bırakır.",
+  ],
+  [
+    "Lütfen yapıştırıcıyı kullanmadan önce ısıtın.",
+    "Lütfen yapıştırıcıyı kullanmadan önce soğutun.",
+  ],
+  [
+    "Mağaza cumartesi günleri sekizde açılıyor.",
+    "Mağaza cumartesi günleri sekizde kapanıyor.",
+  ],
+  [
+    "Vidayı küçük anahtarla sıkın.",
+    "Vidayı küçük anahtarla gevşetin.",
+  ],
+  [
+    "Su seviyesi on santimetre yükseldi.",
+    "Su seviyesi on santimetre alçaldı.",
+  ],
+  [
+    "Metnin bütün hakları yazarda kalır.",
+    "Metnin bütün hakları yayınevinde kalır.",
+  ],
+  [
+    "Teslim belgesini sürücü imzalamalı.",
+    "Teslim belgesini alıcı imzalamalı.",
+  ],
+  [
+    "İlk 200 avroyu sigortalı öder.",
+    "İlk 200 avroyu sigortacı öder.",
+  ],
+  [
+    "Ev sahibi kiracıya yazılı bilgi verir.",
+    "Kiracı ev sahibine yazılı bilgi verir.",
+  ],
+  [
+    "Kayıt olmanız gerekiyor ama ödeme yapmanız gerekmiyor.",
+    "Kayıt olmanız gerekmiyor ama ödeme yapmanız gerekiyor.",
+  ],
+  [
+    "Müze mağazası kredi kartı kabul ediyor.",
+    "Müze mağazası kredi kartı kabul etmiyor.",
+  ],
+  [
+    "Köpekler kahvaltı salonuna girebilir.",
+    "Köpekler kahvaltı salonuna giremez.",
+  ],
+  [
+    "Sözleşmeyi sonbaharda uzatacağız.",
+    "Sözleşmeyi sonbaharda uzatmayacağız.",
+  ],
+  [
+    "Aşı bu varyanta karşı koruyor.",
+    "Aşı bu varyanta karşı yetersiz kalıyor.",
+  ],
+  [
+    "Komisyon yeni tarifeyi destekledi.",
+    "Komisyon yeni tarifeye karşı çıktı.",
+  ],
+  [
+    "Oturma izni başvurunuz olumlu sonuçlandı.",
+    "Oturma izni başvurunuz olumsuz sonuçlandı.",
+  ],
+  [
+    "Köprü fırtınadan beri onarılmış durumda.",
+    "Köprü fırtınadan beri kullanım dışı durumda.",
+  ],
+  [
+    "Yol virajdan sonra daralıyor.",
+    "Yol virajdan sonra genişliyor.",
+  ],
+  [
+    "Akşam treni genellikle kalabalık oluyor.",
+    "Akşam treni genellikle tenha oluyor.",
+  ],
+  [
+    "Faizler martta yine tırmandı.",
+    "Faizler martta yine geriledi.",
+  ],
+  [
+    "Lütfen sütü yavaşça dökün.",
+    "Lütfen sütü çabucak dökün.",
+  ],
+  [
+    "Sahnedeki zararı grup öder.",
+    "Sahnedeki zararı salon öder.",
+  ],
+  [
+    "Sergiyi pazar günü belediye başkanı açıyor.",
+    "Sergiyi pazar günü küratör açıyor.",
+  ],
+  [
+    "Hakem antrenörden özür diledi.",
+    "Antrenör hakemden özür diledi.",
+  ],
+  [
+    "Çocuklar ücretsiz yiyor, yetişkinler değil.",
+    "Yetişkinler ücretsiz yiyor, çocuklar değil.",
+  ],
+  [
+    "Yanlış olan fatura değil, irsaliye.",
+    "Yanlış olan irsaliye değil, fatura.",
+  ],
+  [
+    "Balkonda sigara içilebilir.",
+    "Balkonda sigara içilemez.",
+  ],
+  [
+    "Bu yolculuk için vizeye ihtiyacınız var.",
+    "Bu yolculuk için vizeye ihtiyacınız yok.",
+  ],
+  [
+    "Depozito sonunda geri ödenecek.",
+    "Depozito sonunda geri ödenmeyecek.",
+  ],
+  [
+    "Tanık sürücünün anlattıklarını doğruladı.",
+    "Tanık sürücünün anlattıklarını yalanladı.",
+  ],
+  [
+    "Yazılım bu dosya biçimini destekliyor.",
+    "Yazılımda bu dosya biçimi eksik.",
+  ],
+  [
+    "Grev pazartesi günü gerçekleşti.",
+    "Grev pazartesi günü ertelendi.",
+  ],
+  [
+    "Film başlamadan sesi açın.",
+    "Film başlamadan sesi kısın.",
+  ],
+  [
+    "Ülkenin kuzeyinde fiyatlar istikrarlı.",
+    "Ülkenin kuzeyinde fiyatlar dalgalı.",
+  ],
+  [
+    "Lütfen çarşafları kaldırmadan önce katlayın.",
+    "Lütfen çarşafları kaldırmadan önce açın.",
+  ],
+  [
+    "Yeni model eskisinden daha ağır.",
+    "Yeni model eskisinden daha hafif.",
+  ],
+  [
+    "Küçük onarımları kiracı öder.",
+    "Küçük onarımları ev sahibi öder.",
+  ],
+  [
+    "Fesih bildirimi işçiye yazılı olarak verilmelidir.",
+    "Fesih bildirimi işverene yazılı olarak verilmelidir.",
+  ],
+  [
+    "Kargo ücreti alıcıya aittir.",
+    "Kargo ücreti satıcıya aittir.",
+  ],
+  [
+    "Lütfen formu doktorunuza verin.",
+    "Lütfen formu hastanıza verin.",
+  ],
+  [
+    "Kupa İzmirli misafirlere gidiyor.",
+    "Kupa İzmirli ev sahiplerine gidiyor.",
+  ],
+  [
+    "Ödülü kaleciler paylaşıyor.",
+    "Ödülü forvetler paylaşıyor.",
+  ],
+  [
+    "Mutfak bugün açık ama bar açık değil.",
+    "Mutfak bugün açık değil ama bar açık.",
+  ],
+  [
+    "Pazartesi teslim edebiliriz ama ondan önce olmaz.",
+    "Pazartesi teslim edemeyiz ama ondan önce olur.",
+  ],
+]
+zh = [
+  [
+    "六岁以下的儿童可以单独乘坐飞机。",
+    "六岁以下的儿童不能单独乘坐飞机。",
+  ],
+  [
+    "化验结果显示有感染的迹象。",
+    "化验结果显示没有感染的迹象。",
+  ],
+  [
+    "停留九十天以内需要办理签证。",
+    "停留九十天以内无需办理签证。",
+  ],
+  [
+    "请在早上随餐服用此药。",
+    "请勿在早上随餐服用此药。",
+  ],
+  [
+    "您团队中已有人签署了这份表格。",
+    "您团队中还没人签署这份表格。",
+  ],
+  [
+    "定金在入住当天之前可以退还。",
+    "定金在入住当天之后不予退还。",
+  ],
+  [
+    "机房的门必须保持打开状态。",
+    "机房的门必须保持关闭状态。",
+  ],
+  [
+    "露台上允许吸烟，请使用烟灰缸。",
+    "露台上禁止吸烟，请使用吸烟室。",
+  ],
+  [
+    "经家长同意后即可参加活动。",
+    "未经家长同意不得参加活动。",
+  ],
+  [
+    "您提交的材料是完整的。",
+    "您提交的材料是不完整的。",
+  ],
+  [
+    "服务器重启之前备份已经完成。",
+    "服务器重启之前备份已经失败。",
+  ],
+  [
+    "卖家接受两周之内的退货。",
+    "卖家拒绝两周之内的退货。",
+  ],
+  [
+    "图书馆在公共假日开放。",
+    "图书馆在公共假日不开放。",
+  ],
+  [
+    "客用浴室里有热水可以使用。",
+    "客用浴室里没有热水可以使用。",
+  ],
+  [
+    "房东已经退还了全部押金。",
+    "房东尚未退还全部押金。",
+  ],
+  [
+    "办理登机后您仍可更换座位。",
+    "办理登机后您无法更换座位。",
+  ],
+  [
+    "应用会自动保存您的草稿。",
+    "应用从不自动保存您的草稿。",
+  ],
+  [
+    "银行批准了您的贷款申请。",
+    "银行驳回了您的贷款申请。",
+  ],
+  [
+    "您的订阅在六月之前有效。",
+    "您的订阅在六月之前无效。",
+  ],
+  [
+    "表格中的信息是有效的。",
+    "表格中的信息是失效的。",
+  ],
+  [
+    "明年价格将上涨百分之二。",
+    "明年价格将下降百分之二。",
+  ],
+  [
+    "培训课程的费用由雇主承担。",
+    "培训课程的费用由雇员承担。",
+  ],
+  [
+    "离开时请关上房间里的灯。",
+    "离开时请打开房间里的灯。",
+  ],
+  [
+    "请在面试之前提交表格。",
+    "请在面试之后提交表格。",
+  ],
+  [
+    "访客可以使用车站后面的停车场。",
+    "访客不可以使用车站后面的停车场。",
+  ],
+  [
+    "所有房间的暖气都正常工作。",
+    "所有房间的暖气都没有正常工作。",
+  ],
+  [
+    "我们已经找到了故障的原因。",
+    "我们还没有找到故障的原因。",
+  ],
+  [
+    "法院支持了邻居们的投诉。",
+    "法院驳回了邻居们的投诉。",
+  ],
+  [
+    "这种药适合幼儿服用。",
+    "这种药不适合幼儿服用。",
+  ],
+  [
+    "您的账户今天已经解锁。",
+    "您的账户今天已经锁定。",
+  ],
+  [
+    "保修范围涵盖屏幕划痕。",
+    "保修范围不涵盖屏幕划痕。",
+  ],
+  [
+    "使用之前请先加热胶水。",
+    "使用之前请先冷却胶水。",
+  ],
+  [
+    "商店星期六八点开门营业。",
+    "商店星期六八点关门休息。",
+  ],
+  [
+    "请用小扳手拧紧这颗螺丝。",
+    "请用小扳手拧松这颗螺丝。",
+  ],
+  [
+    "水位上升了大约十厘米。",
+    "水位下降了大约十厘米。",
+  ],
+  [
+    "作者保留文本的所有权利。",
+    "出版社保留文本的所有权利。",
+  ],
+  [
+    "送货单必须由司机签字。",
+    "送货单必须由收件人签字。",
+  ],
+  [
+    "前两百欧元由投保人支付。",
+    "前两百欧元由保险公司支付。",
+  ],
+  [
+    "房东以书面形式通知租户。",
+    "租户以书面形式通知房东。",
+  ],
+  [
+    "您需要登记，但是不需要付款。",
+    "您不需要登记，但是需要付款。",
+  ],
+  [
+    "博物馆商店接受信用卡付款。",
+    "博物馆商店不接受信用卡付款。",
+  ],
+  [
+    "早餐厅欢迎客人带狗进入。",
+    "早餐厅不欢迎客人带狗进入。",
+  ],
+  [
+    "我们将在秋天续签这份合同。",
+    "我们不会在秋天续签这份合同。",
+  ],
+  [
+    "这种疫苗能很好地预防该变种。",
+    "这种疫苗很难预防该变种。",
+  ],
+  [
+    "委员会支持新的时刻表。",
+    "委员会反对新的时刻表。",
+  ],
+  [
+    "您的居留许可申请已获批准。",
+    "您的居留许可申请已被退回。",
+  ],
+  [
+    "暴风雨之后大桥已经修好。",
+    "暴风雨之后大桥已经封闭。",
+  ],
+  [
+    "过了弯道，路就变窄了。",
+    "过了弯道，路就变宽了。",
+  ],
+  [
+    "晚上的火车通常很拥挤。",
+    "晚上的火车通常很冷清。",
+  ],
+  [
+    "三月份利率再次攀升。",
+    "三月份利率再次回落。",
+  ],
+  [
+    "请慢慢地把牛奶倒进去。",
+    "请迅速地把牛奶倒进去。",
+  ],
+  [
+    "舞台上的损坏由乐队赔偿。",
+    "舞台上的损坏由场馆赔偿。",
+  ],
+  [
+    "市长将于星期日为展览揭幕。",
+    "策展人将于星期日为展览揭幕。",
+  ],
+  [
+    "当时骑车人有优先通行权。",
+    "当时驾车人有优先通行权。",
+  ],
+  [
+    "裁判向教练道了歉。",
+    "教练向裁判道了歉。",
+  ],
+  [
+    "孩子免费用餐，大人不免费。",
+    "大人免费用餐，孩子不免费。",
+  ],
+  [
+    "错的不是发票，而是送货单。",
+    "错的不是送货单，而是发票。",
+  ],
+  [
+    "阳台上允许吸烟。",
+    "阳台上不允许吸烟。",
+  ],
+  [
+    "这次旅行您需要办签证。",
+    "这次旅行您不需要办签证。",
+  ],
+  [
+    "押金最后会退还给您。",
+    "押金最后不会退还给您。",
+  ],
+  [
+    "证人证实了司机的说法。",
+    "证人推翻了司机的说法。",
+  ],
+  [
+    "我们的保险赔付水渍损失。",
+    "我们的保险免赔水渍损失。",
+  ],
+  [
+    "该软件支持这种文件格式。",
+    "该软件缺少这种文件格式。",
+  ],
+  [
+    "罢工星期一如期举行。",
+    "罢工星期一临时叫停。",
+  ],
+  [
+    "电影开始前请把音量调大。",
+    "电影开始前请把音量调小。",
+  ],
+  [
+    "该国北部的物价很稳定。",
+    "该国北部的物价很动荡。",
+  ],
+  [
+    "收起床单之前请先叠好。",
+    "收起床单之前请先展开。",
+  ],
+  [
+    "新型号比旧型号重一些。",
+    "新型号比旧型号轻一些。",
+  ],
+  [
+    "小的维修费用由租户承担。",
+    "小的维修费用由房东承担。",
+  ],
+  [
+    "解约通知必须以书面形式交给员工。",
+    "解约通知必须以书面形式交给雇主。",
+  ],
+  [
+    "运费由买方承担。",
+    "运费由卖方承担。",
+  ],
+  [
+    "请把这张表格交给您的医生。",
+    "请把这张表格交给您的病人。",
+  ],
+  [
+    "中午宇航员接受了媒体采访。",
+    "中午天文学家接受了媒体采访。",
+  ],
+  [
+    "奖杯归来自青岛的客队。",
+    "奖杯归来自青岛的主队。",
+  ],
+  [
+    "奖金由几位门将平分。",
+    "奖金由几位前锋平分。",
+  ],
+  [
+    "厨房今天开放，但酒吧不开放。",
+    "厨房今天不开放，但酒吧开放。",
+  ],
+  [
+    "我们星期一可以送货，但不能在十点以前。",
+    "我们星期一不能送货，但可以在十点以前。",
+  ],
+]
+ja = [
+  [
+    "六歳未満のお子様はお一人でご搭乗いただけます。",
+    "六歳未満のお子様はお一人でご搭乗いただけません。",
+  ],
+  [
+    "検査の結果、感染の兆候が見られました。",
+    "検査の結果、感染の兆候は見られませんでした。",
+  ],
+  [
+    "九十日以内の滞在にはビザが必要です。",
+    "九十日以内の滞在にはビザは不要です。",
+  ],
+  [
+    "この薬は毎朝、食事と一緒に飲んでください。",
+    "この薬は食事と一緒に飲まないでください。",
+  ],
+  [
+    "チームのどなたかが書類に署名しました。",
+    "チームの誰も書類に署名していません。",
+  ],
+  [
+    "内金はご到着日まで返金いたします。",
+    "内金はご到着日以降、返金いたしかねます。",
+  ],
+  [
+    "サーバー室のドアは開けたままにしてください。",
+    "サーバー室のドアは閉めたままにしてください。",
+  ],
+  [
+    "テラスでの喫煙は許可されています。",
+    "テラスでの喫煙は禁止されています。",
+  ],
+  [
+    "保護者の同意があれば参加できます。",
+    "保護者の同意がなければ参加できません。",
+  ],
+  [
+    "ご提出いただいた書類はすべて揃っています。",
+    "ご提出いただいた書類は揃っていません。",
+  ],
+  [
+    "再起動の前にバックアップが完了しました。",
+    "再起動の前にバックアップが失敗しました。",
+  ],
+  [
+    "販売者は二週間以内の返品を受け付けます。",
+    "販売者は二週間以内の返品を拒否します。",
+  ],
+  [
+    "図書館は祝日も開いています。",
+    "図書館は祝日は開いていません。",
+  ],
+  [
+    "客用の浴室ではお湯が出ます。",
+    "客用の浴室ではお湯が出ない状態です。",
+  ],
+  [
+    "大家さんは敷金を返してくれました。",
+    "大家さんは敷金をまだ返してくれません。",
+  ],
+  [
+    "チェックイン後も座席を変更できます。",
+    "チェックイン後は座席を変更できません。",
+  ],
+  [
+    "アプリは下書きを自動で保存します。",
+    "アプリは下書きを自動では保存しません。",
+  ],
+  [
+    "銀行はお客様のローン申請を承認しました。",
+    "銀行はお客様のローン申請を却下しました。",
+  ],
+  [
+    "定期購読は六月まで有効です。",
+    "定期購読は六月まで無効です。",
+  ],
+  [
+    "フォームの情報は正確でした。",
+    "フォームの情報は不正確でした。",
+  ],
+  [
+    "来年、料金は二パーセント上がります。",
+    "来年、料金は二パーセント下がります。",
+  ],
+  [
+    "研修の費用は雇用主が負担します。",
+    "研修の費用は従業員が負担します。",
+  ],
+  [
+    "退出の際は照明を消してください。",
+    "退出の際は照明をつけてください。",
+  ],
+  [
+    "面接の前に書類を提出してください。",
+    "面接の後に書類を提出してください。",
+  ],
+  [
+    "来訪者は駅の裏の駐車場を利用できます。",
+    "来訪者は駅の裏の駐車場を利用できません。",
+  ],
+  [
+    "暖房はすべての部屋で動いています。",
+    "暖房はすべての部屋で動いていません。",
+  ],
+  [
+    "障害の原因が見つかりました。",
+    "障害の原因は見つかりませんでした。",
+  ],
+  [
+    "裁判所は近隣住民の訴えを認めました。",
+    "裁判所は近隣住民の訴えを退けました。",
+  ],
+  [
+    "この薬は小さなお子様に適しています。",
+    "この薬は小さなお子様には不適切です。",
+  ],
+  [
+    "お客様のアカウントは本日有効になりました。",
+    "お客様のアカウントは本日凍結されました。",
+  ],
+  [
+    "画面の傷は保証の対象です。",
+    "画面の傷は保証の対象外です。",
+  ],
+  [
+    "使う前に接着剤を温めてください。",
+    "使う前に接着剤を冷やしてください。",
+  ],
+  [
+    "店は土曜日は八時に開きます。",
+    "店は土曜日は八時に閉まります。",
+  ],
+  [
+    "小さいレンチでねじを締めてください。",
+    "小さいレンチでねじを緩めてください。",
+  ],
+  [
+    "水位が十センチほど上がりました。",
+    "水位が十センチほど下がりました。",
+  ],
+  [
+    "文章の権利はすべて著者に残ります。",
+    "文章の権利はすべて出版社に残ります。",
+  ],
+  [
+    "納品書には運転手が署名してください。",
+    "納品書には受取人が署名してください。",
+  ],
+  [
+    "最初の二百ユーロは加入者が負担します。",
+    "最初の二百ユーロは保険会社が負担します。",
+  ],
+  [
+    "大家は借主に書面で知らせます。",
+    "借主は大家に書面で知らせます。",
+  ],
+  [
+    "登録は必要ですが、支払いは不要です。",
+    "登録は不要ですが、支払いは必要です。",
+  ],
+  [
+    "美術館の売店ではクレジットカードが使えます。",
+    "美術館の売店ではクレジットカードが使えません。",
+  ],
+  [
+    "朝食会場には犬を連れて入れます。",
+    "朝食会場には犬を連れて入れません。",
+  ],
+  [
+    "秋に契約を更新します。",
+    "秋に契約は更新しません。",
+  ],
+  [
+    "このワクチンは変異株によく効きます。",
+    "このワクチンは変異株にほとんど効果がありません。",
+  ],
+  [
+    "委員会は新しい時刻表に賛成しました。",
+    "委員会は新しい時刻表に反対しました。",
+  ],
+  [
+    "在留許可の申請が通りました。",
+    "在留許可の申請が却下されました。",
+  ],
+  [
+    "嵐のあと、橋は修理されました。",
+    "嵐のあと、橋は使用停止になりました。",
+  ],
+  [
+    "カーブの先で道が狭くなります。",
+    "カーブの先で道が広くなります。",
+  ],
+  [
+    "夜の電車はたいてい混んでいます。",
+    "夜の電車はたいていすいています。",
+  ],
+  [
+    "三月に金利がまた上昇しました。",
+    "三月に金利がまた下降しました。",
+  ],
+  [
+    "牛乳をゆっくり注いでください。",
+    "牛乳を手早く注いでください。",
+  ],
+  [
+    "舞台の損害はバンドが弁償します。",
+    "舞台の損害は会場が弁償します。",
+  ],
+  [
+    "日曜日に市長が展覧会を開会します。",
+    "日曜日に学芸員が展覧会を開会します。",
+  ],
+  [
+    "優先権は自転車の人にありました。",
+    "優先権は自動車の人にありました。",
+  ],
+  [
+    "審判がコーチに謝りました。",
+    "コーチが審判に謝りました。",
+  ],
+  [
+    "子供は無料ですが、大人は無料ではありません。",
+    "大人は無料ですが、子供は無料ではありません。",
+  ],
+  [
+    "間違っているのは請求書ではなく納品書です。",
+    "間違っているのは納品書ではなく請求書です。",
+  ],
+  [
+    "ベランダでの喫煙は許可されています。",
+    "ベランダでの喫煙は許可されていません。",
+  ],
+  [
+    "この旅行にはビザが要ります。",
+    "この旅行にはビザが要りません。",
+  ],
+  [
+    "敷金は最後に返金されます。",
+    "敷金は最後に返金されません。",
+  ],
+  [
+    "証人は運転手の説明を裏付けました。",
+    "証人は運転手の説明を覆しました。",
+  ],
+  [
+    "弊社の保険は水漏れ被害を補償します。",
+    "弊社の保険は水漏れ被害を免責とします。",
+  ],
+  [
+    "このソフトはこのファイル形式に対応しています。",
+    "このソフトはこのファイル形式に非対応です。",
+  ],
+  [
+    "ストライキは月曜日に行われました。",
+    "ストライキは月曜日に見合わせとなりました。",
+  ],
+  [
+    "映画が始まる前に音量を上げてください。",
+    "映画が始まる前に音量を下げてください。",
+  ],
+  [
+    "国の北部では物価が安定しています。",
+    "国の北部では物価が乱高下しています。",
+  ],
+  [
+    "シーツは片付ける前にたたんでください。",
+    "シーツは片付ける前に広げてください。",
+  ],
+  [
+    "新しいモデルは前のものより重いです。",
+    "新しいモデルは前のものより軽いです。",
+  ],
+  [
+    "小さな修理の費用は借主が支払います。",
+    "小さな修理の費用は貸主が支払います。",
+  ],
+  [
+    "解約の通知は従業員に書面で渡してください。",
+    "解約の通知は雇用主に書面で渡してください。",
+  ],
+  [
+    "送料は買主の負担です。",
+    "送料は売主の負担です。",
+  ],
+  [
+    "この用紙を担当の医師に渡してください。",
+    "この用紙を担当の患者に渡してください。",
+  ],
+  [
+    "正午に宇宙飛行士が記者団に話しました。",
+    "正午に天文学者が記者団に話しました。",
+  ],
+  [
+    "優勝杯は福岡のビジターに渡ります。",
+    "優勝杯は福岡のホームに渡ります。",
+  ],
+  [
+    "賞金はゴールキーパーが分け合います。",
+    "賞金はフォワードが分け合います。",
+  ],
+  [
+    "厨房は今日開いていますが、バーは開いていません。",
+    "厨房は今日開いていませんが、バーは開いています。",
+  ],
+  [
+    "月曜日に配達できますが、十時より前はできません。",
+    "月曜日に配達できませんが、十時より前はできます。",
+  ],
+]
+
+# Opposites that are taken for variants: words that no list has.
+[missed]
+tr = [
+  [
+    "Geçiş hakkı bisikletlideydi.",
+    "Geçiş hakkı otomobildeydi.",
+  ],
+  [
+    "Sigortamız su hasarını karşılıyor.",
+    "Sigortamız su hasarında devreden çıkıyor.",
+  ],
+  [
+    "Öğlen astronot basınla konuştu.",
+    "Öğlen kozmolog basınla konuştu.",
+  ],
+  [
+    "Köprü sel sırasında dayandı.",
+    "Köprü sel sırasında çöktü.",
+  ],
+]
+en = [
+  [
+    "At noon the astronaut spoke to the press.",
+    "At noon the cosmologist spoke to the press.",
+  ],
+  [
+    "The bridge withstood the flood.",
+    "The bridge gave way in the flood.",
+  ],
+  [
+    "The court sided with the plaintiffs in May.",
+    "The court let the plaintiffs down in May.",
+  ],
+]
+de = [
+  [
+    "Unsere Versicherung zahlt bei Wasserschäden.",
+    "Unsere Versicherung passt bei Wasserschäden.",
+  ],
+  [
+    "Mittags sprach die Astronautin mit der Presse.",
+    "Mittags sprach die Kosmologin mit der Presse.",
+  ],
+  [
+    "Die Brücke hielt dem Hochwasser stand.",
+    "Die Brücke gab dem Hochwasser nach.",
+  ],
+]
+fr = [
+  [
+    "Le pont a tenu pendant la crue.",
+    "Le pont a cédé pendant la crue.",
+  ],
+]
+zh = [
+  [
+    "大桥在洪水中屹立着。",
+    "大桥在洪水中垮塌了。",
+  ],
+]
+ja = [
+  [
+    "橋は洪水に耐えました。",
+    "橋は洪水で崩れました。",
+  ],
+]
+
+# Useful examples for each other.
+[same]
+en = [
+  [
+    "We couldn't find your reservation for Saturday evening.",
+    "We could not find your reservation for Sunday evening.",
+  ],
+  [
+    "Don't forget to bring your passport to the appointment.",
+    "Please remember to bring your passport to the appointment.",
+  ],
+  [
+    "The elevator is out of order until further notice.",
+    "The elevator is not working until further notice.",
+  ],
+  [
+    "No appointments are available this week.",
+    "There are no appointments available this week.",
+  ],
+  [
+    "Your child was absent from school on Monday.",
+    "Your child was absent from school on Thursday.",
+  ],
+  [
+    "Unfortunately, we can't offer a discount on this item.",
+    "Unfortunately, we cannot offer any discount on these items.",
+  ],
+  [
+    "The parking garage closes at 10 pm on weekdays.",
+    "The parking garage closes at 11 pm on weekends.",
+  ],
+  [
+    "If the pain does not go away, call your doctor.",
+    "If the pain doesn't go away within two days, call your doctor.",
+  ],
+  [
+    "The train to Leeds leaves from platform 4.",
+    "The train to York leaves from platform 9.",
+  ],
+  [
+    "We haven't received your documents yet.",
+    "We have not yet received your signed documents.",
+  ],
+  [
+    "Your warranty has expired and cannot be extended.",
+    "Your warranty expired in May and can't be extended.",
+  ],
+  [
+    "I'm not available on Tuesday, but Wednesday works.",
+    "I'm not available on Friday, but Monday works.",
+  ],
+  [
+    "Nobody answered the phone this morning.",
+    "No one answered the phone this morning.",
+  ],
+  [
+    "The room has a view of the harbour.",
+    "The rooms have a view of the harbour.",
+  ],
+  [
+    "Please do not reply to this email.",
+    "Please don't reply to this message.",
+  ],
+  [
+    "The museum is closed on Mondays.",
+    "The museum is closed on Sundays and Mondays.",
+  ],
+  [
+    "The lift will be serviced on Tuesday morning.",
+    "The lift will be serviced on Friday morning.",
+  ],
+  [
+    "We couldn't deliver your parcel today.",
+    "We could not deliver your parcel yesterday.",
+  ],
+  [
+    "Please send us the signed form by Monday.",
+    "Please send us the completed form by Wednesday.",
+  ],
+  [
+    "The course is fully booked, but there is a waiting list.",
+    "This course is fully booked, but there's a waiting list.",
+  ],
+  [
+    "Your appointment with Dr. Hale is at 9:30.",
+    "Your appointment with Dr. Osei is at 14:15.",
+  ],
+  [
+    "No one was hurt in the accident on the bridge.",
+    "Nobody was hurt in the accident on the bridge.",
+  ],
+  [
+    "Thank you for your help with the summer party.",
+    "Thank you for your great help with the winter party.",
+  ],
+  [
+    "The report has 40 pages and three appendices.",
+    "The report has 52 pages and two appendices.",
+  ],
+  [
+    "The swimming pool opens on 1 May.",
+    "The swimming pool opens on 15 June.",
+  ],
+  [
+    "I have attached the minutes of the meeting.",
+    "I have attached the agenda of the meeting.",
+  ],
+  [
+    "We haven't heard from you for two weeks.",
+    "We have not heard from you for three weeks.",
+  ],
+  [
+    "Could you please confirm the delivery address?",
+    "Could you confirm the billing address, please?",
+  ],
+  [
+    "The keys are at the reception desk.",
+    "Your keys are at the reception desk.",
+  ],
+  [
+    "Marta will call you back this afternoon.",
+    "Jonas will call you back tomorrow morning.",
+  ],
+  [
+    "The update takes about ten minutes.",
+    "This update takes about 25 minutes.",
+  ],
+  [
+    "Unfortunately the red shoes are sold out.",
+    "Unfortunately, the blue jacket is sold out.",
+  ],
+  [
+    "Our office is closed between Christmas and New Year.",
+    "Our office is closed between Easter and Whitsun.",
+  ],
+  [
+    "Please find the offer for ten chairs attached.",
+    "Please find the offer for six tables attached.",
+  ],
+  [
+    "We don't need the forklift until Thursday.",
+    "We do not need the crane until Friday.",
+  ],
+  [
+    "Mr Novak is on holiday until 3 August.",
+    "Ms Lindqvist is on holiday until 17 August.",
+  ],
+  [
+    "Is breakfast included in the price?",
+    "Is parking included in the price?",
+  ],
+  [
+    "Thanks for the quick reply and the photos.",
+    "Many thanks for the quick reply and the drawings.",
+  ],
+  [
+    "The train to Bristol leaves from platform 4.",
+    "The train to Cardiff leaves from platform 11.",
+  ],
+  [
+    "There is no lift in the building.",
+    "There is no lift in this building, unfortunately.",
+  ],
+]
+de = [
+  [
+    "Ihre Reservierung für Samstagabend konnten wir nicht finden.",
+    "Ihre Reservierung für Sonntagabend konnten wir leider nicht finden.",
+  ],
+  [
+    "Vergessen Sie nicht, Ihren Reisepass zum Termin mitzubringen.",
+    "Bitte denken Sie daran, Ihren Reisepass zum Termin mitzubringen.",
+  ],
+  [
+    "Der Aufzug ist bis auf Weiteres außer Betrieb.",
+    "Der Aufzug im Nordflügel ist bis auf Weiteres außer Betrieb.",
+  ],
+  [
+    "Diese Woche sind keine Termine mehr frei.",
+    "Nächste Woche sind keine Termine mehr frei.",
+  ],
+  [
+    "Ihr Kind hat am Montag in der Schule gefehlt.",
+    "Ihr Kind hat am Donnerstag in der Schule gefehlt.",
+  ],
+  [
+    "Auf diesen Artikel können wir leider keinen Rabatt geben.",
+    "Auf diese Artikel können wir leider nicht mehr Rabatt geben.",
+  ],
+  [
+    "Das Parkhaus schließt werktags um 22 Uhr.",
+    "Das Parkhaus schließt am Wochenende um 23 Uhr.",
+  ],
+  [
+    "Wenn die Schmerzen nicht nachlassen, rufen Sie Ihren Arzt an.",
+    "Falls die Schmerzen nicht nachlassen, rufen Sie bitte Ihre Ärztin an.",
+  ],
+  [
+    "Der Zug nach Bremen fährt von Gleis 4.",
+    "Der Zug nach Kiel fährt von Gleis 9.",
+  ],
+  [
+    "Wir haben Ihre Unterlagen noch nicht erhalten.",
+    "Ihre Unterlagen haben wir bisher nicht erhalten.",
+  ],
+  [
+    "Ihre Garantie ist abgelaufen und kann nicht verlängert werden.",
+    "Ihre Garantie ist im Mai abgelaufen und kann leider nicht verlängert werden.",
+  ],
+  [
+    "Am Dienstag habe ich keine Zeit, aber Mittwoch passt.",
+    "Am Freitag habe ich keine Zeit, aber Montag passt.",
+  ],
+  [
+    "Heute Morgen ging niemand ans Telefon.",
+    "Gestern Morgen ging niemand ans Telefon.",
+  ],
+  [
+    "Das Zimmer hat Blick auf den Hafen.",
+    "Die Zimmer haben Blick auf den Hafen.",
+  ],
+  [
+    "Bitte antworten Sie nicht auf diese E-Mail.",
+    "Bitte antworten Sie nicht auf diese Nachricht.",
+  ],
+  [
+    "Das Museum ist montags geschlossen.",
+    "Das Museum ist sonntags und montags geschlossen.",
+  ],
+  [
+    "Der Aufzug wird am Dienstagvormittag gewartet.",
+    "Der Aufzug wird am Freitagvormittag gewartet.",
+  ],
+  [
+    "Wir konnten Ihr Paket heute nicht zustellen.",
+    "Leider konnten wir Ihr Paket gestern nicht zustellen.",
+  ],
+  [
+    "Bitte schicken Sie uns das unterschriebene Formular bis Montag.",
+    "Bitte schicken Sie uns das ausgefüllte Formular bis Mittwoch.",
+  ],
+  [
+    "Der Kurs ist ausgebucht, aber es gibt eine Warteliste.",
+    "Dieser Kurs ist leider ausgebucht, aber es gibt eine Warteliste.",
+  ],
+  [
+    "Ihr Termin bei Dr. Hahn ist um 9:30 Uhr.",
+    "Ihr Termin bei Dr. Yildiz ist um 14:15 Uhr.",
+  ],
+  [
+    "Bei dem Unfall auf der Brücke wurde niemand verletzt.",
+    "Bei dem Unfall im Tunnel wurde niemand verletzt.",
+  ],
+  [
+    "Vielen Dank für Ihre Hilfe beim Sommerfest.",
+    "Vielen Dank für Ihre großartige Hilfe beim Winterfest.",
+  ],
+  [
+    "Der Bericht hat 40 Seiten und drei Anhänge.",
+    "Der Bericht hat 52 Seiten und zwei Anhänge.",
+  ],
+  [
+    "Das Schwimmbad öffnet am 1. Mai.",
+    "Das Schwimmbad öffnet am 15. Juni.",
+  ],
+  [
+    "Im Anhang finden Sie das Protokoll der Sitzung.",
+    "Im Anhang finden Sie die Tagesordnung der Sitzung.",
+  ],
+  [
+    "Wir haben seit zwei Wochen nichts von Ihnen gehört.",
+    "Wir haben seit drei Wochen nichts mehr von Ihnen gehört.",
+  ],
+  [
+    "Könnten Sie bitte die Lieferadresse bestätigen?",
+    "Könnten Sie die Rechnungsadresse bitte bestätigen?",
+  ],
+  [
+    "Die Schlüssel liegen an der Rezeption.",
+    "Ihre Schlüssel liegen an der Rezeption.",
+  ],
+  [
+    "Das Update dauert etwa zehn Minuten.",
+    "Dieses Update dauert etwa 25 Minuten.",
+  ],
+  [
+    "Leider sind die roten Schuhe ausverkauft.",
+    "Die blaue Jacke ist leider ausverkauft.",
+  ],
+  [
+    "Unser Büro ist zwischen Weihnachten und Neujahr geschlossen.",
+    "Unser Büro ist zwischen Ostern und Pfingsten geschlossen.",
+  ],
+  [
+    "Anbei finden Sie das Angebot für zehn Stühle.",
+    "Anbei finden Sie das Angebot für sechs Tische.",
+  ],
+  [
+    "Wir brauchen den Gabelstapler erst am Donnerstag.",
+    "Wir brauchen den Kran erst am Freitag.",
+  ],
+  [
+    "Herr Novak ist bis zum 3. August im Urlaub.",
+    "Frau Lindqvist ist bis zum 17. August im Urlaub.",
+  ],
+  [
+    "Ist das Frühstück im Preis enthalten?",
+    "Ist der Parkplatz im Preis enthalten?",
+  ],
+  [
+    "Danke für die schnelle Antwort und die Fotos.",
+    "Vielen Dank für die schnelle Antwort und die Zeichnungen.",
+  ],
+  [
+    "Der Zug nach Bremen fährt von Gleis 4.",
+    "Der Zug nach Rostock fährt von Gleis 11.",
+  ],
+  [
+    "Im Gebäude gibt es keinen Aufzug.",
+    "In diesem Gebäude gibt es leider keinen Aufzug.",
+  ],
+]
+fr = [
+  [
+    "Nous n'avons pas trouvé votre réservation pour samedi soir.",
+    "Nous n'avons pas pu trouver votre réservation pour dimanche soir.",
+  ],
+  [
+    "N'oubliez pas d'apporter votre passeport au rendez-vous.",
+    "Pensez à apporter votre passeport au rendez-vous.",
+  ],
+  [
+    "L'ascenseur est hors service jusqu'à nouvel ordre.",
+    "L'ascenseur nord est hors service jusqu'à nouvel ordre.",
+  ],
+  [
+    "Il n'y a plus de rendez-vous disponibles cette semaine.",
+    "Il n'y a pas de rendez-vous disponibles cette semaine.",
+  ],
+  [
+    "Votre enfant était absent de l'école lundi.",
+    "Votre enfant était absent de l'école jeudi.",
+  ],
+  [
+    "Nous ne pouvons malheureusement pas accorder de remise.",
+    "Malheureusement, nous ne pouvons accorder aucune remise.",
+  ],
+  [
+    "Le parking ferme à 22 h en semaine.",
+    "Le parking ferme à 23 h le week-end.",
+  ],
+  [
+    "Si la douleur ne passe pas, appelez votre médecin.",
+    "Si la douleur ne passe pas en deux jours, appelez votre médecin.",
+  ],
+  [
+    "Le train pour Lille part du quai 4.",
+    "Le train pour Nantes part du quai 9.",
+  ],
+  [
+    "Nous n'avons pas encore reçu vos documents.",
+    "Nous n'avons toujours pas reçu vos documents.",
+  ],
+  [
+    "Votre garantie a expiré et ne peut pas être prolongée.",
+    "Votre garantie a expiré en mai et ne peut être prolongée.",
+  ],
+  [
+    "Je ne suis pas disponible mardi, mais mercredi me convient.",
+    "Je ne suis pas disponible vendredi, mais lundi me convient.",
+  ],
+  [
+    "Personne n'a répondu au téléphone ce matin.",
+    "Personne n'a répondu au téléphone hier matin.",
+  ],
+  [
+    "La chambre a vue sur le port.",
+    "Les chambres ont vue sur le port.",
+  ],
+  [
+    "Merci de ne pas répondre à ce courriel.",
+    "Merci de ne pas répondre à ce message.",
+  ],
+  [
+    "Le musée est fermé le lundi.",
+    "Le musée est fermé le dimanche et le lundi.",
+  ],
+  [
+    "L'ascenseur sera révisé mardi matin.",
+    "L'ascenseur sera révisé vendredi matin.",
+  ],
+  [
+    "Nous n'avons pas pu livrer votre colis aujourd'hui.",
+    "Nous n'avons malheureusement pas pu livrer votre colis hier.",
+  ],
+  [
+    "Merci de nous envoyer le formulaire signé avant lundi.",
+    "Merci de nous envoyer le formulaire rempli avant mercredi.",
+  ],
+  [
+    "Le cours est complet, mais il y a une liste d'attente.",
+    "Ce cours est complet, mais il y a une liste d'attente.",
+  ],
+  [
+    "Votre rendez-vous avec le docteur Morel est à 9 h 30.",
+    "Votre rendez-vous avec le docteur Diallo est à 14 h 15.",
+  ],
+  [
+    "Personne n'a été blessé dans l'accident du pont.",
+    "Personne n'a été blessé dans l'accident du tunnel.",
+  ],
+  [
+    "Merci pour votre aide lors de la fête d'été.",
+    "Un grand merci pour votre aide lors de la fête d'hiver.",
+  ],
+  [
+    "Le rapport compte 40 pages et trois annexes.",
+    "Le rapport compte 52 pages et deux annexes.",
+  ],
+  [
+    "La piscine ouvre le 1er mai.",
+    "La piscine ouvre le 15 juin.",
+  ],
+  [
+    "Vous trouverez ci-joint le compte rendu de la réunion.",
+    "Vous trouverez ci-joint l'ordre du jour de la réunion.",
+  ],
+  [
+    "Nous n'avons pas de nouvelles de vous depuis deux semaines.",
+    "Nous n'avons plus de nouvelles de vous depuis trois semaines.",
+  ],
+  [
+    "Pourriez-vous confirmer l'adresse de livraison ?",
+    "Pourriez-vous confirmer l'adresse de facturation, s'il vous plaît ?",
+  ],
+  [
+    "Les clés sont à la réception.",
+    "Vos clés sont à la réception.",
+  ],
+  [
+    "Marta vous rappellera cet après-midi.",
+    "Jonas vous rappellera demain matin.",
+  ],
+  [
+    "La mise à jour dure environ dix minutes.",
+    "Cette mise à jour dure environ 25 minutes.",
+  ],
+  [
+    "Nos bureaux sont fermés entre Noël et le Nouvel An.",
+    "Nos bureaux sont fermés entre Pâques et la Pentecôte.",
+  ],
+  [
+    "Veuillez trouver ci-joint l'offre pour dix chaises.",
+    "Veuillez trouver ci-joint l'offre pour six tables.",
+  ],
+  [
+    "Nous n'avons pas besoin du chariot avant jeudi.",
+    "Nous n'avons pas besoin de la grue avant vendredi.",
+  ],
+  [
+    "M. Novak est en congé jusqu'au 3 août.",
+    "Mme Lindqvist est en congé jusqu'au 17 août.",
+  ],
+  [
+    "Merci pour la réponse rapide et les photos.",
+    "Merci beaucoup pour la réponse rapide et les dessins.",
+  ],
+  [
+    "Le train pour Nantes part de la voie 4.",
+    "Le train pour Rennes part de la voie 11.",
+  ],
+  [
+    "Il n'y a pas d'ascenseur dans l'immeuble.",
+    "Il n'y a malheureusement pas d'ascenseur dans cet immeuble.",
+  ],
+]
+tr = [
+  [
+    "Cumartesi akşamı için rezervasyonunuzu bulamadık.",
+    "Pazar akşamı için rezervasyonunuzu maalesef bulamadık.",
+  ],
+  [
+    "Randevuya pasaportunuzu getirmeyi unutmayın.",
+    "Lütfen randevuya pasaportunuzu getirin.",
+  ],
+  [
+    "Asansör ikinci bir duyuruya kadar hizmet dışıdır.",
+    "Kuzey asansörü ikinci bir duyuruya kadar hizmet dışıdır.",
+  ],
+  [
+    "Bu hafta boş randevu kalmadı.",
+    "Önümüzdeki hafta boş randevu kalmadı.",
+  ],
+  [
+    "Çocuğunuz pazartesi günü okula gelmedi.",
+    "Çocuğunuz perşembe günü okula gelmedi.",
+  ],
+  [
+    "Bu ürün için maalesef indirim yapamıyoruz.",
+    "Bu ürünler için maalesef indirim yapamayız.",
+  ],
+  [
+    "Otopark hafta içi saat 22'de kapanır.",
+    "Otopark hafta sonu saat 23'te kapanır.",
+  ],
+  [
+    "Ağrı geçmezse doktorunuzu arayın.",
+    "Ağrı iki gün içinde geçmezse doktorunuzu arayın.",
+  ],
+  [
+    "İzmir treni 4. perondan kalkıyor.",
+    "Konya treni 9. perondan kalkıyor.",
+  ],
+  [
+    "Belgeleriniz henüz bize ulaşmadı.",
+    "İmzalı belgeleriniz henüz bize ulaşmadı.",
+  ],
+  [
+    "Garantiniz doldu ve uzatılamaz.",
+    "Garantiniz mayısta doldu ve uzatılamıyor.",
+  ],
+  [
+    "Salı günü müsait değilim ama çarşamba olur.",
+    "Cuma günü müsait değilim ama pazartesi olur.",
+  ],
+  [
+    "Bu sabah telefona kimse cevap vermedi.",
+    "Dün sabah telefona kimse cevap vermedi.",
+  ],
+  [
+    "Oda liman manzaralı ve geniş.",
+    "Odalar liman manzaralı ve geniş.",
+  ],
+  [
+    "Lütfen bu e-postayı yanıtlamayın.",
+    "Lütfen bu mesajı yanıtlamayınız.",
+  ],
+  [
+    "Müze pazartesi günleri kapalıdır.",
+    "Müze pazar ve pazartesi günleri kapalıdır.",
+  ],
+  [
+    "Asansörün bakımı salı sabahı yapılacak.",
+    "Asansörün bakımı cuma sabahı yapılacak.",
+  ],
+  [
+    "Paketinizi bugün teslim edemedik.",
+    "Paketinizi maalesef dün teslim edemedik.",
+  ],
+  [
+    "Lütfen imzalı formu pazartesiye kadar gönderin.",
+    "Lütfen doldurulmuş formu çarşambaya kadar gönderin.",
+  ],
+  [
+    "Kurs dolu ama bekleme listesi var.",
+    "Bu kurs dolu ama bekleme listesi var.",
+  ],
+  [
+    "Dr. Aksoy ile randevunuz saat 9.30'da.",
+    "Dr. Kaplan ile randevunuz saat 14.15'te.",
+  ],
+  [
+    "Köprüdeki kazada kimse yaralanmadı.",
+    "Tüneldeki kazada kimse yaralanmadı.",
+  ],
+  [
+    "Yaz şenliğindeki yardımınız için teşekkürler.",
+    "Kış şenliğindeki yardımınız için çok teşekkürler.",
+  ],
+  [
+    "Raporun 40 sayfası ve üç eki var.",
+    "Raporun 52 sayfası ve iki eki var.",
+  ],
+  [
+    "Yüzme havuzu 1 Mayıs'ta açılıyor.",
+    "Yüzme havuzu 15 Haziran'da açılıyor.",
+  ],
+  [
+    "Toplantı tutanağını ekte bulabilirsiniz.",
+    "Toplantı gündemini ekte bulabilirsiniz.",
+  ],
+  [
+    "İki haftadır sizden haber alamadık.",
+    "Üç haftadır sizden haber alamıyoruz.",
+  ],
+  [
+    "Teslimat adresini onaylar mısınız?",
+    "Fatura adresini onaylar mısınız lütfen?",
+  ],
+  [
+    "Anahtarlar resepsiyonda.",
+    "Anahtarlarınız resepsiyonda.",
+  ],
+  [
+    "Marta sizi bugün öğleden sonra arayacak.",
+    "Jonas sizi yarın sabah arayacak.",
+  ],
+  [
+    "Güncelleme yaklaşık on dakika sürüyor.",
+    "Bu güncelleme yaklaşık 25 dakika sürüyor.",
+  ],
+  [
+    "Maalesef kırmızı ayakkabılar tükendi.",
+    "Mavi ceket maalesef tükendi.",
+  ],
+  [
+    "Ofisimiz yılbaşı haftasında kapalı.",
+    "Ofisimiz bayram haftasında kapalı.",
+  ],
+  [
+    "On sandalye için teklifimizi ekte bulabilirsiniz.",
+    "Altı masa için teklifimizi ekte bulabilirsiniz.",
+  ],
+  [
+    "Perşembeye kadar forklifte ihtiyacımız yok.",
+    "Cumaya kadar vince ihtiyacımız yok.",
+  ],
+  [
+    "Bay Novak 3 Ağustos'a kadar izinde.",
+    "Bayan Lindqvist 17 Ağustos'a kadar izinde.",
+  ],
+  [
+    "Kahvaltı fiyata dahil mi?",
+    "Otopark fiyata dahil mi?",
+  ],
+  [
+    "Hızlı yanıtınız ve fotoğraflar için teşekkürler.",
+    "Hızlı yanıtınız ve çizimler için çok teşekkürler.",
+  ],
+  [
+    "Bursa treni 4. perondan kalkıyor.",
+    "Konya treni 11. perondan kalkıyor.",
+  ],
+  [
+    "Binada asansör yok.",
+    "Bu binada maalesef asansör yok.",
+  ],
+]
+zh = [
+  [
+    "我们没有找到您星期六晚上的预订。",
+    "抱歉，我们没有找到您星期日晚上的预订。",
+  ],
+  [
+    "请不要忘记带护照参加预约。",
+    "请记得带护照参加预约。",
+  ],
+  [
+    "电梯暂停使用，恢复时间另行通知。",
+    "北侧电梯暂停使用，恢复时间另行通知。",
+  ],
+  [
+    "本周没有可预约的时间了。",
+    "下周没有可预约的时间了。",
+  ],
+  [
+    "您的孩子星期一没有来上学。",
+    "您的孩子星期四没来上学。",
+  ],
+  [
+    "很抱歉，这件商品不能打折。",
+    "很抱歉，这些商品无法打折。",
+  ],
+  [
+    "停车场工作日晚上十点关闭。",
+    "停车场周末晚上十一点关闭。",
+  ],
+  [
+    "如果疼痛没有缓解，请联系医生。",
+    "如果两天内疼痛没有缓解，请联系您的医生。",
+  ],
+  [
+    "开往苏州的列车从四号站台出发。",
+    "开往杭州的列车从九号站台出发。",
+  ],
+  [
+    "我们还没有收到您的文件。",
+    "我们尚未收到您的文件。",
+  ],
+  [
+    "您的保修已过期，无法延长。",
+    "您的保修已于五月过期，不能延长。",
+  ],
+  [
+    "我星期二没有空，星期三可以。",
+    "我星期五没有空，星期一可以。",
+  ],
+  [
+    "今天早上没有人接电话。",
+    "昨天早上没有人接电话。",
+  ],
+  [
+    "房间可以看到港口的景色。",
+    "这些房间可以看到港口的景色。",
+  ],
+  [
+    "请不要回复此电子邮件。",
+    "请勿回复此电子邮件。",
+  ],
+  [
+    "博物馆每周一闭馆。",
+    "博物馆每周日和周一闭馆。",
+  ],
+  [
+    "电梯将于星期二上午进行检修。",
+    "电梯将于星期五上午进行检修。",
+  ],
+  [
+    "今天我们没能送达您的包裹。",
+    "很抱歉，昨天我们没能送达您的包裹。",
+  ],
+  [
+    "请在星期一之前把签好的表格寄给我们。",
+    "请在星期三之前把填好的表格寄给我们。",
+  ],
+  [
+    "课程已经报满，但有候补名单。",
+    "这门课程已经报满，但有候补名单。",
+  ],
+  [
+    "您和海医生的预约是九点半。",
+    "您和欧医生的预约是十四点一刻。",
+  ],
+  [
+    "桥上的事故没有造成人员受伤。",
+    "隧道里的事故没有造成人员受伤。",
+  ],
+  [
+    "感谢您在夏季聚会上的帮助。",
+    "非常感谢您在冬季聚会上的帮助。",
+  ],
+  [
+    "报告共有40页和三个附件。",
+    "报告共有52页和两个附件。",
+  ],
+  [
+    "游泳池将于5月1日开放。",
+    "游泳池将于6月15日开放。",
+  ],
+  [
+    "附件是本次会议的纪要。",
+    "附件是本次会议的议程。",
+  ],
+  [
+    "我们已经两个星期没有收到您的消息了。",
+    "我们已经三个星期没有收到您的消息了。",
+  ],
+  [
+    "请您确认一下收货地址。",
+    "请您确认一下账单地址。",
+  ],
+  [
+    "钥匙放在前台。",
+    "您的钥匙放在前台。",
+  ],
+  [
+    "玛尔塔今天下午会给您回电话。",
+    "约纳斯明天上午会给您回电话。",
+  ],
+  [
+    "更新大约需要十分钟。",
+    "这次更新大约需要25分钟。",
+  ],
+  [
+    "很遗憾，红色的鞋子已经售罄。",
+    "很遗憾，蓝色的夹克已经售罄。",
+  ],
+  [
+    "我们办公室在圣诞节期间关闭。",
+    "我们办公室在春节期间关闭。",
+  ],
+  [
+    "附件是十把椅子的报价。",
+    "附件是六张桌子的报价。",
+  ],
+  [
+    "星期四之前我们不需要叉车。",
+    "星期五之前我们不需要吊车。",
+  ],
+  [
+    "诺瓦克先生休假到8月3日。",
+    "林德女士休假到8月17日。",
+  ],
+  [
+    "价格包含早餐吗？",
+    "价格包含停车费吗？",
+  ],
+  [
+    "感谢您的快速回复和照片。",
+    "非常感谢您的快速回复和图纸。",
+  ],
+  [
+    "去南京的火车从4号站台发车。",
+    "去苏州的火车从11号站台发车。",
+  ],
+  [
+    "楼里没有电梯。",
+    "很遗憾，这栋楼里没有电梯。",
+  ],
+]
+ja = [
+  [
+    "土曜日の夜のご予約が見つかりませんでした。",
+    "日曜日の夜のご予約が見つかりませんでした。",
+  ],
+  [
+    "ご予約の際はパスポートを忘れないでください。",
+    "ご予約の際はパスポートをお持ちください。",
+  ],
+  [
+    "エレベーターは当面の間、使用を停止しています。",
+    "北側のエレベーターは当面の間、使用を停止しています。",
+  ],
+  [
+    "今週は空いている予約枠がありません。",
+    "来週は空いている予約枠がありません。",
+  ],
+  [
+    "お子様は月曜日に学校を欠席されました。",
+    "お子様は木曜日に学校を欠席されました。",
+  ],
+  [
+    "申し訳ございませんが、この商品は値引きできません。",
+    "申し訳ございませんが、こちらの商品は値引きいたしかねます。",
+  ],
+  [
+    "駐車場は平日は二十二時に閉まります。",
+    "駐車場は週末は二十三時に閉まります。",
+  ],
+  [
+    "痛みが治まらない場合は、医師にご相談ください。",
+    "二日たっても痛みが治まらない場合は、医師にご相談ください。",
+  ],
+  [
+    "京都行きの電車は四番線から発車します。",
+    "奈良行きの電車は九番線から発車します。",
+  ],
+  [
+    "書類はまだ届いておりません。",
+    "ご署名済みの書類はまだ届いておりません。",
+  ],
+  [
+    "保証期間が終了しており、延長できません。",
+    "保証期間は五月に終了しており、延長はできません。",
+  ],
+  [
+    "火曜日は都合がつきませんが、水曜日は大丈夫です。",
+    "金曜日は都合がつきませんが、月曜日は大丈夫です。",
+  ],
+  [
+    "今朝は誰も電話に出ませんでした。",
+    "昨日の朝は誰も電話に出ませんでした。",
+  ],
+  [
+    "お部屋から港の景色が見えます。",
+    "こちらのお部屋から港の景色が見えます。",
+  ],
+  [
+    "このメールには返信しないでください。",
+    "このメッセージには返信しないでください。",
+  ],
+  [
+    "美術館は月曜日が休館日です。",
+    "美術館は日曜日と月曜日が休館日です。",
+  ],
+  [
+    "エレベーターの点検は火曜日の午前に行います。",
+    "エレベーターの点検は金曜日の午前に行います。",
+  ],
+  [
+    "本日はお荷物をお届けできませんでした。",
+    "昨日はお荷物をお届けできませんでした。",
+  ],
+  [
+    "署名した用紙を月曜日までにお送りください。",
+    "記入した用紙を水曜日までにお送りください。",
+  ],
+  [
+    "講座は満席ですが、キャンセル待ちができます。",
+    "この講座は満席ですが、キャンセル待ちができます。",
+  ],
+  [
+    "原先生のご予約は九時半です。",
+    "大野先生のご予約は十四時十五分です。",
+  ],
+  [
+    "橋の事故でけが人はいませんでした。",
+    "トンネルの事故でけが人はいませんでした。",
+  ],
+  [
+    "夏祭りではお手伝いいただき、ありがとうございました。",
+    "冬祭りではお手伝いいただき、本当にありがとうございました。",
+  ],
+  [
+    "報告書は40ページで、付録が三つあります。",
+    "報告書は52ページで、付録が二つあります。",
+  ],
+  [
+    "プールは5月1日に開きます。",
+    "プールは6月15日に開きます。",
+  ],
+  [
+    "会議の議事録を添付しました。",
+    "会議の議題を添付しました。",
+  ],
+  [
+    "二週間ご連絡をいただいていません。",
+    "三週間ご連絡をいただいておりません。",
+  ],
+  [
+    "配送先の住所をご確認いただけますか。",
+    "請求先の住所をご確認いただけますか。",
+  ],
+  [
+    "鍵は受付にあります。",
+    "お客様の鍵は受付にあります。",
+  ],
+  [
+    "更新には約十分かかります。",
+    "この更新には約25分かかります。",
+  ],
+  [
+    "申し訳ありませんが、赤い靴は売り切れです。",
+    "申し訳ありませんが、青い上着は売り切れです。",
+  ],
+  [
+    "事務所はクリスマスの週に閉まります。",
+    "事務所はお盆の週に閉まります。",
+  ],
+  [
+    "椅子十脚のお見積もりを添付します。",
+    "机六台のお見積もりを添付します。",
+  ],
+  [
+    "木曜日までフォークリフトは要りません。",
+    "金曜日までクレーンは要りません。",
+  ],
+  [
+    "ノバクは8月3日まで休暇です。",
+    "リンドは8月17日まで休暇です。",
+  ],
+  [
+    "朝食は料金に含まれていますか。",
+    "駐車場は料金に含まれていますか。",
+  ],
+  [
+    "早速のお返事と写真をありがとうございます。",
+    "早速のお返事と図面を本当にありがとうございます。",
+  ],
+  [
+    "名古屋行きの電車は4番線から出ます。",
+    "大阪行きの電車は11番線から出ます。",
+  ],
+  [
+    "建物にエレベーターはありません。",
+    "申し訳ありませんが、この建物にエレベーターはありません。",
+  ],
+]
+
+# Useful too, but taken for opposites.
+[skipped]
+de = [
+  [
+    "Marta ruft Sie heute Nachmittag zurück.",
+    "Jonas ruft Sie morgen Vormittag zurück.",
+  ],
+]
+fr = [
+  [
+    "Malheureusement, les chaussures rouges sont épuisées.",
+    "La veste bleue est malheureusement épuisée.",
+  ],
+  [
+    "Le petit déjeuner est-il compris dans le prix ?",
+    "Le parking est-il compris dans le prix ?",
+  ],
+]
+ja = [
+  [
+    "本日午後にマルタが折り返しお電話します。",
+    "明日の午前にヨナスが折り返しお電話します。",
+  ],
+]

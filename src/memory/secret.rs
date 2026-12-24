@@ -7,7 +7,7 @@
 
 use std::ops::Range;
 
-use super::words::{is_block, plain, push_folded};
+use super::words::{each, is_block, plain, push_words};
 
 /// Whether a text holds a password, a code or something else that lets
 /// someone in: then nothing of it is kept, not even another sentence. A
@@ -33,8 +33,7 @@ pub fn has_credential(text: &str) -> bool {
         || text.weak_labels()
 }
 
-/// Words that are enough, as [`Text::words`] has them: `_` is the start or
-/// the end of a word. `|` parts them.
+/// Words that are enough, as [`push_words`] writes them.
 const STRONG: &[&str] = &[
     // English, and words other languages took from it
     "passwor|passphrase|passcode|_pass_code_|pwd|_pw_|_pin_code|_pin_number|_your_pin_",
@@ -165,10 +164,6 @@ const HARMLESS: &[&str] = &[
     "エラーコード|キーボード",
 ];
 
-fn each<'a>(lists: &'a [&'a str]) -> impl Iterator<Item = &'a str> {
-    lists.iter().flat_map(|list| list.split('|'))
-}
-
 /// How far a value may be from a weak word, in bytes: about 25 English
 /// words or 50 Chinese characters.
 const NEAR: usize = 160;
@@ -217,7 +212,7 @@ impl Text {
         for chunk in chunks_of(text) {
             let (chunk, labelled) = chunk;
             let at = read.words.len() - 1;
-            read.push_words(chunk);
+            push_words(&mut read.words, chunk);
             if labelled {
                 read.labelled.push(at);
             }
@@ -244,29 +239,6 @@ impl Text {
             read.letters[c >> 6] |= 1 << (c & 63);
         }
         read
-    }
-
-    /// The words of one chunk. A letter that is a block starts no new word
-    /// after another one: "PIN码" is `_pin_码_`.
-    fn push_words(&mut self, chunk: &str) {
-        let mut last = None;
-        for c in chunk.chars() {
-            let is_mark = |c: char| matches!(c, '\u{300}'..='\u{36f}' | '\u{900}'..='\u{dff}');
-            if !c.is_alphanumeric() && !(last.is_some() && is_mark(c)) {
-                if last.take().is_some() {
-                    self.words.push('_');
-                }
-                continue;
-            }
-            if last.is_some_and(|last| is_block(last) != is_block(c)) {
-                self.words.push('_');
-            }
-            push_folded(&mut self.words, c);
-            last = Some(c);
-        }
-        if last.is_some() {
-            self.words.push('_');
-        }
     }
 
     fn may_have(&self, word: &str) -> bool {
@@ -885,6 +857,7 @@ fn is_date_or_amount(word: &str) -> bool {
 mod tests {
     use super::*;
     use crate::memory::corpus;
+    use crate::memory::words::push_folded;
 
     const CORPUS: &str = include_str!("../../tests/corpora/memory/secret.toml");
 
