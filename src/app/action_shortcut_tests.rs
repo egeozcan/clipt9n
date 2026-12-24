@@ -21,6 +21,7 @@ use crate::platform::{Gestures, NativeSelection, NativeWrite, NoWrite, Selection
 use crate::state::State;
 use crate::tray::{TrayStatus, WarnReason};
 use crate::ui::prompt::SourceKind;
+use crate::ui::result::CLIPBOARD_CHANGED;
 use crate::ui::settings::{SettingsModel, SettingsTab};
 use crate::ui::size_confirm::SizeConfirmOutcome;
 
@@ -228,6 +229,32 @@ fn an_action_replaces_as_safely_as_the_replace_shortcut() {
         assert_eq!(f.pastes(), 0, "{check:?}");
         assert_eq!(f.app.last_replaced, None);
     }
+
+    // Pasted, but the app can't say so: the user hears it once per app.
+    let f = replacing(&|d| d.disposition = PasteDisposition::Sent);
+    assert_eq!(f.pastes(), 1);
+    assert_eq!(f.app.paste_hinted.len(), 1);
+    assert_eq!(f.app.last_replaced.as_deref(), Some(SELECTED));
+
+    // The app couldn't have read the clipboard: the result stays there.
+    let f = replacing(&|d| d.disposition = PasteDisposition::ClipboardInUse);
+    assert_eq!(f.clipboard().as_deref(), Some("done by main"));
+    assert_eq!(f.pastes(), 0);
+    assert_eq!(f.app.last_replaced, None);
+    assert!(f.app.held.is_empty() && f.app.paste_hinted.is_empty());
+
+    // The user copied something at the last moment: the result is held under
+    // the name of the action.
+    let f = replacing(&|d| d.disposition = PasteDisposition::ClipboardChanged);
+    assert_eq!(f.pastes(), 0);
+    assert_eq!(f.app.last_replaced, None);
+    let held = f.app.held.last().expect("the result is kept");
+    assert_eq!(held.job.action_label, "Mail");
+    assert_eq!(held.text(), Some("done by main"));
+    let HeldKind::Result { reason, .. } = &held.kind else {
+        panic!("{:?}", held.kind);
+    };
+    assert_eq!(reason.as_deref(), Some(CLIPBOARD_CHANGED));
 
     // Unconfirmed: the original is kept.
     let f = replacing(&|d| d.native_write = NativeWrite::Unconfirmed);

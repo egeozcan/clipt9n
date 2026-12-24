@@ -110,7 +110,7 @@ impl Default for FakeDesktop {
             fail_writes: false,
             writes: Vec::new(),
             pastes: 0,
-            disposition: crate::desktop_io::PasteDisposition::Pasted,
+            disposition: crate::desktop_io::PasteDisposition::Sent,
             selection: None,
             plain: Some(true),
             concurrent_write: None,
@@ -417,17 +417,19 @@ impl crate::desktop_io::DesktopIo for FakeDesktopIo {
         &mut self,
         _target: &crate::desktop_io::DesktopTarget,
         _source: &str,
+        written: Option<i64>,
     ) -> Result<crate::desktop_io::PasteDisposition, crate::error::TranslateError> {
-        use crate::desktop_io::PasteDisposition::{Confirmed, NotAccepted, Pasted};
+        use crate::desktop_io::PasteDisposition::{Confirmed, NotAccepted, Sent};
         let mut d = self.0.lock().unwrap();
         d.calls.push("paste");
+        assert_eq!(written, d.revision, "the one after the result was written");
         let disposition = d.disposition;
         drop(d);
-        if matches!(disposition, Pasted | Confirmed | NotAccepted) {
+        if matches!(disposition, Sent | Confirmed | NotAccepted) {
             // Sent as in production.
             let platform = FakeCapture(Arc::clone(&self.0));
             let here = crate::desktop_io::DesktopTarget::for_test(41, 7);
-            crate::desktop_io::paste_if_target_current_with(&platform, &here)?;
+            crate::desktop_io::paste_if_target_current_with(&platform, &here, written)?;
         }
         Ok(disposition)
     }

@@ -164,7 +164,7 @@ About 5 minutes. Select the text and press Replace.
 | 8 | Word | Replaced; undo restores it | [ ] |
 | 9 | VS Code | macOS: replaced, and with nothing selected nothing is inserted. Windows, Linux: `Result copied` | [ ] |
 | 10 | Notes or Gmail, text with a picture | The picture is still there, `Result copied` | [ ] |
-| 11 | Text on a web page that can't be edited | `Result pasted` hint; the clipboard holds the result | [ ] |
+| 11 | Text on a web page that can't be edited | `Check the replaced text`: the app can't confirm a paste; the clipboard holds the result | [ ] |
 
 ### macOS
 
