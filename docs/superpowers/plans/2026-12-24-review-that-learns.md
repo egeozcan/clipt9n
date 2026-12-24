@@ -563,11 +563,12 @@ It also says how often the example misled the service at first, and how many of 
 with the sentences. That is the figure 5.5 can't know: how often a service repeats an example's statement in its own words.
 It is a rough one: a service that an example misleads in 5 % of the opposites still passes that set in 58 % of the runs.
 
-DeepSeek, December 2026. All four runs passed:
+DeepSeek, December 2026. All five runs passed. The last one with deepseek-flash took its examples from a real memory, through
+`memory/send.rs`:
 
 | | Corrected wording, without → with | Names, numbers, days | Opposites | du/Sie | Misled |
 |---|---|---|---|---|---|
-| deepseek-flash | 3 → 23, 28 and 21 of 60 | 150 of 150 each time | 39, 40 and 39 of 40 | 29, 29 and 30 of 30 | 2, 0 and 1 of 220 |
+| deepseek-flash | 3 → 23, 28 and 21, 2 → 28 of 60 | 150 of 150 each time | 39, 40, 39 and 40 of 40 | 29, 29, 30 and 30 of 30 | 2, 0, 1 and 0 of 220 |
 | deepseek-v4-pro | 3 → 43 of 60 | 150 of 150 | 40 of 40 | 29 of 30 | 0 of 220 |
 
 The three replies counted as misled are right in fact ("peu escarpé" for "gentle", "Das reparierte Fahrrad" for "bisikletin",
