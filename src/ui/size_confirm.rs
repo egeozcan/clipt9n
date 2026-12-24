@@ -27,17 +27,14 @@ pub struct SizeConfirmModel {
     pub destination: String,
     /// The result will be reviewed before it's copied.
     pub review: bool,
-    /// It was to replace the selection, but this window took the focus from
-    /// there, so nothing is replaced.
-    pub replaces: bool,
     /// The source is selected text (vs. the clipboard).
     pub selection: bool,
+    /// The Replace shortcut asked, but this window took the focus from the
+    /// selection, so nothing is replaced.
+    pub replace: bool,
     /// Over the size threshold (the "Large …" banner). A retry whose
     /// origin changed asks even when it isn't.
     pub large: bool,
-    /// How many parts are sent, and how many the text has, if it is cut
-    /// into several. One that is finished already isn't sent again.
-    pub parts: Option<(usize, usize)>,
     /// A retry whose connection (provider, base URL or key) differs from
     /// the failed request's: `(previous, now)`, stated before Send.
     pub origin_change: Option<(String, String)>,
@@ -84,15 +81,10 @@ pub fn thousands(n: usize) -> String {
     out
 }
 
-/// Banner text ("Large clipboard — 40,000 characters in 12 parts").
+/// Banner text ("Large clipboard — 4,560 characters").
 pub fn banner_text(model: &SizeConfirmModel) -> String {
-    let parts = match model.parts {
-        Some((missing, parts)) if missing == parts => format!(" in {parts} parts"),
-        Some((missing, parts)) => format!(", {missing} of {parts} parts left"),
-        None => String::new(),
-    };
     format!(
-        "Large {} — {} characters{parts}",
+        "Large {} — {} characters",
         if model.selection {
             "selection"
         } else {
@@ -100,24 +92,6 @@ pub fn banner_text(model: &SizeConfirmModel) -> String {
         },
         thousands(model.char_count)
     )
-}
-
-/// The words around the destination: what is sent there, and in how many
-/// requests. There can be more of them, since a part is asked for again if
-/// its result looks damaged.
-fn sends(parts: Option<(usize, usize)>) -> (&'static str, String) {
-    match parts {
-        Some((missing, parts)) => {
-            let what = if missing == parts {
-                " sends this text to "
-            } else {
-                " sends the rest of this text to "
-            };
-            let s = if missing == 1 { "" } else { "s" };
-            (what, format!(" in at least {missing} request{s}."))
-        }
-        None => (" sends this text to ", ".".into()),
-    }
 }
 
 /// Result line under the actions.
@@ -129,14 +103,12 @@ pub fn result_line(review: bool) -> &'static str {
     }
 }
 
-/// Also says what becomes of a selection that was to be replaced: with this
-/// window open, the focus isn't there any more.
 fn result_text(model: &SizeConfirmModel) -> String {
-    let line = match (model.replaces, model.review) {
+    let line = match (model.replace, model.review) {
         (true, false) => "The result is copied to your clipboard",
         (_, review) => result_line(review),
     };
-    if model.replaces {
+    if model.replace {
         format!("The selection stays as it is. {line}")
     } else {
         line.to_string()
@@ -246,16 +218,19 @@ fn body(ui: &mut egui::Ui, model: &SizeConfirmModel) -> bool {
                     // "**Translate to English** sends this text to **origin**."
                     let strong = theme::strong_font(ui.ctx(), size::BODY);
                     let plain = FontId::proportional(size::BODY);
-                    let (what, requests) = sends(model.parts);
                     let mut job = LayoutJob::default();
                     job.append(
                         &model.action_label,
                         0.0,
                         TextFormat::simple(strong.clone(), p.ink),
                     );
-                    job.append(what, 0.0, TextFormat::simple(plain.clone(), p.ink_2));
+                    job.append(
+                        " sends this text to ",
+                        0.0,
+                        TextFormat::simple(plain.clone(), p.ink_2),
+                    );
                     job.append(&model.destination, 0.0, TextFormat::simple(strong, p.ink));
-                    job.append(&requests, 0.0, TextFormat::simple(plain, p.ink_2));
+                    job.append(".", 0.0, TextFormat::simple(plain, p.ink_2));
                     job.wrap.max_width = ui.available_width();
                     dest_rect = ui.add(egui::Label::new(job).selectable(false)).rect;
                 });
@@ -392,23 +367,13 @@ mod tests {
         assert_eq!(banner_text(&m), "Large clipboard — 4,560 characters");
         m.selection = true;
         assert_eq!(banner_text(&m), "Large selection — 4,560 characters");
-        m.parts = Some((12, 12));
-        assert_eq!(
-            banner_text(&m),
-            "Large selection — 4,560 characters in 12 parts"
-        );
-        m.parts = Some((6, 12));
-        assert_eq!(
-            banner_text(&m),
-            "Large selection — 4,560 characters, 6 of 12 parts left"
-        );
         assert_eq!(result_line(false), "Result is copied to your clipboard");
         assert_eq!(
             result_line(true),
             "You'll review the result before it's copied"
         );
         assert_eq!(result_text(&m), result_line(false));
-        m.replaces = true;
+        m.replace = true;
         assert_eq!(
             result_text(&m),
             "The selection stays as it is. The result is copied to your clipboard"
@@ -429,10 +394,9 @@ mod tests {
             action_label: "Translate to English".into(),
             destination: "api.anthropic.com".into(),
             review: false,
-            replaces: false,
             selection: false,
+            replace: false,
             large: true,
-            parts: None,
             origin_change: None,
             confirm_id: 0,
         };

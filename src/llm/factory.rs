@@ -22,26 +22,6 @@ use crate::llm::openai::OpenAiCompatibleProvider;
 use crate::llm::profiles::{provider_profile, ProviderImplementation};
 use crate::llm::LlmProvider;
 
-/// The API key of a connection used by an action. An Ollama connection
-/// without one gets the placeholder its API ignores.
-pub fn connection_key(
-    provider: &crate::config::ProviderConfig,
-) -> Result<Zeroizing<String>, TranslateError> {
-    let key = match crate::secrets::resolve(&provider.api_key).get_api_key() {
-        // A variable that is set but blank.
-        Ok(key) if key.trim().is_empty() => Err(TranslateError::MissingApiKey {
-            env_var: provider.api_key.env_var.clone(),
-        }),
-        other => other,
-    };
-    match key {
-        Err(TranslateError::MissingApiKey { .. }) if provider.kind == "ollama" => Ok(
-            Zeroizing::new(crate::ui::setup::OLLAMA_PLACEHOLDER_KEY.to_string()),
-        ),
-        other => other,
-    }
-}
-
 /// Construct the configured `LlmProvider` from `cfg.provider.kind` and
 /// the supplied `key`. Returns `Arc` so the caller can clone cheaply
 /// across tokio spawn boundaries (M3's translator pattern).

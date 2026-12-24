@@ -724,65 +724,6 @@ pub fn icon_button(ui: &mut Ui, icon: Icon, a11y_label: &str) -> Response {
 }
 
 // ===================================================================
-// Menus and combo boxes
-// ===================================================================
-
-/// An item of an open menu or combo box: `true` when it is chosen, which
-/// closes the menu. egui closes one only for a click of the pointer, not
-/// for Enter, Space or a screen reader.
-pub fn menu_item(ui: &mut Ui, selected: bool, label: impl Into<egui::WidgetText>) -> bool {
-    let label: egui::WidgetText = label.into();
-    let resp = ui.selectable_label(selected, label);
-    focus_ring(ui, &resp);
-    let chosen = resp.clicked();
-    if chosen {
-        ui.close();
-    }
-    chosen
-}
-
-/// [`menu_item`] for one of the values `current` can have.
-pub fn menu_value<T: PartialEq>(
-    ui: &mut Ui,
-    current: &mut T,
-    value: T,
-    label: impl Into<egui::WidgetText>,
-) {
-    if menu_item(ui, *current == value, label) {
-        *current = value;
-    }
-}
-
-/// Show a combo box with [`menu_item`]s, and its focus ring.
-pub fn combo_box(ui: &mut Ui, combo: egui::ComboBox, items: impl FnOnce(&mut Ui)) -> Response {
-    let shown = combo.show_ui(ui, items);
-    let button = shown.response;
-    if shown.inner.is_some() {
-        let open = egui::ComboBox::is_open(ui.ctx(), button.id);
-        menu_shown(ui, &button, open);
-    }
-    focus_ring(ui, &button);
-    button
-}
-
-/// The menu of `button`: opens with it, and has [`menu_item`]s.
-pub fn button_menu(ui: &mut Ui, button: &Response, items: impl FnOnce(&mut Ui)) {
-    if egui::Popup::menu(button).show(items).is_some() {
-        let popup = egui::Popup::default_response_id(button);
-        let open = egui::Popup::is_id_open(ui.ctx(), popup);
-        menu_shown(ui, button, open);
-    }
-}
-
-/// A menu closed by keyboard gives the focus back to its button; it would
-/// otherwise be nowhere, and Tab start from the top of the window.
-fn menu_shown(ui: &Ui, button: &Response, still_open: bool) {
-    if !still_open && !ui.input(|i| i.pointer.any_click()) {
-        button.request_focus();
-    }
-}
-
-// ===================================================================
 // Checkbox
 // ===================================================================
 
@@ -1073,13 +1014,6 @@ fn kbd_font() -> FontId {
     FontId::monospace(size::CAPTION)
 }
 
-/// Text of a shortcut spec as [`kbd`] shows it, without the cap.
-pub fn key_text(ui: &Ui, spec: &str) -> String {
-    let font = kbd_font();
-    ui.ctx()
-        .fonts_mut(|f| key_label(spec, cfg!(target_os = "macos"), |c| f.has_glyph(&font, c)))
-}
-
 /// Platform-aware key cap (`⌘↵` on macOS, `Ctrl+Enter` elsewhere).
 /// Non-focusable; exposes the spoken form as its accessible name.
 pub fn kbd(ui: &mut Ui, spec: &str) -> Response {
@@ -1224,21 +1158,17 @@ pub fn pill_button(ui: &mut Ui, tone: Tone, label: &str) -> Response {
 /// The height [`banner`] takes for `message` at `width` — for windows that
 /// size themselves to their content.
 pub fn banner_height(ctx: &Context, width: f32, message: &str) -> f32 {
-    let pad_y = 10.0;
+    let (pad_x, pad_y) = (space::M, 10.0);
+    let text_x = pad_x + ICON_SIZE + space::S;
     let galley = ctx.fonts_mut(|f| {
         f.layout(
             message.to_owned(),
             FontId::proportional(size::BODY),
             Color32::PLACEHOLDER,
-            banner_text_width(width),
+            (width - text_x - pad_x).max(40.0),
         )
     });
     galley.size().y.max(ICON_SIZE) + 2.0 * pad_y
-}
-
-/// How much of the `width` of a [`banner`] its text has.
-pub fn banner_text_width(width: f32) -> f32 {
-    (width - 2.0 * space::M - ICON_SIZE - space::S).max(40.0)
 }
 
 pub fn banner(ui: &mut Ui, tone: Tone, message: &str) -> Response {
@@ -1258,7 +1188,7 @@ pub fn banner(ui: &mut Ui, tone: Tone, message: &str) -> Response {
         message.to_owned(),
         FontId::proportional(size::BODY),
         p.ink,
-        banner_text_width(width),
+        (width - text_x - pad_x).max(40.0),
     );
     let first_row_h = galley.rows.first().map_or(ICON_SIZE, |r| r.height());
     let height = galley.size().y.max(ICON_SIZE) + 2.0 * pad_y;
@@ -1563,16 +1493,7 @@ pub fn header(
             Stroke::new(1.0, p.accent_text.gamma_multiply(0.5)),
         );
     }
-    // A name the user gave leaves room for a subtitle.
-    let width = child.available_width() * if subtitle.is_some() { 0.5 } else { 1.0 };
-    child.scope(|ui| {
-        ui.set_max_width(width);
-        ui.add(
-            egui::Label::new(text::body_strong(title).color(p.ink))
-                .truncate()
-                .selectable(false),
-        );
-    });
+    child.add(egui::Label::new(text::body_strong(title).color(p.ink)).selectable(false));
     if let Some(sub) = subtitle {
         child.add(
             egui::Label::new(text::small(sub).color(p.ink_3))

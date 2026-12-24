@@ -2,20 +2,15 @@
 //! modal, and translating overlay. Extracted from `app/mod.rs` Step 5
 //! of the improvement plan.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use egui::{Key, ViewportCommand};
 
-use crate::checks::{Level, Scope};
 use crate::desktop_io::{CapturePurpose, SelectionSnapshot};
-use crate::llm::templates::Templates;
-use crate::translator::{Action, Phase};
-use crate::ui::check::CheckView;
-use crate::ui::translating::{ProgressView, Step};
+use crate::translator::Action;
 use crate::ui::{custom_prompt as prompt_custom, prompt, result, size_confirm, translating};
 
-use super::held::{HeldKind, HeldWork, Job, ProblemCause, Request};
-use super::keys::{Command, PickerKey};
+use super::held::{HeldWork, Job};
 use super::pure;
 use super::AppState;
 
@@ -56,9 +51,9 @@ impl super::ClipApp {
     }
 
     pub(super) fn show_window_from_selection(&mut self, ctx: &egui::Context) {
+        let copy_delay = Duration::from_millis(self.cfg.hotkey.selection.copy_delay_ms);
         self.prompt_model.notice = None;
         self.prompt_model.clipboard_offer = false;
-        let copy_delay = Duration::from_millis(self.cfg.hotkey.selection.copy_delay_ms);
         match self
             .desktop_io
             .capture_selection(CapturePurpose::Picker, copy_delay)
@@ -152,30 +147,39 @@ impl super::ClipApp {
             Ok(snapshot) if snapshot.last_highlighted => self.open_picker_with(ctx, snapshot),
             Ok(snapshot) => {
                 let slot = pure::inline_slot(self.state.last_slot, &self.cfg);
-                let run = self.standard_run(slot);
-                match run.as_ref().map(|run| (run, run.intent.clone())) {
-                    Some((
-                        run,
-                        pure::Intent::Translate {
+                match pure::decide_intent(slot, &self.cfg) {
+                    Some(pure::Intent::Translate {
+                        action,
+                        action_label,
+                        overlay_label,
+                    }) if pure::requires_size_confirm(&snapshot.selected_text, &self.cfg) => {
+                        self.confirm_large_replacement(
+                            ctx,
+                            snapshot,
+                            slot,
                             action,
                             action_label,
                             overlay_label,
-                        },
-                    )) => {
+                        );
+                    }
+                    Some(pure::Intent::Translate {
+                        action,
+                        action_label,
+                        ..
+                    }) => {
                         // The capture restored the previous clipboard:
                         // mark *that*, so a copy made while the request
                         // runs is never overwritten (or pasted over).
                         let mark = self.capture_clipboard_mark();
-                        let request = Request {
+                        self.start_translation_inline(
+                            mark,
+                            snapshot.selected_text,
+                            snapshot.target,
                             action,
                             action_label,
-                            overlay_label,
-                        };
-                        let job = Job {
-                            replaces: true,
-                            ..Job::new(run, request, snapshot.selected_text, mark)
-                        };
-                        self.send_selection(ctx, job, snapshot.target);
+                            slot,
+                            ctx,
+                        );
                     }
                     _ => {
                         tracing::warn!(
@@ -262,7 +266,7 @@ impl super::ClipApp {
     fn show_window_with_current_prompt_text(&mut self, ctx: &egui::Context) {
         self.pending_preview = false;
         self.prompt_model.empty_hint = Some(self.empty_hint());
-        self.fill_picker_rows();
+        self.prompt_model.last_slot = self.state.last_slot;
 
         // Compute pair-agnostic glossary hits for the chip strip preview.
         // The translator applies pair scoping correctly at execute time;
@@ -291,7 +295,6 @@ impl super::ClipApp {
         self.initial_focus_pending = true;
         // A new picker session: focus starts on the last-used slot.
         self.picker_focus = None;
-        self.picker_search = prompt::Search::default();
         // State before visibility: `set_window_visible` sizes the window
         // for the state it is about to show.
         self.app_state = AppState::Showing;
@@ -305,8 +308,8 @@ impl super::ClipApp {
         // frame against the same snapshot so the user sees a stable view
         // until they dismiss or pick a slot.
         //
-        // On the first frame after summon, request_focus on the action the
-        // user sent last (or row 1 by default). With focus pre-set,
+        // On the first frame after summon, request_focus on the slot the
+        // user last picked (or slot 1 by default). With focus pre-set,
         // Enter on that row directly fires Pick(n) via egui's built-in
         // Sense::click handling.
         //
@@ -318,55 +321,20 @@ impl super::ClipApp {
         // Back from Held work restores the slot that had focus.
         let focus_target = if self.initial_focus_pending {
             self.initial_focus_pending = false;
-            Some(
-                self.picker_focus
-                    .or(self.prompt_model.last_slot)
-                    .unwrap_or(1),
-            )
+            Some(self.picker_focus.or(self.state.last_slot).unwrap_or(1))
         } else {
             None
         };
         let held_label = self.held_button_label();
         let mut focused_slot = None;
-        // One command per pass; the picker's keys come routed out of the
-        // input while it has the search field.
-        let key = self.take_commands().into_iter().find_map(|c| match c {
-            Command::Picker(key) => Some(key),
-            Command::History(_) => None,
-        });
-        // With letters missing, the first match may not be what was meant.
-        self.picker_search.enter_selects = self.key_arming.late_focus.letters_may_be_missing();
-        let key = match key {
-            Some(PickerKey::RunFirst { .. }) if self.picker_search.enter_selects => {
-                self.key_arming.late_focus.settled();
-                // This Enter, still held, doesn't run the row either.
-                let _ = self.execute(ctx);
-                Some(PickerKey::IntoList)
-            }
-            key => key,
-        };
-        self.picker_search.into_list = key == Some(PickerKey::IntoList);
-        let searched = !self.picker_search.query.is_empty();
-        let click = prompt::draw_searching(
+        let click = prompt::draw_with_held(
             ui,
             &self.cfg,
             &self.prompt_model,
             held_label.as_deref(),
-            &mut self.picker_search,
             focus_target,
             &mut focused_slot,
         );
-        let routed = key.and_then(|key| self.picked_by_key(key));
-        // The search was erased: Enter runs the row the picker opened on
-        // again. Not while an input method composes, it needs the field.
-        let composes = ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Ime(_))));
-        if searched && self.picker_search.query.is_empty() && !composes {
-            self.key_arming.late_focus.settled();
-            focused_slot = None;
-            self.picker_focus = None;
-            self.initial_focus_pending = true;
-            ctx.request_repaint();
-        }
         // Kept while focus sits elsewhere (the Held control, the Review
         // toggle): the last slot focused is the one to come back to.
         if focused_slot.is_some() {
@@ -376,13 +344,12 @@ impl super::ClipApp {
         // Read off the event that activated the pick — not the end-of-pass
         // modifier state, which has already lost a Shift released in the
         // same input batch.
-        let (outcome, shift_held) = match (click, routed) {
-            (Some(click), _) => (
+        let (outcome, shift_held) = match click {
+            Some(click) => (
                 Some(click),
                 crate::ui::widgets::activation_modifiers(ctx).shift,
             ),
-            (None, Some((n, review))) => (Some(prompt::PromptOutcome::Pick(n)), review),
-            (None, None) => match self.handle_keys_showing(ctx) {
+            None => match self.handle_keys_showing(ctx) {
                 Some((key, modifiers)) => (Some(key), modifiers.shift),
                 None => (None, false),
             },
@@ -406,15 +373,6 @@ impl super::ClipApp {
                 self.dismiss_to_idle(ctx);
             }
             Some(prompt::PromptOutcome::OpenHeld) => self.open_held_list(true),
-            Some(prompt::PromptOutcome::ClearSearch) => {
-                self.app_state = AppState::Showing;
-                self.picker_search = prompt::Search::default();
-                self.key_arming.late_focus.settled();
-                // Back to the row it opened on.
-                self.picker_focus = None;
-                self.initial_focus_pending = true;
-                ctx.request_repaint();
-            }
             Some(prompt::PromptOutcome::UseClipboard) => {
                 self.app_state = AppState::Showing;
                 self.use_clipboard_text(ctx);
@@ -473,23 +431,10 @@ impl super::ClipApp {
         if submit && prompt_custom::submit_enabled(&model.instruction) {
             let instruction = model.instruction.trim().to_string();
             let action = Action::Custom { instruction };
-            let run = match &model.run {
-                Some(run) => run.as_ref().clone(),
-                None => self.standard_run(8).expect("Custom is a standard action"),
-            };
-            let request = Request {
-                action_label: run
-                    .name
-                    .clone()
-                    .unwrap_or_else(|| pure::action_label_for(&action, &run.cfg)),
-                overlay_label: run
-                    .name
-                    .as_deref()
-                    .map(crate::actions::overlay_label)
-                    .unwrap_or_else(|| pure::overlay_label_for(&action)),
-                action,
-            };
-            let job = self.job_for_current_source(&run, request, model.review);
+            let action_label = pure::action_label_for(&action, &self.cfg);
+            let overlay_label = pure::overlay_label_for(&action);
+            let review = model.review;
+            let job = self.job_for_current_source(8, action, action_label, overlay_label, review);
             // The draft rides along: Cancel on a size-confirm returns here.
             self.submit_job(ctx, job, Some(model), None);
             return;
@@ -498,31 +443,27 @@ impl super::ClipApp {
         self.app_state = AppState::EnteringCustom { model };
     }
 
-    pub(super) fn update_confirming_size(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn update_confirming_size(
+        &mut self,
+        ui: &mut egui::Ui,
+        job: Job,
+        char_count: usize,
+        preview: String,
+        custom_draft: Option<prompt_custom::CustomPromptModel>,
+        retry_of: Option<Box<HeldWork>>,
+    ) {
         let ctx = &ui.ctx().clone();
-        let AppState::ConfirmingSize {
-            job,
-            char_count,
-            preview,
-            parts,
-            retry_of,
-            ..
-        } = &self.app_state
-        else {
-            return;
-        };
         let model = size_confirm::SizeConfirmModel {
-            char_count: *char_count,
+            char_count,
             preview: preview.clone(),
             action_label: job.action_label.clone(),
             // Destination stated up front, for fresh sends and retries.
             destination: job.origin.clone(),
             review: job.review,
-            replaces: job.replaces,
             selection: self.prompt_model.source_kind != prompt::SourceKind::Clipboard,
+            replace: self.replace_confirm == Some(self.size_confirm_seq),
             large: pure::requires_size_confirm(&job.source_text, &self.cfg),
-            parts: *parts,
-            origin_change: retry_origin_change(job, retry_of.as_deref()),
+            origin_change: retry_origin_change(&job, retry_of.as_deref()),
             confirm_id: self.size_confirm_seq,
         };
         // Click takes priority over key: when a button is Tab-focused and
@@ -540,6 +481,13 @@ impl super::ClipApp {
             Some(size_confirm::SizeConfirmOutcome::Confirm)
         } else {
             None
+        };
+        self.app_state = AppState::ConfirmingSize {
+            job,
+            char_count,
+            preview,
+            custom_draft,
+            retry_of,
         };
         if let Some(outcome) = click.or(key).filter(|_| self.execute(ctx)) {
             self.apply_size_confirm(ctx, outcome);
@@ -599,10 +547,13 @@ impl super::ClipApp {
 
         let model = translating::TranslatingModel {
             overlay_label: job.overlay_label.clone(),
-            provider_model: provider_model(&job.cfg),
+            provider_model: format!(
+                "{} · {}",
+                translating::provider_display(&self.cfg.provider.kind),
+                self.cfg.provider.model
+            ),
             elapsed: started_at.elapsed(),
             reduced_motion: self.reduced_motion,
-            progress: progress_view(&job, &self.templates, Instant::now()),
         };
         let click = translating::draw(ui, &model);
         let cancelled_by_key = ctx.input(|i| i.key_pressed(Key::Escape));
@@ -627,7 +578,7 @@ impl super::ClipApp {
         &mut self,
         ui: &mut egui::Ui,
         gen: u64,
-        job: Job,
+        action_label: String,
         started_at: std::time::Instant,
         target: crate::desktop_io::DesktopTarget,
         visible: bool,
@@ -635,17 +586,20 @@ impl super::ClipApp {
         let ctx = &ui.ctx().clone();
         ctx.request_repaint_after(translating_repaint_interval(self.reduced_motion));
         let model = translating::TranslatingModel {
-            overlay_label: job.action_label.clone(),
-            provider_model: provider_model(&job.cfg),
+            overlay_label: action_label.clone(),
+            provider_model: format!(
+                "{} · {}",
+                translating::provider_display(&self.cfg.provider.kind),
+                self.cfg.provider.model
+            ),
             elapsed: started_at.elapsed(),
             reduced_motion: self.reduced_motion,
-            progress: progress_view(&job, &self.templates, Instant::now()),
         };
         let click = translating::draw(ui, &model);
         let cancelled_by_key = ctx.input(|i| i.key_pressed(Key::Escape));
         self.app_state = AppState::TranslatingInline {
             gen,
-            job,
+            action_label,
             started_at,
             target,
             visible,
@@ -658,25 +612,12 @@ impl super::ClipApp {
     }
 
     /// Cancel the running job (picker or inline). Bumping the generation
-    /// drops its outcome on arrival. A retried Problem goes back to held
-    /// work; any other job becomes one if parts of it are finished, because
-    /// these are paid for.
+    /// drops its outcome on arrival; a retried Problem goes back to held
+    /// work untouched.
     pub(super) fn cancel_translation(&mut self, ctx: &egui::Context) {
-        let state = std::mem::replace(&mut self.app_state, AppState::Idle);
-        let (gen, job, visible, retry_of) = match state {
-            AppState::Translating {
-                gen,
-                job,
-                visible,
-                retry_of,
-                ..
-            } => (gen, job, visible, retry_of),
-            AppState::TranslatingInline {
-                gen, job, visible, ..
-            } => {
-                let replaces = true;
-                (gen, Job { replaces, ..job }, visible, None)
-            }
+        let (gen, retry_of) = match std::mem::replace(&mut self.app_state, AppState::Idle) {
+            AppState::Translating { gen, retry_of, .. } => (gen, retry_of),
+            AppState::TranslatingInline { gen, .. } => (gen, None),
             other => {
                 self.app_state = other;
                 return;
@@ -693,14 +634,6 @@ impl super::ClipApp {
         );
         if let Some(item) = retry_of {
             self.hold(*item);
-        } else if job.finished_parts().is_some() {
-            let kind = HeldKind::Problem {
-                cause: ProblemCause::Stopped,
-                repair_only: false,
-            };
-            let item = self.held_item(job, kind);
-            self.present_or_hold(ctx, item, None, visible, "Stopped");
-            return;
         }
         self.dismiss_to_idle(ctx);
     }
@@ -717,16 +650,12 @@ impl super::ClipApp {
             return;
         };
         let model = result::ResultModel {
-            original: matches!(item.kind, HeldKind::Original),
+            original: matches!(item.kind, super::held::HeldKind::Original),
             result_text: text.to_string(),
             action_label: item.job.action_label.clone(),
             source_char_count: item.job.source_text.chars().count(),
             source_text: item.job.source_text.clone(),
             banner: banner.clone(),
-            check: match &item.kind {
-                HeldKind::Result { findings, .. } => CheckView::new(findings),
-                _ => None,
-            },
             item_id: item.id,
         };
         let click = result::draw(ui, &model);
@@ -757,7 +686,9 @@ impl super::ClipApp {
         match outcome {
             result::ResultOutcome::Later => self.later(ctx),
             result::ResultOutcome::Discard => {
-                tracing::info!("result discarded");
+                if let AppState::ShowingResult { item, .. } = &self.app_state {
+                    tracing::info!(action = %item.job.action_label, "result discarded");
+                }
                 self.dismiss_to_idle(ctx);
             }
             result::ResultOutcome::Copy => {
@@ -770,23 +701,6 @@ impl super::ClipApp {
         }
     }
 
-    /// The row a routed key runs, and whether it opens Review: looked up in
-    /// the rows on screen after the field took this pass's text.
-    fn picked_by_key(&self, key: PickerKey) -> Option<(u8, bool)> {
-        let search = &self.picker_search;
-        let (at, review) = match key {
-            PickerKey::Run { n, review } => (usize::from(n) - 1, review),
-            // Erased in this very pass: the row that gets the focus back.
-            PickerKey::RunFirst { review } if search.query.is_empty() => {
-                return Some((self.prompt_model.last_slot.unwrap_or(1), review));
-            }
-            PickerKey::RunFirst { review } => (search.is_active().then_some(0)?, review),
-            PickerKey::IntoList => return None,
-        };
-        let row = *search.shown.get(at).filter(|_| at < 9)?;
-        Some((u8::try_from(row + 1).ok()?, review))
-    }
-
     /// The picker's own keys, with the modifiers of the event that fired.
     fn handle_keys_showing(
         &self,
@@ -794,17 +708,12 @@ impl super::ClipApp {
     ) -> Option<(prompt::PromptOutcome, egui::Modifiers)> {
         ctx.input(|i| {
             if i.key_pressed(Key::Escape) {
-                let outcome = if self.picker_search.query.is_empty() {
-                    prompt::PromptOutcome::Cancel
-                } else {
-                    prompt::PromptOutcome::ClearSearch
-                };
-                return Some((outcome, i.modifiers));
+                return Some((prompt::PromptOutcome::Cancel, i.modifiers));
             }
             // No global Enter handler: a slot row is always focused after
             // show_window (initial_focus_pending), and egui's Sense::click
             // handling fires the focused row's clicked() on Enter. The
-            // digits run the first nine rows directly.
+            // 1-6 number keys remain as direct shortcuts.
             for (key, n) in [
                 (Key::Num1, 1u8),
                 (Key::Num2, 2),
@@ -814,11 +723,8 @@ impl super::ClipApp {
                 (Key::Num6, 6),
                 (Key::Num7, 7),
                 (Key::Num8, 8),
-                (Key::Num9, 9),
             ] {
-                if self.prompt_model.clipboard_text.is_empty()
-                    || prompt::searchable(&self.prompt_model)
-                {
+                if self.prompt_model.clipboard_text.is_empty() {
                     break;
                 }
                 // The physical key when reported: Shift+1 arrives as
@@ -852,40 +758,6 @@ impl super::ClipApp {
         // Cmd+Enter (macOS) or Ctrl+Enter (Linux/Windows) submits — from
         // the instruction field, not over a focused button or checkbox.
         crate::ui::widgets::take_command_enter(ctx).then_some(super::CustomKey::Submit)
-    }
-}
-
-/// "OpenAI · gpt-5": what a progress window says a request runs on.
-pub(super) fn provider_model(cfg: &crate::config::Config) -> String {
-    format!(
-        "{} · {}",
-        translating::provider_display(&cfg.provider.kind),
-        cfg.provider.model
-    )
-}
-
-/// Letters from which on a single request is worth a progress bar.
-const BAR_FROM: usize = 1_000;
-
-/// How far `job` is, for its progress window.
-pub(super) fn progress_view(job: &Job, templates: &Templates, now: Instant) -> ProgressView {
-    let progress = job.parts.progress();
-    let step = match progress.phase {
-        Phase::Waiting { until } if until > now => Step::Waiting {
-            seconds: (until - now).as_secs_f32().ceil() as u64,
-        },
-        Phase::Again => Step::Again,
-        Phase::Working | Phase::Waiting { .. } => Step::Working,
-    };
-    let part = (progress.parts > 1).then_some((progress.part, progress.parts));
-    // Nobody knows how long the result of an own instruction gets.
-    let level = Scope::of(&job.action, templates, None, Vec::new()).level;
-    let known = !matches!(level, Level::OwnTemplate | Level::Custom);
-    let long = job.source_text.chars().nth(BAR_FROM - 1).is_some();
-    ProgressView {
-        step,
-        part,
-        fraction: (known && long).then_some(progress.fraction),
     }
 }
 

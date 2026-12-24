@@ -135,13 +135,13 @@ jobs:
           toolchain: 1.97.1
       - name: build the tests
         run: cargo test --locked --all-features --lib --no-run
-      # The tests in tests/ have never run on Windows.
-      - name: cargo test of the library
+      # The other modules have never been tested on Windows.
+      - name: cargo test of the desktop modules
         shell: bash # with pipefail
         timeout-minutes: 10
         run: |
           cargo test --locked --all-features --lib -- \
-            --nocapture 2>&1 | tee test.log
+            --nocapture platform:: desktop_io:: markup:: 2>&1 | tee test.log
       # A test skips what the desktop doesn't let it have: the focus, a
       # console window, UI Automation. The runner is known to let it.
       - name: no desktop test was skipped

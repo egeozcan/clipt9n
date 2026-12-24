@@ -10,6 +10,7 @@
 
 use std::borrow::Cow;
 use std::cell::Cell;
+use std::ops::Range;
 use std::time::{Duration, Instant};
 
 use crate::error::TranslateError;
@@ -147,9 +148,14 @@ pub enum PasteDisposition {
     /// Sent, and the app no longer has the source selected.
     Confirmed,
     /// Sent; the app can't say what became of it.
-    Pasted,
+    Sent,
     /// Sent, but the app still has the source selected.
     NotAccepted,
+    /// Not sent: another program has the clipboard open, so the app couldn't
+    /// have read it.
+    ClipboardInUse,
+    /// Not sent: something newer than the result is on the clipboard.
+    ClipboardChanged,
     TargetChanged,
     Unsupported,
 }
@@ -193,13 +199,15 @@ pub trait DesktopIo: Send {
         self.read_clipboard_text().ok().map(ClipboardPrint::Text)
     }
 
-    /// Paste over `source`. Only after [`Self::check_selection`] said
-    /// [`SelectionCheck::Same`]; checks once more where the keys would go,
-    /// and never waits before sending them.
+    /// Paste over `source`. Only right after [`Self::check_selection`] said
+    /// [`SelectionCheck::Same`]; checks once more where the keys would go.
+    /// `written`: the revision that writing the result led to, where there
+    /// is one. Nothing newer is pasted.
     fn paste_if_target_current(
         &mut self,
         target: &DesktopTarget,
         source: &str,
+        written: Option<i64>,
     ) -> Result<PasteDisposition, TranslateError>;
 }
 
@@ -315,19 +323,22 @@ impl DesktopIo for SystemDesktopIo {
         &mut self,
         target: &DesktopTarget,
         source: &str,
+        written: Option<i64>,
     ) -> Result<PasteDisposition, TranslateError> {
         let platform = crate::platform::current();
         own_keys::count_from_the_end(|| {
-            Ok(match paste_if_target_current_with(&platform, target)? {
-                PasteDisposition::Pasted => paste_outcome(
-                    &platform,
-                    target,
-                    source,
-                    &mut std::thread::sleep,
-                    &Instant::now,
-                ),
-                not_sent => not_sent,
-            })
+            Ok(
+                match paste_if_target_current_with(&platform, target, written)? {
+                    PasteDisposition::Sent => paste_outcome(
+                        &platform,
+                        target,
+                        source,
+                        &mut std::thread::sleep,
+                        &Instant::now,
+                    ),
+                    not_sent => not_sent,
+                },
+            )
         })
     }
 }
@@ -571,31 +582,6 @@ fn keys_come_up<P: Platform + ?Sized>(platform: &P) -> bool {
     wait_for_keys(|| platform.keys_released(), std::thread::sleep) || platform.held_keys_are_stuck()
 }
 
-/// [`keys_come_up`] for reading the selection, and the destination then. It
-/// waits three times as long: whoever still holds the shortcut is still
-/// waiting for it. But by then the user may have gone somewhere else, where
-/// nobody asked for anything, so the destination must be that of the
-/// shortcut.
-fn destination_after_shortcut<P: Platform + ?Sized>(
-    platform: &P,
-) -> Result<(bool, Option<DestinationIdentity>), TranslateError> {
-    if platform.keys_released() {
-        return Ok((true, platform.active_destination_identity()));
-    }
-    let at_shortcut = platform.active_destination_identity();
-    let wait = || wait_for_keys(|| platform.keys_released(), std::thread::sleep);
-    if wait() {
-        return Ok((true, platform.active_destination_identity()));
-    }
-    let released = wait() || wait() || platform.held_keys_are_stuck();
-    let now = platform.active_destination_identity();
-    if now != at_shortcut {
-        tracing::info!("another window has the focus since the shortcut");
-        return Err(TranslateError::NoSelectedText);
-    }
-    Ok((released, now))
-}
-
 /// Every keystroke goes through here, so that a shortcut it may set off is
 /// not taken for the user's.
 fn send_chord<P: Platform + ?Sized>(
@@ -661,7 +647,8 @@ pub(crate) fn capture_with<C: DesktopClipboard, P: Platform + ?Sized>(
     platform.ensure_selection_access()?;
     // The app that is judged below is the one that gets the keystroke: the
     // wait comes first, and the copy goes to nobody else.
-    let (released, from) = destination_after_shortcut(platform)?;
+    let released = keys_come_up(platform);
+    let from = platform.active_destination_identity();
     let read = match mode {
         SelectionMode::Auto => platform.read_selection(),
         SelectionMode::Copy => SelectionRead::Unavailable,
@@ -983,6 +970,8 @@ fn compare_selection<C: DesktopClipboard, P: Platform + ?Sized>(
             }
         }
         Recheck::Copy => {
+            // The paste follows right after this copy.
+            let copy_delay = clear_of(copy_delay, platform.clipboard_is_looked_at());
             let copied = open_clipboard().and_then(|mut clipboard| {
                 copy_selection(
                     &mut clipboard,
@@ -1016,6 +1005,14 @@ fn compare_selection<C: DesktopClipboard, P: Platform + ?Sized>(
                 }
             }
         }
+    }
+}
+
+/// `delay`, or the end of `looked_at` if it is in there.
+fn clear_of(delay: Duration, looked_at: Option<Range<Duration>>) -> Duration {
+    match looked_at {
+        Some(looked_at) if looked_at.contains(&delay) => looked_at.end,
+        _ => delay,
     }
 }
 
@@ -1073,10 +1070,10 @@ fn paste_outcome<P: Platform + ?Sized>(
     now: &dyn Fn() -> Instant,
 ) -> PasteDisposition {
     let Recheck::Native { range } = target.recheck else {
-        return PasteDisposition::Pasted;
+        return PasteDisposition::Sent;
     };
     let started = now();
-    let mut outcome = PasteDisposition::Pasted;
+    let mut outcome = PasteDisposition::Sent;
     let polls = PASTE_SETTLES.as_millis() / PASTE_SETTLES_POLL.as_millis();
     for _ in 0..polls {
         sleep(PASTE_SETTLES_POLL);
@@ -1090,14 +1087,14 @@ fn paste_outcome<P: Platform + ?Sized>(
             }
             // It had the source selected before.
             SelectionRead::Empty => PasteDisposition::Confirmed,
-            _ => PasteDisposition::Pasted,
+            _ => PasteDisposition::Sent,
         };
         if now() - started > PASTE_ANSWER_LIMIT {
             break;
         }
         if platform.active_destination_identity() != target.identity {
             // Whatever was read may belong to another app.
-            return PasteDisposition::Pasted;
+            return PasteDisposition::Sent;
         }
         outcome = seen;
         if outcome == PasteDisposition::Confirmed {
@@ -1462,18 +1459,28 @@ fn finish_attributed_capture<C: DesktopClipboard, P: Platform + ?Sized>(
 }
 
 /// Send the paste keystroke, if `target` still has the focus and no key is
-/// held. No waiting here: the selection was checked a moment ago.
-pub(crate) fn paste_if_target_current_with<P: Platform + ?Sized>(
+/// held. The selection was checked a moment ago, so nothing is waited for
+/// but the clipboard: an app that can't open it drops the paste without a
+/// word.
+fn paste_if_target_current_with<P: Platform + ?Sized>(
     platform: &P,
     target: &DesktopTarget,
+    written: Option<i64>,
 ) -> Result<PasteDisposition, TranslateError> {
     let (Some(identity), Recheck::Native { .. } | Recheck::Copy) =
         (target.exact_identity(), &target.recheck)
     else {
         return Ok(PasteDisposition::Unsupported);
     };
+    let free = platform.clipboard_comes_free();
+    if written.is_some() && platform.clipboard_revision() != written {
+        return Ok(PasteDisposition::ClipboardChanged);
+    }
+    if !free {
+        return Ok(PasteDisposition::ClipboardInUse);
+    }
     Ok(match send_chord(platform, Chord::Paste, Some(identity))? {
-        ChordResult::Sent => PasteDisposition::Pasted,
+        ChordResult::Sent => PasteDisposition::Sent,
         // With Alt down, for example, a window switch is under way.
         ChordResult::KeysHeld | ChordResult::FocusChanged => PasteDisposition::TargetChanged,
     })
@@ -1887,7 +1894,7 @@ mod tests {
         };
         let original = DesktopTarget::for_test(41, 7);
 
-        let result = paste_if_target_current_with(&platform, &original).unwrap();
+        let result = paste_if_target_current_with(&platform, &original, None).unwrap();
 
         assert_eq!(result, PasteDisposition::TargetChanged);
         assert_eq!(platform.paste_count.get(), 0);
@@ -1901,9 +1908,9 @@ mod tests {
         };
         let original = DesktopTarget::for_test(41, 7);
 
-        let result = paste_if_target_current_with(&platform, &original).unwrap();
+        let result = paste_if_target_current_with(&platform, &original, None).unwrap();
 
-        assert_eq!(result, PasteDisposition::Pasted);
+        assert_eq!(result, PasteDisposition::Sent);
         assert_eq!(platform.paste_count.get(), 1);
     }
 
@@ -1912,7 +1919,7 @@ mod tests {
         let platform = FakePlatform::default();
         let original = DesktopTarget::unsupported();
 
-        let result = paste_if_target_current_with(&platform, &original).unwrap();
+        let result = paste_if_target_current_with(&platform, &original, None).unwrap();
 
         assert_eq!(result, PasteDisposition::Unsupported);
         assert_eq!(platform.paste_count.get(), 0);

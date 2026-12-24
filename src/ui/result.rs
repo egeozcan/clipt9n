@@ -1,8 +1,7 @@
 //! Review result window (design plan §4.4). Shown when review was on
 //! (checkbox or Shift), and wherever a clipboard write failed.
 //!
-//! Header "Review result · <action>", a warning if the result looks
-//! damaged ([`check`]), an optional banner (copy failure,
+//! Header "Review result · <action>", an optional banner (copy failure,
 //! "you copied something else meanwhile"), a scrollable result card in a
 //! reading style, a collapsible **Source** (collapsed by default,
 //! remembered for the session), and a footer with **Discard** (danger
@@ -11,7 +10,6 @@
 
 use egui::{Id, Stroke};
 
-use crate::ui::check::{self, CheckView};
 use crate::ui::theme::{self, space, text, RADIUS_CARD};
 use crate::ui::widgets::{self, Icon, Kind, Tone};
 
@@ -31,8 +29,6 @@ pub struct ResultModel {
     pub source_text: String,
     /// Error / notice above the result. `None` → no banner.
     pub banner: Option<String>,
-    /// What looks damaged in the result. `None` → nothing is said.
-    pub check: Option<CheckView>,
     /// The held result shown: scroll state is keyed by it, so a new
     /// result opens at the top and reopening this one keeps its place.
     pub item_id: u64,
@@ -76,13 +72,8 @@ pub fn copy_enabled(ctx: &egui::Context) -> bool {
         .unwrap_or(false)
 }
 
-/// Height of the expanded Source block, if there is room for it.
+/// Height of the expanded Source block.
 const SOURCE_BLOCK: f32 = 84.0;
-const SOURCE_BLOCK_MIN: f32 = 40.0;
-/// Smallest height of the result card, and what it keeps as long as the
-/// warning and Source can be shorter.
-const CARD_MIN: f32 = 48.0;
-const CARD_WANTED: f32 = 72.0;
 
 pub fn draw(ui: &mut egui::Ui, model: &ResultModel) -> Option<ResultOutcome> {
     let mut clicked = None;
@@ -131,33 +122,21 @@ fn body(ui: &mut egui::Ui, model: &ResultModel) {
         })
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = space::S;
-            let mut open = ui
-                .ctx()
-                .data(|d| d.get_temp::<bool>(source_open_id()).unwrap_or(false));
-            let mut source_h = 0.0;
-            // The rows below the result card, without the text of Source.
-            let mut below = 0.0;
-            if !model.original {
-                below += theme::control_height(ui.ctx()) + space::S;
-                below += if open { space::S } else { 0.0 };
-            }
-            if let Some(view) = &model.check {
-                let width = ui.available_width();
-                let banner = model.banner.as_ref().map_or(0.0, |banner| {
-                    widgets::banner_height(ui.ctx(), width, banner) + space::S
-                });
-                let source = if open { SOURCE_BLOCK_MIN } else { 0.0 };
-                let others = banner + CARD_WANTED + below + source + space::S;
-                check::banner(ui, view, ui.available_height() - others);
-            }
             if let Some(banner) = &model.banner {
                 widgets::banner(ui, Tone::Bad, banner);
             }
-            if open && !model.original {
-                let left = ui.available_height() - below - CARD_WANTED;
-                source_h = left.clamp(SOURCE_BLOCK_MIN, SOURCE_BLOCK);
-            }
-            let card_h = (ui.available_height() - below - source_h).max(CARD_MIN);
+            let mut open = ui
+                .ctx()
+                .data(|d| d.get_temp::<bool>(source_open_id()).unwrap_or(false));
+            // Space left for the result card after the fixed rows below.
+            let below = if model.original {
+                0.0
+            } else {
+                theme::control_height(ui.ctx())
+                    + space::S
+                    + if open { SOURCE_BLOCK + space::S } else { 0.0 }
+            };
+            let card_h = (ui.available_height() - below).max(48.0);
             let w = ui.available_width();
             egui::Frame::new()
                 .fill(p.surface_2)
@@ -218,8 +197,7 @@ fn body(ui: &mut egui::Ui, model: &ResultModel) {
             let source = open.then(|| {
                 egui::ScrollArea::vertical()
                     .id_salt(("clipt9n.review.source", model.item_id))
-                    .max_height(source_h)
-                    .min_scrolled_height(source_h)
+                    .max_height(SOURCE_BLOCK)
                     .auto_shrink([false, true])
                     .show(ui, |ui| {
                         ui.add(
@@ -285,7 +263,6 @@ mod tests {
             banner: Some(CLIPBOARD_CHANGED.into()),
             item_id: 1,
             original: false,
-            check: None,
         };
         let mut harness = Harness::builder()
             .with_context_setup(crate::ui::theme::install)
@@ -376,7 +353,6 @@ mod tests {
             banner: banner.map(String::from),
             item_id: 1,
             original: false,
-            check: None,
         }
     }
 

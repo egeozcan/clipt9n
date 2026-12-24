@@ -166,7 +166,6 @@ fn held_items() -> Vec<HeldItemView> {
         action_label: action.into(),
         snippet: "Guten Morgen. Bitte sende mir die Rechnung, sobald sie fertig ist.".into(),
         is_problem: problem,
-        check: status == "Check result",
         can_retry: problem,
         can_open_settings: settings,
         destination: "sends to https://llm-gateway.platform.internal.example.com:8443".into(),
@@ -189,8 +188,6 @@ fn problem(primary: ProblemPrimary, origin_change: bool) -> ProblemModel {
         retry_line: "Retry Translate to English — sends to api.anthropic.com".into(),
         origin_change: origin_change
             .then(|| "The provider changed from a.example.com to b.example.com".into()),
-        kept_line: None,
-        stopped: false,
         status: Some("Copied the original text".into()),
         item_id: 1,
     }
@@ -241,7 +238,6 @@ fn other_transient_views_never_overlap() {
         source_char_count: 98,
         source_text: "Guten Morgen. Bitte sende mir die Rechnung.".into(),
         banner: Some(ui::result::COPY_FAILED.into()),
-        check: None,
         item_id: 1,
         original: false,
     };
@@ -254,7 +250,6 @@ fn other_transient_views_never_overlap() {
         provider_model: "Anthropic · claude-sonnet-4-5".into(),
         elapsed: Duration::from_millis(1400),
         reduced_motion: true,
-        progress: Default::default(),
     };
     check_view("translating", 176.0, move |ui| {
         let _ = ui::translating::draw(ui, &tr);
@@ -275,10 +270,9 @@ fn other_transient_views_never_overlap() {
             action_label: "Translate to English".into(),
             destination: "api.anthropic.com".into(),
             review: true,
-            replaces: replace,
             selection: true,
+            replace,
             large: true,
-            parts: None,
             origin_change,
             confirm_id: 0,
         };
@@ -413,46 +407,6 @@ fn editor_windows_controls_never_overlap() {
             },
         );
     }
-    // The Actions page with each kind of row open.
-    let toml = "[[action]]\nid = \"slot_3\"\n\
-                [[action]]\nid = \"custom\"\n\
-                [[action]]\nid = \"a\"\nname = \"Kundenmail\"\ndoes = \"translate\"\n\
-                language = \"German\"\nprovider = \"openai\"\n\
-                hotkey = { modifier = \"cmd\", option = true, shift = true, key = \"K\" }\n\
-                [[action]]\nid = \"b\"\nname = \"Bullet points\"\ndoes = \"instruction\"\n\
-                instruction = \"Summarize the text.\"\noutput = \"review\"\n\
-                [[action]]\nid = \"c\"\ndoes = \"sing\"\n\
-                [[connection]]\ntype = \"openai\"\n";
-    let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join(clipt9n::actions::FILE), toml).unwrap();
-    let main = ui::settings::SettingsModel::default().cfg;
-    let list = clipt9n::actions::Actions::load(dir.path(), &main).actions;
-    let openai = list.connection("openai").unwrap();
-    let failed = clipt9n::config::ConnectionId::new(openai, &openai.api_key.source);
-    // The last round is the connection, with what is said about its key.
-    for row in 0..6 {
-        let mut m = ui::settings::SettingsModel {
-            tab: SettingsTab::Actions,
-            ..Default::default()
-        };
-        let loaded = clipt9n::actions::Actions::load(dir.path(), &m.cfg);
-        m.actions = ui::settings::ActionsForm::new(loaded);
-        m.actions.open_row(row);
-        let mail = m.actions.list().entry("a").unwrap().usable_hotkey();
-        m.actions.refused = vec![mail.unwrap().native().unwrap()];
-        if row == 5 {
-            let banner = "There is no API key for api.openai.com yet.".to_string();
-            assert!(m.actions.repair(&failed, banner, true));
-        }
-        check_editor(
-            &format!("settings Actions, row {row}"),
-            ui::settings::SETTINGS_INNER_SIZE,
-            &move |ui| {
-                let mut m = m.clone();
-                let _ = ui::settings::draw(ui, &mut m);
-            },
-        );
-    }
     let entries = vec![clipt9n::glossary::GlossaryEntry {
         source: "Rechnung".into(),
         target: "invoice".into(),
@@ -523,44 +477,6 @@ fn editor_windows_controls_never_overlap() {
         let mut m = setup.clone();
         let _ = ui::setup::draw(ui, &mut m);
     });
-}
-
-/// Which of several actions asks is said in the title, whatever its length
-/// and next to a notice.
-#[test]
-fn the_window_that_asks_has_the_name_of_its_action() {
-    let long = "Reply to the customer in a friendly tone and say when the order will arrive";
-    for name in ["Ask me", long] {
-        let toml = format!("[[action]]\nid = \"mine\"\nname = \"{name}\"\ndoes = \"ask\"\n");
-        let cfg = Config::default();
-        let list = clipt9n::actions::Actions::parse(&toml, std::path::Path::new("/c"), &cfg);
-        let run = list.unwrap().prepare("mine", &cfg).unwrap();
-        let cp = ui::custom_prompt::CustomPromptModel {
-            clipboard_text: "Guten Morgen.".into(),
-            destination: "api.anthropic.com".into(),
-            notice: Some("Your instruction was kept".into()),
-            run: Some(Box::new(run)),
-            ..Default::default()
-        };
-        check_view("custom of an action", ui::custom_prompt::SIZE.y, {
-            let cp = cp.clone();
-            move |ui| {
-                let _ = ui::custom_prompt::draw(ui, &mut cp.clone());
-            }
-        });
-        let mut harness = Harness::builder()
-            .with_context_setup(ui::theme::install)
-            .with_size(ui::custom_prompt::SIZE)
-            .allow_missing_glyphs()
-            .build_ui(move |ui| {
-                let _ = ui::custom_prompt::draw(ui, &mut cp.clone());
-            });
-        harness.run_steps(3);
-        let title = harness.get_by_label(name).rect();
-        let notice = harness.get_by_label("Your instruction was kept").rect();
-        assert!(title.right() <= notice.left(), "{title:?} {notice:?}");
-        assert!(notice.width() > 100.0, "{notice:?}");
-    }
 }
 
 /// Round-9 finding: after a preset pill click, typing goes straight into

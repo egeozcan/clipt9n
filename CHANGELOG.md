@@ -2,37 +2,6 @@
 
 ## Unreleased
 
-- **Long texts and a warning for obvious damage.** Texts of more than about
-  5,000 characters are sent in parts. The progress window shows how far it is,
-  and the question before a large text how many requests it takes. If a part
-  fails or you cancel, the finished parts are kept and Retry sends only the
-  rest.
-- Before a result is copied, clipt9n compares it with your text. If a number, a
-  link, an @name, a placeholder or a paragraph seems to be missing or changed,
-  it asks the model once more. If that doesn't help, the result opens in Review
-  with a warning, or waits as held work, and never replaces a selection. A
-  wrong word or a changed name isn't noticed.
-- `clipt9n` on the command line writes such a result and prints a warning to
-  stderr.
-- With an edited prompt template and for your own instructions, texts are sent
-  in one piece as before and hardly compared.
-- The timeout now counts the time without any answer from the provider, so a
-  long answer that keeps coming is no longer cut off.
-- Quit asks while a translation runs.
-- **Your own actions.** Settings › Actions replaces the five language slots
-  with a list you can add to, reorder and shorten: more languages and styles,
-  and instructions you use often. The first nine run with one digit; with more
-  than nine the picker gets a search field. An action can open its result in
-  Review or replace the selection, can have its own shortcut for the selected
-  text, and can use another model or another provider with its own key. The
-  picker marks every action that sends somewhere else.
-- Until you change something, all eight actions work and send exactly what
-  they did before. The list is in the new file `actions.toml`; 0.2.0 ignores
-  that file, so going back to it is safe.
-- New: `clipt9n --action <name>` runs one of your actions from the command
-  line.
-- Settings now keeps your `config.toml` as `config.toml.bak` before a save
-  that would drop comments. Until now they were lost without a copy.
 - **Replace a selection on Windows and Linux.** The result now takes the place
   of the selected text there as well; until now it was only copied. On Linux
   this needs an X11 session, and `xdotool` is no longer needed.
@@ -73,12 +42,6 @@
 - Fixed (Linux): the tray icon never appeared. It now does on every desktop
   that shows StatusNotifierItem icons, such as KDE Plasma, Xfce and Cinnamon;
   GNOME needs the AppIndicator extension. The app no longer needs GTK.
-- Windows and Linux: shortcuts are written with Ctrl and Alt everywhere, no
-  longer with the names of the Mac keys. Config files stay as they are.
-- Fixed (Linux): on a small screen the picker and the other windows could be
-  partly outside it.
-- Fixed: a menu in Settings stayed open when an item was chosen with the
-  keyboard, and Esc in an open menu closed the whole window.
 - Fixed (Linux, Windows): the "T" of the tray icon was black and disappeared
   on a dark taskbar.
 - Fixed (macOS, Linux): other users of the same computer could read when, with

@@ -1,8 +1,6 @@
 //! Public library surface.
 
-pub mod actions;
 pub mod app;
-pub mod checks;
 pub mod clipboard;
 pub mod config;
 pub mod config_commit;
@@ -14,12 +12,8 @@ pub mod hotkeys;
 pub mod llm;
 pub mod markup;
 pub mod notify;
-mod numbers;
 pub mod platform;
-mod scan;
 pub mod secrets;
-pub mod spans;
-pub mod split;
 pub mod state;
 pub mod translator;
 pub mod tray;
@@ -28,22 +22,21 @@ pub mod ui;
 use clap::{ArgGroup, Parser};
 use directories::ProjectDirs;
 
-use crate::actions::{Actions, Intent};
 use crate::clipboard::{ArboardClipboard, Clipboard};
 use crate::config::Config;
 use crate::error::TranslateError;
 use crate::secrets::Secrets;
 use crate::translator::{Action, Translator};
 
-/// CLI arguments. At most one of `--translate-to`, `--fix-grammar`,
-/// `--rewrite`, `--custom` and `--action`; without one the GUI starts.
+/// CLI arguments. Exactly one of `--translate-to`, `--fix-grammar`,
+/// `--rewrite`, `--custom` must be specified.
 #[derive(Parser, Debug)]
 #[command(
     name = "clipt9n",
     version,
     about = "Clipboard translator (M1: CLI walking skeleton)"
 )]
-#[command(group(ArgGroup::new("action").required(false).args(["translate_to", "fix_grammar", "rewrite", "custom", "action_name"])))]
+#[command(group(ArgGroup::new("action").required(false).args(["translate_to", "fix_grammar", "rewrite", "custom"])))]
 pub struct Cli {
     /// Translate to the given ISO language code (must match a slot in config).
     #[arg(long = "translate-to", value_name = "CODE")]
@@ -60,11 +53,6 @@ pub struct Cli {
     /// Apply a custom instruction.
     #[arg(long = "custom", value_name = "INSTRUCTION")]
     pub custom: Option<String>,
-
-    /// Run one of your actions, by name or id (see Settings, Actions). It
-    /// uses the action's provider and key; the result is always copied.
-    #[arg(long = "action", value_name = "NAME")]
-    pub action_name: Option<String>,
 
     /// Force the tray icon to appear even if `state.toml` has
     /// `[tray] visible = false`. Side effect: also flips the persisted
@@ -103,13 +91,8 @@ pub struct Cli {
 }
 
 impl Cli {
-    /// Run once over the clipboard and exit, instead of starting the GUI.
-    pub fn is_cli(&self) -> bool {
-        self.action_name.is_some() || self.action_or_none().is_some()
-    }
-
-    /// The action of one of the flags for a standard action. They do what
-    /// they say over the main connection, whatever actions.toml holds.
+    /// Return the explicit CLI action, or `None` if no action flag was given
+    /// (which means: launch the GUI).
     pub fn action_or_none(&self) -> Option<Action> {
         if let Some(code) = &self.translate_to {
             Some(Action::Translate {
@@ -136,7 +119,7 @@ fn default_config_path() -> Option<std::path::PathBuf> {
 /// End-to-end run: parse args → load config → resolve secrets → read clipboard
 /// → call translator → write clipboard. Public for the cli_smoke integration
 /// test.
-pub async fn run() -> anyhow::Result<()> {
+pub async fn run() -> Result<(), TranslateError> {
     init_tracing();
 
     let cli = Cli::parse();
@@ -146,50 +129,18 @@ pub async fn run() -> anyhow::Result<()> {
         .or_else(default_config_path)
         .ok_or_else(|| TranslateError::Config("could not determine config directory".into()))?;
     let cfg = Config::load(&cfg_path)?;
+
+    let secrets: Box<dyn Secrets> = crate::secrets::resolve(&cfg.provider.api_key);
+
+    let key = secrets.get_api_key()?;
+    let provider = crate::llm::factory::build_provider(&cfg, key, None)?;
+
+    // Build templates (strict — abort on malformed override) and glossary
+    // (graceful — log warn + fall back to empty on malformed).
     let config_dir = cfg_path
         .parent()
         .map(|p| p.to_path_buf())
         .ok_or_else(|| TranslateError::Config("config path has no parent dir".into()))?;
-
-    // `run_cfg` differs from `cfg` for an action with a connection of its
-    // own. Everything but the request belongs to `cfg`.
-    let (action, run_cfg, key) = match &cli.action_name {
-        Some(name) => {
-            let run = Actions::read(&config_dir, &cfg)
-                .and_then(|list| list.prepare_called(name, &cfg))
-                .map_err(anyhow::Error::msg)?;
-            let action = match run.intent {
-                Intent::Translate { action, .. } => action,
-                Intent::EnterCustom => {
-                    let name = run.name.as_deref().unwrap_or("Custom…");
-                    anyhow::bail!("{name} asks for an instruction. Use --custom \"…\"");
-                }
-            };
-            let connection = &run.cfg.provider;
-            let key = match crate::llm::factory::connection_key(connection) {
-                Err(TranslateError::MissingApiKey { .. }) if *connection != cfg.provider => {
-                    anyhow::bail!(
-                        "There is no API key for {} yet. Open Settings, Actions.",
-                        crate::actions::origin_label(connection)
-                    )
-                }
-                key => key?,
-            };
-            (action, run.cfg, key)
-        }
-        None => {
-            let secrets: Box<dyn Secrets> = crate::secrets::resolve(&cfg.provider.api_key);
-            let key = secrets.get_api_key()?;
-            let action = cli.action_or_none().ok_or_else(|| {
-                TranslateError::Config("no CLI action; GUI mode is not yet wired in run()".into())
-            })?;
-            (action, std::sync::Arc::new(cfg.clone()), key)
-        }
-    };
-    let provider = crate::llm::factory::build_provider(&run_cfg, key, None)?;
-
-    // Build templates (strict — abort on malformed override) and glossary
-    // (graceful — log warn + fall back to empty on malformed).
     let templates = std::sync::Arc::new(crate::llm::templates::Templates::load(
         &config_dir,
         &cfg.templates,
@@ -228,8 +179,11 @@ pub async fn run() -> anyhow::Result<()> {
 
     if let Ok(input) = std::env::var("CLIPT9N_TEST_INPUT") {
         let print_result = std::env::var("CLIPT9N_TEST_PRINT_RESULT").is_ok();
-        let translator = Translator::new(&run_cfg, provider.as_ref(), &templates, &glossary);
-        let result = cli_result(&translator, &action, &input).await?;
+        let translator = Translator::new(&cfg, provider.as_ref(), &templates, &glossary);
+        let action = cli.action_or_none().ok_or_else(|| {
+            TranslateError::Config("no CLI action; GUI mode is not yet wired in run()".into())
+        })?;
+        let result = translator.execute(&action, &input).await?;
         if print_result {
             println!("{result}");
         }
@@ -239,11 +193,14 @@ pub async fn run() -> anyhow::Result<()> {
     let mut clipboard: Box<dyn Clipboard> = Box::new(ArboardClipboard::new()?);
     let source_text = clipboard.read_text()?;
     if source_text.is_empty() {
-        return Err(TranslateError::EmptyOrNonTextClipboard.into());
+        return Err(TranslateError::EmptyOrNonTextClipboard);
     }
 
-    let translator = Translator::new(&run_cfg, provider.as_ref(), &templates, &glossary);
-    let result = cli_result(&translator, &action, &source_text).await?;
+    let translator = Translator::new(&cfg, provider.as_ref(), &templates, &glossary);
+    let action = cli.action_or_none().ok_or_else(|| {
+        TranslateError::Config("no CLI action; GUI mode is not yet wired in run()".into())
+    })?;
+    let result = translator.execute(&action, &source_text).await?;
 
     clipboard.write_text(&result)?;
 
@@ -254,34 +211,6 @@ pub async fn run() -> anyhow::Result<()> {
         "translation complete"
     );
     Ok(())
-}
-
-/// The result, with a word on stderr if it looks damaged or if parts of a
-/// long text were done in vain. Never what is damaged: that quotes the text.
-async fn cli_result(
-    translator: &Translator<'_>,
-    action: &Action,
-    text: &str,
-) -> Result<String, TranslateError> {
-    let parts = crate::translator::JobParts::default();
-    let result = translator.run(action, text, &parts).await;
-    match &result {
-        Ok(translated) => match translated.findings.len() {
-            0 => {}
-            1 => eprintln!("warning: check the result before you use it (1 possible problem)"),
-            n => eprintln!("warning: check the result before you use it ({n} possible problems)"),
-        },
-        Err(_) => {
-            let progress = parts.progress();
-            if progress.finished > 0 {
-                eprintln!(
-                    "{} of {} parts were done. They are not kept, and the clipboard is unchanged.",
-                    progress.finished, progress.parts
-                );
-            }
-        }
-    }
-    result.map(|translated| translated.text)
 }
 
 fn action_kind(a: &Action) -> &'static str {
@@ -343,21 +272,6 @@ mod cli_tests {
     fn multiple_actions_are_rejected() {
         let res = Cli::try_parse_from(["clipt9n", "--fix-grammar", "--rewrite"]);
         assert!(res.is_err(), "clap should reject multiple actions");
-        let res = Cli::try_parse_from(["clipt9n", "--fix-grammar", "--action=Mail"]);
-        assert!(res.is_err(), "also with an action of the user's own");
-    }
-
-    #[test]
-    fn an_action_by_name_is_cli_mode() {
-        let cli = Cli::try_parse_from(["clipt9n", "--action", "Kundenmail DE"]).unwrap();
-        assert!(cli.is_cli());
-        assert!(cli.action_or_none().is_none(), "not one of the old flags");
-        assert!(Cli::try_parse_from(["clipt9n", "--rewrite"])
-            .unwrap()
-            .is_cli());
-        assert!(!Cli::try_parse_from(["clipt9n", "--settings"])
-            .unwrap()
-            .is_cli());
     }
 
     #[test]
