@@ -31,6 +31,8 @@
 - Fixed (Linux): the tray icon never appeared. It now does on every desktop
   that shows StatusNotifierItem icons, such as KDE Plasma, Xfce and Cinnamon;
   GNOME needs the AppIndicator extension. The app no longer needs GTK.
+- Windows and Linux: shortcuts are written with Ctrl and Alt everywhere, no
+  longer with the names of the Mac keys. Config files stay as they are.
 - Fixed (Linux): on a small screen the picker and the other windows could be
   partly outside it.
 - Fixed: a menu in Settings stayed open when an item was chosen with the

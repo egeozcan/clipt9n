@@ -28,7 +28,7 @@ You can also work from a selection in another app:
 ## How It Works
 
 1. Copy text from any app.
-2. Press `Cmd+Option+T`.
+2. Press `Cmd+Option+T` (`Ctrl+Alt+T` on Windows and Linux).
 3. Pick one of the numbered actions: press its number, or move with the arrow keys and press Enter.
 4. The result is copied back to your clipboard.
 5. Paste it wherever you need it.

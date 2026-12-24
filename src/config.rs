@@ -921,14 +921,41 @@ impl Modifier {
         }
     }
 
-    /// Human-readable form for UI strings ("Cmd", "Ctrl", "Alt", "Super").
+    /// What the key is called in the UI. Outside macOS `cmd` is the Ctrl
+    /// key, and is called that.
     pub fn display(self) -> &'static str {
+        self.display_on(cfg!(target_os = "macos"))
+    }
+
+    fn display_on(self, mac: bool) -> &'static str {
         match self {
-            Self::Cmd => "Cmd",
-            Self::Ctrl => "Ctrl",
+            Self::Cmd if mac => "Cmd",
+            Self::Cmd | Self::Ctrl => "Ctrl",
             Self::Alt => "Alt",
             Self::Super => "Super",
         }
+    }
+
+    /// The values a shortcut's `modifier` can have, one for each key.
+    pub fn choices() -> &'static [&'static str] {
+        if cfg!(target_os = "macos") {
+            &["cmd", "ctrl", "alt", "super"]
+        } else {
+            &["cmd", "alt", "super"]
+        }
+    }
+}
+
+/// What the key of a shortcut's `option` is called in the UI.
+pub fn option_key_name() -> &'static str {
+    option_key_name_on(cfg!(target_os = "macos"))
+}
+
+fn option_key_name_on(mac: bool) -> &'static str {
+    if mac {
+        "Option"
+    } else {
+        "Alt"
     }
 }
 
@@ -943,22 +970,25 @@ pub fn hotkey_key_is_supported(key: &str) -> bool {
     key.len() == 1 && key.as_bytes()[0].is_ascii_uppercase()
 }
 
-/// Render an arbitrary modifier/option/shift/key combination for UI
-/// display (e.g., "Cmd+Option+T"). Logical, not OS-mapped — it echoes
-/// what the user authored. An unparseable modifier renders as "?" so a
+/// Render a modifier/option/shift/key combination for UI display, with the
+/// names the keys have on this system: "Cmd+Option+T" on macOS,
+/// "Ctrl+Alt+T" elsewhere. An unparseable modifier renders as "?" so a
 /// typo is visible rather than silently normalized.
 pub fn hotkey_combo_display(modifier: &str, option: bool, shift: bool, key: &str) -> String {
-    let modifier = Modifier::parse(modifier)
-        .map(Modifier::display)
-        .unwrap_or("?");
-    let mut parts = vec![modifier.to_string()];
-    if option {
-        parts.push("Option".to_string());
+    hotkey_combo_on(cfg!(target_os = "macos"), modifier, option, shift, key)
+}
+
+fn hotkey_combo_on(mac: bool, modifier: &str, option: bool, shift: bool, key: &str) -> String {
+    let modifier = Modifier::parse(modifier).map_or("?", |m| m.display_on(mac));
+    let mut parts = vec![modifier];
+    let option_key = option_key_name_on(mac);
+    if option && option_key != modifier {
+        parts.push(option_key);
     }
     if shift {
-        parts.push("Shift".to_string());
+        parts.push("Shift");
     }
-    parts.push(key.to_string());
+    parts.push(key);
     parts.join("+")
 }
 
@@ -997,7 +1027,7 @@ pub fn native_combo_with(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NamedBinding {
     pub name: String,
-    /// The combination as the user wrote it.
+    /// The combination, as [`hotkey_combo_display`] writes it.
     pub display: String,
     /// `None`: the modifier is unknown, so nothing is registered.
     pub native: Option<NativeCombo>,
@@ -1035,7 +1065,7 @@ impl std::fmt::Display for HotkeyConflict {
 }
 
 /// Names of the shortcuts in `[hotkey]`, in the order of the Hotkeys page.
-pub const HOTKEY_NAMES: [&str; 4] = ["Prompt", "History", "Selection", "Replace"];
+pub const HOTKEY_NAMES: [&str; 4] = ["Prompt window", "History", "Selection", "Replace"];
 
 impl HotkeyConfig {
     /// The enabled shortcuts.
@@ -1072,7 +1102,7 @@ impl HotkeyConfig {
 }
 
 /// Enabled hotkeys that resolve to the same physical combination.
-/// Returned as human-readable pairs ("Prompt and History both use
+/// Returned as human-readable pairs ("Prompt window and History both use
 /// Cmd+Option+T"); the OS would otherwise silently refuse the second
 /// registration at next launch.
 pub fn hotkey_conflicts(cfg: &Config) -> Vec<String> {
@@ -1113,31 +1143,29 @@ pub fn conflicting_pairs(bindings: &[NamedBinding]) -> Vec<HotkeyConflict> {
 /// window and no tray icon to fix it from.
 pub fn unsupported_hotkey_keys(cfg: &Config) -> Vec<String> {
     let h = &cfg.hotkey;
-    [
-        ("Prompt", &h.key),
-        ("History", &h.history.key),
-        ("Selection", &h.selection.key),
-        ("Replace", &h.replace.key),
-    ]
-    .into_iter()
-    .filter(|(_, key)| !hotkey_key_is_supported(key))
-    .map(|(name, key)| format!("{name} key \"{key}\" is not a single letter A–Z"))
-    .chain(
-        [
-            ("Prompt", &h.modifier),
-            ("History", &h.history.modifier),
-            ("Selection", &h.selection.modifier),
-            ("Replace", &h.replace.modifier),
-        ]
-        .into_iter()
-        .filter(|(_, m)| Modifier::parse(m).is_none())
-        .map(|(name, m)| format!("{name} modifier \"{m}\" is not one of cmd, ctrl, alt or super")),
-    )
-    .collect()
+    let keys = [&h.key, &h.history.key, &h.selection.key, &h.replace.key];
+    let modifiers = [
+        &h.modifier,
+        &h.history.modifier,
+        &h.selection.modifier,
+        &h.replace.modifier,
+    ];
+    let named = |values| HOTKEY_NAMES.into_iter().zip::<[&String; 4]>(values);
+    named(keys)
+        .filter(|(_, key)| !hotkey_key_is_supported(key))
+        .map(|(name, key)| format!("{name} key \"{key}\" is not a single letter A–Z"))
+        .chain(
+            named(modifiers)
+                .filter(|(_, m)| Modifier::parse(m).is_none())
+                .map(|(name, m)| {
+                    format!("{name} modifier \"{m}\" is not one of cmd, ctrl, alt or super")
+                }),
+        )
+        .collect()
 }
 
 impl Config {
-    /// Render the configured hotkey for UI display (e.g., "Cmd+Option+T").
+    /// Render the configured hotkey for UI display ([`hotkey_combo_display`]).
     /// Returns "(disabled)" if `[hotkey].enabled = false`.
     pub fn hotkey_display(&self) -> String {
         if !self.hotkey.enabled {
@@ -1295,11 +1323,39 @@ enabled = true
     }
 
     #[test]
-    fn hotkey_display_uses_logical_name() {
-        let cfg = Config::default();
-        // The displayed string is logical, not OS-mapped (it's a UI affordance, not a key event).
-        // On every OS, a default config shows "Cmd+Option+T" because that's how the user wrote it.
-        assert_eq!(cfg.hotkey_display(), "Cmd+Option+T");
+    fn a_shortcut_is_shown_with_the_names_of_the_keys_on_this_system() {
+        let own = |mac, option| if mac { "Cmd+Option+T" } else { option };
+        let default = Config::default().hotkey_display();
+        assert_eq!(default, own(cfg!(target_os = "macos"), "Ctrl+Alt+T"));
+
+        let on = |mac, modifier, option| hotkey_combo_on(mac, modifier, option, true, "K");
+        assert_eq!(on(true, "cmd", true), "Cmd+Option+Shift+K");
+        assert_eq!(on(true, "ctrl", true), "Ctrl+Option+Shift+K");
+        assert_eq!(on(false, "cmd", true), "Ctrl+Alt+Shift+K");
+        assert_eq!(on(false, "ctrl", true), "Ctrl+Alt+Shift+K");
+        assert_eq!(on(false, "alt", true), "Alt+Shift+K", "one key, named once");
+        assert_eq!(on(false, "super", false), "Super+Shift+K");
+        assert_eq!(on(false, "hyper", true), "?+Alt+Shift+K");
+    }
+
+    /// Each key can be chosen once, and has a name of its own.
+    #[test]
+    fn no_modifier_is_offered_under_two_names() {
+        let names: Vec<_> = Modifier::choices()
+            .iter()
+            .map(|m| Modifier::parse(m).unwrap().display())
+            .collect();
+        let mut once = names.clone();
+        once.dedup();
+        assert_eq!(names, once);
+        for m in [
+            Modifier::Cmd,
+            Modifier::Ctrl,
+            Modifier::Alt,
+            Modifier::Super,
+        ] {
+            assert!(names.contains(&m.display()), "{m:?}");
+        }
     }
 
     #[test]
@@ -1658,7 +1714,7 @@ account = "ollama"
         cfg.hotkey.key = "F2".into();
         cfg.validate().expect("loading stays lenient");
         let err = cfg.validate_for_commit().unwrap_err().to_string();
-        assert!(err.contains("Prompt key \"F2\""), "{err}");
+        assert!(err.contains("Prompt window key \"F2\""), "{err}");
 
         let mut cfg = Config::default();
         cfg.hotkey.history.key = cfg.hotkey.key.clone();
@@ -1667,7 +1723,7 @@ account = "ollama"
         cfg.hotkey.history.shift = cfg.hotkey.shift;
         cfg.hotkey.history.enabled = true;
         let err = cfg.validate_for_commit().unwrap_err().to_string();
-        assert!(err.contains("Prompt and History both use"), "{err}");
+        assert!(err.contains("Prompt window and History both use"), "{err}");
 
         let mut cfg = Config::default();
         cfg.hotkey.replace.modifier = "hyper".into();

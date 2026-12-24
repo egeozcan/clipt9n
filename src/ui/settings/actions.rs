@@ -10,7 +10,7 @@ use egui::{
 };
 
 use super::{field_width, note, request_leave, Form, SettingsModel, SettingsOutcome, FIELD_MAX};
-use crate::actions::{self, Actions, Does, Entry, Item, Loaded, Output, Problem};
+use crate::actions::{self, Actions, Does, Entry, Item, Loaded, Output, Problem, PROVISIONAL};
 use crate::app::atomic::FileBaseline;
 use crate::config::{Config, ConnectionId, NativeCombo};
 use crate::hotkeys::Taken;
@@ -21,9 +21,6 @@ use crate::ui::widgets::{self, Icon, Kind, Tone};
 
 mod connections;
 mod shortcut;
-
-/// First character of a provisional id.
-const PROVISIONAL: char = '+';
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Focus {
@@ -207,7 +204,24 @@ impl ActionsForm {
             .map(|(_, why)| why)
     }
 
+    /// The same for another page, with where to go. Two shortcuts with the
+    /// same keys can be told apart `on_hotkeys` as well.
+    pub(super) fn problem_elsewhere(&self, cfg: &Config, on_hotkeys: bool) -> Option<String> {
+        let why = self.first_problem(cfg)?;
+        let here = on_hotkeys && self.incomplete(cfg).is_none();
+        Some(if here {
+            why
+        } else {
+            format!("{why} Fix it on the Actions page.")
+        })
+    }
+
     fn problem_at(&self, cfg: &Config) -> Option<(u64, String)> {
+        self.incomplete(cfg).or_else(|| self.shortcut_conflict(cfg))
+    }
+
+    /// The first field that has to be filled in.
+    fn incomplete(&self, cfg: &Config) -> Option<(u64, String)> {
         let mut rows = self.list.rows.iter().zip(&self.keys);
         let incomplete = rows.find_map(|(row, key)| {
             let entry = row.ok()?;
@@ -216,7 +230,7 @@ impl ActionsForm {
         });
         incomplete
             .or_else(|| self.connection_problem(cfg))
-            .or_else(|| self.shortcut_problem(cfg))
+            .or_else(|| self.invalid_shortcut(cfg))
     }
 
     /// Open `row` and put the keyboard on it.
@@ -309,16 +323,34 @@ impl ActionsForm {
         self.focus = Some(Focus::Undo);
     }
 
-    fn undo(&mut self) {
+    fn undo(&mut self, cfg: &Config) {
         let Some(deleted) = self.deleted.pop() else {
             return;
         };
-        let at = deleted.at.min(self.list.rows.len());
-        self.list.rows.insert(at, deleted.item);
+        let mut at = deleted.at.min(self.list.rows.len());
+        let mut item = deleted.item;
+        // A standard action may be back already, with "Restore standard
+        // actions": two with one id can't both run.
+        let id = item.ok().map(|entry| entry.id.clone());
+        let mut rows = self.list.rows.iter();
+        let twin = id.and_then(|id| rows.position(|row| row.ok().is_some_and(|e| e.id == id)));
+        if let Some(twin) = twin {
+            let untouched = |entry: &Entry| *entry == Entry::standard(&entry.id);
+            if self.list.rows[twin].ok().is_some_and(untouched) {
+                self.list.rows.remove(twin);
+                self.keys.remove(twin);
+                at -= usize::from(twin < at);
+            } else if let Some(entry) = item.ok_mut() {
+                // It was changed since: keep both.
+                *entry = entry.copy(cfg);
+                entry.id = format!("{PROVISIONAL}{}", deleted.key);
+            }
+        }
+        self.list.rows.insert(at, item);
         self.keys.insert(at, deleted.key);
         self.announcement = format!(
             "{}, position {} of {}",
-            deleted.name,
+            self.name(at, cfg),
             at + 1,
             self.keys.len()
         );
@@ -438,7 +470,7 @@ pub(super) fn draw(
         Some(Change::Shift { row, down }) => form.shift(row, down, cfg),
         Some(Change::Duplicate(row)) => form.duplicate(row, cfg),
         Some(Change::Delete(row)) => form.delete(row, cfg),
-        Some(Change::Undo) => form.undo(),
+        Some(Change::Undo) => form.undo(cfg),
         Some(Change::Add(entry)) => form.add(*entry),
         Some(Change::RestoreStandard) => form.restore_standard(),
         Some(Change::SendTo { row, kind }) => form.send_to(row, kind, &dir, cfg),
@@ -911,7 +943,9 @@ fn draw_row_notes(ui: &mut egui::Ui, form: &ActionsForm, page: &Page<'_>, row: u
         Item::Broken { why, .. } => notes.push((Tone::Warn, why.clone())),
         Item::Ok(entry) => {
             if let Some(why) = entry.problem() {
-                notes.push((Tone::Warn, why));
+                // Nothing is wrong with one that was just added.
+                let new = open && entry.id.starts_with(PROVISIONAL);
+                notes.push((if new { Tone::Neutral } else { Tone::Warn }, why));
             } else if let Err(why) = form.list.destination(entry, page.cfg) {
                 // A connection set up right here says it at its own field.
                 if !(open && form.sets_up_here(entry)) {

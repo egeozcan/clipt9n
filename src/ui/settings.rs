@@ -22,7 +22,7 @@ use egui::{
 };
 use zeroize::Zeroizing;
 
-use crate::config::{conflicting_pairs, hotkey_combo_display, Config, HOTKEY_NAMES};
+use crate::config::{conflicting_pairs, hotkey_combo_display, Config, Modifier, HOTKEY_NAMES};
 use crate::ui::theme::{self, space, text, Palette, RADIUS_CARD, RADIUS_CONTROL};
 use crate::ui::widgets::{self, ConfirmOutcome, Icon, Kind, Tone};
 
@@ -825,7 +825,7 @@ fn draw_content(
         .then(|| model.config_as_saved())
         .and_then(|cfg| match model.tab {
             SettingsTab::Actions => model.actions.problem_out_of_sight(&cfg),
-            _ => model.actions.first_problem(&cfg),
+            tab => (model.actions).problem_elsewhere(&cfg, tab == SettingsTab::Hotkeys),
         });
     let has_messages = !model.err_msg.is_empty()
         || !restart.is_empty()
@@ -1556,7 +1556,7 @@ fn card_problems(cfg: &Config) -> [Vec<String>; 4] {
     let mut out: [Vec<String>; 4] = Default::default();
     let index = |name: &str| HOTKEY_NAMES.iter().position(|n| *n == name);
     for problem in unsupported_hotkey_keys(cfg) {
-        if let Some(i) = problem.split(' ').next().and_then(index) {
+        if let Some(i) = HOTKEY_NAMES.iter().position(|n| problem.starts_with(n)) {
             out[i].push(problem);
         }
     }
@@ -1589,7 +1589,7 @@ fn draw_hotkeys_tab(ui: &mut egui::Ui, f: Form, model: &mut SettingsModel) {
 
     hotkey_card(
         ui,
-        "Prompt window",
+        HOTKEY_NAMES[0],
         "Opens the action picker for the current clipboard.",
         HotkeyFields {
             enabled: &mut h.enabled,
@@ -1755,12 +1755,15 @@ fn hotkey_card(
                         .selected_text(modifier_label(hk.modifier))
                         .width(84.0);
                     widgets::combo_box(ui, combo, |ui| {
-                        for m in ["cmd", "ctrl", "alt", "super"] {
-                            widgets::menu_value(ui, hk.modifier, m.to_string(), modifier_label(m));
+                        for m in Modifier::choices() {
+                            let selected = modifier_label(hk.modifier) == modifier_label(m);
+                            if widgets::menu_item(ui, selected, modifier_label(m)) && !selected {
+                                *hk.modifier = (*m).into();
+                            }
                         }
                     })
                     .accessible_name(format!("{title} modifier key"));
-                    widgets::checkbox(ui, hk.option, "Option");
+                    option_checkbox(ui, hk.modifier, hk.option);
                     widgets::checkbox(ui, hk.shift, "Shift");
                     let key = ui
                         .add(
@@ -1784,13 +1787,16 @@ fn hotkey_card(
 }
 
 /// Display form of a `[hotkey] modifier` value.
-fn modifier_label(m: &str) -> String {
-    match m {
-        "cmd" => "Cmd".into(),
-        "ctrl" => "Ctrl".into(),
-        "alt" => "Alt".into(),
-        "super" => "Super".into(),
-        other => other.to_owned(),
+fn modifier_label(m: &str) -> &str {
+    Modifier::parse(m).map_or(m, |key| key.display())
+}
+
+/// The Option (Alt) checkbox of a shortcut, unless that key is its modifier
+/// already.
+fn option_checkbox(ui: &mut egui::Ui, modifier: &str, option: &mut bool) {
+    let name = crate::config::option_key_name();
+    if modifier_label(modifier) != name {
+        widgets::checkbox(ui, option, name);
     }
 }
 
@@ -2032,7 +2038,7 @@ mod tests {
         cfg.hotkey.history.key = cfg.hotkey.key.clone();
         let conflicts = hotkey_conflicts(&cfg);
         assert_eq!(conflicts.len(), 1, "conflicts: {conflicts:?}");
-        assert!(conflicts[0].contains("Prompt and History"));
+        assert!(conflicts[0].contains("Prompt window and History"));
     }
 
     /// Round-9 finding: labels that differ but register as the same native
@@ -2066,7 +2072,10 @@ mod tests {
         let cmd_super = pair("cmd", "super");
         let found = hotkey_conflicts_with(&cmd_super, mac);
         assert_eq!(found.len(), 1, "{found:?}");
-        assert!(found[0].starts_with("Prompt and History both use Cmd+Option+T"));
+        assert!(found[0].starts_with(&format!(
+            "Prompt window and History both use {}",
+            hotkey_combo_display("cmd", true, false, "T")
+        )));
         assert!(hotkey_conflicts_with(&cmd_super, other).is_empty());
 
         let cmd_ctrl = pair("cmd", "ctrl");
@@ -2162,7 +2171,7 @@ mod tests {
         model.cfg.hotkey.history.key = "Space".into();
         let problems = unsupported_hotkey_keys(&model.cfg);
         assert_eq!(problems.len(), 2, "problems: {problems:?}");
-        assert!(problems[0].contains("Prompt key \"F5\""));
+        assert!(problems[0].contains("Prompt window key \"F5\""));
         assert!(problems[1].contains("History key \"Space\""));
         assert!(!save_enabled(&model));
     }

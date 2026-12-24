@@ -130,6 +130,10 @@ pub enum Does {
     Ask,
 }
 
+/// First character of the id of a new action until it is saved: such an id
+/// is never shown.
+pub const PROVISIONAL: char = '+';
+
 /// Where the result goes.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -185,7 +189,8 @@ impl ActionHotkey {
                 Some("The shortcut needs Shift as well.".into())
             }
             Some(_) if !self.option && !self.shift => {
-                Some("The shortcut needs Option (Alt) or Shift as well.".into())
+                let option = crate::config::option_key_name();
+                Some(format!("The shortcut needs {option} or Shift as well."))
             }
             Some(_) => None,
         }
@@ -280,6 +285,7 @@ impl Entry {
             Does::FixGrammar => "Fix grammar".into(),
             Does::Rewrite => "Rewrite".into(),
             Does::Ask => "Custom…".into(),
+            Does::Instruction if self.id.starts_with(PROVISIONAL) => "New action".into(),
             Does::Instruction => self.id.clone(),
         }
     }

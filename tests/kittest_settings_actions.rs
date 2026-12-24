@@ -4,7 +4,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use clipt9n::actions::{Actions, Output, FILE, LAST_GOOD_FILE, PRESETS};
-use clipt9n::config::Config;
+use clipt9n::config::{hotkey_combo_display, option_key_name, Config, Modifier};
 use clipt9n::ui::settings::{
     draw, settings_dirty, ActionsForm, KeyStorage, SettingsModel, SettingsOutcome, SettingsTab,
 };
@@ -189,7 +189,7 @@ fn an_incomplete_action_blocks_save_and_says_what_is_missing() {
     assert!(!page.enabled("Save"));
 
     page.click("Hotkeys");
-    assert!(page.has("Translate: It has no language."));
+    assert!(page.has("Translate: It has no language. Fix it on the Actions page."));
     assert!(!page.enabled("Save"));
 
     page.click("Actions");
@@ -207,6 +207,38 @@ fn an_incomplete_action_blocks_save_and_says_what_is_missing() {
     page.click("Your own instruction");
     assert_eq!(page.focused(), "Name");
     assert!(page.has("It has no instruction."));
+    // It has no name yet, not the one it is stored under.
+    page.row("New action", 10);
+    page.click("Provider");
+    assert!(page.has("New action: It has no instruction. Fix it on the Actions page."));
+}
+
+/// A standard action brought back twice would be there twice, with one id:
+/// the second can't run.
+#[test]
+fn undo_after_restore_leaves_one_of_each() {
+    let mut page = page(&[]);
+    page.row("English", 1);
+    page.click("Delete");
+    page.click("Restore standard actions");
+    assert_eq!(page.names()[7], "English");
+    page.click("Undo");
+    assert_eq!(page.names(), STANDARD);
+    assert!(!page.dirty());
+    assert_eq!(page.focused(), "English, position 1 of 8");
+
+    // Changed since: neither of the two is lost.
+    page.row("Rewrite", 7);
+    page.click("Delete");
+    page.click("Restore standard actions");
+    page.row("Rewrite", 8);
+    page.click("Open in Review");
+    page.click("Undo");
+    assert_eq!(page.names()[6..], ["Rewrite copy", "Custom…", "Rewrite"]);
+    assert!(page.enabled("Save"));
+    let list = page.list();
+    assert_eq!(list.rows[6].ok().unwrap().id, "rewrite-copy");
+    assert_eq!(list.rows[8].ok().unwrap().output, Output::Review);
 }
 
 #[test]
@@ -627,7 +659,7 @@ fn choosing_a_new_provider_asks_for_its_own_key_in_place() {
     assert!(page.has("Enter the key for api.openai.com."));
     assert!(!page.enabled("Save"));
     page.click("Hotkeys");
-    assert!(page.has("OpenAI: Enter the key for api.openai.com."));
+    assert!(page.has("OpenAI: Enter the key for api.openai.com. Fix it on the Actions page."));
     page.click("Actions");
 
     page.fill("Key", "sk-own");
@@ -831,6 +863,11 @@ fn with_shortcut(hotkey: &str) -> String {
     )
 }
 
+/// How this system writes that shortcut with `key`.
+fn combo(key: &str) -> String {
+    hotkey_combo_display("cmd", true, true, key)
+}
+
 const CMD_K: &str = "{ modifier = \"cmd\", option = true, shift = true, key = \"K\" }";
 
 #[test]
@@ -839,7 +876,7 @@ fn a_shortcut_starts_with_the_usual_keys_and_asks_for_a_letter() {
     page.row("Rewrite", 7);
     assert!(page.has("Runs this action on the selected text, without the picker."));
     assert!(page.has("Needs a shortcut"));
-    page.choose("Shortcut", "Cmd");
+    page.choose("Shortcut", Modifier::Cmd.display());
     assert_eq!(page.focused(), "Shortcut letter");
     assert!(page.has("The shortcut needs a letter, A–Z."));
     assert!(page.has("Needs a shortcut"), "there is none yet");
@@ -847,7 +884,7 @@ fn a_shortcut_starts_with_the_usual_keys_and_asks_for_a_letter() {
 
     page.type_text("k");
     let shortcut = page.list().entry("rewrite").unwrap().hotkey.clone();
-    assert_eq!(shortcut.unwrap().display(), "Cmd+Option+Shift+K");
+    assert_eq!(shortcut.unwrap().display(), combo("K"));
     assert!(page.enabled("Save"));
     assert!(page.has("Sends the selected text to api.anthropic.com right away."));
     let spoken = if cfg!(target_os = "macos") {
@@ -862,13 +899,14 @@ fn a_shortcut_starts_with_the_usual_keys_and_asks_for_a_letter() {
     assert_eq!(shortcut.unwrap().key, "J");
 
     // One more key than a letter and a modifier.
-    page.click("Option");
+    page.click(option_key_name());
     assert!(page.enabled("Save"));
     page.click("Shift");
-    assert!(page.has("The shortcut needs Option (Alt) or Shift as well."));
+    let why = format!("The shortcut needs {} or Shift as well.", option_key_name());
+    assert!(page.has(&why));
     assert!(!page.enabled("Save"));
     page.click("Hotkeys");
-    assert!(page.has("Rewrite: The shortcut needs Option (Alt) or Shift as well."));
+    assert!(page.has(&format!("Rewrite: {why} Fix it on the Actions page.")));
 }
 
 /// Without a shortcut nothing could be replaced.
@@ -891,10 +929,10 @@ fn removing_the_shortcut_sets_the_result_back_to_copy() {
 fn a_shortcut_that_is_taken_names_both_and_blocks_save() {
     let mut page = page(&[(FILE, &with_shortcut(CMD_K))]);
     page.click("Rewrite, position 2 of 2");
-    page.choose("Shortcut", "Cmd");
+    page.choose("Shortcut", Modifier::Cmd.display());
     page.type_text("K");
-    let taken = "Rewrite and Kundenmail DE both use Cmd+Option+Shift+K.";
-    assert!(page.has(taken));
+    let taken = format!("Rewrite and Kundenmail DE both use {}.", combo("K"));
+    assert!(page.has(&taken));
     assert!(!page.enabled("Save"));
     page.type_text("Y");
     assert!(page.enabled("Save"));
@@ -910,8 +948,11 @@ fn a_shortcut_that_is_taken_names_both_and_blocks_save() {
         history
     };
     page.harness.run();
-    assert!(page.has("Rewrite and History both use Cmd+Option+Shift+Y."));
+    let clash = format!("Rewrite and History both use {}.", combo("Y"));
+    assert!(page.has(&clash), "it can be fixed right here");
     assert!(!page.enabled("Save"));
+    page.click("Behavior");
+    assert!(page.has(&format!("{clash} Fix it on the Actions page.")));
 }
 
 /// A clash that is in the files already stops only what has to do with it.
@@ -928,8 +969,8 @@ fn a_clash_in_the_files_blocks_no_other_setting() {
         model.original = model.cfg.clone();
     }
     page.harness.run();
-    let clash = "Kundenmail DE and History both use Cmd+Option+Shift+K.";
-    assert!(page.has(clash));
+    let clash = format!("Kundenmail DE and History both use {}.", combo("K"));
+    assert!(page.has(&clash));
     page.model.lock().unwrap().cfg.ui.theme = "dark".into();
     page.harness.run();
     assert!(page.enabled("Save"));
@@ -937,10 +978,10 @@ fn a_clash_in_the_files_blocks_no_other_setting() {
     page.harness.run();
     assert!(page.enabled("Save"));
     assert!(
-        page.has(
-            "Cmd+Option+Shift+K is free after a restart. Until then this action works in the \
-             picker only."
-        ),
+        page.has(&format!(
+            "{} is free after a restart. Until then this action works in the picker only.",
+            combo("K")
+        )),
         "still registered"
     );
 }
@@ -948,7 +989,10 @@ fn a_clash_in_the_files_blocks_no_other_setting() {
 #[test]
 fn a_shortcut_refused_by_the_system_is_said_where_it_can_be_changed() {
     let mut page = page(&[(FILE, &with_shortcut(CMD_K))]);
-    let why = "Cmd+Option+Shift+K is used by another app. This action works in the picker only.";
+    let why = &format!(
+        "{} is used by another app. This action works in the picker only.",
+        combo("K")
+    );
     {
         let mut model = page.model.lock().unwrap();
         let entry = model.actions.list().entry("mail-de").unwrap().clone();
@@ -1023,7 +1067,30 @@ fn a_wayland_session_gets_the_command_instead() {
     page.click("Add action");
     page.click("Shorten");
     assert!(page.has(
-        "Shortcuts don't work in Wayland sessions. In your desktop's keyboard settings, add one \
-         that runs: clipt9n --action shorten"
+        "Shortcuts don't work in Wayland sessions. Add one in your desktop's keyboard settings \
+         instead. It uses the text you copied, not the selection. Command: \
+         clipt9n --action shorten"
     ));
+}
+
+/// A variable that isn't set is no key that could be kept.
+#[test]
+fn another_place_for_the_key_asks_for_it() {
+    let toml = format!(
+        "{OPENAI}[connection.api_key]\nsource = \"env\"\nenv_var = \"CLIPT9N_NOT_SET_ANYWHERE\"\n"
+    );
+    let mut page = page(&[(FILE, &toml)]);
+    page.click("OpenAI connection, sends to https://api.openai.com/v1, used by 1 action");
+    page.choose("Stored in", KeyStorage::Keychain.label());
+    assert!(page.has("Enter the key for api.openai.com."));
+    let hint = page
+        .input("Key")
+        .accesskit_node()
+        .data()
+        .placeholder()
+        .map(str::to_owned);
+    assert_eq!(hint.as_deref(), Some("sk-…"), "nothing to leave as it is");
+    assert!(!page.enabled("Save"));
+    page.fill("Key", "sk-new");
+    assert!(page.enabled("Save"));
 }

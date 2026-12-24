@@ -5,7 +5,7 @@
 //! `get_by_label` for presence probes (it panics rather than returning
 //! `Option` in kittest 0.31).
 
-use clipt9n::config::Config;
+use clipt9n::config::{hotkey_combo_display, Config};
 use clipt9n::ui::settings::{draw, KeyStorage, SettingsModel, SettingsOutcome, SettingsTab};
 use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::Harness;
@@ -152,7 +152,10 @@ fn hotkey_conflict_blocks_save_and_shows_the_reason() {
     assert!(
         label_exists(
             &harness,
-            "Conflict: Prompt and History both use Cmd+Option+T"
+            &format!(
+                "Conflict: Prompt window and History both use {}",
+                hotkey_combo_display("cmd", true, false, "T")
+            )
         ),
         "the conflict should be named, not just silently disable Save"
     );
@@ -174,7 +177,7 @@ fn unregisterable_key_is_named_and_blocks_save() {
     harness.run();
     assert!(label_exists(
         &harness,
-        "Prompt key \"F5\" is not a single letter A–Z"
+        "Prompt window key \"F5\" is not a single letter A–Z"
     ));
 
     harness.get_by_label("Save").click();

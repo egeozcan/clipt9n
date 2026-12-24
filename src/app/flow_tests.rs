@@ -1899,7 +1899,8 @@ fn the_hide_dialog_names_the_registered_shortcut() {
     let AppState::ConfirmingTrayHide { model } = &app.app_state else {
         panic!("{}", app.app_state.label());
     };
-    assert_eq!(model.hotkey_display.as_deref(), Some("Cmd+Option+K"));
+    let registered = crate::config::hotkey_combo_display("cmd", true, false, "K");
+    assert_eq!(model.hotkey_display, Some(registered));
 
     app.prompt_hotkey_id = None;
     app.selection_hotkey_id = Some(2);

@@ -488,13 +488,17 @@ mod tests {
     #[test]
     fn a_shortcut_of_config_toml_comes_first() {
         let cfg = Config::default();
+        let combo = |key: &str| crate::config::hotkey_combo_display("cmd", true, true, key);
         let list = list(&[("Mail and more", "Y"), ("b", "K"), ("c", "K")]);
         assert_eq!(
             refusals(&list, &taken("Y", "Y")),
             [
-                Some("Mail and more and History both use Cmd+Option+Shift+Y.".into()),
+                Some(format!(
+                    "Mail and more and History both use {}.",
+                    combo("Y")
+                )),
                 None,
-                Some("c and b both use Cmd+Option+Shift+K.".into()),
+                Some(format!("c and b both use {}.", combo("K"))),
             ]
         );
         let first = reconcile(&[], &list, &cfg, &taken("Y", "Y"));
@@ -502,11 +506,11 @@ mod tests {
 
         // Given up in Settings, but still registered for this run.
         assert_eq!(
-            refusals(&list, &taken("Y", "Z"))[0].as_deref(),
-            Some(
-                "Cmd+Option+Shift+Y is free after a restart. Until then this action works in the \
-                 picker only."
-            )
+            refusals(&list, &taken("Y", "Z"))[0],
+            Some(format!(
+                "{} is free after a restart. Until then this action works in the picker only.",
+                combo("Y")
+            ))
         );
         let later = reconcile(&first.add, &list, &cfg, &taken("Y", "Z"));
         assert!(later.add.is_empty() && later.drop.is_empty());

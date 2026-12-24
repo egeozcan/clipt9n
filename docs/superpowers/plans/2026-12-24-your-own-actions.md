@@ -171,7 +171,8 @@ A row is a button with an expanded state; one is open at a time. Fields:
 - **Move:** the buttons, or `Alt+↑/↓` on a row. Announced: `Kundenmail DE, position 3 of 10`.
 - **Delete** shows `Deleted Kundenmail DE.` with **Undo**, which takes the focus and works for every delete until the
   page is saved. The last remaining action can't be deleted.
-- **Restore standard actions** adds the missing ones of the eight at the end.
+- **Restore standard actions** adds the missing ones of the eight at the end. If Undo then brings back the same one, it
+  takes the place of the restored one; if that was changed meanwhile, both stay and the undone one is a copy.
 
 **Templates or actions?** *A template is the text around every action of a kind; an action says which language or which
 instruction.* Each is editable in one place only. Each action says `Uses the "Custom" base prompt.` with the link **Edit
@@ -197,7 +198,11 @@ Help text on Windows: `Ctrl+Alt is also AltGr, with or without Shift. On some ke
 | Given up on the Hotkeys page, but held until the restart | `Cmd+Option+Y is free after a restart. Until then this action works in the picker only.` |
 | The system refused it on Save | Settings stays open on this action, focus on Shortcut: `Saved. Cmd+Option+Shift+K is used by another app. This action works in the picker only.` |
 | The system refused it at the start | the same without `Saved.`, and the amber tray warning that exists for this |
-| Wayland | `Shortcuts don't work in Wayland sessions. In your desktop's keyboard settings, add one that runs: clipt9n --action kundenmail-de` |
+| Wayland | `Shortcuts don't work in Wayland sessions. Add one in your desktop's keyboard settings instead. It uses the text you copied, not the selection. Command: clipt9n --action kundenmail-de` |
+
+Fields and messages use the names of the keys on the system: outside macOS `Ctrl` and `Alt`, also on the Hotkeys page.
+There `Ctrl` is offered once; the files keep `cmd` or `ctrl`, whichever is in them, and a new one is `cmd`. The picker's
+shortcut is `Prompt window` everywhere.
 
 ### 2.4 Hotkeys page
 

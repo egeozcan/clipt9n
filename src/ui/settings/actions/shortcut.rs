@@ -5,13 +5,11 @@ use egui::{vec2, TextEdit};
 
 use super::{ActionsForm, Focus, Page};
 use crate::actions::{ActionHotkey, Does, Entry, Output};
-use crate::config::{Config, NativeCombo};
+use crate::config::{Config, Modifier, NativeCombo};
 use crate::hotkeys::{self, Refusal, Taken};
-use crate::ui::settings::{modifier_label, note, Form, SettingsModel};
+use crate::ui::settings::{modifier_label, note, option_checkbox, Form, SettingsModel};
 use crate::ui::theme::space;
 use crate::ui::widgets::{self, Tone};
-
-const MODIFIERS: [&str; 4] = ["cmd", "ctrl", "alt", "super"];
 
 impl ActionsForm {
     /// Open action `id` with the keyboard on its shortcut: Save worked,
@@ -34,23 +32,26 @@ impl ActionsForm {
 
     /// The first shortcut that has to change before Save, and its action.
     /// One that was invalid in the file already doesn't count.
-    pub(super) fn shortcut_problem(&self, cfg: &Config) -> Option<(u64, String)> {
-        let entries = self.list.rows.iter().zip(&self.keys);
-        let invalid = entries.filter_map(|(row, key)| {
+    pub(super) fn invalid_shortcut(&self, cfg: &Config) -> Option<(u64, String)> {
+        let mut entries = self.list.rows.iter().zip(&self.keys);
+        entries.find_map(|(row, key)| {
             let entry = row.ok()?;
             let why = entry.hotkey.as_ref()?.problem()?;
             let before = self.original.entry(&entry.id);
             (before.and_then(|b| b.hotkey.as_ref()) != entry.hotkey.as_ref())
                 .then(|| (*key, format!("{}: {why}", entry.display_name(cfg))))
-        });
+        })
+    }
+
+    /// Two shortcuts with the same keys.
+    pub(super) fn shortcut_conflict(&self, cfg: &Config) -> Option<(u64, String)> {
         let taken = Taken {
             live: Vec::new(),
             saved: cfg.hotkey.bindings(),
         };
-        let conflicts = hotkeys::wanted(&self.list, cfg, &taken)
+        hotkeys::wanted(&self.list, cfg, &taken)
             .into_iter()
-            .filter_map(|w| Some((self.keys[w.row], w.refusal?.message(&w.binding))));
-        invalid.chain(conflicts).next()
+            .find_map(|w| Some((self.keys[w.row], w.refusal?.message(&w.binding))))
     }
 
     /// Per row, why its shortcut does nothing.
@@ -93,8 +94,9 @@ fn help(form: &ActionsForm, cfg: &Config, row: usize) -> Option<String> {
         let list = form.candidate(cfg);
         let id = &list.rows[row].ok()?.id;
         return Some(format!(
-            "Shortcuts don't work in Wayland sessions. In your desktop's keyboard settings, add \
-             one that runs: clipt9n --action {id}"
+            "Shortcuts don't work in Wayland sessions. Add one in your desktop's keyboard \
+             settings instead. It uses the text you copied, not the selection. Command: \
+             clipt9n --action {id}"
         ));
     }
     if entry.hotkey.is_none() {
@@ -171,7 +173,7 @@ pub(super) fn draw(
             .horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = vec2(space::M, space::S);
                 let now = entry.hotkey.as_ref().map(|h| h.modifier.clone());
-                let shown = now.as_deref().map_or("None".into(), modifier_label);
+                let shown = now.as_deref().map_or("None", modifier_label);
                 let id = session.field_id(("action", key, "shortcut"));
                 let combo = egui::ComboBox::from_id_salt(id)
                     .selected_text(shown)
@@ -180,16 +182,17 @@ pub(super) fn draw(
                     if widgets::menu_item(ui, now.is_none(), "None") {
                         chosen = Some(None);
                     }
-                    for m in MODIFIERS {
-                        let selected = now.as_deref() == Some(m);
-                        if widgets::menu_item(ui, selected, modifier_label(m)) {
-                            chosen = Some(Some(m));
+                    for m in Modifier::choices() {
+                        let selected =
+                            now.as_deref().map(modifier_label) == Some(modifier_label(m));
+                        if widgets::menu_item(ui, selected, modifier_label(m)) && !selected {
+                            chosen = Some(Some(*m));
                         }
                     }
                 });
                 focused |= take_focus(Focus::Shortcut(key), &resp);
                 if let Some(hotkey) = &mut entry.hotkey {
-                    widgets::checkbox(ui, &mut hotkey.option, "Option");
+                    option_checkbox(ui, &hotkey.modifier, &mut hotkey.option);
                     widgets::checkbox(ui, &mut hotkey.shift, "Shift");
                     let mut shown = hotkey.key.clone();
                     let field = ui
