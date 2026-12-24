@@ -1076,8 +1076,11 @@ fn restore_code_blocks(source: &str, output: &str) -> String {
     let mut out = output.to_string();
     if wanted.len() == got.len() {
         for (from, to) in wanted.iter().zip(&got).rev() {
-            if from.is_labelled_code() && same_block(from, to) {
-                let block = &source[from.range.clone()];
+            let block = &source[from.range.clone()];
+            // The white space before the first one can be gone, and then the
+            // indentation says nothing.
+            let changed = block != &output[to.range.clone()];
+            if changed && from.is_labelled_code() && same_block(from, to) {
                 let block = reindent(block, from.indent(source), to.indent(output));
                 out.replace_range(to.range.clone(), &block);
             }
@@ -1660,6 +1663,11 @@ mod tests {
             // Renaming the new tag would not bring the closing one back.
             ("<b>Hi</b>", "<b>Hallo<strong x=1>"),
             ("<a x=1>Hi</a>", "<i x=1>Hallo<i x=1>"),
+            // An unchanged block, only without what was before it.
+            (
+                "  ```sh\n  ls\n  ```\nRun it.",
+                "```sh\n  ls\n  ```\nStarte es.",
+            ),
             // Two paragraphs are no line break.
             ("One<br>two", "<p>Eins</p><p>zwei</p>"),
             // The author's mistake is corrected.
