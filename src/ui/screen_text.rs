@@ -1,6 +1,7 @@
 //! What the picker shows of a text that was read from the screen, the
-//! message when there is none, and the small window while it is being read.
-//! Pure render layer: every effect is returned to the app.
+//! message when there is none, the small window while it is being read, and
+//! the editor for the text. Pure render layer: every effect is returned to
+//! the app.
 
 use std::time::Duration;
 
@@ -17,6 +18,8 @@ use crate::ui::widgets::{self, Icon, Kind};
 
 /// The command that starts it, as in the tray menu.
 pub const START: &str = "Translate from screen…";
+/// The button in the source card, and the title of its window.
+pub const EDIT: &str = "Edit text";
 
 const MORE_LINE: f32 = 16.0;
 const NOTE_LINE: f32 = 16.0;
@@ -286,4 +289,73 @@ pub fn draw_reading(ui: &mut Ui, elapsed: Duration, reduced_motion: bool) -> boo
             reduced_motion,
         },
     )
+}
+
+// -------------------------------------------------------------------- editor
+
+/// The screen text while the user corrects it.
+#[derive(Debug, Clone, Default)]
+pub struct SourceEditModel {
+    /// Keys the field, so that Undo can't bring back an earlier text.
+    pub session: widgets::EditorSession,
+    pub text: String,
+    /// Set on entry: the field takes the keyboard once.
+    pub focus: bool,
+}
+
+/// Draw the editor. Returns whether Done was clicked; Esc and Cmd+Enter are
+/// handled by the app.
+pub fn draw_editor(ui: &mut Ui, model: &mut SourceEditModel) -> bool {
+    let mut done = false;
+    widgets::transient_window(ui, |ui| {
+        widgets::header(ui, EDIT, None, |_| {});
+        widgets::with_footer(
+            ui,
+            &[("Esc", "keep and go back")],
+            |ui| {
+                let area = ui.max_rect().shrink2(vec2(space::L, space::M));
+                let mut ui = ui.new_child(UiBuilder::new().max_rect(area));
+                editor_field(&mut ui, model);
+            },
+            |ui| done = widgets::button(ui, Kind::Primary, "Done", None).clicked(),
+        );
+    });
+    done
+}
+
+fn editor_field(ui: &mut Ui, model: &mut SourceEditModel) {
+    // The field is as high as its rows: enough of them to fill the window.
+    let font = FontId::proportional(size::BODY);
+    let row = ui.fonts_mut(|f| f.row_height(&font));
+    let margin = egui::Margin::symmetric(10, 8);
+    let room = ui.available_height() - margin.sum().y;
+    let rows = (room / row).floor().max(1.0) as usize;
+    egui::ScrollArea::vertical()
+        .id_salt(model.session.field_id("scroll"))
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            let field = ui.add(
+                egui::TextEdit::multiline(&mut model.text)
+                    .id(model.session.field_id("text"))
+                    .font(font)
+                    .desired_rows(rows)
+                    .margin(margin)
+                    .desired_width(f32::INFINITY),
+            );
+            field.widget_info(|| {
+                WidgetInfo::labeled(
+                    egui::Role::MultilineTextInput,
+                    true,
+                    "Text read from the screen",
+                )
+            });
+            if std::mem::take(&mut model.focus) {
+                // Reading starts at the top.
+                field.request_focus();
+                let mut state = egui::TextEdit::load_state(ui.ctx(), field.id).unwrap_or_default();
+                let start = egui::text::CCursorRange::one(egui::text::CCursor::new(0));
+                state.cursor.set_char_range(Some(start));
+                state.store(ui.ctx(), field.id);
+            }
+        });
 }

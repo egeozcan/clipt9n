@@ -26,6 +26,8 @@ use crate::screen_text::{
     ScreenText, ScreenTextError, Stage,
 };
 use crate::ui::prompt::{PromptModel, SourceKind};
+use crate::ui::screen_text::{draw_editor, SourceEditModel};
+use crate::ui::widgets;
 
 /// Most texts are read before this; a window that only flashes helps nobody.
 pub(super) const PROGRESS_AFTER: Duration = Duration::from_millis(800);
@@ -479,6 +481,53 @@ impl super::ClipApp {
     }
 
     // ------------------------------------------------------------------
+    // Editing the text
+    // ------------------------------------------------------------------
+
+    /// **Edit text**: all of the text, to read and to correct it.
+    pub(super) fn edit_screen_text(&mut self) {
+        self.app_state = AppState::EditingSource {
+            model: SourceEditModel {
+                text: self.prompt_model.clipboard_text.clone(),
+                focus: true,
+                ..Default::default()
+            },
+        };
+    }
+
+    pub(super) fn update_editing_source(&mut self, ui: &mut egui::Ui, mut model: SourceEditModel) {
+        let ctx = &ui.ctx().clone();
+        // Before the field, which would make a new line of it.
+        let key =
+            ctx.input(|i| i.key_pressed(egui::Key::Escape)) || widgets::take_command_enter(ctx);
+        // Drawn first: what was typed in the same pass belongs to the text.
+        let done = draw_editor(ui, &mut model) || key;
+        self.app_state = AppState::EditingSource { model };
+        if done && self.execute(ctx) {
+            self.keep_edited_text(ctx);
+        }
+    }
+
+    /// Back to the picker. Every way out of the editor keeps what was typed.
+    fn keep_edited_text(&mut self, ctx: &egui::Context) {
+        let AppState::EditingSource { model } =
+            std::mem::replace(&mut self.app_state, AppState::Showing)
+        else {
+            return;
+        };
+        if model.text.trim().is_empty() {
+            // Nothing is left that could be sent or lost: the empty picker.
+            self.prompt_model.clipboard_text.clear();
+            self.prompt_model.source_note = None;
+            self.prompt_model.source_edited = false;
+        } else if model.text != self.prompt_model.clipboard_text {
+            self.prompt_model.clipboard_text = model.text;
+            self.prompt_model.source_edited = true;
+        }
+        self.show_window_with_current_prompt_text(ctx);
+    }
+
+    // ------------------------------------------------------------------
     // Other commands while a screen text is open
     // ------------------------------------------------------------------
 
@@ -513,6 +562,7 @@ impl super::ClipApp {
         self.prompt_model.source_kind == SourceKind::Screen
             && match &self.app_state {
                 AppState::EnteringCustom { .. }
+                | AppState::EditingSource { .. }
                 | AppState::ConfirmingSize {
                     custom_draft: Some(_),
                     ..
@@ -589,6 +639,8 @@ impl super::ClipApp {
     pub(super) fn close_screen_view(&mut self, ctx: &egui::Context) -> bool {
         if matches!(self.app_state, AppState::ReadingScreen { .. }) {
             self.cancel_screen_read(ctx);
+        } else if matches!(self.app_state, AppState::EditingSource { .. }) {
+            self.keep_edited_text(ctx);
         } else if self.screen_source_rests() {
             self.dismiss_to_idle(ctx);
         } else {

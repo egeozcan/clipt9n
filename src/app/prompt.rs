@@ -279,7 +279,13 @@ impl super::ClipApp {
         } else {
             None
         };
-        let held_label = self.held_button_label();
+        // The way to held work doesn't come back here, and an edited text
+        // would be gone. The next picker has it again.
+        let held_label = if self.prompt_model.source_edited {
+            None
+        } else {
+            self.held_button_label()
+        };
         let mut focused_slot = None;
         let click = prompt::draw_with_held(
             ui,
@@ -339,6 +345,7 @@ impl super::ClipApp {
                 self.app_state = AppState::Showing;
                 self.on_screen_action(ctx, action);
             }
+            Some(prompt::PromptOutcome::EditSource) => self.edit_screen_text(),
             Some(prompt::PromptOutcome::SetReview(on)) => {
                 self.prompt_model.review = on;
                 self.app_state = AppState::Showing;

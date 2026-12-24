@@ -111,6 +111,8 @@ pub enum PromptOutcome {
     UseClipboard,
     /// A button about reading text from the screen.
     Screen(ScreenAction),
+    /// **Edit text** in the card of a screen text.
+    EditSource,
 }
 
 /// Static slot definitions.
@@ -236,6 +238,8 @@ pub mod metrics {
     /// Source card: padding, meta row, gap, preview line.
     pub const CARD_PAD: f32 = 10.0;
     pub const CARD_META: f32 = 20.0;
+    /// The same with the Edit text button in it.
+    pub const CARD_META_EDIT: f32 = 24.0;
     pub const CARD_META_GAP: f32 = 4.0;
     pub const PREVIEW_LINE: f32 = 18.0;
     /// Glossary line.
@@ -435,6 +439,15 @@ fn dest_height(
     (h, stacked)
 }
 
+/// Height of the first row of the source card.
+fn card_meta(editable: bool) -> f32 {
+    if editable {
+        m::CARD_META_EDIT
+    } else {
+        m::CARD_META
+    }
+}
+
 fn plan(ctx: &egui::Context, cfg: &Config, model: &PromptModel, level: Compression) -> Plan {
     let inner_w = picker_width(cfg) - 2.0 * m::PAD_X;
     let max_preview = if level >= Compression::OnePreviewLine {
@@ -462,7 +475,7 @@ fn plan(ctx: &egui::Context, cfg: &Config, model: &PromptModel, level: Compressi
         0
     };
     let card = 2.0 * m::CARD_PAD
-        + m::CARD_META
+        + card_meta(screen.is_some())
         + if let Some(rows) = &screen {
             m::CARD_META_GAP + rows.height()
         } else if preview_lines > 0 {
@@ -738,7 +751,7 @@ fn draw_full(
                     .layout(Layout::top_down(Align::Min)),
             );
             ui.spacing_mut().item_spacing = vec2(space::S, 0.0);
-            source_card(&mut ui, cfg, model, &plan);
+            source_card(&mut ui, cfg, model, &plan, out);
             ui.add_space(m::GAP);
             if plan.glossary_line {
                 glossary_line(&mut ui, &model.glossary_hits);
@@ -771,7 +784,13 @@ fn elided(
     ui.painter().layout_job(job)
 }
 
-fn source_card(ui: &mut Ui, cfg: &Config, model: &PromptModel, plan: &Plan) {
+fn source_card(
+    ui: &mut Ui,
+    cfg: &Config,
+    model: &PromptModel,
+    plan: &Plan,
+    out: &mut Option<PromptOutcome>,
+) {
     let p = theme::palette(ui);
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), plan.card), Sense::hover());
     ui.painter().rect(
@@ -782,7 +801,8 @@ fn source_card(ui: &mut Ui, cfg: &Config, model: &PromptModel, plan: &Plan) {
         StrokeKind::Inside,
     );
     let inner = rect.shrink(m::CARD_PAD);
-    let meta = Rect::from_min_size(inner.min, vec2(inner.width(), m::CARD_META));
+    let meta_size = vec2(inner.width(), card_meta(plan.screen.is_some()));
+    let meta = Rect::from_min_size(inner.min, meta_size);
     // Meta row: kind · language · count … warnings.
     let mut row = ui.new_child(
         UiBuilder::new()
@@ -801,17 +821,27 @@ fn source_card(ui: &mut Ui, cfg: &Config, model: &PromptModel, plan: &Plan) {
     row.add(
         egui::Label::new(text::caption(format!("{chars} chars")).color(p.ink_3)).selectable(false),
     );
+    let fits = |row: &Ui, pill: &str| widgets::pill_width(row, pill) <= row.available_width();
     row.with_layout(Layout::right_to_left(Align::Center), |row| {
+        if plan.screen.is_some()
+            && widgets::pill_button(row, Tone::Neutral, screen_text::EDIT).clicked()
+        {
+            *out = Some(PromptOutcome::EditSource);
+        }
         if should_warn_large_paste(&model.clipboard_text, cfg) {
-            widgets::pill(row, Tone::Warn, "Large — you'll confirm first");
+            const LARGE: &str = "Large — you'll confirm first";
+            if fits(row, LARGE) {
+                widgets::pill(row, Tone::Warn, LARGE);
+            } else {
+                widgets::pill(row, Tone::Warn, "Large").on_hover_text(LARGE);
+            }
         }
         if !model.glossary_hits.is_empty() && !plan.glossary_line {
-            widgets::pill(
-                row,
-                Tone::Neutral,
-                &format!("Glossary {}", model.glossary_hits.len()),
-            )
-            .on_hover_text(glossary_summary(&model.glossary_hits));
+            let label = format!("Glossary {}", model.glossary_hits.len());
+            if fits(row, &label) {
+                widgets::pill(row, Tone::Neutral, &label)
+                    .on_hover_text(glossary_summary(&model.glossary_hits));
+            }
         }
     });
     let top = meta.bottom() + m::CARD_META_GAP;

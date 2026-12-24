@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use super::channels::HotkeyAction;
-use super::flow_tests::{frame, frame_focus, held_kinds, key_event, native_close, new_app};
+use super::flow_tests::{frame, frame_focus, held_kinds, key_event, native_close, new_app, tab_to};
 use super::held::{blur_action, BlurAction, ClipboardMark, HeldKind, HeldWork};
 use super::screen::{ReadPhase, ReadStep, ScreenState, PROGRESS_AFTER};
 use super::test_support::{FakeDesktop, FakeReader, FakeScreen};
@@ -168,6 +168,23 @@ impl Test {
         };
         self.app.screen.tx.send((gen, step)).unwrap();
         self.app.follow_screen_read(&ctx(BEHIND), now);
+    }
+
+    /// The names of everything in the window.
+    fn labels(&mut self) -> Vec<String> {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut labels = Vec::new();
+        for _ in 0..3 {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| self.app.render(ui));
+            out.textures_delta.clear();
+            let nodes = out.platform_output.accesskit_update.unwrap().nodes;
+            labels = nodes
+                .iter()
+                .filter_map(|(_, n)| n.label().map(str::to_string))
+                .collect();
+        }
+        labels
     }
 
     fn copy(&self, text: &str) {
@@ -657,22 +674,12 @@ fn closing_the_window_closes_an_unedited_text_only() {
 #[test]
 fn a_large_text_asks_and_says_what_it_is() {
     let mut t = Test::with_size_question();
-    let ctx = egui::Context::default();
-    ctx.enable_accesskit();
-    let mut labels = Vec::new();
-    for _ in 0..3 {
-        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| t.app.render(ui));
-        out.textures_delta.clear();
-        let nodes = out.platform_output.accesskit_update.unwrap().nodes;
-        labels = nodes
-            .iter()
-            .filter_map(|(_, n)| n.label().map(str::to_string))
-            .collect();
-    }
+    let labels = t.labels();
     let chars = TEXT.chars().count();
     let expected = format!("Large screen text — {chars} characters");
     assert!(labels.contains(&expected), "{labels:?}");
-    t.app.apply_size_confirm(&ctx, SizeConfirmOutcome::Confirm);
+    t.app
+        .apply_size_confirm(&ctx(IN_FRONT), SizeConfirmOutcome::Confirm);
     assert_eq!(t.sent(), TEXT);
 }
 
@@ -882,12 +889,193 @@ fn with_the_focus_in_our_window_there_is_no_selection_to_take() {
     }
 }
 
+// ---------------------------------------------------------------------
+// Editing the text
+// ---------------------------------------------------------------------
+
+impl Test {
+    /// The editor, opened with the keyboard.
+    fn with_editor() -> Self {
+        let mut t = Self::with_text(TEXT);
+        frame(&mut t.app, &t.window, vec![]);
+        tab_to(&mut t.app, &t.window, "Edit text");
+        t.press(egui::Key::Enter);
+        assert_eq!(t.state(), "editing_source");
+        // The field takes the keyboard.
+        frame(&mut t.app, &t.window, vec![]);
+        t
+    }
+
+    fn type_text(&mut self, text: &str) {
+        frame(
+            &mut self.app,
+            &self.window,
+            vec![egui::Event::Text(text.into())],
+        );
+    }
+}
+
+#[test]
+fn every_way_out_of_the_editor_keeps_the_text() {
+    type Leave = fn(&mut Test);
+    let ways: [(&str, Leave); 4] = [
+        ("Esc", |t| t.press(egui::Key::Escape)),
+        ("Cmd+Enter", |t| {
+            for pressed in [true, false] {
+                let enter = key_event(egui::Key::Enter, pressed, egui::Modifiers::COMMAND);
+                frame(&mut t.app, &t.window, vec![enter]);
+            }
+        }),
+        ("Done", |t| {
+            tab_to(&mut t.app, &t.window, "Done");
+            t.press(egui::Key::Enter);
+        }),
+        ("closing the window", |t| {
+            native_close(&mut t.app, &egui::Context::default());
+        }),
+    ];
+    let edited = format!("Achtung: {TEXT}");
+    for (name, leave) in ways {
+        let mut t = Test::with_editor();
+        // Typing starts at the beginning of the text.
+        t.type_text("Achtung: ");
+        leave(&mut t);
+        t.assert_text(&edited);
+        assert!(t.app.prompt_model.source_edited, "{name}");
+        t.press(egui::Key::Num1);
+        assert_eq!(t.sent(), edited, "{name}");
+    }
+}
+
+#[test]
+fn shift_tab_leads_back_to_the_button() {
+    let mut t = Test::with_text(TEXT);
+    frame(&mut t.app, &t.window, vec![]);
+    let shift = egui::Modifiers::SHIFT;
+    let mut focused = |events| frame_focus(&mut t.app, &t.window, events);
+    // As with a real keyboard: Shift goes down first and up last, and each
+    // of it is a pass of its own.
+    let mut names = Vec::new();
+    for _ in 0..2 {
+        focused(vec![egui::Event::ModifiersChanged(shift)]);
+        focused(vec![key_event(egui::Key::Tab, true, shift)]);
+        focused(vec![key_event(egui::Key::Tab, false, shift)]);
+        focused(vec![egui::Event::ModifiersChanged(egui::Modifiers::NONE)]);
+        names.push(focused(vec![]).unwrap_or_default());
+    }
+    assert_eq!(names, ["Review before copying", "Edit text"]);
+}
+
+#[test]
+fn letters_and_digits_in_the_editor_are_text() {
+    let mut t = Test::with_editor();
+    for (key, text) in [(egui::Key::Num1, "1"), (egui::Key::Enter, "\n")] {
+        let press = key_event(key, true, egui::Modifiers::NONE);
+        let mut events = vec![press];
+        if key != egui::Key::Enter {
+            events.push(egui::Event::Text(text.into()));
+        }
+        frame(&mut t.app, &t.window, events);
+        let release = key_event(key, false, egui::Modifiers::NONE);
+        frame(&mut t.app, &t.window, vec![release]);
+    }
+    assert_eq!(t.state(), "editing_source");
+    t.press(egui::Key::Escape);
+    t.assert_text(&format!("1\n{TEXT}"));
+}
+
+#[test]
+fn a_look_into_the_editor_is_no_edit() {
+    let mut t = Test::with_editor();
+    t.press(egui::Key::Escape);
+    t.assert_text(TEXT);
+    assert!(!t.app.prompt_model.source_edited);
+    assert!(t.app.screen_source_rests());
+    // What was typed and taken back is none either.
+    let mut t = Test::with_editor();
+    t.type_text("x");
+    t.press(egui::Key::Backspace);
+    t.press(egui::Key::Escape);
+    t.assert_text(TEXT);
+    assert!(!t.app.prompt_model.source_edited);
+}
+
+#[test]
+fn language_and_glossary_follow_the_edited_text() {
+    let mut t = Test::with_text(TEXT);
+    assert_eq!(t.app.prompt_model.detected_lang.as_deref(), Some("de"));
+    t.app.edit_screen_text();
+    let AppState::EditingSource { model } = &mut t.app.app_state else {
+        panic!();
+    };
+    model.text = "The lift is out of order today. Please use the stairs instead.".into();
+    t.press(egui::Key::Escape);
+    assert_eq!(t.app.prompt_model.detected_lang.as_deref(), Some("en"));
+}
+
+#[test]
+fn a_text_that_was_deleted_leaves_the_empty_picker() {
+    let mut t = Test::with_text(TEXT);
+    t.app.prompt_model.source_edited = true;
+    t.app.prompt_model.source_note = Some("Some text may be missing.".into());
+    t.app.edit_screen_text();
+    let AppState::EditingSource { model } = &mut t.app.app_state else {
+        panic!();
+    };
+    model.text = " \n".into();
+    t.press(egui::Key::Escape);
+    t.assert_text("");
+    assert!(!t.app.prompt_model.is_armed());
+    assert_eq!(t.app.prompt_model.source_note, None);
+    // Its button starts a new selection.
+    t.next(Ok(read_of("another text")));
+    t.app.on_screen_action(&ctx(IN_FRONT), ScreenAction::Start);
+    t.wait();
+    t.assert_text("another text");
+}
+
+#[test]
+fn the_editor_stays_open_behind_other_windows() {
+    let mut t = Test::with_editor();
+    t.type_text("Achtung: ");
+    t.blur();
+    assert_eq!(t.state(), "editing_source");
+    assert_eq!(t.app.last_sent_on_top, Some(false));
+    // Nor does a new selection take its place.
+    t.app.translate_from_screen(&ctx(BEHIND), true);
+    assert_eq!(t.state(), "editing_source");
+    assert_eq!(t.requests(), 1);
+}
+
+#[test]
+fn an_edited_text_is_not_lost_to_held_work() {
+    let mut t = Test::with_text(TEXT);
+    let held = HeldWork {
+        id: 1,
+        job: super::flow_tests::job("something else", false),
+        kind: HeldKind::Result {
+            text: "done".into(),
+            reason: None,
+        },
+    };
+    t.app.hold(held);
+    let label = t.app.held_button_label().unwrap();
+    assert!(t.labels().contains(&label));
+    t.app.prompt_model.source_edited = true;
+    assert!(!t.labels().contains(&label));
+    // The tray's way there is closed by the guard.
+    t.app.dispatch_open_held(&ctx(BEHIND));
+    t.assert_text(TEXT);
+}
+
 /// Everything the user can have typed for a screen text.
 fn typed() -> Vec<Test> {
     let mut edited = Test::with_text(TEXT);
     edited.app.prompt_model.source_edited = true;
     let mut edited_question = Test::with_size_question();
     edited_question.app.prompt_model.source_edited = true;
+    let mut editor = Test::with_text(TEXT);
+    editor.app.edit_screen_text();
     let custom = || {
         let mut t = Test::with_text(TEXT);
         t.app.dispatch(&ctx(IN_FRONT), 8);
@@ -907,7 +1095,7 @@ fn typed() -> Vec<Test> {
         .app
         .submit_job(&ctx(IN_FRONT), job, Some(model), None);
     assert_eq!(draft_question.state(), "confirming_size");
-    vec![edited, edited_question, custom(), draft_question]
+    vec![edited, edited_question, editor, custom(), draft_question]
 }
 
 #[test]
@@ -923,11 +1111,13 @@ fn what_the_user_typed_comes_to_the_front_of_every_shortcut() {
             HotkeyAction::Replace,
             HotkeyAction::History,
         ] {
-            t.app.has_been_focused = true;
-            t.app.on_hotkey(&ctx(BEHIND), action);
-            assert_eq!(format!("{:?}", t.app.app_state), state, "{action:?}");
-            assert_eq!(t.app.prompt_model.clipboard_text, TEXT);
-            assert_eq!(t.app.last_sent_visible, Some(true));
+            for place in [BEHIND, IN_FRONT] {
+                t.app.has_been_focused = true;
+                t.app.on_hotkey(&ctx(place), action);
+                assert_eq!(format!("{:?}", t.app.app_state), state, "{action:?}");
+                assert_eq!(t.app.prompt_model.clipboard_text, TEXT);
+                assert_eq!(t.app.last_sent_visible, Some(true));
+            }
         }
         assert_eq!(t.desktop.lock().unwrap().restores, 0, "nothing captured");
         assert!(t.app.guard_open_work(&ctx(BEHIND), "test"));

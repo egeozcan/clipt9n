@@ -237,6 +237,7 @@ pub(super) fn blur_action(state: &AppState, source: SourceKind) -> BlurAction {
         | AppState::ShowingTemplates { .. }
         | AppState::ShowingHistory { .. }
         | AppState::ReadingScreen { .. }
+        | AppState::EditingSource { .. }
         | AppState::EnteringCustom { .. }
         | AppState::ConfirmingSize {
             custom_draft: Some(_),
@@ -272,6 +273,7 @@ fn floats_only_when_focused(state: &AppState, source: SourceKind) -> bool {
     match state {
         AppState::EnteringCustom { .. }
         | AppState::ReadingScreen { .. }
+        | AppState::EditingSource { .. }
         | AppState::ConfirmingSize {
             custom_draft: Some(_),
             ..

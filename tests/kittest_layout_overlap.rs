@@ -341,6 +341,14 @@ fn screen_text_views_never_overlap() {
             });
         }
     }
+    let mut model = ui::screen_text::SourceEditModel {
+        text: "Der Aufzug ist heute außer Betrieb.\n".repeat(40),
+        focus: true,
+        ..Default::default()
+    };
+    check_view("edit text", ui::custom_prompt::SIZE.y, move |ui| {
+        let _ = ui::screen_text::draw_editor(ui, &mut model);
+    });
     check_view("reading", 176.0, move |ui| {
         let _ = ui::screen_text::draw_reading(ui, Duration::from_secs(3), true);
     });

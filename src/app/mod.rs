@@ -131,6 +131,10 @@ enum AppState {
         /// Our window had the focus, so it has to be given back.
         had_focus: bool,
     },
+    /// The screen text in the picker is being corrected.
+    EditingSource {
+        model: crate::ui::screen_text::SourceEditModel,
+    },
     /// Held work list. `from_picker`: Back returns to the picker session.
     ShowingHeld { expanded: bool, from_picker: bool },
     /// "Quit and discard …?" — asked once when held work exists.
@@ -212,6 +216,7 @@ impl AppState {
             AppState::ShowingProblem { .. } => "showing_problem",
             AppState::ShowingHeld { .. } => "showing_held",
             AppState::ReadingScreen { .. } => "reading_screen",
+            AppState::EditingSource { .. } => "editing_source",
             AppState::ConfirmingQuit { .. } => "confirming_quit",
         }
     }
@@ -880,8 +885,9 @@ impl eframe::App for ClipApp {
         // `request_repaint()` after sending (hotkeys via
         // `install_hotkey_handler`, tray menu via `tray.rs`, translation
         // outcomes via `translation.rs`, screen texts via `screen.rs`, setup
-        // checks and SIGHUP reloads via `repaint_ctx`). Add a wake alongside any new producer rather
-        // than reinstating a poll — see `repaint_ctx`.
+        // checks and SIGHUP reloads via `repaint_ctx`). Add a wake alongside
+        // any new producer rather than reinstating a poll — see
+        // `repaint_ctx`.
         self.settle_history_delete(std::time::Instant::now());
         // Every native close is decided here first — this also runs while
         // the window is hidden or occluded, when no UI pass would.
@@ -1058,6 +1064,7 @@ impl ClipApp {
                 self.app_state = state;
                 self.update_reading_screen(ui);
             }
+            AppState::EditingSource { model } => self.update_editing_source(ui, model),
             AppState::ConfirmingQuit { model } => self.update_confirming_quit(ui, model),
             AppState::ConfirmingTrayHide { model } => {
                 self.update_confirming_tray_hide(ui, model);

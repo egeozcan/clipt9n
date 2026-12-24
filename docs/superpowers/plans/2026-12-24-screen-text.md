@@ -190,7 +190,9 @@ Cancelling the selection is silent and leaves focus where it was. If a picker wi
 - **Edit text** (button in the source card, reached with Tab) opens the whole text in an editor, so all of it can be read
   and recognition mistakes can be fixed. **Done**, Esc and Cmd/Ctrl+Enter all keep the edits and return to the picker.
   Hint line: `Esc  keep and go back`. There is no letter key for it: letters start the search when there are more than nine
-  actions, and a held letter would type into the text.
+  actions, and a held letter would type into the text. If nothing is left of the text, the empty picker opens.
+- While the text is edited, the picker doesn't show the way to held work (`Held (2)`): it doesn't lead back, and the edits
+  would be gone. The next picker has it again.
 - After an edit, **Translate from screen…** brings the picker to the front instead of starting a new selection. Without an
   edit the old text is replaced only when the new reading has succeeded.
 - Choosing the area needs a pointer. Everything before and after it works from the keyboard, and every new button,
@@ -349,7 +351,7 @@ gains `EditSource` and `Screen(ScreenAction)` with `ScreenAction { Start, AllowA
 ```rust
 AppState::ReadingScreen { gen: u64, phase: ReadPhase, visible: bool, back_to_picker: bool, had_focus: bool }
 enum ReadPhase { Selecting, Reading { since: Instant, mark: ClipboardMark } }
-AppState::EditingSource { model: SourceEditModel }
+AppState::EditingSource { model: SourceEditModel }     // the text, the id of its field, "focus it once"
 ```
 
 | Event | From | Result |
@@ -726,22 +728,8 @@ use the new form. `blur_action(Showing)` for a clipboard text stays `Dismiss`.
 
 1. **Pure core:** `screen_text::{picture, layout, languages, read}`, types, messages, page fixtures.
 
-   A Python prototype produced the numbers of §2. It is the reference where the text above leaves something open. It lies in a
-   **temporary** folder, so copy the pages into the fixtures first:
-
-   | In `/tmp/claude-0/s/780867765784/scratchpad/plan-f2/y/` | For |
-   |---|---|
-   | `lay.py` | `layout.rs`, §5.8 (its input types and word joining are in `../x/layout.py`) |
-   | `pipe.py`: `local`, `labels`, `add`; `rules.py`: `prepare`, `tess`, `clean` | `picture.rs`, the Tesseract call |
-   | `glyph.py`: `unread` | `picture.rs` |
-   | `final.py`: `read`, `frame` | `read.rs`, §5.4 |
-   | `r3run.py`, `metric.py`, `r3btn.py`, `r3shift.py` | measures all pages, the buttons and the shifted crops again, first rule beside the new one; needs Pillow, numpy, scipy (`PYTHONPATH=./pylib`) |
-   | `mkpages.py` → `h2/`, `mk4.py` → `h4/`, `mk3.py` → `h3/` | the author's 12 and 8 pages; icons, charts and photos (not a fixture) |
-
-   | In `/tmp/claude-0/s/780867765784/scratchpad/review-f5/` | For |
-   |---|---|
-   | `h/`, `r2/h/` with `r2/truth.json`, `r2/s/h/` | the reviewer's 22 and 21 pages (one of them Korean) and the other foreign scripts |
-   | `wl/` | the app's language detector as a command, called by `final.py` |
+   A Python prototype produced the numbers of §2 and was the reference for everything the text above leaves open. It isn't
+   part of the repository. The pages it was measured with that can be published are in `tests/fixtures/screen/pages`.
 2. **App and UI with a fake reader:** states, blur, picker changes, problems, progress window, size question, flow and kittest tests.
 3. **Linux:** `ScratchPicture`, `run_tool`, tools, Tesseract, tray item, end-to-end and load tests in `screen-text-linux`. First,
    because it can be run for real here and proves the whole path. Until steps 4 and 5 land, the other systems have a reader

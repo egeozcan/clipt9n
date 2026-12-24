@@ -129,6 +129,14 @@ fn screen_text_shots(mctx: &egui::Context) {
     shoot("20b_screen_text_note", noted.clone(), None);
     shoot("20c_screen_text_480", noted.clone(), Some(480.0));
     shoot("20d_screen_text_170", noted, Some(170.0));
+    let large = PromptModel {
+        glossary_hits: vec![ui::prompt::GlossaryHit {
+            source: "Aufzug".into(),
+            target: "lift".into(),
+        }],
+        ..screen(&long.join("\n").repeat(20))
+    };
+    shoot("20g_screen_text_large_480", large, Some(480.0));
     shoot("20e_screen_empty_picker", PromptModel::default(), None);
     shoot(
         "20f_screen_no_selection",
@@ -190,6 +198,21 @@ fn screen_text_shots(mctx: &egui::Context) {
             ..Default::default()
         };
         shoot(&format!("21_screen_problem_{name}"), model, None);
+    }
+    let edit = |text: String| ui::screen_text::SourceEditModel {
+        text,
+        focus: true,
+        ..Default::default()
+    };
+    for (name, text) in [("short", short.to_string()), ("long", long.join("\n\n"))] {
+        let mut model = edit(text);
+        shoot_themed(
+            &format!("23_screen_edit_{name}"),
+            ui::custom_prompt::SIZE,
+            move |ui| {
+                let _ = ui::screen_text::draw_editor(ui, &mut model);
+            },
+        );
     }
     shoot_themed("22_screen_reading", Vec2::new(520.0, 176.0), |ui| {
         let _ = ui::screen_text::draw_reading(ui, Duration::from_millis(1400), true);

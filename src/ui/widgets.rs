@@ -1079,6 +1079,12 @@ fn tone_colors(p: &Palette, tone: Tone) -> (Color32, Color32) {
     }
 }
 
+/// Width of a [`pill`].
+pub fn pill_width(ui: &Ui, label: &str) -> f32 {
+    let font = theme::strong_font(ui.ctx(), size::CAPTION);
+    layout(ui, label, font, Color32::PLACEHOLDER).size().x + 2.0 * space::S + 2.0
+}
+
 /// Small rounded status label.
 pub fn pill(ui: &mut Ui, tone: Tone, label: &str) -> Response {
     let p = theme::palette(ui);

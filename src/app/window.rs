@@ -367,7 +367,9 @@ impl super::ClipApp {
                 &self.cfg,
                 &self.prompt_model,
             )),
-            AppState::EnteringCustom { .. } => Want::Transient(CUSTOM_SIZE),
+            AppState::EnteringCustom { .. } | AppState::EditingSource { .. } => {
+                Want::Transient(CUSTOM_SIZE)
+            }
             AppState::ConfirmingSize { job, retry_of, .. } => {
                 let base = if super::prompt::retry_origin_change(job, retry_of.as_deref()).is_some()
                 {
@@ -492,7 +494,7 @@ impl super::ClipApp {
     /// routed through the state's safe dismissal — an editor's Esc path
     /// (a dirty form asks first; see [`Self::take_native_close`]), Review
     /// / Problem → Later (held), a picker or modal → dismissed, a running
-    /// job → hidden, Custom → kept. Only a close sent by a confirmed Quit
+    /// job → hidden, Custom → kept, the editor of a screen text → its picker. Only a close sent by a confirmed Quit
     /// (`quit_now`) passes through.
     pub(super) fn intercept_native_close(&mut self, ctx: &egui::Context) {
         if self.quitting || !ctx.input(|i| i.viewport().close_requested()) {

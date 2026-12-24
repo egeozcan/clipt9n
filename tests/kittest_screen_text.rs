@@ -236,6 +236,95 @@ fn the_empty_picker_offers_it() {
 }
 
 #[test]
+fn the_text_can_be_edited_from_its_card() {
+    let (mut h, clicked) = picker(Config::default(), screen_model(&text_of(20)), None);
+    h.get(by().role(Role::Button).label("Edit text")).click();
+    h.run();
+    assert_eq!(*clicked.lock().unwrap(), Some(PromptOutcome::EditSource));
+    // The clipboard is edited where it comes from.
+    let clipboard = PromptModel {
+        source_kind: SourceKind::Clipboard,
+        ..screen_model(&text_of(20))
+    };
+    let (h, _) = picker(Config::default(), clipboard, None);
+    assert!(!has(&h, "Edit text"));
+}
+
+/// The first row of the card can hold a language, a count, two warnings and
+/// a button. What has no room is left out or shortened.
+#[test]
+fn the_first_row_of_the_card_has_room_for_all_it_shows() {
+    let hit = clipt9n::ui::prompt::GlossaryHit {
+        source: "Zeile".into(),
+        target: "line".into(),
+    };
+    let model = PromptModel {
+        detected_lang: Some("de".into()),
+        glossary_hits: vec![hit],
+        ..screen_model(&text_of(1_200))
+    };
+    let mut wide = Config::default();
+    wide.ui.density = "normal".into();
+    let mut narrow = Config::default();
+    narrow.ui.density = "compact".into();
+    for (cfg, height) in [(&wide, 480.0), (&wide, 700.0), (&narrow, 480.0)] {
+        let (h, _) = picker(cfg.clone(), model.clone(), Some(height));
+        let button = h.get(by().role(Role::Button).label("Edit text")).rect();
+        let name = |n: &egui_kittest::Node<'_>| {
+            let node = n.accesskit_node();
+            node.label().or(node.value()).unwrap_or_default()
+        };
+        let mut row: Vec<_> = h
+            .get_all(by().predicate(|n| n.label().is_some() || n.value().is_some()))
+            .filter(|n| n.rect().height() < 30.0)
+            .filter(|n| button.y_range().contains(n.rect().center().y))
+            .map(|n| (n.rect(), name(&n)))
+            .collect();
+        row.sort_by(|a, b| a.0.left().total_cmp(&b.0.left()));
+        assert!(row.iter().any(|(_, l)| l.starts_with("Large")), "{row:?}");
+        for pair in row.windows(2) {
+            assert!(pair[0].0.right() <= pair[1].0.left(), "{pair:?}");
+        }
+    }
+}
+
+#[test]
+fn the_editor_starts_at_the_top_and_has_the_keyboard() {
+    let model = ui::screen_text::SourceEditModel {
+        text: text_of(200),
+        focus: true,
+        ..Default::default()
+    };
+    let edited = Arc::new(Mutex::new((model, false)));
+    let sink = Arc::clone(&edited);
+    let mut h = Harness::builder()
+        .with_context_setup(ui::theme::install)
+        .with_size(ui::custom_prompt::SIZE)
+        .build_ui(move |ui| {
+            let mut edited = sink.lock().unwrap();
+            if ui::screen_text::draw_editor(ui, &mut edited.0) {
+                edited.1 = true;
+            }
+        });
+    h.run();
+    let field = h.get_by_role(Role::MultilineTextInput);
+    assert!(field.is_focused());
+    assert_eq!(
+        field.accesskit_node().label().as_deref(),
+        Some("Text read from the screen")
+    );
+    assert!(field.rect().top() > ui::widgets::HEADER_HEIGHT, "scrolled");
+    assert!(has(&h, "keep and go back"));
+    h.event(egui::Event::Text("Neu: ".into()));
+    h.run();
+    assert!(edited.lock().unwrap().0.text.starts_with("Neu: Zeile 1\n"));
+    assert!(!edited.lock().unwrap().1);
+    h.get(by().role(Role::Button).label("Done")).click();
+    h.run();
+    assert!(edited.lock().unwrap().1);
+}
+
+#[test]
 fn the_progress_window_says_what_is_going_on() {
     for reduced_motion in [false, true] {
         let cancelled = Arc::new(Mutex::new(false));
