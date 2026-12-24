@@ -12,11 +12,14 @@ use eframe::NativeOptions;
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 
 fn main() -> anyhow::Result<()> {
-    init_tracing();
+    clipt9n::init_tracing();
     let cli = Cli::parse();
 
     if cli.is_cli() {
         // CLI mode (M1 behavior): one-shot translation, then exit.
+        // On Wayland what a process copied is gone when it ends, and this one
+        // ends right away: go through X11, where a desktop can take it over.
+        std::env::remove_var("WAYLAND_DISPLAY");
         let rt = tokio::runtime::Runtime::new()?;
         rt.block_on(clipt9n::run())?;
         return Ok(());
@@ -472,16 +475,6 @@ fn gui_paths(cli: &Cli) -> anyhow::Result<(std::path::PathBuf, std::path::PathBu
         .map(|d| d.config_dir().join("state.toml"))
         .ok_or_else(|| anyhow::anyhow!("could not determine state path"))?;
     Ok((cfg_path, state_path))
-}
-
-fn init_tracing() {
-    use tracing_subscriber::{fmt, EnvFilter};
-    let _ = fmt()
-        .with_env_filter(
-            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
-        )
-        .with_target(false)
-        .try_init();
 }
 
 #[cfg(test)]

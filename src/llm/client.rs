@@ -7,16 +7,23 @@
 //!   - Network/timeout → fail immediately (no retry on transport errors in M1).
 
 use reqwest::header::HeaderValue;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::error::TranslateError;
 
 /// Build the credential-bearing HTTP client shared by provider adapters.
 /// Redirects are disabled so authorization headers and request bodies are
 /// never replayed to a different origin.
+///
+/// `timeout` is how long the server may be silent: until the headers, and
+/// again after every piece of the reply. There is no limit for the whole
+/// reply, which would hit exactly the long ones. Connecting has to give up
+/// earlier, or it could not be told from a server that has the request and
+/// doesn't answer.
 pub fn provider_http_client(timeout: Duration) -> Result<reqwest::Client, TranslateError> {
     reqwest::Client::builder()
-        .timeout(timeout)
+        .connect_timeout((timeout * 9 / 10).min(Duration::from_secs(15)))
+        .read_timeout(timeout)
         .redirect(reqwest::redirect::Policy::none())
         .user_agent(concat!("clipt9n/", env!("CARGO_PKG_VERSION")))
         .build()
@@ -24,6 +31,8 @@ pub fn provider_http_client(timeout: Duration) -> Result<reqwest::Client, Transl
 }
 
 const PROVIDER_ERROR_BODY_BUDGET_BYTES: usize = 8 * 1024;
+/// The request has failed already; the rest only explains why.
+const PROVIDER_ERROR_BODY_TIME: Duration = Duration::from_secs(10);
 const PROVIDER_ERROR_MESSAGE_MAX_CHARS: usize = 2_000;
 
 /// Read a bounded portion of a provider error response and sanitize it before
@@ -31,8 +40,12 @@ const PROVIDER_ERROR_MESSAGE_MAX_CHARS: usize = 2_000;
 /// readable provider diagnostics; all other control characters are stripped.
 pub async fn bounded_provider_error(mut response: reqwest::Response) -> String {
     let mut body = Vec::with_capacity(PROVIDER_ERROR_BODY_BUDGET_BYTES);
+    let deadline = tokio::time::Instant::now() + PROVIDER_ERROR_BODY_TIME;
     while body.len() < PROVIDER_ERROR_BODY_BUDGET_BYTES {
-        match response.chunk().await {
+        let Ok(chunk) = tokio::time::timeout_at(deadline, response.chunk()).await else {
+            break;
+        };
+        match chunk {
             Ok(Some(chunk)) => {
                 let remaining = PROVIDER_ERROR_BODY_BUDGET_BYTES - body.len();
                 let retained = remaining.min(chunk.len());
@@ -51,7 +64,12 @@ pub async fn bounded_provider_error(mut response: reqwest::Response) -> String {
         }
     }
 
-    let sanitized: String = String::from_utf8_lossy(&body)
+    sanitize_provider_error(&String::from_utf8_lossy(&body))
+}
+
+/// Without control characters except newline and tab, and bounded.
+pub(super) fn sanitize_provider_error(message: &str) -> String {
+    let sanitized: String = message
         .chars()
         .filter(|character| !character.is_control() || *character == '\n' || *character == '\t')
         .collect();
@@ -87,7 +105,21 @@ pub enum AttemptOutcome<T, E> {
 ///
 /// Returns the first `Done` value, or the last `Retry`/`Fatal` error if all
 /// attempts fail.
-pub async fn with_retry<T, E, F, Fut>(backoffs: &[Duration], mut op: F) -> Result<T, E>
+pub async fn with_retry<T, E, F, Fut>(backoffs: &[Duration], op: F) -> Result<T, E>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = AttemptOutcome<T, E>>,
+{
+    with_retry_notify(backoffs, &|_| {}, op).await
+}
+
+/// [`with_retry`], which also tells until when it waits because the server
+/// asked for it. The short pauses of `backoffs` aren't worth telling.
+pub async fn with_retry_notify<T, E, F, Fut>(
+    backoffs: &[Duration],
+    on_wait: &(dyn Fn(Instant) + Send + Sync),
+    mut op: F,
+) -> Result<T, E>
 where
     F: FnMut() -> Fut,
     Fut: std::future::Future<Output = AttemptOutcome<T, E>>,
@@ -113,6 +145,7 @@ where
                 retry_after_used = true;
                 last_err = Some(e);
                 next_delay = Some(delay);
+                on_wait(Instant::now() + delay);
             }
         }
     }
@@ -120,9 +153,17 @@ where
 }
 
 /// Parse a `Retry-After` header containing integer seconds.
-pub fn parse_retry_after(value: Option<&HeaderValue>) -> Option<Duration> {
+pub(super) fn retry_after(value: Option<&HeaderValue>) -> Option<Duration> {
     let seconds = value?.to_str().ok()?.trim().parse::<u64>().ok()?;
-    Some(Duration::from_secs(seconds.min(30)))
+    Some(Duration::from_secs(seconds))
+}
+
+/// The longest wait a single request sits out.
+pub const MAX_RETRY_AFTER: Duration = Duration::from_secs(30);
+
+/// [`MAX_RETRY_AFTER`] at most.
+pub fn parse_retry_after(value: Option<&HeaderValue>) -> Option<Duration> {
+    retry_after(value).map(|delay| delay.min(MAX_RETRY_AFTER))
 }
 
 /// The default backoff schedule used by both providers in production.

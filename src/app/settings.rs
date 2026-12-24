@@ -458,7 +458,7 @@ impl super::ClipApp {
         // Resolve the key and credential write plan before constructing
         // the provider. Environment storage is read-only: a typed key is
         // rejected and the named variable must already resolve.
-        let typed_key = (!model.api_key.is_empty()).then(|| model.api_key.clone());
+        let typed_key = crate::secrets::entered_key(&model.api_key);
         let (key, credential) = credential_plan(&new_cfg, typed_key)?;
 
         // Construct before committing. This is local work (URL parsing,

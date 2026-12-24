@@ -17,7 +17,7 @@ use crate::ui::held::{HeldListOutcome, ProblemOutcome};
 use crate::ui::result::{ResultOutcome, CLIPBOARD_CHANGED, COPY_FAILED};
 use crate::ui::size_confirm::SizeConfirmOutcome;
 
-pub(super) const GEN: u64 = 5;
+const GEN: u64 = 5;
 
 /// A picker job for `source`, marked against the fake desktop's default
 /// clipboard (revision 1).
@@ -44,6 +44,7 @@ pub(super) fn job(source: &str, review: bool) -> Job {
         cfg: Arc::default(),
         remember: true,
         replaces: false,
+        parts: Arc::default(),
     }
 }
 
@@ -65,7 +66,7 @@ fn default_origin() -> String {
         .origin_full()
 }
 
-pub(super) fn new_app() -> (tempfile::TempDir, ClipApp, Arc<Mutex<FakeDesktop>>) {
+fn new_app() -> (tempfile::TempDir, ClipApp, Arc<Mutex<FakeDesktop>>) {
     let dir = tempfile::tempdir().unwrap();
     let glossary_path = dir.path().join("glossary.toml");
     std::fs::write(&glossary_path, "").unwrap();
@@ -73,11 +74,11 @@ pub(super) fn new_app() -> (tempfile::TempDir, ClipApp, Arc<Mutex<FakeDesktop>>)
     (dir, app, desktop)
 }
 
-pub(super) fn ctx() -> egui::Context {
+fn ctx() -> egui::Context {
     egui::Context::default()
 }
 
-pub(super) fn translating(app: &mut ClipApp, job: Job, visible: bool) {
+fn translating(app: &mut ClipApp, job: Job, visible: bool) {
     app.dispatch_gen = GEN;
     app.app_state = AppState::Translating {
         gen: GEN,
@@ -88,12 +89,12 @@ pub(super) fn translating(app: &mut ClipApp, job: Job, visible: bool) {
     };
 }
 
-pub(super) fn finish(app: &mut ClipApp, result: Result<String, TranslateError>) {
+fn finish(app: &mut ClipApp, result: Result<String, TranslateError>) {
     let AppState::Translating { job, .. } = &app.app_state else {
         panic!("not translating: {}", app.app_state.label());
     };
     let outcome = TranslationOutcome {
-        result,
+        result: result.map(Into::into),
         gen: GEN,
         job: job.clone(),
         target: None,
@@ -109,7 +110,7 @@ fn provider_error(status: u16) -> TranslateError {
 }
 
 /// Run one pass with the window focused / unfocused.
-pub(super) fn focus(app: &mut ClipApp, focused: bool) {
+fn focus(app: &mut ClipApp, focused: bool) {
     let ctx = ctx();
     let input = egui::RawInput {
         focused,
@@ -124,7 +125,7 @@ pub(super) fn blur(app: &mut ClipApp) {
     focus(app, false);
 }
 
-pub(super) fn held_kinds(app: &ClipApp) -> Vec<&'static str> {
+fn held_kinds(app: &ClipApp) -> Vec<&'static str> {
     app.held
         .iter()
         .map(|h| match &h.kind {
@@ -205,7 +206,7 @@ fn a_custom_send_never_becomes_the_inline_target() {
     app.app_state = AppState::Idle;
     desktop.lock().unwrap().selection = Some("Hallo".into());
     app.on_hotkey(&ctx(), HotkeyAction::Replace);
-    let AppState::TranslatingInline { action_label, .. } = &app.app_state else {
+    let AppState::TranslatingInline { job, .. } = &app.app_state else {
         panic!("inline hotkey refused: {}", app.app_state.label());
     };
     let default_slot = app.cfg.hotkey.replace.default_slot;
@@ -216,7 +217,7 @@ fn a_custom_send_never_becomes_the_inline_target() {
     else {
         panic!("default inline slot must be inlineable");
     };
-    assert_eq!(action_label, &expected);
+    assert_eq!(job.action_label, expected);
 }
 
 // ---------------------------------------------------------------------
@@ -281,6 +282,7 @@ fn blur_state_table() {
         char_count: 1,
         preview: "x".into(),
         custom_draft,
+        parts: None,
         retry_of: None,
     };
     assert_eq!(blur_action(&confirm(None)), BlurAction::Dismiss);
@@ -534,10 +536,13 @@ fn failed_jobs_become_problems_instead_of_being_dropped() {
         (provider_error(403), ProblemCause::KeyRejected),
         (provider_error(404), ProblemCause::NotFound),
         (provider_error(429), ProblemCause::RateLimited),
-        (provider_error(502), ProblemCause::Unreachable),
+        (
+            provider_error(502),
+            ProblemCause::ServerError { status: 502 },
+        ),
         (
             TranslateError::Network("down".into()),
-            ProblemCause::Unreachable,
+            ProblemCause::ConnectionFailed,
         ),
     ] {
         let (_dir, mut app, _) = new_app();
@@ -1074,8 +1079,7 @@ fn after_an_inline_401_the_next_hotkey_works() {
     app.dispatch_gen = GEN;
     app.app_state = AppState::TranslatingInline {
         gen: GEN,
-        action_label: "Translate to English".into(),
-        provider_model: String::new(),
+        job: job("Hallo", false),
         started_at: std::time::Instant::now(),
         target: target.clone(),
         visible: false,
@@ -1115,8 +1119,7 @@ fn inline_success_writes_and_pastes() {
     app.dispatch_gen = GEN;
     app.app_state = AppState::TranslatingInline {
         gen: GEN,
-        action_label: "Translate to English".into(),
-        provider_model: String::new(),
+        job: job("Hallo", false),
         started_at: std::time::Instant::now(),
         target: target.clone(),
         visible: false,
@@ -1149,6 +1152,7 @@ fn custom_size_confirm(app: &mut ClipApp) {
             instruction: "draft".into(),
             ..Default::default()
         }),
+        parts: None,
         retry_of: None,
     };
 }
@@ -1748,7 +1752,7 @@ pub(super) fn key_event(key: egui::Key, pressed: bool, modifiers: egui::Modifier
     }
 }
 
-pub(super) fn enter(pressed: bool) -> egui::Event {
+fn enter(pressed: bool) -> egui::Event {
     key_event(egui::Key::Enter, pressed, egui::Modifiers::NONE)
 }
 
@@ -1792,7 +1796,7 @@ pub(super) fn frame_focus(
 }
 
 /// Tab (one press per frame) until the control labelled `label` has focus.
-pub(super) fn tab_to(app: &mut ClipApp, ctx: &egui::Context, label: &str) {
+fn tab_to(app: &mut ClipApp, ctx: &egui::Context, label: &str) {
     let tab = |pressed| key_event(egui::Key::Tab, pressed, egui::Modifiers::NONE);
     for _ in 0..30 {
         if frame_focus(app, ctx, vec![tab(true), tab(false)]).as_deref() == Some(label) {
@@ -1803,7 +1807,7 @@ pub(super) fn tab_to(app: &mut ClipApp, ctx: &egui::Context, label: &str) {
 }
 
 /// A Review result on screen for `Hello` (source `Hallo`).
-pub(super) fn review_app() -> (
+fn review_app() -> (
     tempfile::TempDir,
     ClipApp,
     Arc<Mutex<FakeDesktop>>,
@@ -1993,7 +1997,7 @@ fn holding_space_on_a_glossary_trash_button_deletes_only_that_row() {
 }
 
 /// One frame in which the native close button (⌘W / title bar) is hit.
-pub(super) fn native_close(app: &mut ClipApp, ctx: &egui::Context) {
+fn native_close(app: &mut ClipApp, ctx: &egui::Context) {
     let mut input = egui::RawInput::default();
     input.viewports.insert(
         egui::ViewportId::ROOT,
@@ -2639,7 +2643,11 @@ fn quitting_commits_the_pending_delete_including_quit_and_discard() {
     app.held.push(super::held::HeldWork {
         id: 99,
         job: job("Hallo", true),
-        kind: HeldKind::result("Hello".into(), None),
+        kind: HeldKind::Result {
+            text: "Hello".into(),
+            reason: None,
+            findings: Vec::new(),
+        },
     });
     delete_selected(&mut app);
     app.request_quit(&ctx);

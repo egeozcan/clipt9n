@@ -21,6 +21,7 @@
 //! is absent, the production clipboard path runs.
 
 use std::io::Write;
+use std::process::Stdio;
 
 use tempfile::NamedTempFile;
 use wiremock::matchers::{header, method, path};
@@ -179,15 +180,25 @@ struct Run {
 }
 
 async fn run(dir: &tempfile::TempDir, args: &[&str]) -> Run {
-    let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_clipt9n"))
+    run_on("Hello, world.", dir, args).await
+}
+
+fn command(text: &str, dir: &tempfile::TempDir, args: &[&str]) -> tokio::process::Command {
+    let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_clipt9n"));
+    command
         .args(args)
         .arg("--config")
         .arg(dir.path().join("config.toml"))
         .env("CLIPT9N_E2E_KEY", MAIN_KEY)
         .env("CLIPT9N_E2E_OWN_KEY", OWN_KEY)
         .env_remove("CLIPT9N_E2E_MISSING_KEY")
-        .env("CLIPT9N_TEST_INPUT", "Hello, world.")
-        .env("CLIPT9N_TEST_PRINT_RESULT", "1")
+        .env("CLIPT9N_TEST_INPUT", text)
+        .env("CLIPT9N_TEST_PRINT_RESULT", "1");
+    command
+}
+
+async fn run_on(text: &str, dir: &tempfile::TempDir, args: &[&str]) -> Run {
+    let output = command(text, dir, args)
         .output()
         .await
         .expect("failed to run clipt9n");
@@ -345,4 +356,107 @@ async fn a_broken_list_is_an_error_even_with_a_copy_that_worked() {
     let why = "actions.toml has an error: line 1, column ";
     assert!(got.stderr.contains(why), "{}", got.stderr);
     assert!(main.received_requests().await.unwrap().is_empty());
+}
+
+// --- results that look damaged, and long texts ---
+
+#[tokio::test]
+async fn a_damaged_result_is_written_with_a_warning_that_does_not_quote_it() {
+    let text = "The laptop costs 1,234 euros in the shop on the corner.";
+    for (answer, warned) in [
+        (
+            "Der Laptop kostet 1,324 Euro in dem Laden an der Ecke.",
+            true,
+        ),
+        (
+            "Der Laptop kostet 1.234 Euro in dem Laden an der Ecke.",
+            false,
+        ),
+    ] {
+        let main = server(MAIN_KEY, answer).await;
+        let dir = folder(&main.uri(), "");
+        let got = run_on(text, &dir, &["--translate-to=de"]).await;
+        assert_eq!(got.code, Some(0), "{}", got.stderr);
+        assert!(got.stdout.contains(answer), "{}", got.stdout);
+        let warning = "warning: check the result before you use it (1 possible problem)";
+        assert_eq!(got.stderr.contains(warning), warned, "{}", got.stderr);
+        assert!(!got.stderr.contains("234"), "{}", got.stderr);
+        // Asked once more before it warns.
+        let requests = main.received_requests().await.unwrap();
+        assert_eq!(requests.len(), if warned { 2 } else { 1 });
+    }
+}
+
+/// As in `clipt9n --translate-to=de 2>&1 | head -1`.
+#[tokio::test]
+async fn a_warning_that_nobody_reads_costs_no_result() {
+    let text = "The laptop costs 1,234 euros in the shop on the corner.";
+    let answer = "Der Laptop kostet 1,324 Euro in dem Laden an der Ecke.";
+    let main = server(MAIN_KEY, answer).await;
+    let dir = folder(&main.uri(), "");
+    let args = ["--translate-to=de"];
+
+    let mut child = command(text, &dir, &args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(child.stderr.take());
+    let output = child.wait_with_output().await.unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains(answer), "{stdout}");
+
+    // The log goes to stdout. Neither its lines nor the warning end the
+    // program before the result is there.
+    let mut child = command(text, &dir, &args)
+        .env_remove("CLIPT9N_TEST_PRINT_RESULT")
+        .env("RUST_LOG", "debug")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop((child.stdout.take(), child.stderr.take()));
+    assert_eq!(child.wait().await.unwrap().code(), Some(0));
+
+    // The result is delivered first.
+    let both = NamedTempFile::new().unwrap();
+    let end_of_both = || both.as_file().try_clone().unwrap();
+    let status = command(text, &dir, &args)
+        .stdout(end_of_both())
+        .stderr(end_of_both())
+        .status();
+    assert_eq!(status.await.unwrap().code(), Some(0));
+    let both = std::fs::read_to_string(both.path()).unwrap();
+    let (before, _) = both.split_once("warning: check the result").unwrap();
+    assert!(before.contains(answer), "{both}");
+}
+
+#[tokio::test]
+async fn a_long_text_that_fails_says_that_nothing_is_kept() {
+    let server = MockServer::start().await;
+    // The first part is already in the language that is asked for.
+    let line = "Die beiden gingen am Abend noch lange an dem Fluss entlang. ".repeat(5);
+    let paragraph = [line.trim_end(); 10].join("\n");
+    let body = serde_json::json!({ "choices": [{ "message": { "content": paragraph } }] });
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(body))
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(400))
+        .mount(&server)
+        .await;
+    let dir = folder(&server.uri(), "");
+    let text = [paragraph.as_str(); 3].join("\n\n");
+    let got = run_on(&text, &dir, &["--translate-to=de"]).await;
+    assert_eq!(got.code, Some(1), "{}", got.stderr);
+    assert!(
+        got.stderr
+            .contains("1 of 3 parts were done. They are not kept, and the clipboard is unchanged."),
+        "{}",
+        got.stderr
+    );
+    assert!(got.stdout.trim().is_empty(), "{}", got.stdout);
 }

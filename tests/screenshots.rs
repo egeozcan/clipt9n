@@ -16,6 +16,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
+use clipt9n::checks::{Finding, Issue};
 use clipt9n::config::Config;
 use clipt9n::glossary::GlossaryEntry;
 use clipt9n::history::store::HistoryEntry;
@@ -160,12 +161,6 @@ fn render_settings_actions() {
 }
 
 /// History and Setup only (editor windows migrated to the palette).
-#[test]
-#[ignore]
-fn render_review_screens() {
-    render_review();
-}
-
 #[test]
 #[ignore]
 fn render_history_setup_screens() {
@@ -492,10 +487,30 @@ fn render_transient_windows() {
         provider_model: "Anthropic · claude-sonnet-4-5".into(),
         elapsed: Duration::from_millis(1400),
         reduced_motion: false,
+        progress: Default::default(),
     };
-    shoot_themed("04_translating", Vec2::new(520.0, 176.0), move |ui| {
-        let _ = ui::translating::draw(ui, &tm);
-    });
+    let part = ui::translating::ProgressView {
+        part: Some((3, 12)),
+        fraction: Some(0.21),
+        ..Default::default()
+    };
+    let wait = ui::translating::ProgressView {
+        step: ui::translating::Step::Waiting { seconds: 18 },
+        ..part.clone()
+    };
+    for (name, progress) in [
+        ("04_translating", Default::default()),
+        ("04b_translating_part", part),
+        ("04c_translating_wait", wait),
+    ] {
+        let tm = ui::translating::TranslatingModel {
+            progress,
+            ..tm.clone()
+        };
+        shoot_themed(name, Vec2::new(520.0, 176.0), move |ui| {
+            let _ = ui::translating::draw(ui, &tm);
+        });
+    }
 
     // Review result.
     let rm = ui::result::ResultModel {
@@ -508,17 +523,41 @@ fn render_transient_windows() {
                       Danke und viele Grüße aus Berlin!"
             .into(),
         banner: None,
-        can_close_banner: false,
+        check: None,
         item_id: 1,
         original: false,
-        tools: None,
     };
     shoot_themed("05_review", Vec2::new(520.0, 380.0), {
         let rm = rm.clone();
         move |ui| {
-            let _ = ui::result::draw(ui, &mut rm.clone());
+            let _ = ui::result::draw(ui, &rm);
         }
     });
+    let number = |n: &str| Finding {
+        issue: Issue::Number(n.into()),
+        near: Some("The laptop costs…".into()),
+    };
+    let missing = Finding {
+        issue: Issue::Missing,
+        near: None,
+    };
+    for (name, findings, banner) in [
+        ("05c_review_check", vec![number("1,234.56")], None),
+        (
+            "05d_review_check_copy_failed",
+            vec![number("1,234.56"), number("7"), number("8"), missing],
+            Some(ui::result::COPY_FAILED.into()),
+        ),
+    ] {
+        let rm = ui::result::ResultModel {
+            check: ui::check::CheckView::new(&findings),
+            banner,
+            ..rm.clone()
+        };
+        shoot_themed(name, Vec2::new(520.0, 380.0), move |ui| {
+            let _ = ui::result::draw(ui, &rm);
+        });
+    }
     let rm = ui::result::ResultModel {
         banner: Some(ui::result::COPY_FAILED.into()),
         ..rm
@@ -527,7 +566,7 @@ fn render_transient_windows() {
         "05b_review_copy_failed",
         Vec2::new(520.0, 380.0),
         move |ui| {
-            let _ = ui::result::draw(ui, &mut rm.clone());
+            let _ = ui::result::draw(ui, &rm);
         },
     );
 
@@ -541,11 +580,22 @@ fn render_transient_windows() {
         review: false,
         replaces: false,
         selection: false,
-        refines: false,
         large: true,
+        parts: None,
         origin_change: None,
         confirm_id: 0,
     };
+    let parts = ui::size_confirm::SizeConfirmModel {
+        parts: Some((6, 12)),
+        ..sm.clone()
+    };
+    shoot_themed(
+        "06c_size_confirm_parts",
+        Vec2::new(520.0, 340.0),
+        move |ui| {
+            let _ = ui::size_confirm::draw(ui, &parts);
+        },
+    );
     let replace = ui::size_confirm::SizeConfirmModel {
         replaces: true,
         selection: true,
@@ -570,6 +620,8 @@ fn render_transient_windows() {
             action_label: action.into(),
             snippet: snippet.into(),
             is_problem: problem,
+            check: status == "Check result",
+            stopped: false,
             can_retry: problem,
             can_open_settings: problem && status == "Key rejected",
             destination: "sends to api.anthropic.com".into(),
@@ -583,6 +635,13 @@ fn render_transient_windows() {
                 "Result ready",
                 "Translate to English",
                 "Good morning. Please send me the invoice as soon as it is ready.",
+            ),
+            item(
+                4,
+                false,
+                "Check result",
+                "Translate to English",
+                "The laptop costs 1.324,56 euros.",
             ),
             item(
                 2,
@@ -609,25 +668,43 @@ fn render_transient_windows() {
     let pm = ui::held::ProblemModel {
         action_label: "Translate to English".into(),
         snippet: "Guten Morgen. Bitte sende mir die Rechnung, sobald sie fertig ist.".into(),
-        cause: "Couldn't reach api.anthropic.com".into(),
+        cause: "The connection to https://api.anthropic.com failed".into(),
         primary: Some(ui::held::ProblemPrimary::Retry),
         can_retry: true,
         retry_line: "Retry Translate to English — sends to api.anthropic.com".into(),
         origin_change: None,
+        kept_line: None,
+        stopped: false,
         status: None,
         item_id: 1,
     };
+    let stopped = ui::held::ProblemModel {
+        cause: "Cancelled before it was finished".into(),
+        kept_line: Some("6 of 12 parts are done and kept. Retry continues from there.".into()),
+        stopped: true,
+        ..pm.clone()
+    };
+    shoot_themed("16b_stopped", Vec2::new(520.0, 380.0), move |ui| {
+        let _ = ui::held::draw_problem(ui, &stopped);
+    });
     shoot_themed("16_problem", Vec2::new(520.0, 380.0), move |ui| {
         let _ = ui::held::draw_problem(ui, &pm);
     });
 
     // Quit with held work.
-    let qm = ui::held::QuitModel {
-        body: "Quit and discard 2 held results or failed requests?".into(),
-    };
-    shoot_themed("17_quit", ui::tray_modal::TRAY_HIDE_MODAL_SIZE, move |ui| {
-        let _ = ui::held::draw_quit(ui, &qm);
-    });
+    let all = "Quit, stop Translate to English and discard 2 held results or failed requests?";
+    for (name, body) in [
+        (
+            "17_quit",
+            "Quit and discard 2 held results or failed requests?",
+        ),
+        ("17b_quit_job", all),
+    ] {
+        let qm = ui::held::QuitModel { body: body.into() };
+        shoot_themed(name, ui::tray_modal::TRAY_HIDE_MODAL_SIZE, move |ui| {
+            let _ = ui::held::draw_quit(ui, &qm);
+        });
+    }
 
     // Tray hide.
     let tm = ui::tray_modal::TrayHideModel {
@@ -1154,195 +1231,4 @@ fn render_settings_glossary_templates() {
             let _ = ui::templates::draw(ui, &mut t);
         },
     );
-}
-
-/// The Review window with its tools, in every state.
-fn render_review() {
-    use ui::result::{Changes, Next, Refine, ResultModel, Tools};
-    let refine = || Refine::To("api.anthropic.com".into());
-    let base = ResultModel {
-        result_text: "I went to the office yesterday, and the meeting was cancelled because \
-                      nobody came. Can we meet on Thursday instead?"
-            .into(),
-        action_label: "Fix grammar".into(),
-        source_char_count: 126,
-        source_text: "I has went to the office yesterday and the meeting were cancelled \
-                      becouse nobody have came. Can we meet on thursday instead?"
-            .into(),
-        item_id: 1,
-        tools: Some(Tools {
-            refine: refine(),
-            ..Default::default()
-        }),
-        ..Default::default()
-    };
-    let field = egui::Id::unique("screenshot editor");
-    let with = |tools: Tools| ResultModel {
-        tools: Some(tools),
-        ..base.clone()
-    };
-    let changes = |open, from: &str, to: &str| ResultModel {
-        result_text: to.into(),
-        source_text: from.into(),
-        source_char_count: from.chars().count(),
-        tools: Some(Tools {
-            changes: Some(Changes {
-                from: from.into(),
-                mostly_from: 0.8,
-                open,
-            }),
-            refine: refine(),
-            ..Default::default()
-        }),
-        ..base.clone()
-    };
-    let (wrong, right) = (base.source_text.as_str(), base.result_text.as_str());
-    for (name, model) in [
-        ("30_review_tools", base.clone()),
-        ("34_changes", changes(true, wrong, right)),
-        ("35_changes_off", changes(false, wrong, right)),
-        (
-            "36_changes_de",
-            changes(
-                true,
-                "Sehr geehrte Frau Müller,\nich habe gestern mit den Kunde gesprochen und er ist \
-                 einverstanden mit das Angebot. Bitte prüfen sie die Kunden Rechnung von letzter \
-                 woche.",
-                "Sehr geehrte Frau Müller,\n\nich habe gestern mit dem Kunden gesprochen, und er \
-                 ist mit dem Angebot einverstanden. Bitte prüfen Sie die Kundenrechnung von \
-                 letzter Woche.",
-            ),
-        ),
-        (
-            "37_changes_tr",
-            changes(
-                true,
-                "Yarın toplantıya gelemiyecem çünki arabam bozuldu, kusura bakmayın. Istanbul \
-                 ofisi kapali.",
-                "Yarın toplantıya gelemeyeceğim çünkü arabam bozuldu, kusura bakmayın. İstanbul \
-                 ofisi kapalı.",
-            ),
-        ),
-        ("38_changes_none", changes(true, right, right)),
-        (
-            "40_refined_went_back",
-            ResultModel {
-                tools: Some(Tools {
-                    previous: Some(0),
-                    next: Some(Next::Service(2)),
-                    switches_to_next: true,
-                    ..changes(true, wrong, right).tools.unwrap()
-                }),
-                ..base.clone()
-            },
-        ),
-        (
-            "41_refine_off",
-            with(Tools {
-                refine: Refine::Off("Too long to change in one step".into()),
-                ..Default::default()
-            }),
-        ),
-        (
-            "42_refine_failed",
-            ResultModel {
-                banner: Some(
-                    "Couldn't change the text: api.anthropic.com didn't answer. Your text is \
-                     unchanged."
-                        .into(),
-                ),
-                can_close_banner: true,
-                ..changes(true, wrong, right)
-            },
-        ),
-        (
-            "43_refine_elsewhere",
-            with(Tools {
-                refine: Refine::To("https://llm-gateway.intern.example.com:8443".into()),
-                ..Default::default()
-            }),
-        ),
-        (
-            "39_changes_mostly",
-            changes(
-                true,
-                "Just wanted to check whether you had a chance to look at the thing.",
-                "Have you been able to review our document?",
-            ),
-        ),
-        (
-            "44_changes_spaces",
-            changes(
-                true,
-                "Hello , how are you ? The IT Abteilung  called.",
-                "Hello, how are you? The IT-Abteilung called.",
-            ),
-        ),
-        (
-            "45_changes_far_down",
-            changes(
-                true,
-                &format!(
-                    "{}Its the last one. {}",
-                    "A line that is right. ".repeat(40),
-                    "And on. ".repeat(20)
-                ),
-                &format!(
-                    "{}It's the last one. {}",
-                    "A line that is right. ".repeat(40),
-                    "And on. ".repeat(20)
-                ),
-            ),
-        ),
-        (
-            "46_letters_wait",
-            with(Tools {
-                shown: Some("Shorter".into()),
-                previous: Some(0),
-                refine: refine(),
-                waits: true,
-                ..Default::default()
-            }),
-        ),
-        (
-            "31_review_edited",
-            with(Tools {
-                shown: Some("Your edit".into()),
-                previous: Some(0),
-                refine: refine(),
-                ..Default::default()
-            }),
-        ),
-        (
-            "32_review_went_back",
-            with(Tools {
-                previous: Some(0),
-                next: Some(Next::User(2)),
-                switches_to_next: true,
-                refine: refine(),
-                ..Default::default()
-            }),
-        ),
-        (
-            "33_review_editor",
-            with(Tools {
-                shown: Some("Your edit".into()),
-                editing: Some(field),
-                previous: Some(0),
-                refine: refine(),
-                ..Default::default()
-            }),
-        ),
-    ] {
-        for (narrow, width) in [("", 520.0), ("_416", 416.0)] {
-            let model = model.clone();
-            shoot_themed(
-                &format!("{name}{narrow}"),
-                Vec2::new(width, 420.0),
-                move |ui| {
-                    let _ = ui::result::draw(ui, &mut model.clone());
-                },
-            );
-        }
-    }
 }

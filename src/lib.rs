@@ -2,11 +2,11 @@
 
 pub mod actions;
 pub mod app;
+pub mod checks;
 pub mod clipboard;
 pub mod config;
 pub mod config_commit;
 pub mod desktop_io;
-pub mod diff;
 pub mod error;
 pub mod glossary;
 pub mod history;
@@ -14,8 +14,12 @@ pub mod hotkeys;
 pub mod llm;
 pub mod markup;
 pub mod notify;
+mod numbers;
 pub mod platform;
+mod scan;
 pub mod secrets;
+pub mod spans;
+pub mod split;
 pub mod state;
 pub mod translator;
 pub mod tray;
@@ -29,7 +33,7 @@ use crate::clipboard::{ArboardClipboard, Clipboard};
 use crate::config::Config;
 use crate::error::TranslateError;
 use crate::secrets::Secrets;
-use crate::translator::{Action, Translator};
+use crate::translator::{Action, JobParts, Translated, Translator};
 
 /// CLI arguments. At most one of `--translate-to`, `--fix-grammar`,
 /// `--rewrite`, `--custom` and `--action`; without one the GUI starts.
@@ -225,10 +229,11 @@ pub async fn run() -> anyhow::Result<()> {
     if let Ok(input) = std::env::var("CLIPT9N_TEST_INPUT") {
         let print_result = std::env::var("CLIPT9N_TEST_PRINT_RESULT").is_ok();
         let translator = Translator::new(&run_cfg, provider.as_ref(), &templates, &glossary);
-        let result = translator.execute(&action, &input).await?;
+        let result = cli_result(&translator, &action, &input).await?;
         if print_result {
-            println!("{result}");
+            println!("{}", result.text);
         }
+        warn_if_damaged(&result);
         return Ok(());
     }
 
@@ -239,17 +244,56 @@ pub async fn run() -> anyhow::Result<()> {
     }
 
     let translator = Translator::new(&run_cfg, provider.as_ref(), &templates, &glossary);
-    let result = translator.execute(&action, &source_text).await?;
+    let result = cli_result(&translator, &action, &source_text).await?;
 
-    clipboard.write_text(&result)?;
+    clipboard.write_text(&result.text)?;
+    warn_if_damaged(&result);
 
     tracing::info!(
         action = ?action_kind(&action),
         chars_in = source_text.chars().count(),
-        chars_out = result.chars().count(),
+        chars_out = result.text.chars().count(),
         "translation complete"
     );
     Ok(())
+}
+
+/// The result, or a word on stderr if parts of a long text were done in
+/// vain.
+async fn cli_result(
+    translator: &Translator<'_>,
+    action: &Action,
+    text: &str,
+) -> Result<Translated, TranslateError> {
+    let parts = JobParts::default();
+    let result = translator.run(action, text, &parts).await;
+    let progress = parts.progress();
+    if result.is_err() && progress.finished > 0 {
+        tell(&format!(
+            "{} of {} parts were done. They are not kept, and the clipboard is unchanged.",
+            progress.finished, progress.parts
+        ));
+    }
+    result
+}
+
+/// Not what is damaged: that quotes the text. Called when the result is
+/// where it belongs, whatever becomes of the warning.
+fn warn_if_damaged(result: &Translated) {
+    let problems = match result.findings.len() {
+        0 => return,
+        1 => "1 possible problem".to_string(),
+        n => format!("{n} possible problems"),
+    };
+    tell(&format!(
+        "warning: check the result before you use it ({problems})"
+    ));
+}
+
+/// One line on stderr. `eprintln!` would panic if nobody reads it any more.
+fn tell(line: &str) {
+    use std::io::Write;
+    let _ = writeln!(std::io::stderr(), "{line}");
 }
 
 fn action_kind(a: &Action) -> &'static str {
@@ -261,13 +305,17 @@ fn action_kind(a: &Action) -> &'static str {
     }
 }
 
-fn init_tracing() {
+/// The log goes to stdout. If nobody reads that any more, because a pipe or
+/// the terminal was closed, lines are dropped. tracing would report each one
+/// with `eprintln!`, which panics if stderr is gone as well.
+pub fn init_tracing() {
     use tracing_subscriber::{fmt, EnvFilter};
     let _ = fmt()
         .with_env_filter(
             EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
         )
         .with_target(false)
+        .log_internal_errors(false)
         .try_init();
 }
 

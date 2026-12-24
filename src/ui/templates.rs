@@ -615,6 +615,15 @@ fn draw_header_band(
                     .truncate()
                     .selectable(false),
             );
+            let slot = model.selected_slot();
+            if let Some(what) = unchecked(slot.kind).filter(|_| slot.customized()) {
+                let note = format!("With an edited template, clipt9n doesn't look for {what}, and it sends long text in one piece.");
+                ui.add(
+                    egui::Label::new(text::small(note).color(p.ink_3))
+                        .wrap()
+                        .selectable(false),
+                );
+            }
             draw_banners(ui, model);
             if let Some((_, conflict)) = model.conflict.as_mut() {
                 ui.add_space(space::XS);
@@ -626,6 +635,19 @@ fn draw_header_band(
         .response
         .rect
         .height()
+}
+
+/// What isn't looked for in results of an edited template: it can ask for
+/// something else. The words name only what the action has.
+fn unchecked(kind: TemplateKind) -> Option<&'static str> {
+    match kind {
+        TemplateKind::Translate => {
+            Some("missing paragraphs, changed numbers or unused glossary terms")
+        }
+        TemplateKind::FixGrammar => Some("missing paragraphs or changed numbers"),
+        TemplateKind::Rewrite => Some("changed numbers"),
+        TemplateKind::Custom => None,
+    }
 }
 
 /// The file name portion of a configured override path, for display

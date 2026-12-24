@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+- **Long texts and a warning for obvious damage.** Texts of more than about
+  5,000 characters are sent in parts. The progress window shows how far it is,
+  and the question before a large text how many requests it takes. If a part
+  fails or you cancel, the finished parts are kept and Retry sends only the
+  rest.
+- Before a result is copied, clipt9n compares it with your text. If a number
+  above 12, a link, an @name, a placeholder or a paragraph seems to be missing
+  or changed, it asks the model once more. If that doesn't help, the result
+  opens in Review with a warning, or waits as held work, and never replaces a
+  selection. A wrong word, a changed name, a number up to 12 and most changed
+  times aren't noticed.
+- `clipt9n` on the command line writes such a result and prints a warning to
+  stderr.
+- With an edited prompt template and for your own instructions, texts are sent
+  in one piece as before and hardly compared.
+- The timeout now counts the time without any answer from the provider, so a
+  long answer that keeps coming is no longer cut off.
+- Quit asks while a translation runs.
 - **Your own actions.** Settings › Actions replaces the five language slots
   with a list you can add to, reorder and shorten: more languages and styles,
   and instructions you use often. The first nine run with one digit; with more
@@ -14,16 +32,6 @@
   that file, so going back to it is safe.
 - New: `clipt9n --action <name>` runs one of your actions from the command
   line.
-- **More in Review.** The review window marks what Fix grammar and Rewrite
-  changed (`C`), lets you edit the result before you copy it (`E`), and can
-  make it shorter (`S`) or more formal (`F`). `B` switches between the last two
-  versions; the arrow button goes back to all others, until you copy or discard
-  the result. Shorter and More formal are requests of their own: they send the
-  text on screen, and the window shows where as long as you can press them.
-- The text in the review window can be scrolled with the arrow keys, `Page Up`,
-  `Page Down`, `Home` and `End`.
-- The review window is as high as its content needs, so a notice no longer
-  takes its room from the result.
 - Settings now keeps your `config.toml` as `config.toml.bak` before a save
   that would drop comments. Until now they were lost without a copy.
 - **Replace a selection on Windows and Linux.** The result now takes the place
@@ -47,6 +55,12 @@
 - Replacing a long selection (`[ui] confirm_size_threshold`, 2,000 characters)
   asks before anything is sent. Its result is copied.
 - White space around the selected text is kept when it is replaced.
+- Fixed: copy, cut and paste in clipt9n's own text fields didn't reach the
+  system clipboard, so an API key, an instruction or a template couldn't be
+  pasted, and no part of a result copied. An API key can be pasted but not
+  copied or cut, also while it is shown.
+- Fixed (Linux): on some Wayland desktops, such as Sway, the picker found
+  nothing to translate, although text had been copied.
 - Fixed (Windows, Linux): in terminals, the selection shortcuts pressed `Ctrl+C`,
   which could stop the running command. On Linux, the picker now shows the text
   highlighted last there.
@@ -61,6 +75,9 @@
   instead of 4,096, which includes the model's thinking).
 - Fixed: Setup's test request could fail on Claude models that think before
   they answer, because its limit left no room for the reply.
+- Fixed (macOS, Linux): if clipt9n was started from a terminal and that was
+  closed, writing the log could end a translation, and its result was lost. The
+  same happened on the command line with output cut off by a pipe.
 - Fixed: `{{ source_language }}` in prompt templates was always `unknown`. It
   now holds the detected language, for example `German`.
 - Fixed (Linux): with an empty clipboard, or a picture or files on it, every

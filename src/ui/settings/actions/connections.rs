@@ -17,6 +17,7 @@ use super::{
 use crate::actions::{self, provider_name, Entry, Item};
 use crate::config::{ApiKeyConfig, Config, ConnectionId, ProviderConfig, ProviderEndpoint};
 use crate::llm::profiles::provider_profile;
+use crate::secrets::entered_key;
 use crate::ui::theme::{self, space, text};
 use crate::ui::widgets::{self, Kind, Tone};
 
@@ -31,6 +32,13 @@ pub(super) struct Draft {
     key_cleared: bool,
     /// The address the user agreed to send the key and texts to.
     confirmed: Option<String>,
+}
+
+impl Draft {
+    /// The key to store, if one was typed.
+    fn entered(&self) -> Option<Zeroizing<String>> {
+        entered_key(&self.key)
+    }
 }
 
 /// The field a problem is shown under.
@@ -154,8 +162,7 @@ impl ActionsForm {
         self.sync_key_drafts();
         self.drafts
             .iter()
-            .filter(|d| !d.key.is_empty())
-            .map(|d| (d.kind.clone(), d.key.clone()))
+            .filter_map(|d| Some((d.kind.clone(), d.entered()?)))
             .collect()
     }
 
@@ -175,7 +182,7 @@ impl ActionsForm {
             .filter_map(Item::ok)
             .filter(|c| self.is_edited(c))
             .map(|c| {
-                let typed = self.draft(&c.kind).is_some_and(|d| !d.key.is_empty());
+                let typed = self.draft(&c.kind).is_some_and(|d| d.entered().is_some());
                 (c.clone(), !typed && !stale.contains(&c.kind))
             })
             .collect()
@@ -254,7 +261,7 @@ impl ActionsForm {
     fn missing_key(&self, connection: &ProviderConfig) -> Option<(Field, String)> {
         let stored = KeyStorage::from_source(&connection.api_key.source) != KeyStorage::Env;
         let draft = self.draft(&connection.kind);
-        let typed = draft.is_some_and(|d| !d.key.is_empty());
+        let typed = draft.is_some_and(|d| d.entered().is_some());
         let missing = stored
             && !typed
             && !needs_no_key(connection)
