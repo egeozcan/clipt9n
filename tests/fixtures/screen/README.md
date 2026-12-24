@@ -15,7 +15,7 @@ JetBrains Mono, Nimbus Sans, C059 and Noto Sans CJK.
 | `text.txt` | what clipt9n makes of it: the notes in brackets, then the text. Checked by eye. Mistakes that are known stay in this file, so that every change is seen |
 | `truth.txt` | what stands on every page, in the order in which it is read |
 | `scores.txt` | how much of that is in `text.txt`, and how much in the right order, in percent. After a `#` stands why text is lost or out of order without a note. A page may not get worse |
-| `vision/`, `windows/`, `windows-ja/` | `words.txt`, `text.txt` and `scores.txt` for some of the pictures, as the recognisers of macOS 15 and of Windows Server 2025 (once with English, German and Turkish, once with English and Japanese) read them on GitHub's computers in December 2026. Vision gives a box per line, so its rows are marked `whole`; Windows doesn't tell how sure it is (`U`) |
+| `vision/`, `windows/`, `windows-ja/` | `words.txt`, `text.txt` and `scores.txt` for some of the pictures, as the recognisers of macOS 15 and of Windows Server 2025 (once with English, German and Turkish, once with English and Japanese) read them on GitHub's computers in December 2026. Vision gives a box per line, so its rows are marked `whole`; Windows doesn't tell how sure it is (`U`). `board@1` there is from another rendering than `pictures/board.png`: one line breaks elsewhere |
 | `pictures/` | nine of the pictures in grey at 1x and two at 2x, for tests that need the pixels: `picture.rs`, and the text recognisers of macOS and Windows. Fonts: Liberation Sans, Liberation Serif, Inter and Noto Sans CJK, all under the SIL Open Font License |
 
 In the text files every picture has a heading, `=== page@scale`. The tests in `src/screen_text` use them.

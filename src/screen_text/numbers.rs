@@ -22,7 +22,8 @@ pub fn misread(lines: &[OcrLine], shapes: &[Rect]) -> usize {
         .filter(|line| !line.whole)
         .flat_map(|line| (0..line.words.len()).filter_map(|at| Number::of(line, at, shapes)))
         .collect();
-    // In some fonts 3, 4, 5, 7 and 9 reach below the line.
+    // In some fonts 3, 4, 5, 7 and 9 reach below the line. A number that ends
+    // with 9 tells nothing by itself, because that is what a "g" is taken for.
     let old_style = numbers.iter().any(Number::is_uneven);
     let is_misread = |n: &&Number| n.has_more_signs() || !old_style && n.ends_lower();
     numbers.iter().filter(is_misread).count()
@@ -92,7 +93,10 @@ impl<'a> Number<'a> {
         };
         let lower = (last.b - first.b) / self.high;
         let higher = (first.t - last.t) / self.high;
-        self.is_plain() && (lower > 0.15 && higher < -0.1 || lower > 0.1 && higher > 0.05)
+        let can_hang = self.text.ends_with(['3', '4', '5', '7']);
+        self.is_plain()
+            && !can_hang
+            && (lower > 0.15 && higher < -0.1 || lower > 0.1 && higher > 0.05)
     }
 
     /// "8:15" read as "815", "6,1" as "6/1".
@@ -105,12 +109,18 @@ impl<'a> Number<'a> {
             let middle = 0.5 * (s.l + s.r);
             first.r < middle && !self.digits.iter().any(|d| d.l < middle && middle < d.r)
         };
-        let signs = self.text.chars().map(|c| match c {
-            '/' | '(' | ')' | '$' | '€' | '£' => 0,
-            ':' | '%' | '=' | '"' => 2,
+        // The rings of a "%" can count as small, but no sign is as high.
+        let percent = self.text.contains('%');
+        let is_sign = |s: &&&Rect| !percent || s.b - s.t < 0.38 * self.high;
+        // What stands before the first digit isn't between two of them.
+        let text = self.text.trim_start_matches(|c: char| !c.is_ascii_digit());
+        let signs = text.chars().map(|c| match c {
+            '/' | '(' | ')' | '$' | '€' | '£' | '%' => 0,
+            ':' | '=' | '"' => 2,
             c => usize::from(!c.is_ascii_alphanumeric()),
         });
-        self.small.iter().filter(is_between).count() > signs.sum()
+        let between = self.small.iter().filter(is_between).filter(is_sign);
+        between.count() > signs.sum()
     }
 }
 
@@ -131,12 +141,20 @@ mod tests {
                 ':' => &[(89.0, 92.0), (97.0, 100.0)],
                 'g' => &[(89.0, 105.0)],
                 '円' => &[(84.0, 102.0)],
+                // Two rings, and the stroke between them.
+                '%' => &[(85.0, 92.5), (85.0, 100.0), (92.5, 100.0)],
+                '+' => &[(88.0, 97.0)],
+                '−' => &[(92.0, 94.0)],
                 // Digits as high as small letters, some of them hanging down.
                 '٠' => &[(89.0, 100.0)],
                 '٥' => &[(89.0, 105.0)],
                 _ => &[(85.0, 100.0)],
             };
-            let wide = if ".,:".contains(c) { 3.0 } else { 10.0 };
+            let wide = match c {
+                '.' | ',' | ':' => 3.0,
+                '%' => 7.0,
+                _ => 10.0,
+            };
             shapes.extend(parts.iter().map(|&(t, b)| Rect {
                 l,
                 t,
@@ -189,6 +207,13 @@ mod tests {
         assert!(!is_misread("2.4 g", "2.4g"));
         assert!(!is_misread("8:15", "8:15"));
         assert!(!is_misread("1.234,50", "1.234,50"));
+        // Those of other signs don't hide it.
+        assert!(is_misread("2.5 %", "25%"));
+        assert!(is_misread("+2.5", "+25"));
+        assert!(is_misread("−2.5%", "−25%"));
+        for right in ["25%", "2.5%", "2.5 %", "+2.5", "−2.5%"] {
+            assert!(!is_misread(right, right), "{right}");
+        }
         // JetBrains Mono has a dot in its zero.
         let mut zero = drawn("105");
         zero.push(Rect {
@@ -209,6 +234,11 @@ mod tests {
         assert!(!is_misread("٠٥", "15"));
         // Such a font is known by the digits before the last one.
         assert!(!is_misread("8٥8g", "8589"));
+        // Nothing else is needed for one that can hang down itself.
+        for hangs in ["63", "64", "65", "67"] {
+            assert!(!is_misread("6g", hangs));
+        }
+        assert!(is_misread("6g", "69"));
     }
 
     #[test]

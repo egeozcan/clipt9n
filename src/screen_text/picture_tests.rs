@@ -236,6 +236,28 @@ fn the_same_shape_in_every_row_is_a_digit_unless_it_is_too_wide() {
     assert_eq!(missed(3, 6), 0, "too few to tell");
 }
 
+/// "›" is as narrow as a digit.
+#[test]
+fn an_arrow_at_the_end_of_each_row_is_no_digit() {
+    let missed = |stroke: fn(usize) -> usize| {
+        let page = drawn(300, 200, 255, |g| {
+            for row in 0..5 {
+                letters(g, 20, 20 + 30 * row, 6, 0);
+                for y in 0..10 {
+                    fill(g, area(200 + stroke(y), 20 + 30 * row + y, 2, 1), 0);
+                }
+            }
+        });
+        let word = |row: usize| read_word(area(20, 20 + 30 * row, 51, 10));
+        let lines: Vec<OcrLine> = (0..5).map(word).collect();
+        Contrast::new(&page, 1.0).unread(&lines)
+    };
+    assert_eq!(missed(|y| 4 - y.abs_diff(5).min(4)), 0, "›");
+    assert_eq!(missed(|y| y.abs_diff(5).min(4)), 0, "‹");
+    assert_eq!(missed(|_| 0), 5, "1");
+    assert_eq!(missed(|y| (9 - y) / 2), 5, "/, or the stroke of a 7");
+}
+
 /// Garbage in the column of a table covers some of its digits.
 #[test]
 fn a_digit_below_what_the_engine_did_not_believe_is_missed() {

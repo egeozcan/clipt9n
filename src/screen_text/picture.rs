@@ -426,14 +426,16 @@ impl Contrast {
             return shapes.len();
         }
         // The icons behind the rows of a list are the same picture each time. A
-        // column of digits can be too, but digits are higher than wide.
+        // column of digits can be too, but digits are higher than wide, and none
+        // looks like an arrow.
         let is_repeated = |s: &Rect| {
             let mut others = shapes.iter().filter(|other| other.shares_column(s));
             others.next().is_some_and(|first| {
                 self.look_alike(s, first) && others.all(|other| self.look_alike(s, other))
             })
         };
-        let is_icon = |s: &Rect| s.r - s.l > 0.9 * (s.b - s.t) && is_repeated(s);
+        let is_icon =
+            |s: &Rect| (s.r - s.l > 0.9 * (s.b - s.t) || self.is_chevron(s)) && is_repeated(s);
         let digits: Vec<&Rect> = shapes.iter().filter(|s| !is_icon(s)).collect();
         if digits.len() >= 4 {
             return digits.len();
@@ -451,6 +453,24 @@ impl Contrast {
             .collect();
         let in_column = |s: &&&Rect| column.iter().any(|other| other.shares_column(s));
         4 * digits.iter().filter(in_column).count()
+    }
+
+    /// The arrow at the end of a row that opens something: its middle is on one
+    /// side, both its ends are on the other.
+    fn is_chevron(&self, s: &Rect) -> bool {
+        let at = |v: f32| (v + BORDER as f32) as usize;
+        let side = |height: f32| {
+            let row = at(s.t + height * (s.b - s.t)) * self.w;
+            let (mut sum, mut all) = (0.0, 0.0);
+            for x in at(s.l)..at(s.r) {
+                let ink = f32::from(self.distance[row + x]);
+                sum += ink * (x - at(s.l)) as f32;
+                all += ink;
+            }
+            sum / (all * (s.r - s.l)).max(1.0)
+        };
+        let (top, middle, bottom) = (side(0.1), side(0.5), side(0.9));
+        (middle - top) * (middle - bottom) > 0.15
     }
 
     /// The same picture in two places.
