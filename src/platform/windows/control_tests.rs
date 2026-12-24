@@ -1105,6 +1105,8 @@ fn diag_lost_pastes() {
     assert!(host.come_forward(EDIT));
     let mut io = SystemDesktopIo::new(SelectionMode::Copy);
     host.fill(EDIT, "Hallo,\r\n[Guten Morgen]!");
+    io.write_clipboard("mine").unwrap();
+    std::thread::sleep(Duration::from_millis(300));
     let snapshot = io
         .capture_selection(CapturePurpose::Replace, Duration::from_millis(300))
         .unwrap();
