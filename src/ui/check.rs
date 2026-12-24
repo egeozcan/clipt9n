@@ -235,6 +235,8 @@ fn list(ui: &mut egui::Ui, view: &CheckView, item: u64, rect: Rect, lines: &str)
         .max_rect(rect);
     let area = egui::ScrollArea::vertical()
         .id_salt("lines")
+        // A key pressed during the movement would shorten it.
+        .animated(false)
         .max_height(rect.height())
         .min_scrolled_height(rect.height())
         .auto_shrink([false, false]);

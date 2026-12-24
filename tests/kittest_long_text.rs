@@ -372,16 +372,24 @@ fn every_finding_can_be_read() {
             if count > 5 {
                 assert!(text(&harness).bottom() > warning.bottom());
                 focus(&mut harness, &list);
-                harness.key_press(egui::Key::PageDown);
-                harness.run_steps(60);
-                let once = text(&harness);
-                harness.key_press(egui::Key::End);
-                harness.run_steps(60);
-                assert!(text(&harness).bottom() < once.bottom());
-                assert!(text(&harness).bottom() <= warning.bottom());
-                harness.key_press(egui::Key::Home);
-                harness.run_steps(60);
-                assert!(text(&harness).top() >= warning.top());
+                let first = text(&harness).top();
+                let press = |harness: &mut Harness<'_>, key| {
+                    harness.key_press(key);
+                    harness.run_steps(2);
+                    text(harness)
+                };
+                let page = first - press(&mut harness, egui::Key::PageDown).top();
+                assert!(page > 18.0 && page < warning.height(), "{page}");
+                let end = press(&mut harness, egui::Key::End);
+                assert!(end.bottom() <= warning.bottom());
+                assert_eq!(press(&mut harness, egui::Key::Home).top(), first);
+                // One right after the other.
+                let twice = press(&mut harness, egui::Key::PageDown).top();
+                assert_eq!(first - twice, page);
+                let row = twice - press(&mut harness, egui::Key::ArrowDown).top();
+                assert!(row > 0.0 && row < page, "{row}");
+                assert_eq!(press(&mut harness, egui::Key::ArrowUp).top(), twice);
+                assert_eq!(press(&mut harness, egui::Key::PageUp).top(), first);
             }
 
             harness.get_by_label("Show less").click();
