@@ -1,0 +1,121 @@
+look Normal en de tr ja
+line
+G 17 17 305 47 Zusammenfassung
+line
+G 18 65 59 84 Der
+G 69 65 157 84 Umsatz
+G 168 64 193 84 ist
+G 202 64 227 84 im
+G 238 64 310 84 dritten
+G 320 64 406 89 Quartal
+G 417 69 451 84 um
+G 460 64 503 84 vier
+G 513 65 604 84 Prozent
+G 613 64 734 90 gestiegen.
+G 746 64 872 84 Besonders
+G 881 64 964 90 gefragt
+G 972 69 1044 84 waren
+line
+G 16 103 199 128 Wärmepumpen
+G 210 102 251 122 und
+G 261 102 361 122 Zubehör
+G 369 102 400 122 für
+G 409 102 474 122 ältere
+G 484 102 599 122 Gebäude.
+line
+G 18 162 139 185 Nächste
+G 151 162 267 185 Schritte
+line
+G 73 241 81 249 «
+G 96 234 197 259 Verträge
+G 207 233 241 253 mit
+G 250 233 292 253 den
+G 302 233 429 253 Zulieferern
+G 439 233 564 259 verlängern
+line
+G 73 291 81 299 «
+G 98 283 236 309 Lagerflâche
+G 246 283 264 303 in
+G 275 283 465 303 Süddeutschland
+G 475 283 611 309 vergrößern,
+G 622 283 699 303 sobald
+G 710 283 743 303 die
+G 753 283 920 309 Genehmigung
+G 929 283 1016 309 vorliegt
+line
+G 73 341 81 349 «
+G 98 333 237 359 Schulungen
+G 246 333 277 353 für
+G 287 338 344 353 neue
+G 355 333 545 353 Mitarbeiterinnen
+G 555 333 597 353 und
+G 608 333 734 353 Mitarbeiter
+G 743 333 821 359 planen
+line
+G 18 403 52 423 Mit
+G 60 403 205 423 freundlichen
+G 215 403 304 423 Grüßen
+line
+G 17 442 97 467 Jürgen
+G 106 441 167 461 Weiß
+look Normal de en tr ja
+line
+G 17 17 305 47 Zusammenfassung
+line
+G 18 65 59 84 Der
+G 69 65 157 84 Umsatz
+G 168 64 193 84 ist
+G 202 64 227 84 im
+G 238 64 310 84 dritten
+G 320 64 406 89 Quartal
+G 417 69 451 84 um
+G 460 64 503 84 vier
+G 513 65 604 84 Prozent
+G 613 64 734 90 gestiegen.
+G 746 64 872 84 Besonders
+G 881 64 964 90 gefragt
+G 972 69 1044 84 waren
+line
+G 16 103 199 128 Wärmepumpen
+G 210 102 251 122 und
+G 261 102 361 122 Zubehör
+G 369 102 400 122 für
+G 409 102 474 122 ältere
+G 484 102 599 122 Gebäude.
+line
+G 18 162 139 185 Nächste
+G 151 162 267 185 Schritte
+line
+G 73 241 81 249 «
+G 96 234 197 259 Verträge
+G 207 233 241 253 mit
+G 250 233 292 253 den
+G 302 233 429 253 Zulieferern
+G 439 233 564 259 verlängern
+line
+G 73 291 81 299 «
+G 98 283 236 309 Lagerflâche
+G 246 283 264 303 in
+G 275 283 465 303 Süddeutschland
+G 475 283 611 309 vergrößern,
+G 622 283 699 303 sobald
+G 710 283 743 303 die
+G 753 283 920 309 Genehmigung
+G 929 283 1016 309 vorliegt
+line
+G 73 341 81 349 «
+G 98 333 237 359 Schulungen
+G 246 333 277 353 für
+G 287 338 344 353 neue
+G 355 333 545 353 Mitarbeiterinnen
+G 555 333 597 353 und
+G 608 333 734 353 Mitarbeiter
+G 743 333 821 359 planen
+line
+G 18 403 52 423 Mit
+G 60 403 205 423 freundlichen
+G 215 403 304 423 Grüßen
+line
+G 17 442 97 467 Jürgen
+G 106 441 167 461 Weiß
+unread 0

@@ -1,0 +1,46 @@
+look Normal en de tr ja
+line
+G 8.5 11.5 30 22 The
+G 35 11.5 65 22 lease
+G 69.5 15 95 22 runs
+G 99.5 12 116 22 for
+G 120 11.5 160 22 twelve
+G 165 11.5 213 22 months.
+G 218 11 254 22 Either
+G 257.5 11 282 22 side
+G 286 14.5 311 25 may
+G 314.5 11 337 22 end
+G 341.5 11.5 349.5 22 it
+G 353 11 379 22 with
+G 383 11 416 22 three
+G 420 11 466 22 months
+G 469.5 11.5 482 22 of
+line
+G 8.5 33.5 49 46 notice,
+G 53.5 33.5 64 44 in
+G 68 33.5 114 47 writing,
+G 118.5 33.5 156 44 unless
+G 160 35 184.5 44 rent
+G 189 34 197 44 is
+G 201.5 33.5 254 44 overdue.
+G 259 34 303 46.5 Repairs
+G 307 33.5 342.5 44 under
+G 346.5 33.5 383 46.5 eighty
+G 387.5 37 421 44 euros
+G 425 37 444 44 are
+G 448.5 33.5 473 46.5 paid
+G 478.5 33.5 492 46.5 by
+G 495.5 33.5 515 44 the
+line
+G 8 56.5 51 67 tenant,
+B 56 56 122.5 68 (kiralelr
+G 127.5 55.5 140.5 68.5 by
+G 145 55.5 164 66 the
+G 169 59 207 66 owner
+G 211 55.5 248 66 within
+G 253 57 275.5 66 two
+G 280 55.5 320 66 weeks.
+G 326 56.5 350 66 Pets
+G 354.5 55.5 384 66 need
+G 389 56 457.5 68.5 permission.
+unread 0

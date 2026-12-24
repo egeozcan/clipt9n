@@ -80,20 +80,19 @@ jobs:
           toolchain: 1.97.1
       - name: cargo test
         run: cargo test --locked --all-features
-      - name: select and replace in TextEdit
+      - name: Vision reads the pictures of the test pages
         shell: bash # with pipefail, unlike the default
-        timeout-minutes: 10
-        env:
-          CLIPT9N_DESKTOP_TESTS: "1"
-        # Without the Accessibility permission the test does nothing but say
-        # so. On this runner a test process has it.
+        timeout-minutes: 20
+        # Until it has passed on main: nobody has seen its answers yet.
+        continue-on-error: true
         run: |
+          cargo test --locked --all-features --lib -- --ignored --nocapture zz_boxes
           cargo test --locked --all-features --lib -- \
-            --nocapture platform::macos::textedit 2>&1 | tee textedit.log
-          grep "TEXTEDIT: RAN" textedit.log
+            --ignored --nocapture vision_ 2>&1 | tee vision.log
+          grep "^VISION: " vision.log | tee -a "$GITHUB_STEP_SUMMARY"
 
-  test-linux:
-    name: test (Linux, X11)
+  screen-text-linux:
+    name: read text from the screen (Linux, X11)
     runs-on: ubuntu-24.04
     needs: fmt-and-clippy
     steps:
@@ -101,30 +100,32 @@ jobs:
       - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
         with:
           toolchain: 1.97.1
-      - name: install an X server
+      - name: install an X server, maim and Tesseract
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb xauth x11-xkb-utils
-      - name: cargo test on an X server of its own
+          sudo apt-get install -y xvfb xauth maim \
+            tesseract-ocr tesseract-ocr-deu tesseract-ocr-tur tesseract-ocr-jpn
+      - name: tools and temporary files
+        run: cargo test --locked --all-features --lib screen
+      - name: drag over windows on an X server of its own
         shell: bash # with pipefail, unlike the default
+        timeout-minutes: 20
         env:
           CLIPT9N_DESKTOP_TESTS: "1"
-        # Without -noreset the server forgets the keyboard layout whenever its
-        # last client leaves.
         run: |
           xvfb-run -a -s "-screen 0 1280x800x24 -noreset" \
-            cargo test --locked --all-features -- --nocapture 2>&1 | tee test.log
+            cargo test --locked --all-features --test screen_text_x11 -- --nocapture 2>&1 \
+            | tee test.log
       - name: no desktop test was skipped
         run: |
-          grep -o "X11: \(RAN\|SKIPPED\).*" test.log
-          if grep -q "X11: SKIPPED" test.log; then exit 1; fi
+          if grep "X11: SKIPPED" test.log; then exit 1; fi
           ran=$(grep -c "X11: RAN" test.log)
-          expected=$(grep -c "^#\[test\]" tests/x11_selection.rs)
-          echo "$ran ran, at least $expected expected"
-          test "$ran" -ge "$expected"
+          expected=$(grep -c "^#\[test\]" tests/screen_text_x11.rs)
+          echo "$ran ran, $expected expected"
+          test "$ran" -eq "$expected"
 
-  test-windows:
-    name: test (Windows)
+  screen-text-windows:
+    name: read text from the screen (Windows)
     runs-on: windows-2025
     needs: fmt-and-clippy
     steps:
@@ -132,23 +133,32 @@ jobs:
       - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
         with:
           toolchain: 1.97.1
-      - name: build the tests
-        run: cargo test --locked --all-features --lib --no-run
-      # The other modules have never been tested on Windows.
-      - name: cargo test of the desktop modules
-        shell: bash # with pipefail
+      # Not every image can install it. The test says whether it had a language.
+      - name: install the English text recogniser
+        shell: pwsh
         timeout-minutes: 10
+        continue-on-error: true
+        run: Add-WindowsCapability -Online -Name "Language.OCR~~~en-US~0.0.1.0"
+      - name: install more recognisers
+        shell: pwsh
+        timeout-minutes: 30
+        continue-on-error: true
         run: |
-          cargo test --locked --all-features --lib -- \
-            --nocapture platform:: desktop_io:: markup:: 2>&1 | tee test.log
-      # A test skips what the desktop doesn't let it have: the focus, a
-      # console window, UI Automation. The runner is known to let it.
-      - name: no desktop test was skipped
+          foreach ($tag in "de-DE", "tr-TR", "ja-JP") {
+            $since = Get-Date
+            Add-WindowsCapability -Online -Name "Language.OCR~~~$tag~0.0.1.0"
+            Write-Output "REC # $tag took $((Get-Date) - $since)"
+          }
+      - name: print the boxes
         shell: bash
+        timeout-minutes: 25
+        continue-on-error: true
+        run: cargo test --locked --all-features --lib -- --ignored --nocapture zz_boxes
+      - name: drag over the overlay and read the pictures
+        shell: bash # with pipefail
+        timeout-minutes: 40
         run: |
-          grep -o "WINDOWS: \(RAN\|SKIPPED\).*" test.log
-          if grep -q "WINDOWS: SKIPPED" test.log; then exit 1; fi
-          for what in "the keystrokes" "the console" "the control's id" "UI Automation"; do
-            grep -q "WINDOWS: RAN $what" test.log || { echo "didn't run: $what"; exit 1; }
-          done
-          grep -q "control_tests::a_selection_in_another_process_is_read_replaced_and_undone ... ok" test.log
+          cargo test --locked --all-features --lib -- --nocapture platform::screen:: 2>&1 \
+            | tee test.log
+          grep -oE "Windows (OCR|handles): .*" test.log | tee -a "$GITHUB_STEP_SUMMARY"
+          grep -q "dragging_chooses_an_area_and_a_click_does_not ... ok" test.log

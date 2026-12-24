@@ -1,0 +1,1135 @@
+//! Text from the screen in the app: every way in and out of a reading, the
+//! picker with a text nobody has seen before, and the other shortcuts while
+//! such a text is open. The reader is a double; no picture is ever taken.
+
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use super::channels::HotkeyAction;
+use super::flow_tests::{frame, frame_focus, held_kinds, key_event, native_close, new_app, tab_to};
+use super::held::{blur_action, BlurAction, ClipboardMark, HeldKind, HeldWork};
+use super::screen::{ReadPhase, ReadStep, ScreenState, PROGRESS_AFTER};
+use super::test_support::{FakeDesktop, FakeReader, FakeScreen};
+use super::translation::TranslationOutcome;
+use super::{AppState, ClipApp};
+use crate::desktop_io::ClipboardPrint;
+use crate::platform::screen::SYSTEM;
+use crate::screen_text::{
+    Install, ScreenAction, ScreenProblem, ScreenText, ScreenTextError, Stage, System,
+};
+use crate::ui::prompt::SourceKind;
+use crate::ui::result::CLIPBOARD_CHANGED;
+use crate::ui::size_confirm::SizeConfirmOutcome;
+
+const TEXT: &str = "Der Aufzug ist heute außer Betrieb.\nBitte die Treppe benutzen.";
+const USERS_APP: i32 = 4242;
+
+struct Test {
+    _dir: tempfile::TempDir,
+    app: ClipApp,
+    desktop: Arc<Mutex<FakeDesktop>>,
+    screen: Arc<Mutex<FakeScreen>>,
+    /// Passes are counted per context, and the app counts on that.
+    window: egui::Context,
+}
+
+fn read_of(text: &str) -> ScreenText {
+    ScreenText {
+        text: text.into(),
+        doubtful: false,
+        missing: false,
+        not_installed: None,
+    }
+}
+
+/// A context in which our window has the focus, or not.
+fn ctx(focused: bool) -> egui::Context {
+    let ctx = egui::Context::default();
+    let input = egui::RawInput {
+        focused,
+        ..Default::default()
+    };
+    ctx.run_ui(input, |_| {}).textures_delta.clear();
+    ctx
+}
+
+const IN_FRONT: bool = true;
+const BEHIND: bool = false;
+
+impl Test {
+    fn new() -> Self {
+        let (dir, mut app, desktop) = new_app();
+        let reader = FakeReader::default();
+        let screen = Arc::clone(&reader.0);
+        app.screen = ScreenState::new(Arc::new(reader));
+        desktop.lock().unwrap().text = Some("from the clipboard".into());
+        Self {
+            _dir: dir,
+            app,
+            desktop,
+            screen,
+            window: egui::Context::default(),
+        }
+    }
+
+    /// The next reading ends with this.
+    fn next(&self, result: Result<ScreenText, ScreenTextError>) {
+        self.screen.lock().unwrap().results.push_back(result);
+    }
+
+    /// Until the reading has ended.
+    fn wait(&mut self) {
+        let start = Instant::now();
+        while matches!(self.app.app_state, AppState::ReadingScreen { .. }) {
+            assert!(start.elapsed() < Duration::from_secs(30), "still reading");
+            // A fixed time: a slow machine must not bring up the progress
+            // window.
+            self.app.follow_screen_read(&ctx(BEHIND), start);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    /// Until the worker has asked the reader `n` times in all.
+    fn wait_for_requests(&self, n: usize) {
+        let start = Instant::now();
+        while self.screen.lock().unwrap().requests.len() < n {
+            assert!(start.elapsed() < Duration::from_secs(30), "never asked");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    fn requests(&self) -> usize {
+        self.screen.lock().unwrap().requests.len()
+    }
+
+    /// A screen text in the picker, read from the user's app.
+    fn with_text(text: &str) -> Self {
+        let mut t = Self::new();
+        t.next(Ok(read_of(text)));
+        t.app.translate_from_screen(&ctx(BEHIND), true);
+        t.wait();
+        t.app.previous_app_pid = Some(USERS_APP);
+        t.assert_text(text);
+        t
+    }
+
+    /// The same, with the size question on top.
+    fn with_size_question() -> Self {
+        let mut t = Self::with_text(TEXT);
+        t.app.cfg.ui.confirm_size_threshold = 10;
+        t.app.dispatch(&ctx(IN_FRONT), 1);
+        assert!(matches!(t.app.app_state, AppState::ConfirmingSize { .. }));
+        t
+    }
+
+    fn assert_text(&self, text: &str) {
+        assert!(
+            matches!(self.app.app_state, AppState::Showing),
+            "{}",
+            self.app.app_state.label()
+        );
+        assert_eq!(self.app.prompt_model.source_kind, SourceKind::Screen);
+        assert_eq!(self.app.prompt_model.clipboard_text, text);
+        assert_eq!(self.app.prompt_model.screen_problem, None);
+    }
+
+    fn problem(&self) -> &ScreenProblem {
+        assert!(matches!(self.app.app_state, AppState::Showing));
+        self.app.prompt_model.screen_problem.as_ref().unwrap()
+    }
+
+    fn state(&self) -> &'static str {
+        self.app.app_state.label()
+    }
+
+    fn press(&mut self, key: egui::Key) {
+        for pressed in [true, false] {
+            let event = key_event(key, pressed, egui::Modifiers::NONE);
+            frame(&mut self.app, &self.window, vec![event]);
+        }
+    }
+
+    fn blur(&mut self) {
+        let ctx = egui::Context::default();
+        for focused in [true, false] {
+            let input = egui::RawInput {
+                focused,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| self.app.handle_focus_change(ui.ctx()));
+            out.textures_delta.clear();
+        }
+    }
+
+    /// A step of the reading that is running, without the reader.
+    fn step(&mut self, step: ReadStep, now: Instant) {
+        let AppState::ReadingScreen { gen, .. } = self.app.app_state else {
+            panic!("not reading: {}", self.state());
+        };
+        self.app.screen.tx.send((gen, step)).unwrap();
+        self.app.follow_screen_read(&ctx(BEHIND), now);
+    }
+
+    /// The names of everything in the window.
+    fn labels(&mut self) -> Vec<String> {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut labels = Vec::new();
+        for _ in 0..3 {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| self.app.render(ui));
+            out.textures_delta.clear();
+            let nodes = out.platform_output.accesskit_update.unwrap().nodes;
+            labels = nodes
+                .iter()
+                .filter_map(|(_, n)| n.label().map(str::to_string))
+                .collect();
+        }
+        labels
+    }
+
+    fn copy(&self, text: &str) {
+        self.desktop.lock().unwrap().external_copy(text);
+    }
+
+    /// The text that would be sent to the provider now.
+    fn sent(&self) -> &str {
+        match &self.app.app_state {
+            AppState::Translating { job, .. } => &job.source_text,
+            other => panic!("nothing sent: {}", other.label()),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------
+// Starting, choosing, reading
+// ---------------------------------------------------------------------
+
+#[test]
+fn a_text_opens_in_the_picker_and_a_digit_sends_it() {
+    let mut t = Test::new();
+    t.next(Ok(ScreenText {
+        doubtful: true,
+        ..read_of(TEXT)
+    }));
+    t.app.translate_from_screen(&ctx(BEHIND), true);
+    assert_eq!(t.state(), "reading_screen");
+    assert_eq!(t.app.last_sent_visible, Some(false), "nothing in the way");
+    t.wait();
+    t.assert_text(TEXT);
+    assert_eq!(t.app.last_sent_visible, Some(true));
+    assert_eq!(
+        t.app.prompt_model.source_note.as_deref(),
+        Some("Some words were hard to read. Check them before you send.")
+    );
+    t.press(egui::Key::Num1);
+    assert_eq!(t.sent(), TEXT);
+}
+
+#[test]
+fn the_request_names_the_languages_and_what_to_wait_for() {
+    let mut t = Test::with_text(TEXT);
+    // From the picker: its window has to disappear first.
+    t.next(Err(ScreenTextError::Cancelled));
+    t.app.on_screen_action(&ctx(IN_FRONT), ScreenAction::Start);
+    t.wait();
+    let screen = t.screen.lock().unwrap();
+    let [shortcut, button] = screen.requests.as_slice() else {
+        panic!("{:?}", screen.requests);
+    };
+    assert!(shortcut.from_shortcut);
+    assert_eq!(shortcut.settle, Duration::ZERO, "no window was open");
+    assert!(!button.from_shortcut);
+    // The menu of the tray fades out on Windows.
+    let settle = if SYSTEM == System::Windows { 400 } else { 200 };
+    assert_eq!(button.settle, Duration::from_millis(settle));
+    assert_eq!(shortcut.preferred[..3], ["en", "de", "tr"], "each once");
+}
+
+#[test]
+fn nothing_is_read_without_being_asked_for() {
+    let mut t = Test::new();
+    for action in [
+        HotkeyAction::Prompt,
+        HotkeyAction::Selection,
+        HotkeyAction::Replace,
+        HotkeyAction::History,
+    ] {
+        t.app.app_state = AppState::Idle;
+        t.app.on_hotkey(&ctx(BEHIND), action);
+        t.app.follow_screen_read(&ctx(BEHIND), Instant::now());
+        frame(&mut t.app, &egui::Context::default(), Vec::new());
+    }
+    assert_eq!(t.requests(), 0);
+}
+
+#[test]
+fn cancelling_the_selection_leaves_the_focus_where_it_was() {
+    let mut t = Test::new();
+    t.next(Err(ScreenTextError::Cancelled));
+    t.app.translate_from_screen(&ctx(BEHIND), true);
+    t.app.previous_app_pid = Some(USERS_APP);
+    t.wait();
+    assert_eq!(t.state(), "idle");
+    assert!(t.app.activated_pids.is_empty());
+    assert_eq!(t.app.previous_app_pid, None);
+
+    // Started with the button of the empty picker, the focus was ours.
+    t.app.show_window(&ctx(BEHIND));
+    t.app.prompt_model.clipboard_text.clear();
+    t.app.previous_app_pid = Some(USERS_APP);
+    t.next(Err(ScreenTextError::Cancelled));
+    t.app.on_screen_action(&ctx(IN_FRONT), ScreenAction::Start);
+    t.wait();
+    assert_eq!(t.state(), "idle");
+    assert_eq!(t.app.activated_pids, [USERS_APP]);
+}
+
+#[test]
+fn a_picker_with_a_text_comes_back_when_the_selection_is_cancelled() {
+    let mut t = Test::new();
+    t.app.show_window(&ctx(BEHIND));
+    t.next(Err(ScreenTextError::Cancelled));
+    t.app.translate_from_screen(&ctx(IN_FRONT), false);
+    t.wait();
+    assert_eq!(t.state(), "showing");
+    assert_eq!(t.app.prompt_model.source_kind, SourceKind::Clipboard);
+    assert_eq!(t.app.prompt_model.clipboard_text, "from the clipboard");
+
+    let mut t = Test::with_size_question();
+    t.next(Err(ScreenTextError::Cancelled));
+    t.app.translate_from_screen(&ctx(BEHIND), true);
+    t.wait();
+    t.assert_text(TEXT);
+}
+
+#[test]
+fn a_new_reading_replaces_the_text_only_when_it_succeeds() {
+    let mut t = Test::with_text(TEXT);
+    let nothing = ScreenTextError::NothingFound {
+        looked_for: vec!["en".into()],
+    };
+    t.next(Err(nothing));
+    t.app.translate_from_screen(&ctx(BEHIND), true);
+    t.wait();
+    assert_eq!(t.problem().title, "No text found");
+    // Nothing is armed under a message.
+    t.press(egui::Key::Num1);
+    assert_eq!(t.problem().title, "No text found");
+    // Esc goes back to the text, and from there out.
+    t.press(egui::Key::Escape);
+    t.assert_text(TEXT);
+    t.next(Ok(read_of("Second text")));
+    t.app.translate_from_screen(&ctx(BEHIND), true);
+    t.wait();
+    t.assert_text("Second text");
+    t.press(egui::Key::Escape);
+    assert_eq!(t.state(), "idle");
+}
+
+#[test]
+fn a_held_shortcut_starts_one_selection() {
+    let mut t = Test::new();
+    for _ in 0..5 {
+        t.app.translate_from_screen(&ctx(BEHIND), true);
+    }
+    t.wait_for_requests(1);
+    assert_eq!(t.state(), "reading_screen");
+    t.app.cancel_screen_read(&ctx(BEHIND));
+    assert_eq!(t.requests(), 1);
+}
+
+#[test]
+fn open_work_comes_to_the_front_instead() {
+    let mut t = Test::with_text(TEXT);
+    t.app.prompt_model.source_edited = true;
+    t.app.translate_from_screen(&ctx(BEHIND), true);
+    t.assert_text(TEXT);
+    let mut settings = Test::new();
+    settings.app.app_state = AppState::Settings {
+        model: Box::default(),
+    };
+    settings.app.translate_from_screen(&ctx(BEHIND), false);
+    assert_eq!(settings.state(), "settings");
+    let mut job = Test::with_text(TEXT);
+    job.app.dispatch(&ctx(IN_FRONT), 1);
+    job.app.hide_job(&ctx(BEHIND));
+    job.app.translate_from_screen(&ctx(BEHIND), true);
+    assert!(matches!(
+        job.app.app_state,
+        AppState::Translating { visible: true, .. }
+    ));
+    assert_eq!(
+        (t.requests(), settings.requests(), job.requests()),
+        (1, 0, 1)
+    );
+}
+
+#[test]
+fn any_other_command_ends_the_selection_first() {
+    let start = || {
+        let mut t = Test::new();
+        t.app.translate_from_screen(&ctx(BEHIND), true);
+        t.wait_for_requests(1);
+        t
+    };
+    let mut t = start();
+    t.app.on_hotkey(&ctx(BEHIND), HotkeyAction::Prompt);
+    assert_eq!(t.state(), "showing");
+    assert_eq!(t.app.prompt_model.clipboard_text, "from the clipboard");
+
+    let mut t = start();
+    t.desktop.lock().unwrap().selection = Some("the selection".into());
+    t.app.on_hotkey(&ctx(BEHIND), HotkeyAction::Selection);
+    assert_eq!(t.app.prompt_model.clipboard_text, "the selection");
+
+    let mut t = start();
+    t.app.on_hotkey(&ctx(BEHIND), HotkeyAction::History);
+    assert_eq!(t.state(), "showing_history");
+
+    // A text it was started from is still there.
+    let mut t = Test::with_text(TEXT);
+    t.app.translate_from_screen(&ctx(BEHIND), true);
+    t.wait_for_requests(2);
+    t.app.on_hotkey(&ctx(BEHIND), HotkeyAction::Prompt);
+    t.assert_text(TEXT);
+}
+
+#[test]
+fn what_a_cancelled_reading_still_says_is_dropped() {
+    let mut t = Test::new();
+    t.app.translate_from_screen(&ctx(BEHIND), true);
+    let AppState::ReadingScreen { gen: old, .. } = t.app.app_state else {
+        panic!();
+    };
+    t.app.cancel_screen_read(&ctx(BEHIND));
+    let late = |t: &Test| {
+        let step = ReadStep::Done(Ok(read_of("late")));
+        t.app.screen.tx.send((old, step)).unwrap();
+    };
+    late(&t);
+    t.app.follow_screen_read(&ctx(BEHIND), Instant::now());
+    assert_eq!(t.state(), "idle");
+    t.app.translate_from_screen(&ctx(BEHIND), true);
+    late(&t);
+    t.app.follow_screen_read(&ctx(BEHIND), Instant::now());
+    assert_eq!(t.state(), "reading_screen");
+}
+
+#[test]
+fn a_reader_that_panics_ends_in_a_message() {
+    struct Broken;
+    impl crate::screen_text::ScreenReader for Broken {
+        fn access(&self) -> crate::screen_text::ScreenAccess {
+            crate::screen_text::ScreenAccess::Allowed
+        }
+        fn request_access(&self) {}
+        fn open_language_settings(&self) -> Result<(), crate::error::TranslateError> {
+            Ok(())
+        }
+        fn read(
+            &self,
+            _: &crate::screen_text::ReadRequest,
+            _: &crate::screen_text::ReadControl,
+        ) -> Result<ScreenText, ScreenTextError> {
+            panic!("expected in this test")
+        }
+    }
+    let mut t = Test::new();
+    t.app.screen = ScreenState::new(Arc::new(Broken));
+    t.app.translate_from_screen(&ctx(BEHIND), true);
+    t.wait();
+    assert_eq!(t.problem().title, "The screen couldn't be read");
+}
+
+#[test]
+fn quitting_ends_the_selection() {
+    let mut t = Test::new();
+    t.app.translate_from_screen(&ctx(BEHIND), true);
+    t.wait_for_requests(1);
+    t.app.quit_now(&ctx(BEHIND));
+    assert_eq!(t.screen.lock().unwrap().stopped, 1);
+}
+
+#[test]
+fn the_progress_window_waits() {
+    let mut t = Test::new();
+    t.app.translate_from_screen(&ctx(BEHIND), true);
+    t.app.previous_app_pid = Some(USERS_APP);
+    let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
+    // However long the user takes to choose.
+    t.app.follow_screen_read(&ctx(BEHIND), at(60_000));
+    assert_eq!(t.app.last_sent_visible, Some(false));
+    t.step(ReadStep::Captured, at(70_000));
+    t.app.follow_screen_read(&ctx(BEHIND), at(70_700));
+    assert_eq!(t.app.last_sent_visible, Some(false));
+    assert!(PROGRESS_AFTER > Duration::from_millis(700));
+    t.app.follow_screen_read(&ctx(BEHIND), at(70_900));
+    assert_eq!(t.app.last_sent_visible, Some(true));
+    assert!(matches!(
+        t.app.app_state,
+        AppState::ReadingScreen {
+            phase: ReadPhase::Reading { .. },
+            visible: true,
+            ..
+        }
+    ));
+    t.blur();
+    assert_eq!(t.state(), "reading_screen", "it stays");
+    // Esc cancels and gives the focus back.
+    t.press(egui::Key::Escape);
+    assert_eq!(t.state(), "idle");
+    assert_eq!(t.app.activated_pids, [USERS_APP]);
+}
+
+#[test]
+fn closing_the_progress_window_cancels() {
+    let mut t = Test::with_text(TEXT);
+    t.app.translate_from_screen(&ctx(BEHIND), true);
+    let start = Instant::now();
+    t.step(ReadStep::Captured, start);
+    t.app
+        .follow_screen_read(&ctx(BEHIND), start + 2 * PROGRESS_AFTER);
+    native_close(&mut t.app, &egui::Context::default());
+    t.assert_text(TEXT);
+}
+
+// ---------------------------------------------------------------------
+// Problems
+// ---------------------------------------------------------------------
+
+#[test]
+fn every_problem_is_shown_with_its_buttons() {
+    let maim = Install {
+        what: "maim".into(),
+        command: Some("sudo apt install maim".into()),
+    };
+    let english = || vec!["en".to_string()];
+    for error in [
+        ScreenTextError::NothingFound {
+            looked_for: english(),
+        },
+        ScreenTextError::Unreadable {
+            installed: english(),
+        },
+        ScreenTextError::NoAccess,
+        ScreenTextError::NoCaptureTool(maim.clone()),
+        ScreenTextError::NoTextEngine(maim),
+        ScreenTextError::NoLanguages,
+        ScreenTextError::TimedOut,
+        ScreenTextError::Failed(Stage::Capture),
+    ] {
+        let mut t = Test::new();
+        t.next(Err(error.clone()));
+        t.app.translate_from_screen(&ctx(BEHIND), true);
+        t.wait();
+        let expected = ScreenProblem::new(&error, SYSTEM, false).unwrap();
+        assert_eq!(*t.problem(), expected);
+        assert!(!t.app.prompt_model.is_armed());
+        // Follow the advice elsewhere, come back, and try again.
+        t.blur();
+        assert_eq!(*t.problem(), expected);
+        t.next(Ok(read_of(TEXT)));
+        t.app.on_screen_action(&ctx(IN_FRONT), ScreenAction::Start);
+        t.wait();
+        t.assert_text(TEXT);
+    }
+}
+
+#[test]
+fn permission_is_explained_before_the_system_asks() {
+    let mut t = Test::new();
+    t.screen.lock().unwrap().no_access = true;
+    t.app.translate_from_screen(&ctx(BEHIND), true);
+    assert_eq!(t.problem().title, "Allow clipt9n to read the screen");
+    assert_eq!(t.requests(), 0);
+    assert_eq!(t.screen.lock().unwrap().asked_for_access, 0);
+
+    t.app
+        .on_screen_action(&ctx(IN_FRONT), ScreenAction::AllowAccess);
+    assert_eq!(t.screen.lock().unwrap().asked_for_access, 1);
+    assert_eq!(t.problem().title, "Screen access is still off");
+
+    // macOS may go on saying no after the user allowed it, so it is tried.
+    t.next(Ok(read_of(TEXT)));
+    t.app.on_screen_action(&ctx(IN_FRONT), ScreenAction::Start);
+    t.wait();
+    t.assert_text(TEXT);
+    // A picture without the windows has no text.
+    t.next(Err(ScreenTextError::NothingFound {
+        looked_for: vec!["en".into()],
+    }));
+    t.app.translate_from_screen(&ctx(BEHIND), true);
+    t.wait();
+    assert_eq!(t.problem().title, "Screen access is still off");
+}
+
+#[test]
+fn the_other_buttons_of_a_problem() {
+    let mut t = Test::new();
+    t.next(Err(ScreenTextError::NoCaptureTool(Install {
+        what: "maim".into(),
+        command: Some("sudo apt install maim".into()),
+    })));
+    t.app.translate_from_screen(&ctx(BEHIND), true);
+    t.wait();
+    t.app
+        .on_screen_action(&ctx(IN_FRONT), ScreenAction::CopyCommand);
+    assert_eq!(
+        t.desktop.lock().unwrap().writes,
+        ["sudo apt install maim".to_string()]
+    );
+    assert_eq!(
+        t.app.prompt_model.notice.as_deref(),
+        Some("Command copied.")
+    );
+    // The notice comes above the buttons, and the first keeps the keyboard.
+    for _ in 0..2 {
+        let focused = frame_focus(&mut t.app, &t.window, Vec::new());
+        assert_eq!(focused.as_deref(), Some("Copy command"));
+    }
+    t.app
+        .on_screen_action(&ctx(IN_FRONT), ScreenAction::OpenLanguageSettings);
+    assert_eq!(t.screen.lock().unwrap().opened_languages, 1);
+}
+
+#[test]
+fn a_message_is_no_obstacle_for_the_picker_shortcut() {
+    let mut t = Test::new();
+    t.next(Err(ScreenTextError::TimedOut));
+    t.app.translate_from_screen(&ctx(BEHIND), true);
+    t.wait();
+    t.app.on_hotkey(&ctx(BEHIND), HotkeyAction::Prompt);
+    assert_eq!(t.app.prompt_model.clipboard_text, "from the clipboard");
+    assert_eq!(t.app.prompt_model.source_kind, SourceKind::Clipboard);
+    assert!(t.app.prompt_model.is_armed());
+    t.blur();
+    assert_eq!(t.state(), "idle", "a clipboard picker closes as ever");
+}
+
+// ---------------------------------------------------------------------
+// The text waits
+// ---------------------------------------------------------------------
+
+#[test]
+fn a_screen_text_survives_a_click_elsewhere() {
+    let mut t = Test::with_text(TEXT);
+    t.blur();
+    t.assert_text(TEXT);
+    assert_eq!(t.app.last_sent_on_top, Some(false), "but it doesn't float");
+    t.app.prompt_model.source_edited = true;
+    t.blur();
+    t.assert_text(TEXT);
+    // Also behind the list of held work.
+    t.app.open_held_list(true);
+    t.blur();
+    assert_eq!(t.state(), "showing_held");
+
+    let mut t = Test::with_size_question();
+    t.blur();
+    assert_eq!(t.state(), "confirming_size");
+    assert_eq!(t.app.last_sent_on_top, Some(false));
+
+    for kind in [SourceKind::Clipboard, SourceKind::Selection] {
+        assert_eq!(blur_action(&AppState::Showing, kind), BlurAction::Dismiss);
+    }
+    // A question about held work is not about the text in the picker.
+    let AppState::ConfirmingSize {
+        job,
+        char_count,
+        preview,
+        ..
+    } = t.app.app_state
+    else {
+        panic!();
+    };
+    let work = HeldWork {
+        id: 1,
+        job: job.clone(),
+        kind: HeldKind::Result {
+            text: "done".into(),
+            reason: None,
+        },
+    };
+    let retry = AppState::ConfirmingSize {
+        job,
+        char_count,
+        preview,
+        custom_draft: None,
+        retry_of: Some(Box::new(work)),
+    };
+    assert_eq!(blur_action(&retry, SourceKind::Screen), BlurAction::Later);
+}
+
+#[test]
+fn closing_the_window_closes_an_unedited_text_only() {
+    let mut t = Test::with_text(TEXT);
+    native_close(&mut t.app, &egui::Context::default());
+    assert_eq!(t.state(), "idle");
+    assert_eq!(t.app.activated_pids, [USERS_APP]);
+    let mut t = Test::with_text(TEXT);
+    t.app.prompt_model.source_edited = true;
+    native_close(&mut t.app, &egui::Context::default());
+    t.assert_text(TEXT);
+}
+
+#[test]
+fn a_large_text_asks_and_says_what_it_is() {
+    let mut t = Test::with_size_question();
+    let labels = t.labels();
+    let chars = TEXT.chars().count();
+    let expected = format!("Large screen text — {chars} characters");
+    assert!(labels.contains(&expected), "{labels:?}");
+    t.app
+        .apply_size_confirm(&ctx(IN_FRONT), SizeConfirmOutcome::Confirm);
+    assert_eq!(t.sent(), TEXT);
+}
+
+#[test]
+fn a_copy_made_later_wins() {
+    let finish = |t: &mut Test| {
+        t.app.dispatch(&ctx(IN_FRONT), 1);
+        let AppState::Translating { gen, job, .. } = &t.app.app_state else {
+            panic!();
+        };
+        let outcome = TranslationOutcome {
+            result: Ok("The lift is out of order today.".into()),
+            gen: *gen,
+            job: job.clone(),
+            target: None,
+        };
+        t.app.handle_translation_done(outcome, &ctx(IN_FRONT));
+    };
+    // While the picker is open.
+    let mut t = Test::with_text(TEXT);
+    t.copy("newer");
+    finish(&mut t);
+    assert!(t.desktop.lock().unwrap().writes.is_empty());
+    // While the text was being read.
+    let mut t = Test::new();
+    t.app.translate_from_screen(&ctx(BEHIND), true);
+    let now = Instant::now();
+    t.step(ReadStep::Captured, now);
+    t.copy("newer");
+    t.step(ReadStep::Done(Ok(read_of(TEXT))), now);
+    t.assert_text(TEXT);
+    finish(&mut t);
+    assert!(t.desktop.lock().unwrap().writes.is_empty());
+    let AppState::ShowingResult { item, banner } = &t.app.app_state else {
+        panic!("{} {:?}", t.state(), held_kinds(&t.app));
+    };
+    assert!(matches!(item.kind, HeldKind::Result { .. }));
+    assert_eq!(banner.as_deref(), Some(CLIPBOARD_CHANGED));
+    // Without one, the result goes to the clipboard.
+    let mut t = Test::with_text(TEXT);
+    finish(&mut t);
+    assert_eq!(t.desktop.lock().unwrap().writes.len(), 1);
+    assert_eq!(t.app.activated_pids, [USERS_APP]);
+}
+
+#[test]
+fn the_log_says_nothing_about_the_text() {
+    #[derive(Clone, Default)]
+    struct Log(Arc<Mutex<Vec<u8>>>);
+    impl std::io::Write for Log {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let log = Log::default();
+    let sink = log.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::TRACE)
+        .with_writer(move || sink.clone())
+        .finish();
+    tracing::subscriber::with_default(subscriber, || {
+        let mut t = Test::with_text(TEXT);
+        t.next(Err(ScreenTextError::TimedOut));
+        t.app.translate_from_screen(&ctx(BEHIND), true);
+        t.wait();
+    });
+    let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+    assert!(log.contains("text read from the screen"), "{log}");
+    for word in TEXT.split_whitespace() {
+        assert!(!log.contains(word), "{word} in {log}");
+    }
+}
+
+// ---------------------------------------------------------------------
+// One shortcut at a time, with a screen text in the background
+// ---------------------------------------------------------------------
+
+/// Each kind of view a screen text can rest in.
+fn resting() -> [Test; 2] {
+    [Test::with_text(TEXT), Test::with_size_question()]
+}
+
+#[test]
+fn picker_shortcut_brings_an_unedited_text_back_until_something_is_copied() {
+    for mut t in resting() {
+        let before = t.state();
+        t.blur();
+        t.app.on_hotkey(&ctx(BEHIND), HotkeyAction::Prompt);
+        assert_eq!(t.state(), before);
+        assert_eq!(t.app.prompt_model.clipboard_text, TEXT);
+        t.copy("just copied");
+        t.app.on_hotkey(&ctx(BEHIND), HotkeyAction::Prompt);
+        assert_eq!(t.state(), "showing");
+        assert_eq!(t.app.prompt_model.clipboard_text, "just copied");
+        t.app.cfg.ui.confirm_size_threshold = 1000;
+        t.app.last_translation_at = None;
+        t.press(egui::Key::Num2);
+        assert_eq!(t.sent(), "just copied");
+    }
+}
+
+#[test]
+fn an_unknown_clipboard_keeps_the_text() {
+    for mut t in resting() {
+        t.app.source_mark = ClipboardMark::default();
+        t.copy("just copied");
+        t.app.on_hotkey(&ctx(BEHIND), HotkeyAction::Prompt);
+        assert_eq!(t.app.prompt_model.clipboard_text, TEXT);
+    }
+}
+
+#[test]
+fn clipboard_changed_needs_to_know_both_sides() {
+    let mut t = Test::new();
+    let print = |text: &str| ClipboardMark {
+        revision: None,
+        print: Some(ClipboardPrint::Text(text.into())),
+    };
+    let revision = |n| ClipboardMark {
+        revision: Some(n),
+        print: None,
+    };
+    assert!(!t.app.clipboard_changed(&revision(1)));
+    assert!(t.app.clipboard_changed(&revision(2)));
+    assert!(!t.app.clipboard_changed(&print("from the clipboard")));
+    assert!(t.app.clipboard_changed(&print("something else")));
+    assert!(!t.app.clipboard_changed(&ClipboardMark::default()));
+    t.desktop.lock().unwrap().revision = None;
+    assert!(!t.app.clipboard_changed(&revision(1)));
+    t.desktop.lock().unwrap().text = None;
+    assert!(!t.app.clipboard_changed(&print("something else")));
+}
+
+#[test]
+fn with_the_focus_in_our_window_the_users_app_is_remembered() {
+    for mut t in resting() {
+        t.copy("just copied");
+        t.app.on_hotkey(&ctx(IN_FRONT), HotkeyAction::Prompt);
+        assert_eq!(t.app.prompt_model.clipboard_text, "just copied");
+        assert_eq!(t.app.previous_app_pid, Some(USERS_APP));
+    }
+}
+
+#[test]
+fn selection_shortcut_passes_a_resting_text() {
+    for mut t in resting() {
+        t.desktop.lock().unwrap().selection = Some("the selection".into());
+        t.app.on_hotkey(&ctx(BEHIND), HotkeyAction::Selection);
+        assert_eq!(t.state(), "showing");
+        assert_eq!(t.app.prompt_model.source_kind, SourceKind::Selection);
+        assert_eq!(t.app.prompt_model.clipboard_text, "the selection");
+    }
+}
+
+#[test]
+fn replace_shortcut_passes_a_resting_text() {
+    for mut t in resting() {
+        t.desktop.lock().unwrap().selection = Some("the selection".into());
+        t.app.on_hotkey(&ctx(BEHIND), HotkeyAction::Replace);
+        assert_eq!(t.state(), "translating_inline");
+        assert_eq!(t.app.last_sent_visible, Some(false));
+    }
+}
+
+#[test]
+fn a_shortcut_that_does_nothing_leaves_everything_as_it_was() {
+    for mut t in resting() {
+        let state = t.state();
+        let mark = t.app.source_mark.clone();
+        // No selection to replace.
+        t.app.on_hotkey(&ctx(BEHIND), HotkeyAction::Replace);
+        assert_eq!(t.state(), state);
+        assert_eq!(t.app.prompt_model.clipboard_text, TEXT);
+        assert_eq!(t.app.prompt_model.source_kind, SourceKind::Screen);
+        assert_eq!(t.app.source_mark, mark);
+        assert_eq!(t.app.previous_app_pid, Some(USERS_APP));
+        // One that gets as far as taking another source, and then fails.
+        t.app.past_screen_text(&ctx(BEHIND), |app| {
+            app.prompt_model.forget_screen();
+            app.prompt_model.clipboard_text = "the selection".into();
+            app.source_mark = ClipboardMark::default();
+            app.previous_app_pid = None;
+        });
+        assert_eq!(t.state(), state);
+        assert_eq!(t.app.prompt_model.clipboard_text, TEXT);
+        assert_eq!(t.app.prompt_model.source_kind, SourceKind::Screen);
+        assert_eq!(t.app.source_mark, mark);
+        assert_eq!(t.app.previous_app_pid, Some(USERS_APP));
+    }
+}
+
+#[test]
+fn with_the_focus_in_our_window_there_is_no_selection_to_take() {
+    for mut t in resting() {
+        let state = t.state();
+        t.desktop.lock().unwrap().selection = Some("the selection".into());
+        for action in [HotkeyAction::Selection, HotkeyAction::Replace] {
+            t.app.on_hotkey(&ctx(IN_FRONT), action);
+            assert_eq!(t.state(), state);
+            assert_eq!(t.app.prompt_model.clipboard_text, TEXT);
+        }
+        assert_eq!(t.desktop.lock().unwrap().restores, 0, "nothing captured");
+    }
+}
+
+// ---------------------------------------------------------------------
+// Editing the text
+// ---------------------------------------------------------------------
+
+impl Test {
+    /// The editor, opened with the keyboard.
+    fn with_editor() -> Self {
+        let mut t = Self::with_text(TEXT);
+        frame(&mut t.app, &t.window, vec![]);
+        tab_to(&mut t.app, &t.window, "Edit text");
+        t.press(egui::Key::Enter);
+        assert_eq!(t.state(), "editing_source");
+        // The field takes the keyboard.
+        frame(&mut t.app, &t.window, vec![]);
+        t
+    }
+
+    fn type_text(&mut self, text: &str) {
+        frame(
+            &mut self.app,
+            &self.window,
+            vec![egui::Event::Text(text.into())],
+        );
+    }
+}
+
+#[test]
+fn every_way_out_of_the_editor_keeps_the_text() {
+    type Leave = fn(&mut Test);
+    let ways: [(&str, Leave); 4] = [
+        ("Esc", |t| t.press(egui::Key::Escape)),
+        ("Cmd+Enter", |t| {
+            for pressed in [true, false] {
+                let enter = key_event(egui::Key::Enter, pressed, egui::Modifiers::COMMAND);
+                frame(&mut t.app, &t.window, vec![enter]);
+            }
+        }),
+        ("Done", |t| {
+            tab_to(&mut t.app, &t.window, "Done");
+            t.press(egui::Key::Enter);
+        }),
+        ("closing the window", |t| {
+            native_close(&mut t.app, &egui::Context::default());
+        }),
+    ];
+    let edited = format!("Achtung: {TEXT}");
+    for (name, leave) in ways {
+        let mut t = Test::with_editor();
+        // Typing starts at the beginning of the text.
+        t.type_text("Achtung: ");
+        leave(&mut t);
+        t.assert_text(&edited);
+        assert!(t.app.prompt_model.source_edited, "{name}");
+        t.press(egui::Key::Num1);
+        assert_eq!(t.sent(), edited, "{name}");
+    }
+}
+
+#[test]
+fn shift_tab_leads_back_to_the_button() {
+    let mut t = Test::with_text(TEXT);
+    frame(&mut t.app, &t.window, vec![]);
+    let shift = egui::Modifiers::SHIFT;
+    let mut focused = |events| frame_focus(&mut t.app, &t.window, events);
+    // As with a real keyboard: Shift goes down first and up last, and each
+    // of it is a pass of its own.
+    let mut names = Vec::new();
+    for _ in 0..2 {
+        focused(vec![egui::Event::ModifiersChanged(shift)]);
+        focused(vec![key_event(egui::Key::Tab, true, shift)]);
+        focused(vec![key_event(egui::Key::Tab, false, shift)]);
+        focused(vec![egui::Event::ModifiersChanged(egui::Modifiers::NONE)]);
+        names.push(focused(vec![]).unwrap_or_default());
+    }
+    assert_eq!(names, ["Review before copying", "Edit text"]);
+}
+
+#[test]
+fn letters_and_digits_in_the_editor_are_text() {
+    let mut t = Test::with_editor();
+    for (key, text) in [(egui::Key::Num1, "1"), (egui::Key::Enter, "\n")] {
+        let press = key_event(key, true, egui::Modifiers::NONE);
+        let mut events = vec![press];
+        if key != egui::Key::Enter {
+            events.push(egui::Event::Text(text.into()));
+        }
+        frame(&mut t.app, &t.window, events);
+        let release = key_event(key, false, egui::Modifiers::NONE);
+        frame(&mut t.app, &t.window, vec![release]);
+    }
+    assert_eq!(t.state(), "editing_source");
+    t.press(egui::Key::Escape);
+    t.assert_text(&format!("1\n{TEXT}"));
+}
+
+#[test]
+fn a_look_into_the_editor_is_no_edit() {
+    let mut t = Test::with_editor();
+    t.press(egui::Key::Escape);
+    t.assert_text(TEXT);
+    assert!(!t.app.prompt_model.source_edited);
+    assert!(t.app.screen_source_rests());
+    // What was typed and taken back is none either.
+    let mut t = Test::with_editor();
+    t.type_text("x");
+    t.press(egui::Key::Backspace);
+    t.press(egui::Key::Escape);
+    t.assert_text(TEXT);
+    assert!(!t.app.prompt_model.source_edited);
+}
+
+#[test]
+fn language_and_glossary_follow_the_edited_text() {
+    let mut t = Test::with_text(TEXT);
+    assert_eq!(t.app.prompt_model.detected_lang.as_deref(), Some("de"));
+    t.app.edit_screen_text();
+    let AppState::EditingSource { model } = &mut t.app.app_state else {
+        panic!();
+    };
+    model.text = "The lift is out of order today. Please use the stairs instead.".into();
+    t.press(egui::Key::Escape);
+    assert_eq!(t.app.prompt_model.detected_lang.as_deref(), Some("en"));
+}
+
+#[test]
+fn a_text_that_was_deleted_leaves_the_empty_picker() {
+    let mut t = Test::with_text(TEXT);
+    t.app.prompt_model.source_edited = true;
+    t.app.prompt_model.source_note = Some("Some text may be missing.".into());
+    t.app.edit_screen_text();
+    let AppState::EditingSource { model } = &mut t.app.app_state else {
+        panic!();
+    };
+    model.text = " \n".into();
+    t.press(egui::Key::Escape);
+    t.assert_text("");
+    assert!(!t.app.prompt_model.is_armed());
+    assert_eq!(t.app.prompt_model.source_note, None);
+    // Its button starts a new selection.
+    t.next(Ok(read_of("another text")));
+    t.app.on_screen_action(&ctx(IN_FRONT), ScreenAction::Start);
+    t.wait();
+    t.assert_text("another text");
+}
+
+#[test]
+fn the_editor_stays_open_behind_other_windows() {
+    let mut t = Test::with_editor();
+    t.type_text("Achtung: ");
+    t.blur();
+    assert_eq!(t.state(), "editing_source");
+    assert_eq!(t.app.last_sent_on_top, Some(false));
+    // Nor does a new selection take its place.
+    t.app.translate_from_screen(&ctx(BEHIND), true);
+    assert_eq!(t.state(), "editing_source");
+    assert_eq!(t.requests(), 1);
+}
+
+#[test]
+fn an_edited_text_is_not_lost_to_held_work() {
+    let mut t = Test::with_text(TEXT);
+    let held = HeldWork {
+        id: 1,
+        job: super::flow_tests::job("something else", false),
+        kind: HeldKind::Result {
+            text: "done".into(),
+            reason: None,
+        },
+    };
+    t.app.hold(held);
+    let label = t.app.held_button_label().unwrap();
+    assert!(t.labels().contains(&label));
+    t.app.prompt_model.source_edited = true;
+    assert!(!t.labels().contains(&label));
+    // The tray's way there is closed by the guard.
+    t.app.dispatch_open_held(&ctx(BEHIND));
+    t.assert_text(TEXT);
+}
+
+/// Everything the user can have typed for a screen text.
+fn typed() -> Vec<Test> {
+    let mut edited = Test::with_text(TEXT);
+    edited.app.prompt_model.source_edited = true;
+    let mut edited_question = Test::with_size_question();
+    edited_question.app.prompt_model.source_edited = true;
+    let mut editor = Test::with_text(TEXT);
+    editor.app.edit_screen_text();
+    let custom = || {
+        let mut t = Test::with_text(TEXT);
+        t.app.dispatch(&ctx(IN_FRONT), 8);
+        let AppState::EnteringCustom { model } = &mut t.app.app_state else {
+            panic!();
+        };
+        model.instruction = "make it rhyme".into();
+        t
+    };
+    let mut draft_question = custom();
+    draft_question.app.cfg.ui.confirm_size_threshold = 10;
+    let AppState::EnteringCustom { model } = draft_question.app.app_state.clone() else {
+        panic!();
+    };
+    let job = super::flow_tests::job(TEXT, false);
+    draft_question
+        .app
+        .submit_job(&ctx(IN_FRONT), job, Some(model), None);
+    assert_eq!(draft_question.state(), "confirming_size");
+    vec![edited, edited_question, editor, custom(), draft_question]
+}
+
+#[test]
+fn what_the_user_typed_comes_to_the_front_of_every_shortcut() {
+    for mut t in typed() {
+        let state = format!("{:?}", t.app.app_state);
+        t.copy("just copied");
+        t.desktop.lock().unwrap().selection = Some("the selection".into());
+        t.blur();
+        for action in [
+            HotkeyAction::Prompt,
+            HotkeyAction::Selection,
+            HotkeyAction::Replace,
+            HotkeyAction::History,
+        ] {
+            for place in [BEHIND, IN_FRONT] {
+                t.app.has_been_focused = true;
+                t.app.on_hotkey(&ctx(place), action);
+                assert_eq!(format!("{:?}", t.app.app_state), state, "{action:?}");
+                assert_eq!(t.app.prompt_model.clipboard_text, TEXT);
+                assert_eq!(t.app.last_sent_visible, Some(true));
+            }
+        }
+        assert_eq!(t.desktop.lock().unwrap().restores, 0, "nothing captured");
+        assert!(t.app.guard_open_work(&ctx(BEHIND), "test"));
+    }
+}
+
+#[test]
+fn settings_and_history_take_the_place_of_an_unedited_text() {
+    for mut t in resting() {
+        t.app.on_hotkey(&ctx(BEHIND), HotkeyAction::History);
+        assert_eq!(t.state(), "showing_history");
+    }
+}

@@ -1,0 +1,59 @@
+look Normal en de tr ja
+line
+G 39 41 85.5 52 Neues
+G 91.5 40.5 144 55 Update
+G 149.5 40.5 223 55.5 verfügbar
+line
+G 39 73 56.5 82 Die
+G 61 73 141 84.5 Aktualisierung
+G 147 73 184.5 82 behebt
+G 190 73 236.5 82 mehrere
+G 242 73 277 82 Fehler
+G 282.5 73 302 82 und
+G 308 73 351 82 schließt
+G 356 75 379 82 eine
+line
+G 39 91 135 100 Sicherheitslücke.
+G 140.5 91 192 100 Während
+G 197 93 214.5 100 der
+G 220 91 280 100 Installation
+G 285 91 307 100 wird
+G 312.5 91 332 100 das
+G 337.5 91 368 100 Gerät
+G 373.5 93 393 100 neu
+G 398.5 92 451 102.5 gestartet.
+line
+G 234 129 271.5 141 Später
+G 275.5 128.5 322 138 erinnern
+G 363 129 390 138.5 Jetzt
+G 394 128 455.5 138.5 installieren
+look Normal de en tr ja
+line
+G 39 41 85.5 52 Neues
+G 91.5 40.5 144 55 Update
+G 149.5 40.5 223 55.5 verfügbar
+line
+G 39 73 56.5 82 Die
+G 61 73 141 84.5 Aktualisierung
+G 147 73 184.5 82 behebt
+G 190 73 236.5 82 mehrere
+G 242 73 277 82 Fehler
+G 282.5 73 302 82 und
+G 308 73 351 82 schließt
+G 356 75 379 82 eine
+line
+G 39 91 135 100 Sicherheitslücke.
+G 140.5 91 192 100 Während
+G 197 93 214.5 100 der
+G 220 91 280 100 Installation
+G 285 91 307 100 wird
+G 312.5 91 332 100 das
+G 337.5 91 368 100 Gerät
+G 373.5 93 393 100 neu
+G 398.5 92 451 102.5 gestartet.
+line
+G 234 129 271.5 141 Später
+G 275.5 128.5 322 138 erinnern
+G 363 129 390 138.5 Jetzt
+G 394 128 455.5 138.5 installieren
+unread 0

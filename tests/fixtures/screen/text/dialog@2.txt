@@ -1,0 +1,7 @@
+[]
+Do you want to save the changes you made to “Quarterly report.docx”?
+Your changes will be lost if you don’t save them. A recovery copy is kept for seven days in the folder that you chose under Settings.
+
+Don't ask me again
+
+Don't save	Cancel	Save

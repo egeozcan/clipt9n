@@ -1,0 +1,134 @@
+look Normal en de tr ja
+line
+G 44 40 102 62 Hast
+G 111 40 142 62 du
+G 153 40 200 62 den
+G 211 40 335 62 Schlüssel
+G 344 39 381 62 für
+G 391 40 438 62 den
+line
+G 44 78 216 100 Fahrradkeller
+G 225 77 364 105 gefunden?
+line
+G 43 374 125 401 Super,
+G 136 374 214 396 danke
+G 224 374 264 396 dir!
+line
+G 44 538 133 560 Kannst
+G 143 538 173 560 du
+G 185 543 283 565 morgen
+G 293 538 355 560 auch
+G 366 538 404 560 die
+G 415 538 559 560 Mülltonnen
+line
+G 44 576 199 598 rausstellen?
+G 210 576 247 598 Ich
+G 258 576 295 598 bin
+G 306 578 355 598 erst
+G 364 576 420 603 spät
+G 430 576 525 598 zurück.
+look Normal de en tr ja
+line
+G 44 40 102 62 Hast
+G 111 40 142 62 du
+G 153 40 200 62 den
+G 211 40 335 62 Schlüssel
+G 344 39 381 62 für
+G 391 40 438 62 den
+line
+G 44 78 216 100 Fahrradkeller
+G 225 77 364 105 gefunden?
+line
+G 43 374 125 401 Super,
+G 136 374 214 396 danke
+G 224 374 264 396 dir!
+line
+G 44 538 133 560 Kannst
+G 143 538 173 560 du
+G 185 543 283 565 morgen
+G 293 538 355 560 auch
+G 366 538 404 560 die
+G 415 538 559 560 Mülltonnen
+line
+G 44 576 199 598 rausstellen?
+G 210 576 247 598 Ich
+G 258 576 295 598 bin
+G 306 578 355 598 erst
+G 364 576 420 603 spät
+G 430 576 525 598 zurück.
+unread 149
+look Local de en tr ja
+line
+G 44 40 102 62 Hast
+G 111 40 142 62 du
+G 153 40 200 62 den
+G 211 40 334 62 Schlüssel
+G 344 40 381 62 für
+G 391 40 438 62 den
+line
+G 44 78 216 100 Fahrradkeller
+G 225 78 364 105 gefunden?
+line
+G 362 168 411 186 Hast
+G 420 168 446 186 du
+G 455 168 495 186 den
+G 505 168 611 186 Schlüssel
+G 619 168 651 186 für
+G 659 168 699 186 den
+G 710 168 856 186 Fahrradkeller
+line
+G 361 200 480 223 gefunden?
+line
+G 339 255 376 280 Ja,
+G 387 259 412 275 er
+G 422 254 458 281 lag
+G 470 256 536 275 unter
+G 546 255 588 275 der
+G 598 254 695 281 Zeitung
+G 706 254 734 275 im
+G 746 254 799 275 Flur.
+G 811 254 846 275 Ich
+line
+G 340 292 419 319 hänge
+G 430 292 466 313 ihn
+G 477 292 566 313 wieder
+G 575 297 620 313 ans
+G 631 293 697 313 Brett.
+line
+G 43 374 125 401 Super,
+G 136 374 214 396 danke
+G 224 374 264 396 dir!
+line
+G 806 456 885 477 Gerne
+G 912 452 916 484 |
+line
+G 44 538 133 560 Kannst
+G 143 538 173 560 du
+G 185 543 283 565 morgen
+G 293 538 355 560 auch
+G 366 538 404 560 die
+G 415 538 559 560 Mülltonnen
+line
+G 44 576 199 598 rausstellen?
+G 210 576 246 598 Ich
+G 258 576 295 598 bin
+G 306 578 355 598 erst
+G 365 576 420 603 spät
+G 430 576 525 598 zurück.
+line
+D 313 635 340 660 ア
+line
+G 362 666 438 684 Kannst
+G 446 666 472 684 du
+G 483 671 566 689 morgen
+G 576 666 628 684 auch
+G 638 666 670 684 die
+G 680 666 803 684 Mulltonnen
+line
+G 362 698 495 716 rausstellen?
+line
+G 340 753 427 773 Mache
+G 437 752 481 773 ich.
+line
+B 313 772 340 797 も
+unread 0

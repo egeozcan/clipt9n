@@ -1,0 +1,31 @@
+look Normal en de tr ja
+line
+G 71.5 45 139.5 79 Wenn
+G 153.5 45 190.5 79 der
+D 207.5 45 275.5 79 Regen
+B 289.5 45 386 79 anion,
+B 397 45 462.5 79 genen
+G 473.5 45 511 79 wir
+D 522 45 567.5 79 los.
+line
+G 131.5 77 172 111.5 Bis
+B 180 77 244 111.5 ekin
+B 257 79 507 102 bleitices
+D 387 77 448 111.5 Licht
+G 459 77 508.5 111.5 aus.
+look Inside en de tr ja
+line
+G 71.5 45 139.5 79 Wenn
+G 153.5 45 190.5 79 der
+D 207.5 45 275.5 79 Regen
+B 289.5 45 386 79 anion,
+B 397 45 462.5 79 genen
+G 473.5 45 511 79 wir
+D 522 45 567.5 79 los.
+line
+G 131.5 77 172 111.5 Bis
+B 180 77 244 111.5 ekin
+B 257 79 507 102 bleitices
+D 387 77 448 111.5 Licht
+G 459 77 508.5 111.5 aus.
+unread 0

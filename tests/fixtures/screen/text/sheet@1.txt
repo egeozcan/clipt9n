@@ -1,0 +1,7 @@
+[]
+Product	Units	Price	Total
+Desk lamp	12	24.50	294.00
+Office chair	189.00	756.00
+Whiteboard	75.90	151.80
+Paper box	30	3.20	96.00
+Monitor arm	61.00	488.00

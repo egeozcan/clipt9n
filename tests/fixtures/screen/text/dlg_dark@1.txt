@@ -1,0 +1,6 @@
+[]
+Bilgisayar yeniden başlatılsın mı?
+
+Güncellemenin tamamlanması için yeniden başlatma gerekiyor. Açık belgelerinizi önce kaydedin.
+
+Sonra	Şimdi başlat
