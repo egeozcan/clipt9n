@@ -435,6 +435,7 @@ pub(super) fn blur_action(state: &AppState) -> BlurAction {
         | AppState::ShowingGlossary { .. }
         | AppState::ShowingTemplates { .. }
         | AppState::ShowingHistory { .. }
+        | AppState::ShowingMemory { .. }
         | AppState::EnteringCustom { .. }
         | AppState::ConfirmingSize {
             custom_draft: Some(_),

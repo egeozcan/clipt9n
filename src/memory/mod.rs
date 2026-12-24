@@ -13,20 +13,32 @@
 pub mod choose;
 #[cfg(test)]
 mod corpus;
+#[cfg(test)]
+pub(crate) mod examples;
+mod handle;
+mod index;
+mod keys;
 pub mod learn;
 pub mod opposite;
 mod opposite_words;
 pub mod secret;
 pub mod segment;
 pub mod similar;
+mod store;
+#[cfg(test)]
+pub(crate) mod store_tests;
 pub mod suggest;
 mod suggest_words;
 pub mod suspect;
 mod words;
 
 use serde::{Deserialize, Serialize};
+use zeroize::Zeroize;
 
 use crate::config::{ConnectionId, GlossaryConfig};
+
+pub use handle::{Event, Memory, Notify, Opened};
+pub use keys::{KeyStore, Keychain};
 
 /// What an entry holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -68,6 +80,17 @@ pub struct Entry {
     /// How often it went along with a request, and where to the last time.
     pub sent: u32,
     pub sent_to: Option<String>,
+}
+
+impl Drop for Entry {
+    fn drop(&mut self) {
+        self.source.zeroize();
+        self.target.zeroize();
+        for (old, new) in &mut self.replaced {
+            old.zeroize();
+            new.zeroize();
+        }
+    }
 }
 
 impl std::fmt::Debug for Entry {
@@ -217,26 +240,9 @@ mod tests {
     use super::*;
 
     fn entry(source: &str, target: &str) -> Entry {
-        Entry {
-            kind: Kind::Whole,
-            corrected: true,
-            source: source.into(),
-            target: target.into(),
-            lang: Some("de".into()),
-            code: "en".into(),
-            label: "English".into(),
-            template: "built-in".into(),
-            made_by: Recipient {
-                connection: ConnectionId::default(),
-                key_mark: KeyMark::Known([7; 16]),
-            },
-            replaced: vec![("lease".into(), "tenancy".into())],
-            from: None,
-            created: 1,
-            used: 2,
-            sent: 0,
-            sent_to: None,
-        }
+        let mut entry = examples::corrected(source, target);
+        entry.replaced = vec![("lease".into(), "tenancy".into())];
+        entry
     }
 
     #[test]
@@ -274,6 +280,6 @@ mod tests {
         assert_eq!(read.source, "Mietvertrag");
         assert_eq!(read.replaced, entry("", "").replaced);
         assert!(read.made_by.same(&entry("", "").made_by));
-        assert_eq!((read.created, read.used), (1, 2));
+        assert_eq!((read.created, read.used), (examples::NOW, examples::NOW));
     }
 }

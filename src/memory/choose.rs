@@ -179,7 +179,7 @@ struct Match<'t> {
 }
 
 /// Whether the entry uses the terms the glossary has today.
-fn agrees(entry: &Entry, row: &Row<'_>, glossary: &Glossary) -> bool {
+pub(super) fn agrees(entry: &Entry, row: &Row<'_>, glossary: &Glossary) -> bool {
     let lang = entry.lang.as_deref();
     let terms = glossary.matching_entries(&entry.source, lang, Some(row.code), row.glossary);
     if terms.is_empty() {
@@ -290,14 +290,10 @@ mod tests {
     #[test]
     fn only_a_corrected_sentence_is_an_example() {
         assert_eq!(chosen(OTHER_BOAT, &[boat()], |_| {}), [0]);
-        let confirmed = Entry {
-            corrected: false,
-            ..boat()
-        };
-        let another_content = Entry {
-            replaced: Vec::new(),
-            ..boat()
-        };
+        let mut confirmed = boat();
+        confirmed.corrected = false;
+        let mut another_content = boat();
+        another_content.replaced.clear();
         let two = format!("{} Es ist weiß.", BOAT[0]);
         let two = entry(&two, &format!("{} It is white.", BOAT[1]));
         for none in [confirmed, another_content, two] {
@@ -316,16 +312,12 @@ mod tests {
         none(|job| job.row.template = "another");
         none(|job| job.lang = Some("nl"));
         none(|job| job.lang = None);
-        let unknown = Entry {
-            lang: None,
-            ..boat()
-        };
+        let mut unknown = boat();
+        unknown.lang = None;
         assert!(chosen(OTHER_BOAT, &[unknown], |job| job.lang = None).is_empty());
         // Opposites are only known in some languages.
-        let spanish = Entry {
-            lang: Some("es".to_string()),
-            ..entry("El barco está en el puerto de Vigo.", BOAT[1])
-        };
+        let mut spanish = entry("El barco está en el puerto de Vigo.", BOAT[1]);
+        spanish.lang = Some("es".to_string());
         let text = "El barco está en el puerto de Cádiz.";
         assert!(chosen(text, &[spanish], |job| job.lang = Some("es")).is_empty());
     }
@@ -364,10 +356,8 @@ mod tests {
             key_mark: KeyMark::Unknown,
             ..here.clone()
         };
-        let entry = Entry {
-            made_by: unknown.clone(),
-            ..boat()
-        };
+        let mut entry = boat();
+        entry.made_by = unknown.clone();
         assert!(chosen(OTHER_BOAT, &[entry], |_| {}).is_empty());
         assert!(!to(&unknown, &[(unknown.clone(), unknown.clone())]));
     }

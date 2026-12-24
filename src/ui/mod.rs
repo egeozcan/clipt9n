@@ -4,6 +4,7 @@ pub mod custom_prompt;
 pub mod glossary;
 pub mod held;
 pub mod history;
+pub mod memory;
 pub mod prompt;
 pub mod result;
 pub mod settings;

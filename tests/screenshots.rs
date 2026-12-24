@@ -28,6 +28,9 @@ use egui_kittest::kittest::Queryable;
 use egui_kittest::Harness;
 use zeroize::Zeroizing;
 
+#[path = "common/memory.rs"]
+mod memory_entries;
+
 fn out_dir() -> PathBuf {
     let dir = std::env::var("SHOT_DIR").unwrap_or_else(|_| "target/screenshots".into());
     let p = PathBuf::from(dir);
@@ -143,7 +146,15 @@ fn render_all_screens() {
     render_transient_windows();
     render_own_actions();
     render_history_and_setup();
+    render_memory();
     render_settings_glossary_templates();
+}
+
+/// Translation memory only.
+#[test]
+#[ignore]
+fn render_memory_window() {
+    render_memory();
 }
 
 /// The picker with the user's own actions.
@@ -245,6 +256,71 @@ fn history(model: ui::history::HistoryModel) -> impl FnMut(&mut egui::Ui) + Clon
     move |ui| {
         let mut m = model.clone();
         let _ = ui::history::draw(ui, &mut m);
+    }
+}
+
+fn memory(model: ui::memory::MemoryModel) -> impl FnMut(&mut egui::Ui) + Clone + 'static {
+    move |ui| {
+        let _ = ui::memory::draw(ui, &mut model.clone());
+    }
+}
+
+/// The Translation memory window.
+fn render_memory() {
+    use clipt9n::memory::MemoryError;
+    use ui::memory::{MemoryModel, Notice, Status};
+    let size = Vec2::new(720.0, 640.0);
+    let texts = [
+        (
+            "Der Mietvertrag endet am 31. März. Die Kaution wird innerhalb von sechs Wochen \
+             zurückgezahlt.",
+            "The tenancy agreement ends on 31 March. The deposit is paid back within six weeks.",
+            true,
+        ),
+        (
+            "Vielen Dank für Ihre Geduld.",
+            "Thank you for your patience.",
+            false,
+        ),
+        (
+            "Wir melden uns, sobald die Rechnung geprüft ist.",
+            "We will be in touch once the invoice has been checked.",
+            true,
+        ),
+        (
+            "Toplantı saat üçte başlıyor.",
+            "The meeting starts at three.",
+            false,
+        ),
+        ("Speichern", "Save", true),
+        ("Bitte Tür schließen", "Please close the door", false),
+    ];
+    let stored = memory_entries::stored(&texts);
+    shoot_themed("09_memory", size, memory(stored.clone()));
+    let mut deleted = stored;
+    deleted.deleted = 2;
+    let small = Vec2::new(480.0, 420.0);
+    shoot_themed("09_memory_small", small, memory(deleted.clone()));
+    deleted.question = Some(ui::memory::Question::DeleteAll);
+    shoot_themed("09_memory_question", size, memory(deleted));
+    let keychain = || MemoryError::Keychain("locked".into());
+    for (name, status, notice) in [
+        ("off", Status::Off { stored: 0 }, None),
+        ("off_stored", Status::Off { stored: 124 }, None),
+        (
+            "refused",
+            Status::Off { stored: 0 },
+            Some(Notice::Refused(keychain())),
+        ),
+        ("empty", Status::On { stored: 0 }, None),
+        ("in_use", Status::Paused(MemoryError::InUse), None),
+        ("keychain", Status::Paused(keychain()), None),
+        ("unreadable", Status::Paused(MemoryError::Unreadable), None),
+        ("deleted", Status::On { stored: 0 }, Some(Notice::Deleted)),
+    ] {
+        let mut model = MemoryModel::default();
+        (model.status, model.notice) = (status, notice);
+        shoot_themed(&format!("09_memory_{name}"), size, memory(model));
     }
 }
 
