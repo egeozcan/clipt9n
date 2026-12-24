@@ -238,6 +238,7 @@ fn other_transient_views_never_overlap() {
         source_char_count: 98,
         source_text: "Guten Morgen. Bitte sende mir die Rechnung.".into(),
         banner: Some(ui::result::COPY_FAILED.into()),
+        can_close_banner: false,
         item_id: 1,
         original: false,
         tools: None,

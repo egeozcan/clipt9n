@@ -1,0 +1,223 @@
+//! Whether somebody is typing, maybe not for this window.
+//!
+//! Where a letter presses a button, a result can appear under the hands of
+//! somebody who goes on writing. Those letters must not send or change
+//! anything.
+
+use std::time::{Duration, Instant};
+
+use egui::{Event, Key};
+
+/// A letter acts only this long after the last key.
+const PAUSE: Duration = Duration::from_millis(500);
+/// After a letter that did nothing: a word is being written, slowly maybe.
+const PAUSE_IN_A_WORD: Duration = Duration::from_millis(1_500);
+
+/// Keys that only move, by somebody who looks at this window.
+fn only_moves(key: Key) -> bool {
+    matches!(
+        key,
+        Key::Tab
+            | Key::ArrowUp
+            | Key::ArrowDown
+            | Key::ArrowLeft
+            | Key::ArrowRight
+            | Key::PageUp
+            | Key::PageDown
+            | Key::Home
+            | Key::End
+    )
+}
+
+#[derive(Debug, Default)]
+pub(super) struct Typing {
+    /// Until then letters do nothing.
+    until: Option<Instant>,
+    /// Whether the first key of the last batch came after a pause. `None`:
+    /// it had no key.
+    after_pause: Option<bool>,
+    /// A text field takes the letters: they do what they are for.
+    in_field: bool,
+    /// A letter that has a button did nothing.
+    held_back: bool,
+}
+
+impl Typing {
+    pub(super) fn new_batch(&mut self) {
+        self.after_pause = None;
+    }
+
+    /// A key press that wasn't dropped, or the text it wrote.
+    pub(super) fn event(&mut self, event: &Event, now: Instant) {
+        let pause = match event {
+            Event::Key { key, .. } if !only_moves(*key) => PAUSE,
+            Event::Text(text) if text.contains(char::is_alphabetic) => PAUSE_IN_A_WORD,
+            _ => return,
+        };
+        if self.in_field {
+            return;
+        }
+        let paused = self.until.is_none_or(|until| now >= until);
+        self.after_pause.get_or_insert(paused);
+        if paused {
+            self.held_back = false;
+        }
+        self.until = self.until.max(Some(now + pause));
+    }
+
+    /// The window has the keyboard now. Whoever types on doesn't know yet.
+    pub(super) fn focused(&mut self, now: Instant) {
+        self.until = self.until.max(Some(now + PAUSE));
+    }
+
+    /// What the user pressed did something: it was meant for this window.
+    pub(super) fn acted(&mut self) {
+        if self.after_pause.is_some() {
+            self.until = None;
+            self.held_back = false;
+        }
+    }
+
+    /// End of a pass: whether a text field has the focus.
+    pub(super) fn set_in_field(&mut self, in_field: bool) {
+        self.in_field = in_field;
+    }
+
+    /// Whether the letter of the last batch may press its button. If not,
+    /// the window says so: see [`Self::held_back`].
+    pub(super) fn lets_act(&mut self) -> bool {
+        let acts = self.after_pause != Some(false);
+        self.held_back |= !acts;
+        acts
+    }
+
+    /// For how long letters still do nothing, if one was pressed that would
+    /// have done something.
+    pub(super) fn held_back(&self, now: Instant) -> Option<Duration> {
+        let left = self.until?.checked_duration_since(now)?;
+        (self.held_back && !left.is_zero()).then_some(left)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::Modifiers;
+
+    struct Keyboard {
+        typing: Typing,
+        start: Instant,
+    }
+
+    impl Keyboard {
+        fn new() -> Self {
+            Self {
+                typing: Typing::default(),
+                start: Instant::now(),
+            }
+        }
+
+        fn at(&self, ms: u64) -> Instant {
+            self.start + Duration::from_millis(ms)
+        }
+
+        /// Whether a letter pressed then may act; `writes` is empty for a
+        /// key without text.
+        fn press(&mut self, ms: u64, key: Key, writes: &str) -> bool {
+            let at = self.at(ms);
+            self.typing.new_batch();
+            let press = Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            };
+            self.typing.event(&press, at);
+            if !writes.is_empty() {
+                self.typing.event(&Event::Text(writes.into()), at);
+            }
+            self.typing.lets_act()
+        }
+    }
+
+    #[test]
+    fn a_letter_acts_after_a_pause_only() {
+        let mut keys = Keyboard::new();
+        assert!(keys.press(0, Key::S, "s"), "nothing was typed before");
+        // It did nothing, so a word is being written.
+        assert!(!keys.press(120, Key::E, "e"));
+        assert!(!keys.press(120 + 1_499, Key::E, "e"));
+        assert!(keys.press(120 + 1_499 + 1_500, Key::E, "e"));
+
+        // The space after the word doesn't shorten the wait.
+        let mut keys = Keyboard::new();
+        keys.press(0, Key::R, "r");
+        keys.press(100, Key::Space, " ");
+        assert!(!keys.press(1_499, Key::S, "s"));
+
+        for key in [Key::Num1, Key::Backspace, Key::Enter, Key::Comma] {
+            for (wait, acts) in [(499, false), (500, true)] {
+                let mut keys = Keyboard::new();
+                keys.press(0, key, "1");
+                assert_eq!(keys.press(wait, Key::S, "s"), acts, "{key:?} {wait}");
+            }
+        }
+    }
+
+    #[test]
+    fn what_acted_or_only_moved_does_not_count() {
+        let mut keys = Keyboard::new();
+        assert!(keys.press(0, Key::C, "c"));
+        keys.typing.acted();
+        assert!(keys.press(60, Key::S, "s"), "C and then S");
+
+        let mut keys = Keyboard::new();
+        for (ms, key) in [(0, Key::ArrowDown), (30, Key::PageDown), (60, Key::Tab)] {
+            keys.press(ms, key, "");
+        }
+        assert!(keys.press(90, Key::S, "s"));
+
+        // A click is no key: who typed before it may still be typing.
+        let mut keys = Keyboard::new();
+        keys.press(0, Key::A, "a");
+        keys.typing.new_batch();
+        keys.typing.acted();
+        assert!(!keys.press(300, Key::S, "s"));
+    }
+
+    #[test]
+    fn letters_for_a_field_do_not_count() {
+        let mut keys = Keyboard::new();
+        keys.typing.set_in_field(true);
+        keys.press(0, Key::A, "a");
+        keys.typing.set_in_field(false);
+        assert!(keys.press(40, Key::S, "s"));
+    }
+
+    /// Typed for another app, whose window lost the keyboard to this one.
+    #[test]
+    fn the_first_letters_after_the_focus_do_nothing() {
+        let mut keys = Keyboard::new();
+        keys.typing.focused(keys.at(0));
+        assert!(!keys.press(80, Key::S, "s"));
+        assert!(!keys.press(700, Key::E, "e"));
+        let mut keys = Keyboard::new();
+        keys.typing.focused(keys.at(0));
+        assert!(keys.press(500, Key::S, "s"));
+    }
+
+    #[test]
+    fn a_held_back_letter_is_told_until_letters_act_again() {
+        let mut keys = Keyboard::new();
+        keys.press(0, Key::A, "a");
+        let left = |keys: &Keyboard, ms| keys.typing.held_back(keys.at(ms));
+        assert_eq!(left(&keys, 10), None, "nothing was held back yet");
+        assert!(!keys.press(100, Key::S, "s"));
+        assert_eq!(left(&keys, 600), Some(Duration::from_millis(1_000)));
+        assert_eq!(left(&keys, 1_600), None);
+        assert!(keys.press(1_600, Key::S, "s"));
+        keys.typing.acted();
+        assert_eq!(left(&keys, 1_600), None);
+    }
+}

@@ -1,11 +1,13 @@
 //! `Shorter` and `More formal`: what is sent, that nothing is sent twice or
 //! unasked, and that the text survives whatever happens to the request.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use egui::{Key, Modifiers};
 
-use super::flow_tests::{blur, focus, held_kinds, job, key_event, native_close, new_app};
+use super::action_tests::app_on_file;
+use super::flow_tests::{blur, focus, frame, held_kinds, job, key_event, native_close, new_app};
+use super::golden_tests::settle;
 use super::held::{HeldKind, Job};
 use super::review_tests::{all_texts, down, Review};
 use super::translation::TranslationOutcome;
@@ -156,17 +158,21 @@ fn glossary_terms_are_kept() {
         entry("Frist", "due date"),
         entry("Akte", "file"),
         entry("Kunde", "client"),
+        entry("Der", "he"),
     ]);
     let glossary = glossary.unwrap();
     let source = "Der Fall und die Frist und die Akte";
-    for (enabled, end) in [(true, " Keep these terms: case, due date."), (false, "")] {
+    // Switched off for the job, or since then.
+    let kept = " Keep these terms: case, due date.";
+    for (enabled, still, end) in [(true, true, kept), (false, true, ""), (true, false, "")] {
         let mut job = job(source, true);
         let mut cfg = crate::config::Config::default();
         cfg.glossary.enabled = enabled;
         job.cfg = std::sync::Arc::new(cfg);
-        // The user changed "file".
+        // The user changed "file". "he" is only a part of "the".
         let mut review = Review::of_job(job, "The Case and the due date and the folder");
         *review.app.glossary.write().unwrap() = glossary.clone();
+        review.app.cfg.glossary.enabled = still;
         review.letter('s');
         let expected = format!("{}{end}", crate::actions::SHORTEN.1);
         assert_eq!(instruction(request(&review.app)), expected);
@@ -209,10 +215,18 @@ fn one_press_sends_once() {
         assert_eq!(review.text(), "Hi");
 
         // The second press of a double press comes after the answer.
-        review.app.last_translation_at = Some(Instant::now());
+        // Ahead of now, so that it is recent however slow the machine is.
+        review.app.last_translation_at = Some(Instant::now() + Duration::from_secs(60));
         review.letter('s');
         assert_eq!(review.app.dispatch_gen, before + 1);
         assert_eq!(review.text(), "Hi");
+        let labels = review.labels();
+        assert!(
+            labels
+                .iter()
+                .all(|label| label != super::translation::TOO_FAST),
+            "nothing to complain about"
+        );
 
         review.wait();
         review.letter('s');
@@ -337,6 +351,52 @@ fn another_connection_is_asked_about_once() {
     assert_eq!(request(&review.app).source_text, "Hi");
 }
 
+/// An action with a provider of its own: a change of its result goes there,
+/// too, with that model and key, and never to the main one. What was saved
+/// since then counts.
+#[test]
+fn an_action_keeps_its_own_provider() {
+    const OWN: &str = r#"
+[[action]]
+id = "own"
+name = "Tidy"
+does = "instruction"
+instruction = "Tidy up."
+output = "review"
+provider = "openai"
+model = "small"
+
+[[connection]]
+type = "openai"
+[connection.api_key]
+source = "env"
+env_var = "CLIPT9N_REFINE_KEY"
+"#;
+    std::env::set_var("CLIPT9N_REFINE_KEY", "sk-own");
+    let mut f = app_on_file(OWN);
+    let ctx = super::flow_tests::ctx();
+    f.pick(1);
+    settle(&mut f.app);
+    for (letter, model) in [(Key::S, "small"), (Key::F, "large")] {
+        if model != "small" {
+            f.write(&OWN.replace("small", model));
+        }
+        f.app.last_translation_at = None;
+        frame(&mut f.app, &ctx, vec![]);
+        let text = &letter.name().to_lowercase();
+        frame(&mut f.app, &ctx, down(letter, None, Modifiers::NONE, text));
+        assert_eq!(request(&f.app).cfg.provider.model, model);
+        settle(&mut f.app);
+        let sent = f.sent();
+        let last = sent.last().unwrap();
+        assert_eq!(
+            (&*last.to, &*last.model, &*last.key),
+            ("https://api.openai.com/v1", model, "sk-own")
+        );
+    }
+    assert_eq!(f.sent().len(), 3);
+}
+
 /// Off, with the reason: the letters send nothing either.
 #[test]
 fn what_cannot_be_changed_is_not_sent() {
@@ -364,6 +424,7 @@ fn what_cannot_be_changed_is_not_sent() {
         let before = review.app.dispatch_gen;
         for letter in ['s', 'f'] {
             review.letter(letter);
+            review.pause(1_500);
         }
         assert_eq!(review.text(), text);
         assert_eq!(review.app.dispatch_gen, before, "{why}");
@@ -458,7 +519,15 @@ fn a_failure_leaves_the_text_and_says_why() {
         assert_eq!(review.all_texts(), ["Hello", "xHello"]);
         assert_eq!(review.text(), "xHello");
 
-        // It is about that attempt: gone when the user goes on.
+        // It is about that attempt: gone when the user goes on, or when it
+        // is closed, which changes nothing else.
+        let failed = review.item().clone();
+        review.click("Close message");
+        assert_eq!(review.banner(), None);
+        assert_eq!(review.text(), "xHello");
+        review.app.show_item(failed, None);
+        review.frame(vec![]);
+        assert!(review.banner().is_some());
         review.letter('b');
         assert_eq!(review.banner(), None);
         review.press(Key::Enter, "");

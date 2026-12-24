@@ -806,7 +806,8 @@ pub fn tool_button(ui: &mut Ui, id: Id, tool: &Tool<'_>) -> Response {
         painter.rect_filled(rect, RADIUS_CONTROL, c.fill);
         let font = theme::strong_font(ui.ctx(), size::BODY);
         let label = layout(ui, tool.label, font, Color32::PLACEHOLDER);
-        let x = if letter.is_some() {
+        // It doesn't move when the letter stops working.
+        let x = if tool.letter.is_some() {
             rect.left() + TOOL_PAD
         } else {
             rect.center().x - label.size().x / 2.0

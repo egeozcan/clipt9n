@@ -7,7 +7,7 @@ use egui::{
 };
 
 use super::{Changes, ResultOutcome};
-use crate::ui::prompt::destination_galley;
+use crate::ui::prompt::shortened_galley;
 use crate::ui::theme::{self, size, space};
 use crate::ui::widgets::{self, Icon, Tool};
 
@@ -20,15 +20,19 @@ pub struct Tools {
     pub refine: Refine,
     /// The text is open in the field with this id.
     pub editing: Option<Id>,
-    /// The version of the text on screen, counted from 0.
-    pub version: usize,
-    /// The one from the service that the user made it from, or itself. They
-    /// share a place to scroll to: typing doesn't move the text.
+    /// What the text on screen is, if not the first result ("Shorter").
+    pub shown: Option<String>,
+    /// The version from the service that the user made it from, or itself.
+    /// They share a place to scroll to: typing doesn't move the text.
     pub edited_from: usize,
-    /// The version after it, if there is one.
+    /// The version that was on screen before it.
+    pub previous: Option<usize>,
+    /// The one that came after it, if the user went back.
     pub next: Option<Next>,
     /// The letter for another version goes to the next one, not back.
     pub switches_to_next: bool,
+    /// Letters do nothing for a moment: somebody is typing.
+    pub waits: bool,
 }
 
 /// A change that the service makes to the text on screen.
@@ -62,11 +66,11 @@ impl Default for Refine {
     }
 }
 
-/// Who wrote the version that the user went back from.
+/// The version that the user went back from, by who wrote it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Next {
-    User,
-    Service,
+    User(usize),
+    Service(usize),
 }
 
 const PREVIOUS: &str = "Previous version";
@@ -131,20 +135,21 @@ impl Tools {
             });
         }
         if let Some(next) = self.next {
+            let (label, version) = match next {
+                Next::User(version) => ("Your edits", version),
+                Next::Service(version) => ("Newer text", version),
+            };
             out.push(Entry {
                 id: button_id("next"),
-                label: match next {
-                    Next::User => "Your edits",
-                    Next::Service => "Newer text",
-                },
+                label,
                 letter: self.switches_to_next.then_some('B'),
                 selected: None,
-                does: ResultOutcome::Show(self.version + 1),
+                does: ResultOutcome::Show(version),
                 icon: None,
                 sends: false,
             });
         }
-        if let Some(previous) = self.version.checked_sub(1) {
+        if let Some(previous) = self.previous {
             out.push(Entry {
                 id: button_id("previous"),
                 label: PREVIOUS,
@@ -158,8 +163,9 @@ impl Tools {
         out
     }
 
-    /// The buttons in as many lines as `width` takes.
-    fn lines(&self, ctx: &Context, width: f32) -> Vec<Vec<Entry>> {
+    /// The buttons in as many lines as `width` takes, and the room that is
+    /// left behind the last one.
+    fn lines(&self, ctx: &Context, width: f32) -> (Vec<Vec<Entry>>, f32) {
         let mut lines: Vec<Vec<Entry>> = Vec::new();
         let mut used = f32::INFINITY;
         for entry in self.entries() {
@@ -176,7 +182,7 @@ impl Tools {
                 line.push(entry);
             }
         }
-        lines
+        (lines, width - used - GAP)
     }
 
     fn button(&self, entry: &Entry) -> Tool<'static> {
@@ -189,7 +195,7 @@ impl Tools {
     }
 
     pub(super) fn height(&self, ctx: &Context, width: f32) -> f32 {
-        let lines = self.lines(ctx, width).len() as f32;
+        let lines = self.lines(ctx, width).0.len() as f32;
         lines * (theme::control_height(ctx) + space::XS) - space::XS
     }
 
@@ -198,7 +204,7 @@ impl Tools {
         let mut clicked = None;
         ui.scope(|ui| {
             ui.spacing_mut().item_spacing = vec2(GAP, space::XS);
-            let lines = self.lines(ui.ctx(), ui.available_width());
+            let (lines, room) = self.lines(ui.ctx(), ui.available_width());
             for (n, line) in lines.iter().enumerate() {
                 ui.horizontal(|ui| {
                     for entry in line {
@@ -206,8 +212,8 @@ impl Tools {
                             clicked = Some(entry.does);
                         }
                     }
-                    if n + 1 == lines.len() {
-                        self.destination(ui);
+                    if n + 1 == lines.len() && self.note_width(ui.ctx()) <= room {
+                        self.note(ui);
                     }
                 });
             }
@@ -215,28 +221,45 @@ impl Tools {
         clicked
     }
 
-    /// Where a refinement sends the text, if there is room behind the
-    /// buttons. Their tooltips and descriptions always say it.
-    fn destination(&self, ui: &mut Ui) {
-        let Refine::To(origin) = &self.refine else {
-            return;
-        };
-        let color = theme::palette(ui).ink_3;
-        let full = format!("Sends to {origin}");
-        let font = FontId::proportional(size::SMALL);
-        let room = ui.available_width() - space::S;
-        let mut shown = ui.painter().layout_no_wrap(full.clone(), font, color);
-        if shown.size().x > room {
-            if room < DESTINATION_MIN {
-                return;
-            }
-            // As in the picker's rows.
-            shown = destination_galley(ui, origin, color, room);
+    /// Where a refinement sends the text, or why there is none now: the
+    /// words before an address, and the rest.
+    fn note_text(&self) -> (&'static str, &str) {
+        match &self.refine {
+            Refine::To(origin) => ("Sends to ", origin),
+            Refine::Off(why) => ("", why),
         }
+    }
+
+    fn note_width(&self, ctx: &Context) -> f32 {
+        let (before, rest) = self.note_text();
+        let (font, color) = (FontId::proportional(size::SMALL), egui::Color32::WHITE);
+        let text = ctx.fonts_mut(|f| f.layout_no_wrap(format!("{before}{rest}"), font, color));
+        space::S + text.size().x
+    }
+
+    /// Whether [`Self::note`] still has to be shown in another row: the user
+    /// always sees where a button would send the text.
+    pub(super) fn needs_room_for_note(&self, ctx: &Context, width: f32) -> bool {
+        !self.note_text().1.is_empty() && self.note_width(ctx) > self.lines(ctx, width).1
+    }
+
+    /// Show it at the end of a row, shortened in the middle if it has to be.
+    pub(super) fn note(&self, ui: &mut Ui) {
+        let (before, rest) = self.note_text();
+        if rest.is_empty() {
+            return;
+        }
+        let color = theme::palette(ui).ink_3;
+        let room = ui.available_width() - space::S;
+        let shown = shortened_galley(ui, before, rest, color, room);
+        let full = format!("{before}{rest}");
+        let is_shortened = shown.text() != full;
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let label = ui.add(Label::new(shown).selectable(false));
             label.widget_info(|| WidgetInfo::labeled(Role::Label, true, &full));
-            label.on_hover_text(&full);
+            if is_shortened {
+                label.on_hover_text(&full);
+            }
         });
     }
 
@@ -293,9 +316,6 @@ impl Tools {
     }
 }
 
-/// Less room than this leaves too little of an address to know it by.
-const DESTINATION_MIN: f32 = 96.0;
-
 /// Space between two buttons. They have no borders, so their labels are
 /// further apart.
 const GAP: f32 = 2.0;
@@ -324,12 +344,11 @@ fn typed_letter(events: &[Event]) -> Option<char> {
             Key::S => 'S',
             _ => return None,
         };
-        let mut written = text.chars();
-        let (Some(c), None) = (written.next(), written.next()) else {
-            return None;
-        };
-        let other_alphabet = c.is_alphabetic() && c >= '\u{370}';
-        (c.eq_ignore_ascii_case(&letter) || other_alphabet).then_some(letter)
+        let latin = text.chars().eq([letter.to_ascii_lowercase()]) || text.chars().eq([letter]);
+        // One key can write two of them: the one of B in Arabic.
+        let other_alphabet =
+            !text.is_empty() && text.chars().all(|c| c.is_alphabetic() && c >= '\u{370}');
+        (latin || other_alphabet).then_some(letter)
     })
 }
 
@@ -395,8 +414,8 @@ mod tests {
         assert!(view.query_by_label("Previous version").is_none());
 
         view.state_mut().0.tools = Some(Tools {
-            version: 1,
-            next: Some(Next::User),
+            previous: Some(0),
+            next: Some(Next::User(2)),
             switches_to_next: true,
             ..Default::default()
         });
@@ -424,7 +443,7 @@ mod tests {
         let mut view = view(
             Tools {
                 editing: Some(Id::unique("field")),
-                version: 1,
+                previous: Some(0),
                 ..Default::default()
             },
             SIZE,
@@ -487,30 +506,129 @@ mod tests {
         assert_eq!(view.state().1, None);
     }
 
-    /// Where a text goes is on screen also when the row has a way back; it
-    /// is shortened there, with both ends left to know it by.
+    /// Where a text goes is on screen whenever it can be sent: whatever else
+    /// the rows have, in a narrow window, and with both ends left to know a
+    /// long address by.
     #[test]
-    fn the_address_is_shown_beside_the_way_back() {
+    fn the_address_is_shown_with_every_row_and_width() {
+        const LONG: &str = "https://llm-gateway.intern.example.com:8443/a/long/way/to/v1";
         let changes = Changes {
             from: "Hallo".into(),
             mostly_from: 0.5,
             open: false,
         };
-        let view = view(
+        let plain = Tools::default;
+        let rows = [
+            plain(),
+            Tools {
+                changes: Some(changes.clone()),
+                ..plain()
+            },
+            Tools {
+                changes: Some(changes.clone()),
+                previous: Some(0),
+                ..plain()
+            },
             Tools {
                 changes: Some(changes),
-                refine: Refine::To("api.anthropic.com".into()),
-                version: 1,
-                ..Default::default()
+                previous: Some(0),
+                next: Some(Next::Service(2)),
+                ..plain()
             },
-            SIZE,
-        );
-        view.get_by_label("Sends to api.anthropic.com");
-        let shown = view.output().shapes.iter().any(|shape| {
-            matches!(&shape.shape, egui::Shape::Text(text)
-                if text.galley.text().starts_with("→ api.") && text.galley.text().ends_with(".com"))
-        });
-        assert!(shown);
+        ];
+        for origin in ["api.anthropic.com", LONG] {
+            for (width, tools) in [416.0, 464.0, 520.0]
+                .into_iter()
+                .flat_map(|width| rows.iter().map(move |tools| (width, tools.clone())))
+            {
+                let case = format!("{width}, {tools:?}, {origin}");
+                let refine = Refine::To(origin.into());
+                let view = view(Tools { refine, ..tools }, vec2(width, 420.0));
+                view.get_by_label(&format!("Sends to {origin}"));
+                let shapes = &view.output().shapes;
+                let shown = shapes.iter().filter_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) if text.galley.text().starts_with("Sends to ") => {
+                        Some((text.galley.text(), text.visual_bounding_rect()))
+                    }
+                    _ => None,
+                });
+                let shown: Vec<_> = shown.collect();
+                let [(text, bounds)] = shown.as_slice() else {
+                    panic!("{case}: {shown:?}");
+                };
+                assert!(
+                    text.ends_with(&origin[origin.len() - 3..]),
+                    "{case}: {text}"
+                );
+                assert!(
+                    0.0 < bounds.left() && bounds.right() <= width - space::L,
+                    "{case}: {bounds:?}"
+                );
+                if origin != LONG {
+                    assert_eq!(*text, format!("Sends to {origin}"), "{case}");
+                }
+            }
+        }
+    }
+
+    /// The reason why nothing can be sent is there without a mouse too.
+    #[test]
+    fn the_reason_why_a_button_is_off_is_in_the_row() {
+        const WHY: &str = "Too long to change in one step";
+        for width in [416.0, 520.0] {
+            let refine = Refine::Off(WHY.into());
+            let view = view(
+                Tools {
+                    refine,
+                    ..Default::default()
+                },
+                vec2(width, 420.0),
+            );
+            view.get_by_label(WHY);
+        }
+    }
+
+    /// A menu has the keys while it is open.
+    #[test]
+    fn a_letter_for_an_open_menu_presses_nothing() {
+        let mut view = view(Tools::default(), SIZE);
+        let menu = Id::unique("menu");
+        Popup::open_id(&view.ctx, menu);
+        assert!(Popup::is_any_open(&view.ctx));
+        press(&mut view, Key::E, "e");
+        assert_eq!(view.state().1, None);
+        view.run();
+        Popup::close_all(&view.ctx);
+        view.run();
+        press(&mut view, Key::E, "e");
+        assert_eq!(view.state().1, Some(ResultOutcome::Edit(true)));
+    }
+
+    #[test]
+    fn a_letter_is_one_in_every_alphabet() {
+        let press = |key| Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        for (key, text, letter) in [
+            (Key::B, "b", Some('B')),
+            // With Caps Lock.
+            (Key::B, "B", Some('B')),
+            (Key::B, "и", Some('B')),
+            // One key, two letters: Arabic.
+            (Key::B, "لا", Some('B')),
+            (Key::B, "ö", None),
+            (Key::B, "bb", None),
+            (Key::B, "", None),
+            (Key::B, "5", None),
+            (Key::A, "a", None),
+        ] {
+            let typed = typed_letter(&[press(key), Event::Text(text.into())]);
+            assert_eq!(typed, letter, "{key:?} {text}");
+        }
     }
 
     /// Without room for the row, a letter doesn't press what isn't there,

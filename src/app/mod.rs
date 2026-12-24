@@ -41,6 +41,7 @@ mod templates;
 mod test_support;
 mod translation;
 mod tray;
+mod typing;
 mod window;
 
 use std::path::PathBuf;
@@ -1031,7 +1032,7 @@ impl ClipApp {
         {
             ui.ctx()
                 .input_mut(|i| i.events.retain(|e| !keys::is_view_input(e)));
-            let _ = self.execute(ui.ctx());
+            let _ = self.key_arming.spend_keys(ui.ctx().cumulative_pass_nr());
         }
         self.render_state(ui);
         // History closed (or was replaced) this pass: its pending delete
@@ -1055,6 +1056,8 @@ impl ClipApp {
         );
         let control_focused = focused.is_some() && !ui.ctx().text_edit_focused();
         self.key_arming.set_control_focused(control_focused);
+        let in_field = ui.ctx().text_edit_focused();
+        self.key_arming.typing.set_in_field(in_field);
         self.last_focus = match &self.app_state {
             AppState::ShowingHistory { model } => keys::FocusKind::History(model.focus),
             AppState::Showing

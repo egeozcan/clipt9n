@@ -21,7 +21,7 @@
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
-use egui::{Event, ImeEvent, Key};
+use egui::{Event, ImeEvent, Key, Modifiers};
 
 use crate::ui::history::{HistoryCommand, HistoryFocus};
 
@@ -87,6 +87,18 @@ pub(crate) fn key_id(key: Key, physical_key: Option<Key>) -> Key {
     physical_key.unwrap_or(key)
 }
 
+/// Tells egui about a release that the system didn't report. Without it,
+/// egui takes the next press for a repeat.
+fn release(key: Key) -> Event {
+    Event::Key {
+        key,
+        physical_key: None,
+        pressed: false,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    }
+}
+
 /// Per-key arming state, maintained from raw events.
 #[derive(Debug, Default)]
 pub(crate) struct KeyArming {
@@ -123,6 +135,8 @@ pub(crate) struct KeyArming {
     muted: Option<Muted>,
     /// Whether letters typed right after a shortcut can be missing.
     pub(super) late_focus: super::late_focus::LateFocus,
+    /// Whether a letter may press its button.
+    pub(super) typing: super::typing::Typing,
     /// A control (button, checkbox, row — not a text field) held focus at
     /// the end of the last pass: Enter/Space activate it.
     control_focused: bool,
@@ -138,6 +152,12 @@ struct Down {
     seen: Instant,
     /// What it means on this keyboard layout.
     key: Key,
+}
+
+impl Down {
+    fn is_letter(&self) -> bool {
+        is_command_letter(self.key)
+    }
 }
 
 /// The letter of a shortcut that may still be held.
@@ -248,6 +268,16 @@ impl KeyArming {
     /// Returns `false` if a command already executed in `pass` — the
     /// first command of a frame wins and the caller drops this one.
     pub(crate) fn execute(&mut self, pass: u64) -> bool {
+        let first = self.spend_keys(pass);
+        if first {
+            self.typing.acted();
+        }
+        first
+    }
+
+    /// [`Self::execute`] when it wasn't the user who did something: the keys
+    /// that are down were meant for what is gone.
+    pub(crate) fn spend_keys(&mut self, pass: u64) -> bool {
         if self.executed_in_pass == Some(pass) {
             return false;
         }
@@ -255,7 +285,7 @@ impl KeyArming {
         self.disarmed.extend(
             self.down
                 .iter()
-                .filter(|(id, down)| is_command_key(**id) || is_command_letter(down.key))
+                .filter(|(id, down)| is_command_key(**id) || down.is_letter())
                 .map(|(id, _)| *id),
         );
         true
@@ -355,6 +385,12 @@ impl KeyArming {
         *self.test_clock.get_or_insert_with(Instant::now)
     }
 
+    /// Nothing happens for as long as this.
+    #[cfg(test)]
+    pub(super) fn pass_time(&mut self, time: Duration) {
+        self.test_clock = Some(self.now() + time);
+    }
+
     /// 60 frames a second, whatever the machine does.
     #[cfg(test)]
     fn next_test_frame(&mut self) -> Instant {
@@ -391,6 +427,7 @@ impl KeyArming {
         let mut preedit = self.preedit;
         let mut dropped = false;
         let mut kept = Vec::with_capacity(events.len());
+        self.typing.new_batch();
         for event in events.drain(..) {
             let after_dropped = std::mem::take(&mut dropped);
             match &event {
@@ -402,7 +439,9 @@ impl KeyArming {
                 Event::Ime(ImeEvent::Commit(_)) => preedit = false,
                 Event::WindowFocused(focused) => {
                     self.late_focus.window_focused(*focused, now);
-                    if !focused {
+                    if *focused {
+                        self.typing.focused(now);
+                    } else {
                         preedit = false;
                     }
                     // Focus boundary: nothing in `down` is known to be
@@ -449,6 +488,19 @@ impl KeyArming {
                     if missed && !*repeat {
                         self.unconfirmed.remove(&id);
                         self.disarmed.remove(&id);
+                        kept.push(release(key));
+                    }
+                    // Only the key pressed last repeats: before a letter is
+                    // pressed again after another key, it was released,
+                    // whether that is reported or not.
+                    if !*repeat {
+                        let (down, disarmed) = (&self.down, &mut self.disarmed);
+                        disarmed.retain(|other| {
+                            let letter = down.get(other).filter(|down| down.is_letter());
+                            let released = letter.filter(|_| *other != id);
+                            kept.extend(released.map(|down| release(down.key)));
+                            released.is_none()
+                        });
                     }
                     self.down.insert(id, Down { seen: now, key });
                     let ime_key = matches!(
@@ -490,8 +542,17 @@ impl KeyArming {
                         dropped = true;
                         continue;
                     }
+                    self.typing.event(&event, now);
                 }
-                Event::Text(_) => self.late_focus.typed(now),
+                Event::Text(_) => {
+                    self.late_focus.typed(now);
+                    self.typing.event(&event, now);
+                }
+                // Reported instead of the press of C. If Ctrl is released
+                // first, the first repeat would seem to be one of its own.
+                Event::Copy => {
+                    self.mute_letter_at(Key::C, now + (REPEAT_DELAY - REPEAT_GAP));
+                }
                 _ => {}
             }
             kept.push(event);

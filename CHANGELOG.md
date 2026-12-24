@@ -16,10 +16,12 @@
   line.
 - **More in Review.** The review window marks what Fix grammar and Rewrite
   changed (`C`), lets you edit the result before you copy it (`E`), and can
-  make it shorter (`S`) or more formal (`F`). Every version stays within reach
-  (`B`) until you copy or discard the result. Shorter and More formal are
-  requests of their own: they send the text on screen, and the window says
-  where before you press them.
+  make it shorter (`S`) or more formal (`F`). `B` switches between the last two
+  versions; the arrow button goes back to all others, until you copy or discard
+  the result. Shorter and More formal are requests of their own: they send the
+  text on screen, and the window shows where as long as you can press them.
+- The text in the review window can be scrolled with the arrow keys, `Page Up`,
+  `Page Down`, `Home` and `End`.
 - The review window is as high as its content needs, so a notice no longer
   takes its room from the result.
 - Settings now keeps your `config.toml` as `config.toml.bak` before a save

@@ -4,12 +4,13 @@ use std::sync::Arc;
 
 use egui::{Event, Key};
 
+use super::draft::editable;
 use super::held::{with_reason, HeldKind, HeldWork, Job, ProblemCause};
 use super::AppState;
 use crate::actions;
-use crate::config::Config;
+use crate::config::{Config, GlossaryConfig};
 use crate::error::TranslateError;
-use crate::glossary::Glossary;
+use crate::glossary::{self, Glossary};
 use crate::translator::Action;
 use crate::ui::result::{
     self, Changes, Next, Refine, Refinement, ResultModel, ResultOutcome, Tools, COPY_FAILED,
@@ -30,7 +31,13 @@ pub(super) struct ReviewWindow {
     pub(super) height: f32,
 }
 
-fn result_model(item: &HeldWork, banner: Option<String>, refine: Refine) -> Option<ResultModel> {
+/// What Review shows of `item`; `waits` is whether letters do nothing now.
+fn result_model(
+    item: &HeldWork,
+    banner: Option<String>,
+    refine: Refine,
+    waits: bool,
+) -> Option<ResultModel> {
     let tools = match &item.kind {
         HeldKind::Result { text, draft, .. } => Some(Tools {
             changes: draft
@@ -38,17 +45,19 @@ fn result_model(item: &HeldWork, banner: Option<String>, refine: Refine) -> Opti
                 .map(|(from, limit)| Changes {
                     from: from.to_string(),
                     mostly_from: limit,
-                    open: draft.changes,
+                    open: draft.changes(),
                 }),
             refine,
             editing: draft.editing.then(|| draft.field_id()),
-            version: draft.shown,
+            shown: draft.label().map(String::from),
             edited_from: draft.edited_from(),
-            next: draft.next().map(|version| match version.refined {
-                true => Next::Service,
-                false => Next::User,
+            previous: draft.previous(),
+            next: draft.next().map(|version| match draft.is_edit(version) {
+                true => Next::User(version),
+                false => Next::Service(version),
             }),
             switches_to_next: draft.switches_to_next(),
+            waits,
         }),
         HeldKind::Original => None,
         HeldKind::Problem { .. } => return None,
@@ -57,12 +66,17 @@ fn result_model(item: &HeldWork, banner: Option<String>, refine: Refine) -> Opti
         HeldKind::Result { draft, .. } => draft.failure.clone(),
         _ => None,
     };
+    let text = item.text()?;
     Some(ResultModel {
         original: tools.is_none(),
-        result_text: item.text()?.to_string(),
+        result_text: match item.is_edited_now() {
+            true => editable(text).into(),
+            false => text.into(),
+        },
         action_label: item.job.action_label.clone(),
         source_char_count: item.job.source_text.chars().count(),
         source_text: item.job.source_text.clone(),
+        can_close_banner: failure.is_some(),
         banner: failure.or(banner),
         item_id: item.id,
         tools,
@@ -94,17 +108,22 @@ pub(super) fn refines(retry_of: Option<&HeldWork>) -> bool {
 }
 
 /// The translations that the glossary asked for and the text still has.
-fn terms_to_keep(item: &HeldWork, glossary: &Glossary) -> Vec<String> {
+/// `cfg` is how it is used now, which may be not at all.
+fn terms_to_keep(item: &HeldWork, glossary: &Glossary, cfg: &GlossaryConfig) -> Vec<String> {
     let job = &item.job;
-    let now = item.text().unwrap_or_default().to_lowercase();
+    let now = item.text().unwrap_or_default();
     let mut terms: Vec<String> = Vec::new();
-    for entry in glossary.matching_entries(
-        &job.source_text,
-        job.detected_source_lang.as_deref(),
-        super::pure::target_lang_for(&job.action).as_deref(),
-        &job.cfg.glossary,
-    ) {
-        if now.contains(&entry.target.to_lowercase()) && !terms.contains(&entry.target) {
+    if !cfg.enabled {
+        return terms;
+    }
+    let from = job.detected_source_lang.as_deref();
+    let to = super::pure::target_lang_for(&job.action);
+    // Whole words, where a language has spaces between them.
+    let words = glossary::default_strategy(&glossary::resolve_iso3(now, to.as_deref().or(from)));
+    for entry in glossary.matching_entries(&job.source_text, from, to.as_deref(), &job.cfg.glossary)
+    {
+        let kept = glossary::term_matches(now, &entry.target, false, words);
+        if kept && !terms.contains(&entry.target) {
             terms.push(entry.target.clone());
         }
     }
@@ -200,7 +219,9 @@ impl super::ClipApp {
         let Ok(cfg) = self.refine_config(&item) else {
             return;
         };
-        let terms = terms_to_keep(&item, &Glossary::read_shared(&self.glossary));
+        let glossary = Glossary::read_shared(&self.glossary);
+        let terms = terms_to_keep(&item, &glossary, &self.cfg.glossary);
+        drop(glossary);
         let Some(job) = refine_job(&item, refinement, &cfg, &terms) else {
             return;
         };
@@ -235,7 +256,7 @@ impl super::ClipApp {
         match result {
             Ok(text) => {
                 tracing::info!("result changed");
-                draft.refined(text);
+                draft.refined(text, &job.action_label);
                 // Nobody tried to copy the new text.
                 reason.take_if(|why| why == COPY_FAILED);
                 // The user agreed to send it there: not asked again.
@@ -271,7 +292,7 @@ impl super::ClipApp {
             self.review_window = None;
             return;
         };
-        let Some(model) = result_model(item, banner.clone(), Refine::default()) else {
+        let Some(model) = result_model(item, banner.clone(), Refine::default(), false) else {
             return;
         };
         let open = self.review_window.filter(|open| open.item_id == item.id);
@@ -297,7 +318,12 @@ impl super::ClipApp {
             Ok(cfg) => Refine::To(actions::origin_label(&cfg.provider)),
             Err(why) => Refine::Off(why),
         };
-        let Some(mut model) = result_model(&item, banner.clone(), refine) else {
+        let now = self.key_arming.now();
+        let waits = self.key_arming.typing.held_back(now);
+        if let Some(left) = waits {
+            ctx.request_repaint_after(left);
+        }
+        let Some(mut model) = result_model(&item, banner.clone(), refine, waits.is_some()) else {
             self.show_item(item, banner);
             return;
         };
@@ -318,11 +344,16 @@ impl super::ClipApp {
         self.app_state = AppState::ShowingResult { item, banner };
         // `execute` even when the view stays (a failed Copy, the editor
         // that opens): the key is disarmed, so holding it doesn't do more.
-        if let Some(outcome) = click
-            .or(key)
-            .or_else(|| result::typed(ctx, &model))
-            .filter(|_| self.execute(ctx))
-        {
+        let mut outcome = click.or(key);
+        if outcome.is_none() {
+            // Not a letter of somebody who goes on typing.
+            outcome = result::typed(ctx, &model);
+            if outcome.is_some() && !self.key_arming.typing.lets_act() {
+                outcome = None;
+                ctx.request_repaint();
+            }
+        }
+        if let Some(outcome) = outcome.filter(|_| self.execute(ctx)) {
             self.apply_result_outcome(ctx, outcome);
         }
     }
@@ -344,7 +375,7 @@ impl super::ClipApp {
             }
             ResultOutcome::Changes(open) => self.change_draft(ctx, |draft, first| {
                 draft.close_editor(first);
-                draft.changes = open;
+                draft.show_changes(open);
             }),
             ResultOutcome::Edit(open) => self.change_draft(ctx, |draft, first| {
                 if open {
@@ -357,6 +388,7 @@ impl super::ClipApp {
                 draft.close_editor(first);
                 draft.show(version);
             }),
+            ResultOutcome::CloseNotice => self.change_draft(ctx, |_, _| {}),
             ResultOutcome::Refine(refinement) => self.refine(ctx, refinement),
         }
     }

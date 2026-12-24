@@ -61,6 +61,10 @@ fn fixed(ctx: &Context, model: &ResultModel, width: f32) -> Fixed {
     let below = |height: f32| height + space::S;
     let mut around = space::M + space::S;
     if let Some(banner) = &model.banner {
+        let width = match model.can_close_banner {
+            true => width - super::close_width(ctx),
+            false => width,
+        };
         around += below(widgets::banner_height(ctx, width, banner));
     }
     if !model.original {
@@ -214,6 +218,7 @@ mod tests {
             source_char_count: text.len(),
             source_text: text,
             banner: banner.map(String::from),
+            can_close_banner: false,
             item_id: 1,
             original: false,
             tools: Some(Tools {
@@ -223,8 +228,8 @@ mod tests {
                     open: false,
                 }),
                 refine: Refine::To("api.anthropic.com".into()),
-                version: 1,
-                next: Some(Next::User),
+                previous: Some(0),
+                next: Some(Next::User(2)),
                 switches_to_next: true,
                 ..Default::default()
             }),
@@ -287,9 +292,18 @@ mod tests {
     #[test]
     fn the_wanted_height_leaves_room_for_the_text() {
         let long = "Die Frist steht im Original, fehlt aber in der Übersetzung. ".repeat(8);
-        for banner in [None, Some(COPY_FAILED), Some(&long)] {
+        for (banner, can_close_banner) in [
+            (None, false),
+            (Some(COPY_FAILED), false),
+            (Some(COPY_FAILED), true),
+            (Some(&long), false),
+            (Some(&long), true),
+        ] {
             for source in [false, true] {
-                let model = model(banner);
+                let model = ResultModel {
+                    can_close_banner,
+                    ..model(banner)
+                };
                 let mut view = Harness::builder()
                     .with_context_setup(crate::ui::theme::install)
                     .with_size(vec2(WIDTH, 300.0))

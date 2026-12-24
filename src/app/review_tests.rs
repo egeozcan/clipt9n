@@ -69,6 +69,11 @@ impl Review {
         }
     }
 
+    /// Nothing is pressed for `ms`.
+    pub(super) fn pause(&mut self, ms: u64) {
+        self.app.key_arming.pass_time(Duration::from_millis(ms));
+    }
+
     pub(super) fn escape(&mut self) {
         self.press(Key::Escape, "");
     }
@@ -123,7 +128,7 @@ impl Review {
 
     /// Whether what was changed is on screen instead of the text.
     pub(super) fn shows_changes(&self) -> bool {
-        matches!(&self.item().kind, HeldKind::Result { draft, .. } if draft.changes)
+        matches!(&self.item().kind, HeldKind::Result { draft, .. } if draft.changes())
     }
 
     /// What a screen reader finds in the window.
@@ -510,6 +515,7 @@ fn b_goes_back_and_forth_and_loses_nothing() {
     let mut review = Review::of("Hello");
     review.letter('b');
     assert_eq!(review.text(), "Hello", "nothing to go back to");
+    review.pause(1_500);
     review.letter('e');
     review.write("x");
     review.escape();
@@ -519,19 +525,225 @@ fn b_goes_back_and_forth_and_loses_nothing() {
     assert_eq!(review.text(), "xHello");
     review.letter('b');
 
-    // An edit of the older version becomes the newest.
+    // An edit of the older version becomes the newest, and what it was made
+    // from comes before it.
     review.letter('e');
     review.write("y");
     review.escape();
     assert_eq!(review.text(), "yHello");
     assert_eq!(review.all_texts(), ["Hello", "xHello", "yHello"]);
     review.letter('b');
-    assert_eq!(review.text(), "xHello", "the one between is still there");
-    review.click("Previous version");
     assert_eq!(review.text(), "Hello");
+    review.click("Previous version");
+    assert_eq!(review.text(), "xHello", "the other one is still there");
     review.letter('b');
     review.letter('b');
-    assert_eq!(review.text(), "Hello", "B twice changes nothing");
+    assert_eq!(review.text(), "xHello", "B twice changes nothing");
+}
+
+// ---------------------------------------------------------------------
+// Somebody types on
+// ---------------------------------------------------------------------
+
+/// Written for another app or without looking, while the request runs and
+/// on into Review: nothing of it sends, edits or switches anything.
+#[test]
+fn text_that_somebody_types_on_presses_nothing() {
+    // Each letter that has a button comes first once.
+    for text in ["thanks for the reply", "best cases", "some offer", "fees"] {
+        for in_progress in 1..text.len() {
+            for gap in [30, 120, 400] {
+                let (dir, mut app, desktop) = new_app();
+                translating(&mut app, grammar(WRONG), true);
+                let ctx = super::flow_tests::ctx();
+                let mut review = Review {
+                    _dir: dir,
+                    app,
+                    desktop,
+                    ctx,
+                };
+                review.frame(vec![]);
+                let (before, after) = text.split_at(in_progress);
+                for c in before.chars() {
+                    review.write(&c.to_string());
+                    review.pause(gap);
+                }
+                finish(&mut review.app, Ok(RIGHT.into()));
+                review.frame(vec![]);
+                let gen = review.app.dispatch_gen;
+                for c in after.chars() {
+                    review.write(&c.to_string());
+                    review.pause(gap);
+                }
+                let case = format!("{before}|{after}, {gap} ms");
+                assert_eq!(review.app.dispatch_gen, gen, "{case}");
+                assert_eq!(review.all_texts(), [RIGHT], "{case}");
+                assert!(!review.editing() && review.shows_changes(), "{case}");
+            }
+        }
+    }
+}
+
+/// The window comes to the front between two letters for another app.
+#[test]
+fn text_for_the_app_before_presses_nothing() {
+    for gap in [30, 120, 400] {
+        let mut review = Review::of_job(grammar(WRONG), RIGHT);
+        review.pause(5_000);
+        for focused in [false, true] {
+            review.frame(vec![Event::WindowFocused(focused)]);
+        }
+        let gen = review.app.dispatch_gen;
+        for c in "scenes before".chars() {
+            review.pause(gap);
+            review.write(&c.to_string());
+        }
+        assert_eq!(review.app.dispatch_gen, gen);
+        assert!(!review.editing() && review.shows_changes(), "{gap}");
+    }
+}
+
+/// Who presses one button after the other isn't slowed down.
+#[test]
+fn letters_that_press_buttons_need_no_pause() {
+    let mut review = Review::of_job(grammar(WRONG), RIGHT);
+    review.letter('c');
+    assert!(!review.shows_changes());
+    review.letter('c');
+    assert!(review.shows_changes());
+    review.letter('e');
+    assert!(review.editing());
+    review.write("x");
+    review.escape();
+    review.letter('b');
+    assert_eq!(review.text(), RIGHT, "right after the editor");
+    let gen = review.app.dispatch_gen;
+    review.letter('s');
+    assert!(review.app.dispatch_gen > gen);
+}
+
+/// A letter that did nothing is explained for as long as they do nothing.
+#[test]
+fn the_window_says_why_a_letter_does_nothing() {
+    let mut review = Review::of("Hello");
+    let hint = |review: &mut Review| review.labels().iter().any(|l| l.contains("after a pause"));
+    review.letter('x');
+    assert!(!hint(&mut review), "X never does anything");
+    review.letter('e');
+    assert!(!review.editing());
+    assert!(hint(&mut review));
+    review.pause(1_500);
+    assert!(!hint(&mut review));
+    review.letter('e');
+    assert!(review.editing());
+}
+
+/// The system reports a copy instead of the C: with Ctrl let go first, the
+/// rest of the press is no C of its own.
+#[test]
+fn ctrl_c_never_switches_the_changes() {
+    let mut review = Review::of_job(grammar(WRONG), RIGHT);
+    review.frame(vec![Event::Copy]);
+    for repeat in 0..20 {
+        review.pause(if repeat == 0 { 1_800 } else { 80 });
+        review.frame(down(Key::C, None, Modifiers::NONE, "c"));
+        assert!(review.shows_changes());
+    }
+    review.frame(vec![key_event(Key::C, false, Modifiers::NONE)]);
+    review.pause(1_500);
+    review.letter('c');
+    assert!(!review.shows_changes());
+}
+
+/// The release of a letter that got lost doesn't leave its key dead.
+#[test]
+fn a_lost_release_ends_with_the_next_key() {
+    let mut review = Review::of_job(grammar(WRONG), RIGHT);
+    review.frame(down(Key::C, None, Modifiers::NONE, "c"));
+    assert!(!review.shows_changes());
+    review.frame(down(Key::ArrowDown, None, Modifiers::NONE, ""));
+    review.frame(down(Key::C, None, Modifiers::NONE, "c"));
+    assert!(review.shows_changes());
+    // Or when it was silent for longer than any system waits.
+    review.pause(1_900);
+    review.frame(down(Key::C, None, Modifiers::NONE, "c"));
+    assert!(review.shows_changes(), "that can be a held key");
+    review.pause(2_100);
+    review.frame(down(Key::C, None, Modifiers::NONE, "c"));
+    assert!(!review.shows_changes());
+}
+
+/// Each time the editor was open is a version, and Undo isn't needed.
+#[test]
+fn an_edit_is_not_overwritten_by_the_next_one() {
+    let mut review = Review::of("Hello");
+    for text in ["x", "y"] {
+        review.letter('e');
+        review.write(text);
+        review.escape();
+    }
+    assert_eq!(review.all_texts(), ["Hello", "xHello", "yxHello"]);
+    review.letter('b');
+    assert_eq!(review.text(), "xHello");
+}
+
+/// The editor has one character for the end of a line.
+#[test]
+fn an_edited_text_has_no_stray_line_ends() {
+    let mut review = Review::of("one\r\ntwo");
+    review.letter('e');
+    review.escape();
+    assert_eq!(review.all_texts(), ["one\r\ntwo"], "looking is no edit");
+    review.letter('e');
+    review.press(Key::End, "");
+    review.write("x");
+    review.press(Key::Delete, "");
+    review.command_enter();
+    assert_eq!(review.copied(), ["onextwo"]);
+}
+
+/// Put away while it is edited: the next time it is there to be read, and an
+/// edit that was taken back is none.
+#[test]
+fn a_held_result_is_no_longer_in_the_editor() {
+    for (typed, versions) in [("x", 2), ("", 1)] {
+        let mut review = Review::of("Hello");
+        review.letter('e');
+        review.write("x");
+        if typed.is_empty() {
+            review.press(Key::Backspace, "");
+        }
+        let item = review.item().clone();
+        review.app.hold(item);
+        let held = &review.app.held[0];
+        assert!(!held.is_edited_now());
+        assert_eq!(all_texts(held).len(), versions);
+    }
+}
+
+/// Whoever doesn't see the text hears that there is another one.
+#[test]
+fn a_screen_reader_is_told_what_is_shown() {
+    let mut review = Review::of_job(grammar(WRONG), RIGHT);
+    fn said(review: &mut Review) -> String {
+        let live = review.nodes(|node| {
+            let live = node.live() == Some(egui::accesskit::Live::Polite);
+            live.then(|| node.label()).flatten()
+        });
+        let [said] = live.as_slice() else {
+            panic!("{live:?}");
+        };
+        said.clone()
+    }
+    assert_eq!(said(&mut review), "Fix grammar, 1 change");
+    review.letter('c');
+    assert_eq!(said(&mut review), "Fix grammar");
+    review.letter('e');
+    review.write("x");
+    review.escape();
+    assert_eq!(said(&mut review), "Your edit");
+    review.letter('b');
+    assert_eq!(said(&mut review), "Fix grammar");
 }
 
 /// Undo in the editor never brings back the text of another version.

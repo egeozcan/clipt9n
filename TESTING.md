@@ -142,6 +142,8 @@ What the automated tests can't cover: input methods, screen readers and real key
 | macOS, Windows, Linux | With that input method still on, close the editor and press `C`, `S` and `B` | Each presses its button once, or does nothing if the input method takes the letter; never two requests | [ ] |
 | macOS (VoiceOver), Windows (NVDA) | Open a corrected text and read the marked changes | One text: the number of changes, then the sentence with "removed …" and "… replaced with …" | [ ] |
 | macOS (VoiceOver), Windows (NVDA) | Move to Shorter and More formal, also with a text that is too long | The address is read out, or why the button is off | [ ] |
+| macOS (VoiceOver), Windows (NVDA) | Press `C`, `S`, and `B` twice | Each time one short text says what is shown now: "Fix grammar, 4 changes", "Shorter" | [ ] |
+| macOS, Windows, Linux | Hold `Shift` while you pick Fix grammar, and go on typing a sentence until the result is there and longer, at your usual speed | Nothing is sent, the editor stays closed; the window says that letters work after a pause | [ ] |
 | macOS, Windows, Linux | Set the slowest key repeat of the system, hold `E` for three seconds, then hold `S` | The held `E` adds no letters to the text; the held `S` sends one request | [ ] |
 | macOS, Windows, Linux | Use a Dvorak or Turkish F layout, then a Russian or Greek one | The letters on the buttons work: by what the key writes, or where the Latin letter is | [ ] |
 | macOS, Windows, Linux | Open Review, disconnect the network and press `S` | The window grows for the notice, stays on the screen and doesn't jump; the text is unchanged | [ ] |

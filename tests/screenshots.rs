@@ -508,6 +508,7 @@ fn render_transient_windows() {
                       Danke und viele Grüße aus Berlin!"
             .into(),
         banner: None,
+        can_close_banner: false,
         item_id: 1,
         original: false,
         tools: None,
@@ -1227,8 +1228,8 @@ fn render_review() {
             "40_refined_went_back",
             ResultModel {
                 tools: Some(Tools {
-                    version: 1,
-                    next: Some(Next::Service),
+                    previous: Some(0),
+                    next: Some(Next::Service(2)),
                     switches_to_next: true,
                     ..changes(true, wrong, right).tools.unwrap()
                 }),
@@ -1250,6 +1251,7 @@ fn render_review() {
                      unchanged."
                         .into(),
                 ),
+                can_close_banner: true,
                 ..changes(true, wrong, right)
             },
         ),
@@ -1269,9 +1271,44 @@ fn render_review() {
             ),
         ),
         (
+            "44_changes_spaces",
+            changes(
+                true,
+                "Hello , how are you ? The IT Abteilung  called.",
+                "Hello, how are you? The IT-Abteilung called.",
+            ),
+        ),
+        (
+            "45_changes_far_down",
+            changes(
+                true,
+                &format!(
+                    "{}Its the last one. {}",
+                    "A line that is right. ".repeat(40),
+                    "And on. ".repeat(20)
+                ),
+                &format!(
+                    "{}It's the last one. {}",
+                    "A line that is right. ".repeat(40),
+                    "And on. ".repeat(20)
+                ),
+            ),
+        ),
+        (
+            "46_letters_wait",
+            with(Tools {
+                shown: Some("Shorter".into()),
+                previous: Some(0),
+                refine: refine(),
+                waits: true,
+                ..Default::default()
+            }),
+        ),
+        (
             "31_review_edited",
             with(Tools {
-                version: 1,
+                shown: Some("Your edit".into()),
+                previous: Some(0),
                 refine: refine(),
                 ..Default::default()
             }),
@@ -1279,8 +1316,8 @@ fn render_review() {
         (
             "32_review_went_back",
             with(Tools {
-                version: 1,
-                next: Some(Next::User),
+                previous: Some(0),
+                next: Some(Next::User(2)),
                 switches_to_next: true,
                 refine: refine(),
                 ..Default::default()
@@ -1289,8 +1326,9 @@ fn render_review() {
         (
             "33_review_editor",
             with(Tools {
+                shown: Some("Your edit".into()),
                 editing: Some(field),
-                version: 1,
+                previous: Some(0),
                 refine: refine(),
                 ..Default::default()
             }),

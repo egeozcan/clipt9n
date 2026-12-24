@@ -27,20 +27,21 @@ key that translated them.
 
 | Row | Content |
 |---|---|
-| Banner | as today; new: refinement failed |
-| Tools | `Changes  C` (a toggle, when there is something to compare) · `Edit  E` · `Shorter  S` · `More formal  F` · icon `Previous version` (tooltip and accessible name, key B). Tooltip and description of the refinements: `Sends this text to api.anthropic.com`; also at the end of the row where there is room: `Sends to api.anthropic.com`, or `→ api.anthropic.com` |
+| Banner | as today; new: refinement failed, with a button that closes it |
+| Tools | `Changes  C` (a toggle, when there is something to compare) · `Edit  E` · `Shorter  S` · `More formal  F` · icon `Previous version` (tooltip and accessible name, key B). Tooltip and description of the refinements: `Sends this text to api.anthropic.com`. **The address is on screen whenever they can be pressed:** `Sends to api.anthropic.com` at the end of the row, or, if there is no room, in place of the character count, shortened in the middle if it has to be. If they are off, the reason stands there |
+| Header | `Fix grammar`, and which version is shown if it isn't the first: `Fix grammar · Shorter`, `· More formal`, `· Your edit` |
 | Memory | Part B, one line at most (3.1) |
 | Source | as today, with the character count at its right. If the row gets too narrow (416 pt), the count goes first |
-| Footer | Discard · Later · **Copy**. The hint leaves out `E edit` when the tools row is hidden |
+| Footer | Discard · Later · **Copy**. The hint leaves out `E edit` when the tools row is hidden, and first of all when there is no room for all |
 
 **Copy stays the only main action. Enter copies in every view, unless the editor or a button has the focus.** The letters
 are shown on the buttons.
 
 | State | Enter | Cmd/Ctrl+Enter | Esc | Letters | Footer hints |
 |---|---|---|---|---|---|
-| Text or Changes | copies | copies | Later | act | `↵ copy · E edit · Esc later` |
-| Editor has focus | new line | copies | closes the editor, keeps the edits | are typed | `⌘↵ copy · Esc done` |
-| Editor open, but not focused | copies | copies | closes the editor | do nothing | `⌘↵ copy · Esc done` |
+| Text or Changes | copies | copies | Later | act | `↵ copy · Esc later · E edit` |
+| Editor has focus | new line | copies | closes the editor, keeps the edits | are typed | `Esc done · ⌘↵ copy` |
+| Editor open, but not focused | copies | copies | closes the editor | do nothing | `Esc done · ⌘↵ copy` |
 | Input method composing | belongs to it | same | same | same | |
 
 **Letters act only without Ctrl, Alt, Cmd and Shift,** and not while a menu, `Show` or the question is open or their button
@@ -50,11 +51,22 @@ Turkish F, no AltGr+E); layouts without Latin letters have it where the Latin on
 disarmed until its release, so a held E types nothing into the editor. (`mute_letter` isn't enough: it ends after 500 ms, and
 X11 waits 660 ms before the first repeat.) If Enter and a letter come in one frame, Enter counts.
 
+**Whoever is typing presses no button.** The window can appear under the hands of somebody who goes on writing. So a letter
+acts only 500 ms after the last key, and 1.5 s after a letter that did nothing. Keys pressed in the progress window count, and
+so does the moment in which the window gets the focus. What acted doesn't count (`C` and then `S` works at once), nor do the
+arrow keys, Tab, Page Up and Down, Home and End, nor what is typed into a field. If a letter was held back, the footer says
+`A–Z after a pause` for that time.
+
+**Scrolling.** While nothing has the focus, the arrow keys, Page Up and Down, Home and End scroll the text. Changes, text and
+editor share the place in the text. When Changes opens at the start of the text and the first change is out of sight, it
+scrolls there. The editor opens with the cursor in the first visible line.
+
 ### 2.2 Changes
 
 For Fix grammar, Rewrite and Custom (against the source) and after a refinement (against the version it was made from).
 
-- Removed text is struck through, new text underlined, both also coloured. Changed line breaks show `¶`. Above it:
+- Removed text is struck through, new text underlined, both also coloured. Changed line breaks show `¶`, spaces that were
+  changed without a word `␣`. Above it:
   `4 changes`, `No changes` or `Mostly rewritten`.
 - **Text can't be selected here,** because Cmd+C would also copy the struck-out words ("has went"), and egui can't leave
   them out. Parts are copied with `Changes` off, as today.
@@ -62,7 +74,8 @@ For Fix grammar, Rewrite and Custom (against the source) and after a refinement 
   cancelled …`. Changed punctuation is named (`added comma`), because readers pass over it.
 - Opens by default for Fix grammar when at most 80 % of the words changed, for Rewrite 50 %. Short corrected sentences
   reach 67 %. Custom opens without it and has the toggle up to 50 %. After a refinement the new text shows first, with the
-  toggle. The kind of line breaks and blank space around the text are no change.
+  toggle. The kind of line breaks and blank space around the text are no change. Each version remembers whether its changes
+  were shown.
 
 ### 2.3 Editing and refining
 
@@ -73,12 +86,13 @@ For Fix grammar, Rewrite and Custom (against the source) and after a refinement 
 | Another app gets focus | Editor open: the window stays, no longer on top (like Custom). Otherwise as today: held work. |
 | The window is closed | Held work, with the edits, also while the editor is open. |
 | Everything deleted | Copy and Enter are off; Copy in the list of held work opens Review. |
-| Undo | Text undo in the editor, and `Previous version`. **The version it leaves is kept and offered beside it: `Your edits  B`** (`Newer text  B` after a refinement). B always goes to the version that was left, so B twice changes nothing; the icon goes further back, by position in `newer`, not by `made_from`, so every version stays reachable. |
-| Edit or refinement of an older version | Becomes the newest version. None is dropped before Copy or Discard. |
+| Undo | Text undo in the editor, and `Previous version`. **The version it leaves is kept and offered beside it: `Your edits  B`** (`Newer text  B` after a refinement). B always goes to the version that was left, so B twice changes nothing; the icon goes further back, so every version stays reachable. **The order is the one in which they were last on screen** when the newest was made: Fix grammar → `S` → `B` → edit → `B` shows the text that was edited, and only then the short one. |
+| Edit or refinement of an older version | Becomes the newest version. Each opening of the editor in which something is typed makes one. None is dropped before Copy or Discard. |
+| Another text appears after a key | A short live text for screen readers: `Fix grammar, 4 changes`, `Shorter`, `Your edit`. |
 | Flagged result, edited | The checks run again 400 ms after the last key. Solved problems leave the banner; none are added. |
 | Formatted result (native-selection), edited or refined | Copies plain text; the Source row says `Copies without formatting`. |
 | `Shorter`, `More formal` | The usual progress window, one request, then Review with the new version. Cancel: Review as it was. |
-| Refinement failed | Review as it was, banner `Couldn't change the text: api.anthropic.com didn't answer. Your text is unchanged.` It goes with the next edit, version or refinement. |
+| Refinement failed | Review as it was, banner `Couldn't change the text: api.anthropic.com didn't answer. Your text is unchanged.` It goes with the next edit, version or refinement, or with its button. |
 | Refinement under way, another app gets focus or the window is closed | It goes on hidden. Then held work with the new version, or with the banner. |
 | Pressed twice, or held | One request. A press within 500 ms of the last one is ignored. |
 | The connection isn't the one that the result came from | The usual question, with both addresses, once. |
@@ -88,8 +102,9 @@ For Fix grammar, Rewrite and Custom (against the source) and after a refinement 
 
 A refinement is an ordinary Custom job, so it needs no new request code. It sends the **current result, never the source**,
 with the preset instruction of your-own-actions, over the connection that a retry of the job would use. If glossary entries
-matched the source and the text still has their translations, it adds `Keep these terms: case, due date.`; the glossary itself
-is off, because its terms are in the other language.
+matched the source and the text still has their translations as whole words, it adds `Keep these terms: case, due date.`,
+unless the glossary was switched off for the job or since then; for the request itself it is off, because its terms are in the
+other language.
 
 ### 2.4 Height: our rows never switch Copy off
 
