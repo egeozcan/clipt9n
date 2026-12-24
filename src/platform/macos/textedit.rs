@@ -52,6 +52,12 @@ struct Document {
 impl Document {
     fn open(path: &Path) -> Self {
         std::fs::write(path, BEFORE).unwrap();
+        // Without it, TextEdit guesses the encoding of a plain text.
+        let status = Command::new("xattr")
+            .args(["-w", "com.apple.TextEncoding", "utf-8;134217984"])
+            .arg(path)
+            .status();
+        assert!(status.expect("xattr").success());
         let document = Self {
             path: path.into(),
             running_before: textedit_processes(),
