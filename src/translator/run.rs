@@ -11,15 +11,13 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use super::job::{is_quiet, is_quiet_term, JobParts, PartCount, Phase, Progress, Translated};
-use super::{
-    is_likelier_answer, post_process, shows_nothing, strip_unopened_thinking, Action, Translator,
-};
+use super::{is_likelier_answer, post_process, strip_unopened_thinking, Action, Translator};
 use crate::checks::{self, check, Checked, Finding, Issue, Level, Scope};
 use crate::error::TranslateError;
 use crate::llm::templates::render;
 use crate::llm::{ChatReply, ChatRequest, MaxWait, Repeats, StreamEvent, MAX_REPLY_CHARS};
 use crate::markup::Template;
-use crate::scan::{is_cjk, is_unspaced};
+use crate::scan::{is_cjk, is_unspaced, shows_nothing};
 use crate::spans;
 use crate::split::{last_sentence, sentences, split, weight};
 

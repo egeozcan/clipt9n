@@ -130,6 +130,11 @@ pub fn says_something(html: &str) -> bool {
         reader.end_line();
         (reader, false)
     });
+    // Editors take it away with its text. In a plain field of a browser, whose
+    // copies have all the styles, the new text goes into it.
+    if reader.is_a_link() && !html.contains("-webkit-text-stroke-width") {
+        return true;
+    }
     let template = Template {
         elements: reader.elements,
         ..Template::default()
@@ -668,6 +673,12 @@ impl Reader {
         }
     }
 
+    /// Whether the only line is a link as a whole.
+    fn is_a_link(&self) -> bool {
+        let mut elements = self.elements.iter();
+        elements.any(|element| element.is_around && element.name == "a")
+    }
+
     /// The blocks around the only line with what is around them, and the link
     /// if all words have the same one.
     fn surroundings(&self, line: &[(Place, String)]) -> Vec<usize> {
@@ -691,6 +702,11 @@ impl Reader {
     }
 
     fn finish(self, plain: &str, is_one_line: bool) -> Option<Template> {
+        // Nobody can tell whether it is a part of the link. As text it stays in
+        // it, while many editors take a link away with formatted words.
+        if self.is_a_link() {
+            return None;
+        }
         let mut template = Template {
             elements: self.elements,
             items: Vec::new(),
@@ -698,12 +714,6 @@ impl Reader {
             tagged: String::new(),
             tags: 0,
         };
-        // Nobody can tell whether it is a part of the link. As text it stays in
-        // it, while many editors take a link away with formatted words.
-        let is_link = |element: &Element| element.is_around && element.name == "a";
-        if template.elements.iter().any(is_link) {
-            return None;
-        }
         let is_line = |item: &Raw| matches!(item, Raw::Line(_));
         let last = self.items.iter().rposition(is_line)?;
         let mut is_formatted = false;
@@ -1235,6 +1245,8 @@ impl Template {
             let mut pieces = Vec::new();
             for slash in SLASHES {
                 pieces.extend(OPENING.iter().map(|o| format!("{o}{slash}{number}")));
+                // Without a slash it may be a footnote.
+                pieces.extend(["[", "{", "〈"].map(|o| format!("{o}{slash}{number}")));
                 pieces.extend(CLOSING.iter().map(|c| format!("{slash}{number}{c}")));
                 pieces.extend(CLOSING.iter().map(|c| format!("{number}{slash}{c}")));
             }
@@ -2483,7 +2495,7 @@ mod tests {
             assert_eq!((merged, text), (expected, plain), "{html}");
         }
         for html in [
-            "<h2>Titel</h2>".into(),
+            String::from("<h2>Titel</h2>"),
             "<ul><li>Titel</li></ul>".into(),
             "<blockquote>Titel</blockquote>".into(),
             "<pre>Titel  hier</pre>".into(),
@@ -2491,14 +2503,22 @@ mod tests {
             "<h2><b>Titel</b> hier</h2>".into(),
             "<p style=\"color:red\">Titel</p>".into(),
             "<h2>Titel</h2><br class=\"Apple-interchange-newline\">".into(),
-            format!("<p>{A}Titel</a></p>"),
-            format!("<p>{A}<b>Titel</b></a><b>{A} hier</a></b></p>"),
+            // Copied from a plain field in Chrome, where the link stays
+            "<a href=\"https://a.example/\" style=\"font-size: 16px; \
+             -webkit-text-stroke-width: 0px; white-space: normal;\">Titel</a>"
+                .into(),
         ] {
             assert!(parse(&html, &words_of(&html)).is_none(), "{html}");
             assert!(!says_something(&html), "{html}");
         }
-        // Many editors take the link away with formatted words, not with text.
+        // Many editors take the link away with formatted words, some also with
+        // text.
         for html in [
+            format!("<p>{A}Titel</a></p>"),
+            format!("<p>{A}<b>Titel</b></a><b>{A} hier</a></b></p>"),
+            format!("<!-- x-tinymce/html -->{A}Titel</a>"),
+            format!("<p data-pm-slice=\"1 1 []\">{A}Titel</a></p>"),
+            format!("{A}<span style=\"white-space: pre-wrap;\">Titel</span></a>"),
             format!("<p>{A}Ein <b>Wort</b> hier</a></p>"),
             format!("<p>{A}Ein </a><b>{A}Wort</a></b></p>"),
         ] {
@@ -2577,6 +2597,9 @@ mod tests {
         for (reply, piece) in [
             ("<1>today</1 and <2>still</2>", "</1"),
             ("<1>today</1 class=\"x\"> and <2>still</2>", "</1"),
+            ("[1]today[/1] and <2>still</2>", "[/1"),
+            ("{1}today{/1} and <2>still</2>", "{/1"),
+            ("〈1〉today〈/1〉 and <2>still</2>", "〈/1"),
             ("<1>today/1> and <2>still</2>", "/1>"),
             ("<1/>today and <2>still</2>", "1/>"),
             ("<1 today</1> and <2>still</2>", "<1"),
@@ -2593,6 +2616,8 @@ mod tests {
             "<1>today</1> 1>0 and <2>still</2> x<1",
             "today and <2>still</2> </12",
             "today and <2>still</2> 21>3",
+            // A footnote
+            "today [1] and <2>still</2>",
             "today and still",
         ] {
             assert_eq!(found(reply), None, "{reply}");

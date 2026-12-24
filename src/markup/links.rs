@@ -4,13 +4,13 @@
 //! There are too many ways to write something that looks like one, so none of
 //! them is looked for: a word may be new only if it has nothing but letters
 //! and digits, like `21st`, or is one of the few others that can't be a part
-//! of an address: `Q&A`, `U.S.`
+//! of an address: `Q&A`, `U.S.`, `Name:Anna`
 
 use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::Arc;
 
-use crate::scan::{is_cjk, is_unspaced};
+use crate::scan::{is_cjk, is_unspaced, shows_nothing};
 
 /// Words of the links of a line, each with its link. A part of a word is
 /// enough: `<1>a</1>.example`.
@@ -88,7 +88,9 @@ impl WordsOfLinks {
 /// Whether nobody can read an address in a word that isn't only letters.
 fn is_harmless(word: &str) -> bool {
     let is_simple = |c: char| is_of_word(c) || c.is_ascii_digit();
-    let is_one_letter = |part: &str| part.chars().count() == 1 && part.contains(is_letter);
+    let is_one_letter = |part: &str| {
+        part.chars().count() == 1 && part.contains(is_letter) && !part.contains(is_digraph)
+    };
     // `U.S.-China`
     let is_short_form = |part: &str| {
         let letters = part.strip_suffix('.').unwrap_or(part);
@@ -100,8 +102,69 @@ fn is_harmless(word: &str) -> bool {
     // `$40` and `50%`
     let word = word.trim_matches(is_unit);
     word == "&"
+        || is_pair(word)
         || word.split(['&', '-']).all(is_part)
             && word.match_indices('&').all(|(at, _)| is_joined(at))
+}
+
+/// What stands in front of the colon of an address.
+const SCHEMES: &[&str] = &[
+    "http",
+    "https",
+    "ws",
+    "wss",
+    "ftp",
+    "ftps",
+    "sftp",
+    "ssh",
+    "file",
+    "data",
+    "blob",
+    "javascript",
+    "vbscript",
+    "mailto",
+    "tel",
+    "callto",
+    "sms",
+    "skype",
+    "whatsapp",
+    "tg",
+];
+
+/// Two words with a colon between them, such as `Nutzer:innen`, or a heading
+/// without a space after it.
+fn is_pair(word: &str) -> bool {
+    let Some((before, after)) = word.split_once([':', '：']) else {
+        return false;
+    };
+    let is_plain = |part: &str| {
+        part.starts_with(is_letter)
+            && part.ends_with(|c| is_letter(c) || is_combining(c))
+            && part.chars().all(|c| is_of_word(c) && !shows_nothing(c))
+    };
+    // Other alphabets have letters that look like those of a scheme, and an
+    // accent is easy to miss.
+    let is_latin = |c: char| matches!(c, 'A'..='\u{24f}' | '\u{1e00}'..='\u{1eff}');
+    let mut letters = word.chars().filter(|c| is_foreign(*c)).map(narrow);
+    let is_mixed = letters.clone().any(is_latin) && !letters.all(is_latin);
+    let last = simple(before);
+    let last = last.rsplit(|c| !is_foreign(c)).next().unwrap_or_default();
+    let last: Vec<char> = last.chars().collect();
+    let is_scheme = |known: &&str| {
+        let is_like = |(a, b): (char, &char)| a == *b || !b.is_ascii() && is_latin(*b);
+        known.len() == last.len() && known.chars().zip(&last).all(is_like)
+    };
+    is_plain(before)
+        && is_plain(after)
+        && !is_mixed
+        && !SCHEMES.iter().any(is_scheme)
+        && !ONLY_ENDINGS.contains(&simple(after).as_str())
+}
+
+/// In small letters of the usual width, without the marks above and below.
+fn simple(word: &str) -> String {
+    let letters = word.chars().filter(|c| !is_combining(*c));
+    letters.flat_map(|c| narrow(c).to_lowercase()).collect()
 }
 
 /// Its words may be the number.
@@ -166,11 +229,11 @@ fn odd_words(line: &str) -> Vec<Range<usize>> {
     let mut chars = line.char_indices().peekable();
     while let Some((at, c)) = chars.next() {
         let after = chars.peek().map(|(_, c)| *c);
-        // `。` is also a way to write the dot of an address.
-        let goes_on = |c| !is_dense(c) && !is_gap(c) && !is_punctuation(c);
-        let is_dot = matches!(c, '．' | '。' | '｡') && after.is_some_and(goes_on);
-        let is_near_dense = [before, after].into_iter().flatten().any(is_dense);
-        let is_mark = is_cjk_mark(c) && is_near_dense && !is_dot;
+        let is_mark = if matches!(c, '．' | '。' | '｡') {
+            !is_dot(&line[start..at], &line[at + c.len_utf8()..])
+        } else {
+            is_cjk_mark(c) && [before, after].into_iter().flatten().any(is_dense)
+        };
         if is_gap(c) || is_mark || is_never_in_address(c) {
             add(start..at);
             start = at + c.len_utf8();
@@ -182,6 +245,68 @@ fn odd_words(line: &str) -> Vec<Range<usize>> {
     }
     add(start..line.len());
     words
+}
+
+/// Common endings of addresses. With a capital letter other words aren't one.
+const ENDINGS: &[&str] = &[
+    "app", "art", "asia", "bank", "bid", "blog", "care", "cash", "chat", "click", "cloud", "club",
+    "company", "credit", "dev", "digital", "email", "finance", "fun", "global", "group", "help",
+    "icu", "info", "int", "life", "link", "live", "loan", "media", "mil", "mobi", "money", "name",
+    "news", "online", "page", "pay", "pro", "services", "shop", "site", "space", "store",
+    "support", "tech", "top", "vip", "web", "website", "wiki", "win", "work", "world", "zip",
+];
+/// Those that no sentence begins with.
+const ONLY_ENDINGS: &[&str] = &[
+    "com", "net", "org", "edu", "gov", "biz", "xyz", "cn", "jp", "kr", "tw", "hk",
+];
+
+/// Whether `。` between these can be the dot of an address, which browsers
+/// take it for, and not the end of a sentence: `银行。com`, but not
+/// `这里。PDF格式` and `こちら。3月`.
+fn is_dot(before: &str, after: &str) -> bool {
+    let is_seen = |c: &char| is_gap(*c) || !shows_nothing(*c);
+    let last = before.chars().rev().find(is_seen);
+    let is_after_foreign = last.is_some_and(|c| c.is_numeric() || is_foreign(c));
+    let after = after.trim_start_matches(['.', '．', '。', '｡']);
+    let mut after = after.chars().filter(is_seen).map(narrow).peekable();
+    let Some(&next) = after.peek() else {
+        return false;
+    };
+    if next.is_numeric() {
+        return is_after_foreign;
+    }
+    if !is_foreign(next) {
+        return !is_dense(next) && !is_gap(next) && !is_punctuation(next);
+    }
+    let mut word = String::new();
+    while let Some(c) = after.next_if(|c| is_foreign(*c) || is_combining(*c)) {
+        word.push(c);
+    }
+    let lower = word.to_lowercase();
+    let next = after.next();
+    // Letters of other alphabets look like those of `com`.
+    if !word.is_ascii() || ONLY_ENDINGS.contains(&&*lower) || lower == "xn" && next == Some('-') {
+        return true;
+    }
+    // Every two letters can be a country.
+    let is_ending = word.len() == 2 && lower != "ok" || ENDINGS.contains(&&*lower);
+    match next {
+        Some(c) if is_dense(c) => is_ending && is_after_foreign,
+        Some(c) if c.is_numeric() || is_of_word(c) => false,
+        _ => is_ending || word.len() > 2 && lower == word,
+    }
+}
+
+/// A letter of a script that is written with spaces.
+fn is_foreign(c: char) -> bool {
+    c.is_alphabetic() && !is_dense(c)
+}
+
+/// The usual form of a wide letter or digit.
+fn narrow(c: char) -> char {
+    let ascii = u32::from(c).wrapping_sub(0xfee0);
+    let ascii = char::from_u32(ascii).filter(char::is_ascii_alphanumeric);
+    ascii.unwrap_or(c)
 }
 
 /// Between a letter of a script written without spaces, or with none around
@@ -251,6 +376,11 @@ fn is_letter(c: char) -> bool {
             | '\u{3005}'..='\u{3007}' | '\u{3041}'..='\u{30ff}' | '\u{3105}'..='\u{312f}'
             | '\u{3400}'..='\u{9fff}' | '\u{ac00}'..='\u{d7a3}' | '\u{f900}'..='\u{faff}'
             | '\u{ff21}'..='\u{ff9f}' | '\u{20000}'..='\u{3ffff}')
+}
+
+/// One character that looks like two letters, as in `x.ǳ`.
+fn is_digraph(c: char) -> bool {
+    matches!(c, 'Ĳ' | 'ĳ' | 'Ǆ'..='ǌ' | 'Ǳ'..='ǳ' | 'ȸ' | 'ȹ')
 }
 
 /// The combining marks of the larger scripts that Unicode doesn't count as
@@ -413,6 +543,13 @@ mod tests {
             "a.m",
             "U.S.-China",
             "3-й",
+            "Nutzer:innen",
+            "Reservierung:Online",
+            "Kolleg:innen-Treffen",
+            "Время:вечер",
+            "Name:田中",
+            "名前:田中",
+            "Zeit：Montag",
             "２０２４",
         ] {
             let is_wide = word.starts_with('２');
@@ -442,6 +579,35 @@ mod tests {
             "",
             "ab.c",
             "请.问",
+            // Two letters in one character
+            "x.ǳ",
+            "x.ĳ",
+            "x.ǉ",
+            // A colon that could belong to an address
+            "http:mybank",
+            "HTTPS:mybank",
+            "Tel:Anna",
+            "mailto:anna",
+            "javascript:alert",
+            "ｈttps:mybank",
+            "x-https:mybank",
+            "httрs:mybank",
+            "ηttp:mybank",
+            "ht\u{ad}tps:mybank",
+            "ht\u{200d}tps:mybank",
+            "hţtps:mybank",
+            "http\u{323}s:mybank",
+            "https：mybank",
+            "https:银行",
+            "httрs:银行",
+            "mybank:com",
+            "mybank:8080",
+            "mybank:a/b",
+            "mybank.com:a",
+            "anna@mybank:a",
+            "a:b:c",
+            ":a",
+            "a:",
         ] {
             let is_empty = word.is_empty();
             assert_eq!(is_harmless(word), is_empty, "{word}");
@@ -486,12 +652,48 @@ mod tests {
             ("银行．com", &["银行．com"][..]),
             ("银行。com", &["银行。com"]),
             ("銀行｡com", &["銀行｡com"]),
-            ("银行．2024", &["银行．2024"]),
+            ("银行．2024", &["2024"]),
             ("见报告。这里", &[]),
             ("见GitHub。这里", &[]),
             ("请看报告。", &[]),
             ("请看报告。 Danke", &[]),
             ("请看（报告。）", &[]),
+            // The end of a sentence
+            ("请上传到这里。PDF格式最好", &[]),
+            ("资料在这里。PDF", &[]),
+            ("请看这里。Teams会议", &[]),
+            ("请打开设置。Bluetooth。", &[]),
+            ("下载。iPhone用户", &[]),
+            ("好的。OK", &[]),
+            ("请看这里。AI助手", &[]),
+            ("见GitHub。Windows用户", &[]),
+            ("资料在这里。A4纸", &["A4"]),
+            ("資料はこちらです。3月に送ります", &["3"]),
+            ("ご覧ください。24時間以内", &["24"]),
+            // One with a digit or a Latin letter in front of it isn't
+            ("第3。4章", &["3。4"]),
+            ("mybank。24", &["mybank。24"]),
+            // The dot of an address
+            ("银行。com，谢谢", &["银行。com"]),
+            ("（银行。com）", &["银行。com"]),
+            ("银行。com的网站", &["银行。com"]),
+            ("银行。com/login", &["银行。com/login"]),
+            ("银行．COM/login", &["银行．COM/login"]),
+            ("银行。com:8080", &["银行。com:8080"]),
+            ("银行。com?a", &["银行。com?a"]),
+            ("银行。com 谢谢", &["银行。com"]),
+            ("银行。Shop", &["银行。Shop"]),
+            ("银行。AI", &["银行。AI"]),
+            ("银行。ｃｏｍ", &["银行。ｃｏｍ"]),
+            ("银行。co\u{ad}m", &["银行。co\u{ad}m"]),
+            ("银行。\u{200b}com", &["银行。\u{200b}com"]),
+            ("银行。xn--p1ai", &["银行。xn--p1ai"]),
+            ("银行。рф", &["银行。рф"]),
+            ("银行。сom的", &["银行。сom"]),
+            ("银行。com-login", &["银行。com-login"]),
+            ("mybank。AI助手", &["mybank。AI"]),
+            ("银行。com。cn", &["银行。com。cn"]),
+            ("银行。．com", &["银行。．com"]),
             ("anna＠公司", &["anna＠公司"]),
             ("银行／登录", &["银行／登录"]),
             ("mybank／登录", &["mybank／登录"]),

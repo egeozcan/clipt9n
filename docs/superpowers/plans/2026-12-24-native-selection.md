@@ -670,8 +670,10 @@ pub fn loses_content(text: &str, html: Option<&str>) -> bool;  // §5.4
   takes the weight off again, as it does with its own copies, so with a font that has 900 the words get a bit bolder there.
 - **A selection of one line that is all one link is pasted as plain text,** also with a bold word in it. In plain text a part of a link stays in the link, but
   Quill, Tiptap and Lexical take the link away from formatted words, and Chrome writes a link into the link, so that the words that weren't
-  selected lose it later. Nobody can tell a part from the whole here, because the copy looks the same, so a link that is selected as a whole
-  is lost, without a notification, as it is without formatting. If a bold word in it is lost, the notification says so.
+  selected lose it later. Nobody can tell a part from the whole here, because the copy looks the same, so these editors, CKEditor and TinyMCE
+  lose a link that is selected as a whole, as they do without formatting. The notification says so. In a plain field of a browser the link stays, so there it
+  only speaks of a lost bold word; such a copy is known by the styles that the browser adds (`-webkit-text-stroke-width`). Known gap: an editor that
+  leaves copying to the browser and still takes the link away.
 - Both checked in Chrome with 436 selections (start, middle, end and all of headings, list items, quotes, paragraphs, bold words, code and links): in none of
   them more changes than with the plain text. TinyMCE splits a heading or a list item where several lines are pasted, as with its own copies.
 - `parse` gives up on: unknown elements (scripts, tables, `o:p`), pictures, unknown entities (the common names are known, TinyMCE writes `&ouml;`), unbalanced tags, text that
@@ -701,14 +703,18 @@ pub fn loses_content(text: &str, html: Option<&str>) -> bool;  // §5.4
   (Chinese and Japanese indents, no-break spaces), and all of it in a part with `white-space: pre-wrap` or the like.
 - **A link never shows another address than its own** (`src/markup/links.rs`). What looks like an address can't be listed, so it is an allow list. A word at a link,
   joined across the edges of tags and without the punctuation around it, may be new only if it has nothing but letters of the larger scripts, digits, combining
-  marks, hyphens and apostrophes (`5-star`, `21st`), or is one of `Q&A`, `U.S.`, `$40` and `50%`. Any other word (with a dot, `/`, `@`, an unknown or an invisible
+  marks, hyphens and apostrophes (`5-star`, `21st`), or is one of `Q&A`, `U.S.`, `$40`, `50%` and `Nutzer:innen` (words around a colon, if the first isn't a
+  scheme such as `https`, also with look-alike letters or accents, and the second isn't `com` or the like). Any other word (with a dot, `/`, `@`, an unknown or an invisible
   character, or a letter that looks like a dot, as in Lisu) must stand at the same link before and after, character for
   character; otherwise the text is pasted plain. At a `tel:` link that also goes for digits, and no link may get the number of another one. Three things may
   change: the marks of a number (`1,234` and `1.234`; the same digits, at most two marks, `%` and signs of
   currencies ignored), the word before a footnote (`word[4]` or `word.[4]`, if only `[4]` is the link and the word has only letters), and soft hyphens and joiners between letters.
-  Spaces as thin as a hair don't end a word, because `a . b` looks like `a.b` with them. Nor do `＠` and `／`, or `．` and `。` in front of a Latin letter or a digit. In Chinese, Japanese, Thai and Korean a word also ends where Latin letters or digits begin, so `2024` in
-  `查看2024年报告` counts by itself. Known gap: `mybank。中国`, a wide dot in front of a Chinese ending. Of 364 real selections with links, 22 lose their formatting
-  with only the words exchanged.
+  Spaces as thin as a hair don't end a word, because `a . b` looks like `a.b` with them. Nor do `＠` and `／`. `．` and `。` end a
+  sentence (`这里。PDF格式`, `こちら。3月`) unless they can be the dot of an address, for which browsers take them: in front of a digit if a digit or a
+  letter of another script stands before them, and in front of a word that is or could be a top-level domain (`银行。com`, `银行。AI`, `银行。xn--p1ai`, letters like those of `com`),
+  while two letters or `Shop` with Chinese right after them begin a sentence, except after a Latin word. In Chinese, Japanese, Thai and Korean a word also ends where Latin letters or digits begin, so `2024` in
+  `查看2024年报告` counts by itself. Known gap: `mybank。中国`, a wide dot in front of a Chinese ending; both rules that were tried against it
+  refused normal sentences (`关于我们。公司。`). Of 364 real selections with links, 20 lose their formatting with only the words exchanged.
 - If `merge` refuses, `plain` is used: tags removed, and with an unchanged number of non-empty lines the **original separators**
   (blank lines, CRLF) are put back between them; otherwise the reply's own.
 
@@ -732,6 +738,7 @@ pub struct Translated { pub text: String, pub findings: Vec<Finding>, pub html: 
   happens only for the reasons in checked translations, with the tagged text again.
 - *What is left of a tag* does count: `＜1＞`, `&lt;1&gt;`, `<\/1>` and spaces in a tag are understood, but a piece such as `</1` can't be told from the text and
   removed. If tags were sent and the source has no such piece, it is an `Issue::Marker`: asked again once, then held.
+  So is `[/1`, `{/1` or `〈/1`; without the slash it may be a footnote.
 - `Job` gains `markup: Option<Arc<Template>>` and `misses_formatting: bool`, set by Replace and by actions with `output = "replace"`. `source_text`, History and what Review shows stay plain.
   `HeldKind::Result` gains `html`; Copy in Review and in held work puts both flavours on the clipboard, as does a result that couldn't be pasted.
   **Copy last replaced text** copies text only. The picker and its Custom… send and copy plain text.
