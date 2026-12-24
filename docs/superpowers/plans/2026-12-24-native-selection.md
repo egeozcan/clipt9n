@@ -765,7 +765,8 @@ provider: textarea, formatted `contenteditable`, focus change during the request
 
 **Existing tests changed on purpose:** `notify::inline_manual_paste_copy_is_neutral_about_why_verification_failed`
 becomes a table test of the new texts. The three Windows modifier-wait tests move to `desktop_io` with the wait, same cases. The
-size-confirmation flow test of checked translations uses 2,000/2,001 (§4). Test doubles gain the new methods
+size-confirmation flow test of checked translations uses 2,000/2,001 (§4). `the_replace_card_states_where_the_selection_goes`
+expects the new description in Settings (§4). Test doubles gain the new methods
 (`check_selection` answers `Same` by default); no other assertion changes.
 
 **Manual script for the user (goes into `TESTING.md`), about 5 minutes per OS.** Put `Guten Morgen` in each app, first copy
@@ -799,8 +800,10 @@ If a row fails: repeat it with `--selection=copy` and send the two log lines (§
 4. **Windows.** `app_kind`, `EditControl`, UIA worker, rich clipboard; `test-windows` job.
 5. **Formatting.** `Template`, `run`'s argument, HTML in the copy route and on paste; the Chrome run from §9. Separable:
    without it everything else ships as designed, with plain text (`loses_content` belongs to step 1).
-6. **Words.** Settings copy, README (§4, hidden tray icon, Linux section without `xdotool` and with the `setxkbmap` line, what keeps formatting),
-   `scripts/package-linux.sh` (its `LINUX-RUNTIME.txt` still lists `xdotool`), CHANGELOG, `TESTING.md`.
+6. **Words.** For steps 1 to 4, together with them: the two descriptions in Settings › Hotkeys, README (§4, hidden tray icon,
+   Linux section without `xdotool` and with the `setxkbmap` line, formatting is lost), `scripts/package-linux.sh`, CHANGELOG,
+   `TESTING.md` with the script of §9. With step 5: README, CHANGELOG and row 2 of the script say what keeps its formatting.
+   The help text of the copy delay (§4) is added then, too.
 
 ## 11. Risks
 
