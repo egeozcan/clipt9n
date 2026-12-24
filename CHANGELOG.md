@@ -80,6 +80,9 @@
   instead of 4,096, which includes the model's thinking).
 - Fixed: Setup's test request could fail on Claude models that think before
   they answer, because its limit left no room for the reply.
+- Fixed (macOS, Linux): if clipt9n was started from a terminal and that was
+  closed, writing the log could end a translation, and its result was lost. The
+  same happened on the command line with output cut off by a pipe.
 - Fixed: `{{ source_language }}` in prompt templates was always `unknown`. It
   now holds the detected language, for example `German`.
 - Fixed (Linux): with an empty clipboard, or a picture or files on it, every
