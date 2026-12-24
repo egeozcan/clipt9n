@@ -219,6 +219,16 @@ fn app_kind(window_class: &str, control_class: &str, program: Option<&str>) -> G
     }
 }
 
+#[cfg(target_os = "windows")]
+fn gestures_at(focus: focus::Focus) -> Gestures {
+    let program = focus.process().and_then(focus::program_name);
+    app_kind(
+        &focus.window_class(),
+        &focus.control_class(),
+        program.as_deref(),
+    )
+}
+
 /// How the selection of a control is read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ControlKind {
@@ -444,15 +454,8 @@ impl Platform for WindowsPlatform {
 
     #[cfg(target_os = "windows")]
     fn gestures(&self) -> Gestures {
-        let Some(focus) = focus::Focus::now() else {
-            return Gestures::CopyOnly(NoWrite::Unsafe);
-        };
-        let program = focus.process().and_then(focus::program_name);
-        app_kind(
-            &focus.window_class(),
-            &focus.control_class(),
-            program.as_deref(),
-        )
+        // Without a focus, whichever window gets the keys can't be checked.
+        focus::Focus::now().map_or(Gestures::Neither, gestures_at)
     }
 
     /// As the default, but the focus is looked at once more right before the
@@ -475,6 +478,10 @@ impl Platform for WindowsPlatform {
             if focus::Focus::now() != expected {
                 return Ok(ChordResult::FocusChanged);
             }
+        } else if self.gestures() == Gestures::Neither {
+            // The control has no name to compare, but a terminal that has
+            // taken the focus since is noticed.
+            return Ok(ChordResult::FocusChanged);
         }
         match chord {
             Chord::Copy => self.copy_selection_to_clipboard()?,

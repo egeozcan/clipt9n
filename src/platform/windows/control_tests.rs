@@ -12,19 +12,19 @@ use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    PostMessageW, SendMessageW, WM_APP, WM_PASTE, WM_SETTEXT,
+    FindWindowW, PostMessageW, SendMessageW, WM_APP, WM_PASTE, WM_SETTEXT,
 };
 
 use super::clipboard::{restore, snapshot};
 use super::edit::{EditControl, EM_SELECTIONTYPE, SEL_OBJECT};
 use super::edit_text::LineBreaks;
-use super::{focus::Focus, uia, wide_null_terminated, WindowsPlatform};
+use super::{focus::Focus, gestures_at, uia, wide_null_terminated, WindowsPlatform};
 use crate::desktop_io::{
     CapturePurpose, DesktopIo, PasteDisposition, SelectionCheck, SystemDesktopIo,
 };
 use crate::platform::selection::{replace_verified, with_lf, TextControl, WriteCall};
 use crate::platform::{
-    CopiedHtml, NativeSelection, NativeWrite, Platform, RichClipboard, SelectionRead,
+    CopiedHtml, Gestures, NativeSelection, NativeWrite, Platform, RichClipboard, SelectionRead,
 };
 use crate::state::SelectionMode;
 
@@ -507,6 +507,33 @@ fn ui_automation_names_the_focused_control() {
     }
     assert_ne!(ids[0], ids[1]);
     assert_eq!(ids[0], ids[2]);
+}
+
+/// Windows says that such a window belongs to the program inside it.
+#[test]
+fn a_classic_console_is_known_as_a_terminal() {
+    let _desktop = desktop();
+    let class = wide_null_terminated("ConsoleWindowClass");
+    // SAFETY: the class name ends with a zero and outlives the call.
+    let console = || unsafe { FindWindowW(class.as_ptr(), std::ptr::null()) };
+    let started = Command::new("conhost.exe").args(["cmd.exe", "/k"]).spawn();
+    let Ok(mut child) = started else {
+        say("SKIPPED the console, there is no conhost.exe");
+        return;
+    };
+    let appeared = (0..200).any(|_| {
+        std::thread::sleep(Duration::from_millis(100));
+        !console().is_null()
+    });
+    let kind = Focus::within(console()).map(gestures_at);
+    let _ = child.kill();
+    let _ = child.wait();
+    if !appeared {
+        say("SKIPPED the console, its window didn't appear");
+        return;
+    }
+    assert_eq!(kind, Some(Gestures::Neither));
+    say("RAN the console");
 }
 
 /// Also a notice in the summary of a GitHub workflow, which wants it at the

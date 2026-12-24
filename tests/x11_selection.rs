@@ -31,7 +31,7 @@ use x11rb::connection::{Connection, RequestConnection};
 use x11rb::protocol::xinput::{self, ConnectionExt as _};
 use x11rb::protocol::xkb::{self, ConnectionExt as _};
 use x11rb::protocol::xproto::{
-    ConnectionExt as _, GrabMode, ModMask, KEY_PRESS_EVENT, KEY_RELEASE_EVENT,
+    ConnectionExt as _, GrabMode, InputFocus, ModMask, KEY_PRESS_EVENT, KEY_RELEASE_EVENT,
 };
 use x11rb::protocol::xtest::ConnectionExt as _;
 use x11rb::rust_connection::RustConnection;
@@ -594,6 +594,74 @@ fn a_window_switch_while_alt_is_held_sends_no_key_anywhere() {
     key(&keyboard, KEY_RELEASE_EVENT, ALT);
     app.settle();
     assert_eq!(app.meanings(), [""; 0]);
+}
+
+#[test]
+fn a_terminal_that_gets_the_focus_during_the_capture_gets_no_key() {
+    let Some(_desktop) = desktop("a_terminal_that_gets_the_focus_during_the_capture_gets_no_key")
+    else {
+        return;
+    };
+    let terminal = App::start("xterm");
+    let editor = App::start("code");
+    let app = App::start("test-app");
+    app.own_clipboard(text("mine"));
+    let keyboard = connect();
+    for (other, copies) in [(&terminal, 0), (&editor, 1)] {
+        for purpose in [CapturePurpose::Picker, CapturePurpose::Replace] {
+            app.focus(0);
+            app.settle();
+            app.state().pressed.clear();
+            other.state().pressed.clear();
+            let mut io = system();
+            // Alt+Tab right after the shortcut.
+            key(&keyboard, KEY_PRESS_EVENT, ALT);
+            let captured = std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    std::thread::sleep(Duration::from_millis(100));
+                    other.focus(0);
+                    key(&keyboard, KEY_RELEASE_EVENT, ALT);
+                });
+                capture(&mut io, purpose)
+            });
+            app.settle();
+            other.settle();
+            assert_eq!(app.meanings(), [""; 0]);
+            assert_eq!(other.meanings(), vec!["ctrl+c"; copies]);
+            if let Ok(snapshot) = captured {
+                // The app that was copied from is the one that was judged.
+                let check =
+                    io.check_selection(&snapshot.target, &snapshot.selected_text, COPY_DELAY);
+                assert!(matches!(check, SelectionCheck::No(_)), "{check:?}");
+            }
+            other.settle();
+            assert_eq!(other.meanings().len(), copies, "not copied from again");
+        }
+    }
+}
+
+#[test]
+fn without_a_focused_window_no_key_is_sent() {
+    let Some(_desktop) = desktop("without_a_focused_window_no_key_is_sent") else {
+        return;
+    };
+    let app = App::start("test-app");
+    app.own_clipboard(text("mine"));
+    let conn = connect();
+    // Then the keys go to nobody, or to what is under the pointer.
+    for focus in [InputFocus::NONE, InputFocus::POINTER_ROOT] {
+        conn.set_input_focus(InputFocus::NONE, u32::from(focus), CURRENT_TIME)
+            .unwrap()
+            .check()
+            .unwrap();
+        assert!(matches!(
+            capture(&mut system(), CapturePurpose::Replace),
+            Err(TranslateError::NoSelectedText)
+        ));
+        app.settle();
+        assert_eq!(app.meanings(), [""; 0]);
+        assert_eq!(clipboard_text().as_deref(), Some("mine"));
+    }
 }
 
 #[test]

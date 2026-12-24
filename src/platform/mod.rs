@@ -273,7 +273,8 @@ pub trait Platform {
     /// Send the copy or paste keystroke, but only to `expected` and only
     /// with no other key held. Never waits: waiting between the check and
     /// the keystroke would give the focus time to move. `expected` is
-    /// `None` only for a first copy where the OS can't name the window.
+    /// `None` only for a first copy where the OS can't name the window, and
+    /// where no app is harmed by that keystroke.
     fn send_chord(
         &self,
         chord: Chord,

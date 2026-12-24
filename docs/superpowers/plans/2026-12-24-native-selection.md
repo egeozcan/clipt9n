@@ -282,12 +282,14 @@ trait DesktopIo {
 ```
 
 - `copy_selection(clipboard, platform, delay, request)` is **the copy route**, with every B21 guard (`capture_selection_with`
-  stays as its test entry). New: it waits for the keys, then takes the identity, then `send_chord(Copy, identity)`. And
+  stays as its test entry). New: the keystroke is `send_chord(Copy, identity)`. And
   `clipboard_is_plain() == Some(false)` now tries `snapshot_rich_clipboard()`; `None`, or a revision that moved, refuses
   exactly as today. A rich clipboard is restored through the platform. The request says whether HTML is wanted (Replace),
   and which destination has to have the focus (the check).
-- `capture_with(open_clipboard, platform, purpose, mode, delay)` is the tree in §5.4. The clipboard is opened lazily,
-  so a native read never touches it. `mode` is `--selection` (§5.9).
+- `capture_with(open_clipboard, platform, purpose, mode, delay)` is the tree in §5.4. It waits for the keys, then takes the
+  identity, and only then asks what the app is and what is selected. The keystroke goes to that identity or to nobody, so an app that gets the
+  focus during the wait is never sent a `Ctrl+C` that was meant for another one. Without a focused window (X11, Windows)
+  `gestures()` is `Neither`. The clipboard is opened lazily, so a native read never touches it. `mode` is `--selection` (§5.9).
 - `check_selection` waits for the keys first, then compares the identity: no keystroke goes to an app the user moved to.
   `Recheck::Copy` runs the copy route again, so it inherits its restore and foreign-write rules. No second
   clipboard state machine exists. A clipboard that can't be put back now, but could at capture, counts as `ClipboardChanged`;
@@ -305,6 +307,7 @@ trait DesktopIo {
 ### 5.4 Capture decision tree
 
 ```text
+wait for the keys → identity                            keys still held: a native read goes on, the copy route is KeysHeld
 read_selection()                                        bounded: AX 300 ms in total, UIA 400 ms
 ├─ Protected                                → error ProtectedField, no copy, no paste
 ├─ Empty                                    → like Unavailable: some apps say so wrongly, a copy settles it

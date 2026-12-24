@@ -20,9 +20,13 @@ pub(super) struct Focus {
 }
 
 impl Focus {
+    /// `None`: no window is in the foreground.
     pub(super) fn now() -> Option<Self> {
         // SAFETY: no arguments; NULL when no window is in the foreground.
-        let foreground = unsafe { GetForegroundWindow() };
+        Self::within(unsafe { GetForegroundWindow() })
+    }
+
+    pub(super) fn within(foreground: HWND) -> Option<Self> {
         if foreground.is_null() {
             return None;
         }
@@ -36,11 +40,13 @@ impl Focus {
             cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,
             ..Default::default()
         };
+        // This fails for every classic console window, not only for odd
+        // ones: Windows says that it belongs to a thread of the program
+        // inside (`cmd`), which has no windows. Its class still tells that
+        // it is a terminal, so the window counts as its own control.
         // SAFETY: `info` is writable and says how large it is.
-        if unsafe { GetGUIThreadInfo(thread, &mut info) } == 0 {
-            return None;
-        }
-        let control = if info.hwndFocus.is_null() {
+        let known = unsafe { GetGUIThreadInfo(thread, &mut info) } != 0;
+        let control = if !known || info.hwndFocus.is_null() {
             foreground
         } else {
             info.hwndFocus

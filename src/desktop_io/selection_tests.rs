@@ -7,6 +7,9 @@ use std::rc::Rc;
 
 const SOURCE: &str = "Guten Morgen";
 
+/// The window of an app that no key may be sent to.
+const TERMINAL: u64 = 1;
+
 /// One app with a selection, its clipboard and the OS in between. Every
 /// look and every keystroke is logged.
 #[derive(Clone)]
@@ -20,6 +23,8 @@ struct DeskState {
     keys_held_for: Cell<usize>,
     /// The focus moves here once the keys are up.
     focus_after_keys: Cell<Option<u64>>,
+    /// The focus moves here after the app was asked for its selection.
+    focus_after_read: Cell<Option<u64>>,
     /// Keys go down again after this many looks at them.
     keys_down_after: Cell<Option<usize>>,
     /// What the OS says is selected.
@@ -56,6 +61,7 @@ fn desk() -> Desk {
         focus: Cell::new(Some(7)),
         keys_held_for: Cell::new(0),
         focus_after_keys: Cell::new(None),
+        focus_after_read: Cell::new(None),
         keys_down_after: Cell::new(None),
         read: RefCell::new(SelectionRead::Unavailable),
         read_patiently: RefCell::new(None),
@@ -187,7 +193,11 @@ impl Platform for Desk {
     fn read_selection(&self) -> SelectionRead {
         self.note("read");
         self.now.set(self.now.get() + self.read_takes.get());
-        self.read.borrow().clone()
+        let read = self.read.borrow().clone();
+        if let Some(focus) = self.focus_after_read.take() {
+            self.focus.set(Some(focus));
+        }
+        read
     }
 
     fn read_selection_patiently(&self) -> SelectionRead {
@@ -197,6 +207,9 @@ impl Platform for Desk {
     }
 
     fn gestures(&self) -> Gestures {
+        if self.focus.get() == Some(TERMINAL) {
+            return Gestures::Neither;
+        }
         self.gestures.get()
     }
 
@@ -383,6 +396,29 @@ fn the_capture_waits_before_it_looks_at_the_focus() {
 }
 
 #[test]
+fn the_app_that_gets_the_copy_is_the_one_that_was_judged() {
+    for purpose in [CapturePurpose::Picker, CapturePurpose::Replace] {
+        // Alt+Tab from a browser to a terminal, right after the shortcut.
+        let desk = desk();
+        desk.keys_held_for.set(3);
+        desk.focus_after_keys.set(Some(TERMINAL));
+        assert!(matches!(
+            desk.capture(purpose),
+            Err(TranslateError::NoSelectedText)
+        ));
+        assert_eq!(desk.count("ctrl+c"), 0);
+        assert_eq!(*desk.clipboard.borrow(), "mine");
+
+        // Or while the app is asked for its selection.
+        let desk = self::desk();
+        desk.focus_after_read.set(Some(TERMINAL));
+        assert!(desk.capture(purpose).is_err());
+        assert_eq!(desk.count("ctrl+c"), 0);
+        assert_eq!(*desk.clipboard.borrow(), "mine");
+    }
+}
+
+#[test]
 fn a_window_switch_during_the_wait_sends_no_key() {
     for recheck in [Recheck::Copy, native()] {
         let desk = desk();
@@ -456,6 +492,10 @@ fn a_paste_only_looks_then_sends() {
 // Capture
 // --------------------------------------------------------------------
 
+/// A capture that needs no keystroke. The app is named before anything else
+/// is asked about it.
+const LOOKED: [&str; 3] = ["keys", "identity", "read"];
+
 #[test]
 fn a_protected_field_is_neither_copied_nor_read() {
     for purpose in [CapturePurpose::Picker, CapturePurpose::Replace] {
@@ -465,7 +505,7 @@ fn a_protected_field_is_neither_copied_nor_read() {
             desk.capture(purpose),
             Err(TranslateError::ProtectedField)
         ));
-        assert_eq!(*desk.log.borrow(), ["read"]);
+        assert_eq!(*desk.log.borrow(), LOOKED);
     }
 }
 
@@ -498,7 +538,7 @@ fn a_live_selection_opens_no_clipboard_for_the_picker() {
         let snapshot = desk.capture(CapturePurpose::Picker).unwrap();
         assert_eq!(snapshot.selected_text, SOURCE);
         assert!(!snapshot.last_highlighted);
-        assert_eq!(*desk.log.borrow(), ["read"]);
+        assert_eq!(*desk.log.borrow(), LOOKED);
     }
 }
 
@@ -514,7 +554,7 @@ fn a_live_selection_is_replaced_without_the_clipboard_where_the_app_allows_it() 
         let snapshot = desk.capture(CapturePurpose::Replace).unwrap();
         assert_eq!(snapshot.selected_text, SOURCE);
         assert_eq!(snapshot.html, None);
-        assert_eq!(*desk.log.borrow(), ["read", "identity"], "no clipboard");
+        assert_eq!(*desk.log.borrow(), LOOKED, "no clipboard");
         snapshot.target
     };
     assert_eq!(row(true, Gestures::CopyAndPaste), target(native()));
@@ -549,7 +589,7 @@ fn a_live_selection_of_white_space_is_no_text() {
         desk.capture(CapturePurpose::Replace),
         Err(TranslateError::NoSelectedText)
     ));
-    assert_eq!(*desk.log.borrow(), ["read"]);
+    assert_eq!(*desk.log.borrow(), LOOKED);
 }
 
 fn web(text: &str) -> NativeSelection {
@@ -615,7 +655,7 @@ fn a_terminal_gets_no_keystroke_and_offers_the_highlighted_text() {
         assert_eq!(snapshot.selected_text, "ls -l");
         assert!(snapshot.last_highlighted, "never sent unseen");
         assert_eq!(snapshot.target.recheck, never(NoWrite::Unsafe));
-        assert_eq!(*desk.log.borrow(), ["read"]);
+        assert_eq!(*desk.log.borrow(), LOOKED);
 
         *desk.read.borrow_mut() = SelectionRead::Unavailable;
         assert!(matches!(

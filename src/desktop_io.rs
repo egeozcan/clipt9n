@@ -524,24 +524,33 @@ pub(crate) fn capture_with<C: DesktopClipboard, P: Platform + ?Sized>(
     copy_delay: Duration,
 ) -> Result<SelectionSnapshot, TranslateError> {
     platform.ensure_selection_permission()?;
+    // The app that is judged below is the one that gets the keystroke: the
+    // wait comes first, and the copy goes to nobody else.
+    let released = wait_for_keys(|| platform.keys_released(), std::thread::sleep);
+    let from = platform.active_destination_identity();
     let read = match mode {
         SelectionMode::Auto => platform.read_selection(),
         SelectionMode::Copy => SelectionRead::Unavailable,
     };
     let copy = |with_html| {
+        if !released {
+            return Err(TranslateError::KeysHeld);
+        }
         copy_selection(
             &mut open_clipboard()?,
             platform,
             copy_delay,
             CopyRequest {
-                from: None,
+                from: from.as_ref(),
                 with_html,
             },
         )
     };
     let (route, captured) = match read {
         SelectionRead::Protected => ("protected", Err(TranslateError::ProtectedField)),
-        SelectionRead::Text(live) if live.focused => capture_live(copy, platform, purpose, live),
+        SelectionRead::Text(live) if live.focused => {
+            capture_live(copy, platform, purpose, from.clone(), live)
+        }
         SelectionRead::Text(highlighted) => {
             capture_by_copy(copy, platform, purpose, Some(highlighted.text))
         }
@@ -571,6 +580,7 @@ fn capture_live<P: Platform + ?Sized>(
     copy: impl FnOnce(bool) -> Result<Copied, TranslateError>,
     platform: &P,
     purpose: CapturePurpose,
+    from: Option<DestinationIdentity>,
     live: NativeSelection,
 ) -> Captured {
     if live.text.trim().is_empty() {
@@ -612,8 +622,7 @@ fn capture_live<P: Platform + ?Sized>(
         }
     };
     let (_, recheck) = without_objects(&live.text, CopiedHtml::None, recheck);
-    let identity = platform.active_destination_identity();
-    ("native", snapshot(live.text, None, identity, recheck))
+    ("native", snapshot(live.text, None, from, recheck))
 }
 
 /// The OS can't name the live selection. `highlighted` is the last
@@ -861,8 +870,8 @@ fn paste_outcome<P: Platform + ?Sized>(
 }
 
 struct CopyRequest<'a> {
-    /// Copy only if this destination has the focus; `None`: from whatever
-    /// has it now.
+    /// Copy only if this destination has the focus; `None`: the OS can't
+    /// name it.
     from: Option<&'a DestinationIdentity>,
     with_html: bool,
 }

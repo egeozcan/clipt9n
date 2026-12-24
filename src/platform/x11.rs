@@ -338,16 +338,14 @@ fn send_grabbed(
 
 /// Keystrokes that are harmless in the focused app.
 pub(super) fn gestures() -> Gestures {
-    let names = || -> Result<Vec<String>, ReplyError> {
-        let Ok((conn, _)) = connect() else {
-            return Ok(Vec::new());
-        };
-        match focus(&conn)? {
-            Some(focus) => wm_class(&conn, &focus),
-            None => Ok(Vec::new()),
-        }
+    let Ok((conn, _)) = connect() else {
+        return Gestures::Neither;
     };
-    gestures_for(&names().unwrap_or_default())
+    match focus(&conn) {
+        Ok(Some(focus)) => gestures_for(&wm_class(&conn, &focus).unwrap_or_default()),
+        // Whichever window gets the keys, it can't be checked.
+        Ok(None) | Err(_) => Gestures::Neither,
+    }
 }
 
 fn gestures_for(names: &[String]) -> Gestures {
