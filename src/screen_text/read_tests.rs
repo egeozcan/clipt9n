@@ -512,6 +512,32 @@ fn unknown(text: &str) -> Vec<OcrLine> {
     words_at(0.0, text, Quality::Unknown)
 }
 
+/// What Windows made of a Korean page, and of a Chinese one.
+#[test]
+fn what_is_hardly_japanese_is_doubtful() {
+    let korean = "手品古トを吾き合日望合 LI トき 日 H 舎芒習 0i 因 召引 LI 既利畔三芍古国旦";
+    let chinese = "恷的汀単已経友貨 送送需要三到五天 如果包裹没有按日寸到送";
+    let japanese = "市は川の両岸を結ぶ新しい橋が来月十日に開通すると発表した";
+    let doubtful = |installed, tells_quality, text| {
+        let case = Case {
+            installed,
+            at_once: 1,
+            tells_quality,
+            ..CASE
+        };
+        case.run(vec![unknown(text)], &[]).text().doubtful
+    };
+    assert!(doubtful("ja", false, korean));
+    assert!(doubtful("ja", false, chinese));
+    assert!(!doubtful("ja", false, japanese));
+    assert!(
+        !doubtful("ja", false, "東京都千代田区丸の内"),
+        "too short to say"
+    );
+    assert!(!doubtful("zh", false, chinese));
+    assert!(!doubtful("ja", true, chinese), "that engine says it itself");
+}
+
 #[test]
 fn without_quality_the_script_with_the_most_letters_wins() {
     let scripts = Case {

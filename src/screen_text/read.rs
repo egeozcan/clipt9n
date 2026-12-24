@@ -349,12 +349,15 @@ impl Reading<'_> {
         if text.trim().is_empty() {
             return Err(nothing);
         }
+        let knows = |code: &str| self.abilities.installed.iter().any(|c| c == code);
+        let doubtful = self.doubtful
+            || read.is_doubtful()
+            || is_garbled(&self.lines)
+            || layout::runs_downwards(&self.lines)
+            || !self.abilities.tells_quality && !knows("zh") && is_hardly_japanese(&text);
         Ok(ScreenText {
             text,
-            doubtful: self.doubtful
-                || read.is_doubtful()
-                || is_garbled(&self.lines)
-                || layout::runs_downwards(&self.lines),
+            doubtful,
             missing: self.missing || self.stacks,
             not_installed: self.not_installed,
         })
@@ -434,6 +437,18 @@ fn is_garbled(lines: &[OcrLine]) -> bool {
         strange += usize::from(capital || scripts.count() > 1);
     }
     strange >= 2 && 8 * strange >= total
+}
+
+/// Korean and Chinese that were read as Japanese: hardly any of the letters that
+/// every Japanese sentence has. On ten test pages in Japanese they are 44 % of
+/// the characters or more, on those in the other two languages 12 % or less.
+fn is_hardly_japanese(text: &str) -> bool {
+    let letters = || {
+        text.chars()
+            .filter(|&c| letters_of("ja", c.encode_utf8(&mut [0; 4])) > 0)
+    };
+    let hiragana = letters().filter(|c| matches!(c, '\u{3040}'..='\u{309F}'));
+    letters().count() >= 20 && 5 * hiragana.count() < letters().count()
 }
 
 /// The readable words with letters.

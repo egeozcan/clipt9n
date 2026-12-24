@@ -227,7 +227,7 @@ One line in warning colour may appear under the preview:
 |---|---|
 | Linux, Windows: the text has 40 letters or more, its language was detected, and the list of installed languages was checked and lacks it | `German isn't installed for text recognition, so some letters may be wrong.` |
 | macOS: the same, with the list Vision reports | `This macOS version can't read Turkish. Words may be wrong or missing.` Nothing is added to it. |
-| else: ≥ 10 % of the characters are doubtful, or one word in eight (at least two) has a capital inside or letters of two scripts, as when an engine doesn't know the script | `Some words were hard to read. Check them before you send.` |
+| else: ≥ 10 % of the characters are doubtful, or one word in eight (at least two) has a capital inside or letters of two scripts, as when an engine doesn't know the script; on Windows without Chinese also: 20 or more Japanese characters with under a fifth hiragana, which is Korean or Chinese read as Japanese | `Some words were hard to read. Check them before you send.` |
 | after all looks, letters are still uncovered | `Some text may be missing.` (alone, or after one of the lines above) |
 
 ### 3.3 When it doesn't work
