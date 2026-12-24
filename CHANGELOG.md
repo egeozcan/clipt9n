@@ -31,6 +31,10 @@
 - Fixed (Linux): the tray icon never appeared. It now does on every desktop
   that shows StatusNotifierItem icons, such as KDE Plasma, Xfce and Cinnamon;
   GNOME needs the AppIndicator extension. The app no longer needs GTK.
+- Fixed (Linux): on a small screen the picker and the other windows could be
+  partly outside it.
+- Fixed: a menu in Settings stayed open when an item was chosen with the
+  keyboard, and Esc in an open menu closed the whole window.
 - Fixed (Linux, Windows): the "T" of the tray icon was black and disappeared
   on a dark taskbar.
 - Fixed (macOS, Linux): other users of the same computer could read when, with

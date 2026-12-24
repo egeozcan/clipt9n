@@ -38,6 +38,9 @@ This plan builds on [checked-translations](2026-12-24-checked-translations.md) a
   used action is below row 9, the line is that action instead: a button marked `↵`, with the focus. It is repeated
   there, not moved. All rows have one height, so rows 1–9 are always at the same place for the mouse.
 - The window grows with the list, up to about 740 px; on a short display the existing compression levels apply first.
+  Linux names no work area, so there the whole display counts as one. Because an X11 window manager places a window
+  when it is shown, the window is fitted once more for two seconds after that, until the mouse is pressed in it. On
+  Wayland, which says no position, only the size is fitted.
   Its size doesn't change while filtering.
 
 **Finding an action** (more than nine only)

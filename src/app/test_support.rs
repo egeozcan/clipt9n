@@ -409,6 +409,8 @@ pub(super) fn test_app(glossary_path: PathBuf) -> super::ClipApp {
         last_sent_visible: None,
         last_sent_on_top: Some(true),
         last_sent_size: None,
+        displays: Vec::new(),
+        settling: None,
         last_chrome: None,
         frame_insets: None,
         fullscreen_exit_at: None,

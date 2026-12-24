@@ -464,6 +464,12 @@ pub struct ClipApp {
     /// work-area clamping; `None` after an editor sized the window.
     last_sent_size: Option<egui::Vec2>,
 
+    /// The displays, where the system names no work area (Linux).
+    displays: Vec<crate::platform::monitors::MonitorRects>,
+
+    /// Set after the window was sized, until its place is certain.
+    settling: Option<window::Settling>,
+
     /// Window chrome last applied (`app/window.rs`): native editor window
     /// or chromeless transient. `None` = as built in `main.rs`.
     last_chrome: Option<window::Chrome>,
@@ -624,6 +630,8 @@ impl ClipApp {
             last_sent_visible: None,
             last_sent_on_top: Some(true),
             last_sent_size: None,
+            displays: Vec::new(),
+            settling: None,
             last_chrome: None,
             frame_insets: None,
             fullscreen_exit_at: None,
@@ -690,6 +698,7 @@ impl ClipApp {
         if visible {
             // Size first, so the window never appears at a stale size.
             self.apply_window_size(ctx);
+            self.settle_again();
         }
         self.last_sent_visible = Some(visible);
         ctx.send_viewport_cmd(ViewportCommand::Visible(visible));
@@ -902,7 +911,9 @@ impl eframe::App for ClipApp {
     /// that must react while the app sits in the tray (hotkeys, tray menu,
     /// translation outcomes, the window-visibility switch itself) lives
     /// here rather than in `ui`.
-    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        // First: everything below may show or size the window.
+        self.note_displays(frame);
         if self.cfg.ui.theme != self.applied_theme {
             theme::install_with(ctx, theme::ThemePref::from_config(&self.cfg.ui.theme));
             self.applied_theme = self.cfg.ui.theme.clone();
