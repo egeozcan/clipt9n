@@ -389,7 +389,9 @@ pub fn wanted_height(ctx: &Context, model: &ResultModel) -> f32;
 ```
 
 - **Diff:** Myers' algorithm over words, single CJK characters, punctuation and spaces. Changes with only one or two
-  non-letters between them are joined. Long texts go by line first; a block with more than 1,500 edits is one replacement.
+  non-letters between them are joined, but not across a line break. Texts with more than 1,500 edits go by line first and
+  then 1,500 edits at a time (a long text with one typo per sentence is not "mostly rewritten"); from where less stays than
+  changes, the rest is one replacement.
 - **Editor:** a labelled `TextEdit` with an id from `EditorSession`, so undo never crosses into another result. Esc and
   Cmd/Ctrl+Enter are taken first, as in Custom (`app/prompt.rs:710`). The five letters join `is_command_key`, judged by
   the logical key; the arming still follows the release by the physical one.
