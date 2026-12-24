@@ -101,7 +101,7 @@ impl<'a> Translator<'a> {
         let system = render(self.templates, kind, &ctx)?;
         let model_output = self.provider.complete(&system, clipboard_text).await?;
         let result = post_process(&model_output, clipboard_text);
-        if result.trim().is_empty() {
+        if result.chars().all(shows_nothing) {
             // Nothing is left of `""` or a bare "Translation:" either.
             // Delivered, it would delete the text it stands for.
             return Err(TranslateError::EmptyReply);
@@ -140,6 +140,27 @@ impl<'a> Translator<'a> {
             }
         })
     }
+}
+
+/// White space, and what Unicode calls `Default_Ignorable_Code_Point`: spaces
+/// without a width, joiners, marks for the direction, fillers.
+fn shows_nothing(c: char) -> bool {
+    c.is_whitespace()
+        || c.is_control()
+        || matches!(c,
+            '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}'
+            | '\u{180b}'..='\u{180f}'
+            | '\u{200b}'..='\u{200f}'
+            | '\u{202a}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}'
+            | '\u{3164}'
+            | '\u{fe00}'..='\u{fe0f}'
+            | '\u{feff}' | '\u{ffa0}'
+            | '\u{fff0}'..='\u{fff8}'
+            | '\u{1bca0}'..='\u{1bca3}'
+            | '\u{1d173}'..='\u{1d17a}'
+            | '\u{e0000}'..='\u{e0fff}'
+        )
 }
 
 // ---------------------------------------------------------------------------
@@ -406,7 +427,12 @@ mod tests {
             ("\u{201C} \u{201D}", true),
             ("Translation:", true),
             ("Übersetzung: \n", true),
+            ("\u{200B}", true),
+            ("\u{FEFF}\u{2060}", true),
+            ("\u{200E} \u{AD}\n", true),
             ("-", false),
+            ("\u{200B}a", false),
+            ("\u{2764}\u{FE0F}", false),
         ] {
             let provider = CapturingProvider::new(reply);
             let translator = Translator::new(&cfg, &provider, &templates, &glossary);
