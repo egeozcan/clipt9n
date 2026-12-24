@@ -510,6 +510,13 @@ pub trait Platform {
         None
     }
 
+    /// The part of the desktop that panels leave free, in physical pixels
+    /// (`[left, top, right, bottom]`): one for all displays together, as X11
+    /// window managers name it. `None` elsewhere.
+    fn desktop_work_area(&self) -> Option<[i32; 4]> {
+        None
+    }
+
     /// Activate (bring to foreground) the application with the given PID.
     /// Used after translation completes so the user lands back in their
     /// previous app automatically. No-op on unsupported platforms.

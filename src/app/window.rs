@@ -408,7 +408,8 @@ impl Settling {
 }
 
 impl super::ClipApp {
-    /// Linux names no work area: take the displays from the window. On
+    /// Linux names no work area for a display: take the displays from the
+    /// window, and what panels leave free from the window manager. On
     /// Wayland, which tells no window where it is, only their size is used.
     pub(super) fn note_displays(&mut self, frame: &eframe::Frame) {
         if !cfg!(target_os = "linux") {
@@ -421,7 +422,16 @@ impl super::ClipApp {
             .available_monitors()
             .map(|m| (m.position(), m.size()))
             .map(|(at, size)| MonitorRects::whole((at.x, at.y), (size.width, size.height)))
+            .map(|display| display.cut_to(self.desktop_work_area))
             .collect();
+    }
+
+    /// Before the window is shown: panels come and go.
+    pub(super) fn note_panels(&mut self) {
+        self.desktop_work_area = crate::platform::current().desktop_work_area();
+        for display in &mut self.displays {
+            *display = display.cut_to(self.desktop_work_area);
+        }
     }
 
     /// The window is about to be shown: its place may change once more.
@@ -1263,7 +1273,7 @@ mod tests {
         size: (u32, u32),
         outer: Option<Rect>,
     ) -> (Option<Vec2>, Option<Pos2>) {
-        app.displays = vec![MonitorRects::whole((0, 0), size)];
+        app.displays = vec![MonitorRects::whole((0, 0), size).cut_to(app.desktop_work_area)];
         let ctx = egui::Context::default();
         let mut input = egui::RawInput::default();
         let info = input.viewports.entry(egui::ViewportId::ROOT).or_default();
@@ -1321,6 +1331,14 @@ mod tests {
             placed(&mut app, (1366, 768), at(pos.x, pos.y, size)),
             (None, None)
         );
+
+        // A panel at the bottom: above it.
+        let (_dir, mut app) = long_picker();
+        app.desktop_work_area = Some([0, 0, 1366, 728]);
+        let (size, pos) = placed(&mut app, (1366, 768), hidden);
+        let (size, pos) = (size.unwrap(), pos.unwrap());
+        assert!(size.y > 600.0, "{size}");
+        assert!((pos.y + size.y - 720.0).abs() < 0.01, "{pos}");
 
         // Lower than the picker: it gets less height.
         let (_dir, mut app) = long_picker();

@@ -26,6 +26,24 @@ impl MonitorRects {
             work: monitor,
         }
     }
+
+    /// Only the part inside `usable`, where the system names one area for
+    /// all displays together. If that leaves nothing, all of it counts.
+    pub(crate) fn cut_to(self, usable: Option<[i32; 4]>) -> Self {
+        let [left, top, right, bottom] = self.monitor;
+        let work = usable
+            .map(|u| {
+                [
+                    left.max(u[0]),
+                    top.max(u[1]),
+                    right.min(u[2]),
+                    bottom.min(u[3]),
+                ]
+            })
+            .filter(|w| w[0] < w[2] && w[1] < w[3])
+            .unwrap_or(self.monitor);
+        Self { work, ..self }
+    }
 }
 
 /// The work area of the monitor under `point`, in the **window's**
@@ -40,7 +58,8 @@ impl MonitorRects {
 /// the **window's** scale, not the monitor's — a window still at 100%
 /// whose centre already lies on a 150% display is fitted against that
 /// display's physical work area, and the position egui-winit applies at
-/// 100% lands inside it. Falls back to the first monitor.
+/// 100% lands inside it. A window that was left mostly outside belongs to
+/// the nearest monitor.
 pub(crate) fn work_area_containing(
     monitors: &[MonitorRects],
     point: egui::Pos2,
@@ -68,7 +87,12 @@ pub(crate) fn work_area_containing(
                 && physical.y >= r.min.y
                 && physical.y < r.max.y
         })
-        .or_else(|| monitors.first())?;
+        .or_else(|| {
+            let distance = |m: &MonitorRects| rect(m.monitor).distance_sq_to_pos(physical);
+            let nearest =
+                |a: &&MonitorRects, b: &&MonitorRects| distance(a).total_cmp(&distance(b));
+            monitors.iter().min_by(nearest)
+        })?;
     let work = rect(m.work);
     Some(egui::Rect::from_min_max(work.min / scale, work.max / scale))
 }
@@ -95,9 +119,11 @@ mod tests {
         assert_eq!(primary.max, egui::pos2(2560.0 / 1.5, 1368.0 / 1.5));
         let second = work_area_containing(&monitors, egui::pos2(3000.0, 500.0), 1.0).unwrap();
         assert_eq!(second.max.y, 1040.0);
-        // Nowhere → the first monitor.
+        // Nowhere → the nearest monitor.
         let fallback = work_area_containing(&monitors, egui::pos2(-50.0, -50.0), 1.5).unwrap();
         assert_eq!(fallback, primary);
+        let below = work_area_containing(&monitors, egui::pos2(3000.0, 1200.0), 1.0).unwrap();
+        assert_eq!(below, second);
         assert!(work_area_containing(&[], egui::pos2(0.0, 0.0), 1.0).is_none());
     }
 
@@ -110,6 +136,23 @@ mod tests {
         let second = work_area_containing(&monitors, egui::pos2(2000.0, 0.0), 1.0).unwrap();
         assert_eq!(second.min, egui::pos2(1366.0, -200.0));
         assert_eq!(second.max, egui::pos2(3286.0, 880.0));
+    }
+
+    /// One area for the whole desktop, with a panel of 40 px at the bottom.
+    #[test]
+    fn a_panel_is_cut_off_every_display_it_can_be_on() {
+        let small = MonitorRects::whole((0, 0), (1366, 768));
+        let panel = Some([0, 0, 1366, 728]);
+        assert_eq!(small.cut_to(panel).work, [0, 0, 1366, 728]);
+        assert_eq!(small.cut_to(panel).monitor, small.monitor);
+        assert_eq!(small.cut_to(None), small);
+        // Of a larger desktop: only what is on this display.
+        let second = MonitorRects::whole((1366, 0), (1920, 1080));
+        let desktop = Some([0, 30, 3286, 1040]);
+        assert_eq!(small.cut_to(desktop).work, [0, 30, 1366, 768]);
+        assert_eq!(second.cut_to(desktop).work, [1366, 30, 3286, 1040]);
+        // Nothing left: some name the area of the first display only.
+        assert_eq!(second.cut_to(panel), second);
     }
 
     /// 1920px 100% primary, 150% display from physical x=1920. A window

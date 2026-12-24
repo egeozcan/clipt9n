@@ -35,7 +35,8 @@ use x11rb::connection::{Connection, RequestConnection};
 use x11rb::protocol::xinput::{self, ConnectionExt as _};
 use x11rb::protocol::xkb::{self, ConnectionExt as _};
 use x11rb::protocol::xproto::{
-    ConnectionExt as _, GrabMode, InputFocus, ModMask, KEY_PRESS_EVENT, KEY_RELEASE_EVENT,
+    AtomEnum, ConnectionExt as _, GrabMode, InputFocus, ModMask, PropMode, KEY_PRESS_EVENT,
+    KEY_RELEASE_EVENT,
 };
 use x11rb::protocol::xtest::ConnectionExt as _;
 use x11rb::protocol::Event;
@@ -1495,4 +1496,33 @@ fn a_latched_modifier_counts_as_held() {
     assert_eq!(sent.unwrap(), ChordResult::Sent);
     until("the key arrives", || !app.state().pressed.is_empty());
     assert_eq!(app.meanings(), ["ctrl+c"]);
+}
+
+/// The window manager says what its panels leave free.
+#[test]
+fn the_work_area_comes_from_the_window_manager() {
+    let Some(_desktop) = desktop("the_work_area_comes_from_the_window_manager") else {
+        return;
+    };
+    let conn = connect();
+    let root = conn.setup().roots[0].root;
+    let atom = |name: &[u8]| conn.intern_atom(false, name).unwrap().reply().unwrap().atom;
+    let (area, current) = (atom(b"_NET_WORKAREA"), atom(b"_NET_CURRENT_DESKTOP"));
+    let set = |property, numbers: &[u32]| {
+        let (mode, kind) = (PropMode::REPLACE, AtomEnum::CARDINAL);
+        let set = conn.change_property32(mode, root, property, kind, numbers);
+        set.unwrap().check().unwrap();
+    };
+    let named = || clipt9n::platform::current().desktop_work_area();
+    set(area, &[0, 0, 1280, 760, 0, 30, 1280, 770]);
+    assert_eq!(named(), Some([0, 0, 1280, 760]));
+    set(current, &[1]);
+    assert_eq!(named(), Some([0, 30, 1280, 800]));
+    for property in [area, current] {
+        conn.delete_property(root, property)
+            .unwrap()
+            .check()
+            .unwrap();
+    }
+    assert_eq!(named(), None);
 }

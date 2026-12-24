@@ -466,6 +466,9 @@ pub struct ClipApp {
 
     /// The displays, where the system names no work area (Linux).
     displays: Vec<crate::platform::monitors::MonitorRects>,
+    /// What panels leave free of all displays together, asked for each time
+    /// the window is shown ([`crate::platform::Platform::desktop_work_area`]).
+    desktop_work_area: Option<[i32; 4]>,
 
     /// Set after the window was sized, until its place is certain.
     settling: Option<window::Settling>,
@@ -638,6 +641,7 @@ impl ClipApp {
             last_sent_on_top: Some(true),
             last_sent_size: None,
             displays: Vec::new(),
+            desktop_work_area: None,
             settling: None,
             last_chrome: None,
             frame_insets: None,
@@ -705,6 +709,7 @@ impl ClipApp {
             return;
         }
         if visible {
+            self.note_panels();
             // Size first, so the window never appears at a stale size.
             self.apply_window_size(ctx);
             self.settle_again();

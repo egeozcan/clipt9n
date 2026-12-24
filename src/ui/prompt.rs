@@ -899,6 +899,12 @@ fn hints(
     if digits == 0 {
         return vec![hint("Esc", "clears the search")];
     }
+    let blocked = |at: usize| list.rows[shown[at]].blocked.is_some();
+    let send = if digits == 1 && blocked(0) {
+        "shows why not"
+    } else {
+        send
+    };
     let asks: Vec<usize> = (1..=digits)
         .filter(|n| list.rows[shown[n - 1]].asks)
         .collect();
@@ -923,6 +929,7 @@ fn hints(
     }
     match (in_field, searching) {
         (true, true) if search.enter_selects => hints.push(hint("Enter", "selects the first")),
+        (true, true) if blocked(0) => hints.push(hint("Enter", "shows why not")),
         (true, true) => hints.push(hint("Enter", "runs the first")),
         // There is nothing to run for an empty field.
         (true, false) => {}
