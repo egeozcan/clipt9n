@@ -279,7 +279,8 @@ pub fn iso3_to_iso2(iso3: &str) -> Option<&'static str> {
         "pol" => Some("pl"),
         "swe" => Some("sv"),
         "dan" => Some("da"),
-        "nor" => Some("no"),
+        // whatlang reports Norwegian as Bokmål and Chinese as Mandarin.
+        "nor" | "nob" => Some("no"),
         "fin" => Some("fi"),
         "ces" => Some("cs"),
         "ell" => Some("el"),
@@ -289,7 +290,7 @@ pub fn iso3_to_iso2(iso3: &str) -> Option<&'static str> {
         "ben" => Some("bn"),
         "jpn" => Some("ja"),
         "kor" => Some("ko"),
-        "zho" => Some("zh"),
+        "zho" | "cmn" => Some("zh"),
         "tha" => Some("th"),
         "vie" => Some("vi"),
         "ind" => Some("id"),
@@ -306,7 +307,7 @@ pub fn iso3_to_iso2(iso3: &str) -> Option<&'static str> {
 /// per spec §5.4).
 pub fn default_strategy(lang_iso3: &str) -> MatchingStrategy {
     match lang_iso3 {
-        "zho" | "jpn" | "tha" | "lao" | "mya" | "khm" => MatchingStrategy::Substring,
+        "zho" | "cmn" | "jpn" | "tha" | "lao" | "mya" | "khm" => MatchingStrategy::Substring,
         _ => MatchingStrategy::WordBoundary,
     }
 }
@@ -836,6 +837,45 @@ source = "no-target-here"
         assert_eq!(default_strategy("lao"), MatchingStrategy::Substring);
         assert_eq!(default_strategy("mya"), MatchingStrategy::Substring);
         assert_eq!(default_strategy("khm"), MatchingStrategy::Substring);
+    }
+
+    /// What whatlang really says about these texts, not what the codes
+    /// ought to be.
+    #[test]
+    fn chinese_and_norwegian_text_matches_its_pair_scopes() {
+        let entry = |source: &str, target: &str, pair: &str| GlossaryEntry {
+            source: source.into(),
+            target: target.into(),
+            languages: vec![pair.into()],
+            note: None,
+        };
+        let glossary = Glossary {
+            entries: vec![
+                entry("合同", "contract", "zh->en"),
+                entry("avtale", "agreement", "no->en"),
+            ],
+        };
+        for (text, code, term) in [
+            ("请在星期五之前把签好的合同寄给我们。", "zh", "合同"),
+            (
+                "Vi har ikke mottatt en signert avtale ennå, og må vente med å sende varene.",
+                "no",
+                "avtale",
+            ),
+        ] {
+            let detected = detect_source_lang(text).unwrap();
+            assert_eq!(iso3_to_iso2(&detected), Some(code), "{detected}");
+            for source in [Some(code), None] {
+                let cfg = crate::config::GlossaryConfig::default();
+                let found = glossary.matching_entries(text, source, Some("en"), &cfg);
+                // Without a language only `*` entries apply.
+                assert_eq!(found.len(), usize::from(source.is_some()), "{term}");
+                let shown = glossary.preview_entries(text, source, &cfg);
+                assert_eq!(shown.len(), 1, "{term}");
+                assert_eq!(shown[0].source, term);
+            }
+        }
+        assert_eq!(default_strategy("cmn"), MatchingStrategy::Substring);
     }
 
     #[test]
