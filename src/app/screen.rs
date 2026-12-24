@@ -738,7 +738,11 @@ impl super::ClipApp {
             // Only for something to translate: a password manager empties the
             // clipboard, and a copied picture can't be sent.
             if text && (!changed || self.snapshot_clipboard().trim().is_empty()) {
-                if changed && self.desktop_io.clipboard_print() == Some(ClipboardPrint::Empty) {
+                let empty = match self.desktop_io.clipboard_print() {
+                    Some(ClipboardPrint::Text(text)) => text.is_empty(),
+                    print => print == Some(ClipboardPrint::Empty),
+                };
+                if changed && empty {
                     // Nothing was copied that the result could overwrite.
                     self.source_mark = self.capture_clipboard_mark();
                 }
