@@ -225,13 +225,15 @@ impl DesktopIo for SystemDesktopIo {
         purpose: CapturePurpose,
         copy_delay: Duration,
     ) -> Result<SelectionSnapshot, TranslateError> {
-        capture_with(
-            || Self::open(&mut self.kept_open),
-            &crate::platform::current(),
-            purpose,
-            self.mode,
-            copy_delay,
-        )
+        own_keys::count_from_the_end(|| {
+            capture_with(
+                || Self::open(&mut self.kept_open),
+                &crate::platform::current(),
+                purpose,
+                self.mode,
+                copy_delay,
+            )
+        })
     }
 
     fn write_selection(
@@ -249,13 +251,15 @@ impl DesktopIo for SystemDesktopIo {
         source: &str,
         copy_delay: Duration,
     ) -> Checked {
-        check_selection_with(
-            || Self::open(&mut self.kept_open),
-            &crate::platform::current(),
-            target,
-            source,
-            copy_delay,
-        )
+        own_keys::count_from_the_end(|| {
+            check_selection_with(
+                || Self::open(&mut self.kept_open),
+                &crate::platform::current(),
+                target,
+                source,
+                copy_delay,
+            )
+        })
     }
 
     fn write_clipboard(&mut self, text: &str) -> Result<(), TranslateError> {
@@ -288,16 +292,18 @@ impl DesktopIo for SystemDesktopIo {
         source: &str,
     ) -> Result<PasteDisposition, TranslateError> {
         let platform = crate::platform::current();
-        match paste_if_target_current_with(&platform, target)? {
-            PasteDisposition::Pasted => Ok(paste_outcome(
-                &platform,
-                target,
-                source,
-                &mut std::thread::sleep,
-                &Instant::now,
-            )),
-            not_sent => Ok(not_sent),
-        }
+        own_keys::count_from_the_end(|| {
+            Ok(match paste_if_target_current_with(&platform, target)? {
+                PasteDisposition::Pasted => paste_outcome(
+                    &platform,
+                    target,
+                    source,
+                    &mut std::thread::sleep,
+                    &Instant::now,
+                ),
+                not_sent => not_sent,
+            })
+        })
     }
 }
 
