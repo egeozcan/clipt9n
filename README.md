@@ -141,7 +141,7 @@ The most common cases in which clipt9n copies the result instead of replacing th
 
 Good to know:
 
-- In web pages and in apps built like them, such as Gmail and Slack, a replaced text keeps bold and italic words, links, lists and headings. The text is sent with small numbered marks around such words, and never with the address behind a link.
+- In web pages and in apps built like them, a replaced text keeps bold and italic words, links, lists and headings. This has been tested with common web editors (TinyMCE, CKEditor, Quill, Tiptap, Lexical), but not yet with Gmail, Slack or Google Docs themselves. The text is sent with small numbered marks around such words, and never with the address behind a link.
 - If you select one line or a part of it, only what differs within the selection is written. A part of a heading stays in its heading and a part of a link in its link, but if you select all the words of a link, the link is gone afterwards.
 - If the formatting is too complex, the result is pasted as plain text. A notification says so if links or lists are lost with it, or if only some of the words were emphasized or in a heading, but not for colors, fonts and code. The same happens, always with a notification, if the model loses the marks or puts another address into the words of a link. Undo brings the old text back with its formatting.
 - If pieces of the marks are left in the result, it isn't pasted. The review window or held work has it, with a warning.
