@@ -313,10 +313,10 @@ fn copy_is_within_reach_in_a_small_window() {
         ] {
             for review in [review, review_with_tools] {
                 let model = review(&found, banner);
+                let has_tools = model.tools.is_some();
                 let what = format!(
-                    "{size}, {} findings, {banner:?}, tools {}",
+                    "{size}, {} findings, {banner:?}, tools {has_tools}",
                     found.len(),
-                    model.tools.is_some()
                 );
                 let mut harness = window(size, move |ui| {
                     let _ = ui::result::draw(ui, &mut model.clone());
@@ -330,9 +330,16 @@ fn copy_is_within_reach_in_a_small_window() {
                     }
                 };
                 copy(&harness, "as opened");
-                // Under both banners there is no room for Source.
+                // Under both banners there is no room for Source. Under one,
+                // the buttons that work on the result get it if there are any.
                 let source = harness.query_by_label("Source").is_some();
-                assert_eq!(source, banner.is_none() || found.is_empty(), "{what}");
+                let edit = harness.query_by_label("Edit").is_some();
+                assert_eq!(
+                    source || edit,
+                    banner.is_none() || found.is_empty(),
+                    "{what}"
+                );
+                assert_eq!(edit, has_tools && (source || edit), "{what}");
                 if source {
                     harness.get_by_label("Source").click();
                     harness.run_steps(3);

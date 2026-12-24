@@ -233,7 +233,7 @@ impl Service {
             label: Some(pair.language().into()),
         };
         let parts = JobParts::default();
-        let result = translator.run(&action, &pair.text, &parts).await?;
+        let result = translator.run(&action, &pair.text, None, &parts).await?;
         Ok((result.text, watched.replies.into_inner().unwrap()))
     }
 

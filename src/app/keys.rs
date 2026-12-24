@@ -844,6 +844,9 @@ impl KeyArming {
                         continue;
                     }
                     self.typing.event(&event, now);
+                    if self.control_focused && matches!(key, Key::Enter | Key::Space) {
+                        self.typing.pressed_button();
+                    }
                 }
                 Event::Text(_) => {
                     self.late_focus.typed(now);

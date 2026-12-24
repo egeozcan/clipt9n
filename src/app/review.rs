@@ -36,13 +36,14 @@ pub(super) struct ReviewWindow {
     pub(super) height: f32,
 }
 
-/// What Review shows of `item`; `waits` is whether letters do nothing now.
+/// What Review shows of `item`; `waits` is whether letters do nothing now,
+/// and Enter.
 fn result_model(
     item: &HeldWork,
     banner: Option<String>,
     refine: Refine,
     memory: MemoryRow,
-    waits: bool,
+    [waits, enter_waits]: [bool; 2],
 ) -> Option<ResultModel> {
     let tools = match &item.kind {
         HeldKind::Result { text, draft, .. } => Some(Tools {
@@ -65,6 +66,8 @@ fn result_model(
             }),
             switches_to_next: draft.switches_to_next(),
             waits,
+            enter_waits,
+            is_plain: item.job.has_lost_formatting(item.html()),
         }),
         HeldKind::Original => None,
         HeldKind::Problem { .. } => return None,
@@ -174,6 +177,9 @@ fn refine_job(
         held_id: Some(item.id),
         remember: false,
         replaces: false,
+        // The text on screen has no tags, and the reply gets none.
+        markup: None,
+        misses_formatting: false,
         // What is finished of the other request isn't a part of this one.
         parts: Arc::new(JobParts::default()),
         saved: None,
@@ -311,7 +317,7 @@ impl super::ClipApp {
             let maker = job.maker.clone();
             maker.unwrap_or_else(|| self.maker(&job.connection))
         });
-        let result = result.map(|Translated { text, findings }| {
+        let result = result.map(|Translated { text, findings, .. }| {
             let findings = match maker {
                 Some(_) => findings,
                 None => self.findings_after_refining(&item, &text, findings),
@@ -365,7 +371,7 @@ impl super::ClipApp {
             AppState::ShowingResult { item, banner } => {
                 let memory = self.memory_row(item);
                 let refine = Refine::default();
-                let model = result_model(item, banner.clone(), refine, memory, false);
+                let model = result_model(item, banner.clone(), refine, memory, [false; 2]);
                 Some((item.id, model))
             }
             _ => None,
@@ -412,7 +418,10 @@ impl super::ClipApp {
         }
         let memory = self.memory_row(&item);
         let asks = memory.question;
-        let model = result_model(&item, banner.clone(), refine, memory, waits.is_some());
+        let warned = !item.findings().is_empty();
+        let enter_waits = warned || self.key_arming.typing.is_enter_held_back();
+        let waits = [waits.is_some(), waits.is_some() && enter_waits];
+        let model = result_model(&item, banner.clone(), refine, memory, waits);
         let Some(mut model) = model else {
             self.show_item(item, banner);
             return;
@@ -435,8 +444,8 @@ impl super::ClipApp {
         let key = match early {
             Some(ResultOutcome::Copy) => copies.then_some(ResultOutcome::Copy),
             None if copies && widgets::unowned_enter(ctx) => {
-                let warned = !item.findings().is_empty();
-                let copy = !warned || self.reads_first(ctx);
+                // The original was opened by the user a moment ago.
+                let copy = model.tools.is_none() || self.enter_acts(ctx, &item);
                 copy.then_some(ResultOutcome::Copy)
             }
             early => early,
@@ -467,9 +476,9 @@ impl super::ClipApp {
         }
     }
 
-    /// Whether Enter may copy a result with a warning: not in the moment it
-    /// appears, and not at the end of a word that somebody types.
-    fn reads_first(&mut self, ctx: &egui::Context) -> bool {
+    /// Whether Enter may copy a result: not at the end of a word that
+    /// somebody types, and with a warning not in the moment it appears.
+    fn enter_acts(&mut self, ctx: &egui::Context, item: &HeldWork) -> bool {
         let is_first = ctx.input(|i| {
             let first = widgets::first_written(&i.events);
             let first = first.and_then(|at| i.events.get(at));
@@ -482,11 +491,14 @@ impl super::ClipApp {
             )
         });
         let typing = &mut self.key_arming.typing;
-        if !is_first {
-            typing.hold_back();
-        }
-        let acts = is_first && typing.lets_act();
+        let acts = is_first
+            && if item.findings().is_empty() {
+                !typing.goes_on()
+            } else {
+                typing.lets_act()
+            };
         if !acts {
+            typing.hold_back_enter();
             ctx.request_repaint();
         }
         acts

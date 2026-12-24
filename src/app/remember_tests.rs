@@ -348,6 +348,122 @@ fn a_text_from_the_held_list_is_remembered_if_its_tick_was_seen() {
     assert!(stored(&mut review.app).is_empty());
 }
 
+/// A result with a warning isn't remembered, until the user has solved what
+/// it is about.
+#[test]
+fn a_solved_warning_is_no_reason_to_forget_the_correction() {
+    let source = "Der Vertrag beginnt am 14. Mai. Bitte senden Sie die Unterlagen.";
+    let right = "The contract starts on 14 May. Please send the documents.";
+    let wrong = right.replace("14 ", "");
+    let open = || {
+        let reply = Translated {
+            text: wrong.clone(),
+            findings: vec![Finding {
+                issue: Issue::Number("14".into()),
+                near: None,
+            }],
+            ..Translated::default()
+        };
+        let mut review = Review::of_reply(made(source), reply);
+        give_memory(&mut review.app);
+        turn_on(&mut review.app);
+        review.pause(500);
+        assert!(!has(&mut review, TICK), "it is still open");
+        review.letter('e');
+        review
+    };
+    let mut solved = open();
+    replace(&mut solved, "on May", "on 14 May");
+    assert!(has(&mut solved, TICK));
+    solved.command_enter();
+    assert_eq!(solved.copied(), [right]);
+    let whole = &stored(&mut solved.app)[0];
+    assert_eq!((&whole.target[..], whole.corrected), (right, true));
+
+    // Something else was changed.
+    let mut unsolved = open();
+    replace(&mut unsolved, "documents", "papers");
+    assert!(!has(&mut unsolved, TICK));
+    unsolved.command_enter();
+    // Nor if it is taken back and copied before it is checked again.
+    let mut taken_back = open();
+    replace(&mut taken_back, "on May", "on 14 May");
+    assert!(has(&mut taken_back, TICK));
+    let now = taken_back.app.key_arming.now();
+    let AppState::ShowingResult { item, .. } = &mut taken_back.app.app_state else {
+        panic!("Review is gone");
+    };
+    item.edit(&wrong, now);
+    taken_back.command_enter();
+    for mut review in [unsolved, taken_back] {
+        assert_eq!(review.copied().len(), 1);
+        assert!(stored(&mut review.app).is_empty());
+    }
+}
+
+/// The memory has the words only, whatever the text is copied with.
+#[test]
+fn nothing_of_the_formatting_is_remembered() {
+    let html = "<p>Der <b>Vertrag</b> beginnt im Mai. Bitte senden Sie die Unterlagen.</p>";
+    let reply = "The <b>contract</b> starts in May. Please send the documents.";
+    for corrects in [false, true] {
+        let mut job = made(LETTER);
+        job.markup = crate::markup::parse(html, LETTER).map(Arc::new);
+        assert!(job.markup.is_some());
+        let mut review = Review::of_reply(
+            job,
+            Translated {
+                text: OFFERED.into(),
+                html: Some(reply.into()),
+                ..Translated::default()
+            },
+        );
+        give_memory(&mut review.app);
+        turn_on(&mut review.app);
+        review.pause(500);
+        if corrects {
+            correct(&mut review);
+        }
+        review.command_enter();
+        let copied = match corrects {
+            true => OFFERED.replace("contract", "agreement"),
+            false => OFFERED.into(),
+        };
+        let on_clipboard = review.desktop.lock().unwrap().html.clone();
+        assert_eq!(on_clipboard.as_deref(), (!corrects).then_some(reply));
+        let entries = stored(&mut review.app);
+        assert_eq!(entries.len(), 1 + usize::from(corrects));
+        assert_eq!(
+            (&entries[0].source, &entries[0].target),
+            (&LETTER.into(), &copied)
+        );
+        let all = format!(
+            "{:?}",
+            entries
+                .iter()
+                .map(|e| (&e.source, &e.target))
+                .collect::<Vec<_>>()
+        );
+        assert!(!all.contains(['<', '>']), "{all}");
+
+        // What is copied from there has none.
+        let ctx = review.ctx.clone();
+        review.desktop.lock().unwrap().external_copy(LETTER);
+        review.app.on_hotkey(&ctx, HotkeyAction::Prompt);
+        let row = review
+            .app
+            .prompt_model
+            .actions
+            .iter()
+            .position(|row| row.saved);
+        review
+            .app
+            .dispatch(&ctx, row.expect("a saved row") as u8 + 1);
+        assert_eq!(review.copied().last(), Some(&copied));
+        assert_eq!(review.desktop.lock().unwrap().html, None);
+    }
+}
+
 /// The user sees why there is no tick.
 #[test]
 fn what_belongs_to_a_person_is_never_remembered_and_the_user_is_told() {

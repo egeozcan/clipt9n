@@ -1108,7 +1108,12 @@ fn hints(
         (false, _) if has_saved => hints.push(hint("Enter", "runs focused")),
         (false, _) => hints.push(hint("Enter", "sends focused")),
     }
-    let review = hint("Shift", "hold to review");
+    // While somebody may be typing, only Enter chooses there.
+    let review = if model.source_kind == SourceKind::Screen {
+        hint("Shift+Enter", "to review")
+    } else {
+        hint("Shift", "hold to review")
+    };
     // Not all of them fit with the search field; the checkbox for a review
     // is in sight.
     hints.extend(if list.searchable {
@@ -2582,8 +2587,9 @@ mod tests {
     #[test]
     fn hints_name_only_keys_that_work() {
         let cfg = Config::default();
-        let keys = |caution| -> Vec<String> {
+        let keys_for = |source_kind, caution| -> Vec<String> {
             let model = PromptModel {
+                source_kind,
                 caution,
                 ..PromptModel::default()
             };
@@ -2591,7 +2597,11 @@ mod tests {
             let hints = hints(&cfg, &model, &list, &Search::default(), false, false);
             hints.into_iter().map(|(keys, _)| keys).collect()
         };
+        let keys = |caution| keys_for(SourceKind::default(), caution);
         assert_eq!(keys(None), ["1–7", "Enter", "Shift", "Esc", "8"]);
+        // A digit with Shift is typing there.
+        let screen = keys_for(SourceKind::Screen, None);
+        assert_eq!(screen, ["1–7", "Enter", "Shift+Enter", "Esc", "8"]);
         for typing in [Caution::Ignored, Caution::Choose] {
             assert_eq!(keys(Some(typing)), ["↑ ↓", "Esc"]);
         }

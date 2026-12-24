@@ -295,13 +295,13 @@ fn render_settings_actions() {
     render_actions_page();
 }
 
-/// History and Setup only (editor windows migrated to the palette).
 #[test]
 #[ignore]
 fn render_review_screens() {
     render_review();
 }
 
+/// History and Setup only (editor windows migrated to the palette).
 #[test]
 #[ignore]
 fn render_history_setup_screens() {
@@ -1682,6 +1682,32 @@ fn render_review() {
                 next: Some(Next::User(2)),
                 switches_to_next: true,
                 refine: refine(),
+                ..Default::default()
+            }),
+        ),
+        (
+            "52_copies_without_formatting",
+            with(Tools {
+                shown: Some("Your edit".into()),
+                previous: Some(0),
+                refine: refine(),
+                is_plain: true,
+                ..Default::default()
+            }),
+        ),
+        (
+            "53_copies_without_formatting_two_versions",
+            with(Tools {
+                shown: Some("Your edit".into()),
+                previous: Some(0),
+                next: Some(Next::User(2)),
+                changes: Some(Changes {
+                    from: "Something else".into(),
+                    mostly_from: 0.5,
+                    open: false,
+                }),
+                refine: refine(),
+                is_plain: true,
                 ..Default::default()
             }),
         ),

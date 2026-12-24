@@ -171,6 +171,12 @@ impl Draft {
         !self.unticked && self.ticked == Some(self.tick(first, since))
     }
 
+    /// Whether the shown text is the first result, unchanged or changed back.
+    pub(super) fn is_as_it_came(&self, first: &str) -> bool {
+        let shown = self.text(first);
+        shown == first || shown == editable(first)
+    }
+
     /// What looks damaged in the shown text; `first` is what does in the
     /// first result.
     pub(super) fn findings<'a>(&'a self, first: &'a [Finding]) -> &'a [Finding] {

@@ -13,6 +13,7 @@ use clipt9n::llm::openai::OpenAiCompatibleProvider;
 use clipt9n::llm::profiles::{ProviderImplementation, PROVIDER_PROFILES};
 use clipt9n::llm::templates::{render, TemplateContext, TemplateKind, Templates};
 use clipt9n::llm::{ChatReply, ChatRequest, LlmProvider, OnEvent};
+use clipt9n::markup::{self, Template};
 use clipt9n::memory::{Example, ExampleSource};
 use clipt9n::translator::{Action, JobParts, Translated, Translator};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -90,7 +91,7 @@ async fn body(implementation: ProviderImplementation, examples: Option<&Given>) 
         translator = translator.with_examples(examples);
     }
     let (action, parts) = (translate(), JobParts::default());
-    translator.run(&action, TEXT, &parts).await.unwrap();
+    translator.run(&action, TEXT, None, &parts).await.unwrap();
     let requests = server.received_requests().await.unwrap();
     assert_eq!(requests.len(), 1);
     String::from_utf8(requests[0].body.clone()).unwrap()
@@ -183,12 +184,21 @@ async fn run(
     examples: &Given,
     text: &str,
 ) -> Result<Translated, TranslateError> {
+    run_formatted(provider, examples, text, None).await
+}
+
+async fn run_formatted(
+    provider: &Scripted,
+    examples: &Given,
+    text: &str,
+    markup: Option<&Template>,
+) -> Result<Translated, TranslateError> {
     let (config, templates, glossary) =
         (Config::default(), Templates::built_in(), Glossary::empty());
     Translator::new(&config, provider, &templates, &glossary)
         .with_examples(examples)
         .with_pauses(Duration::from_millis(1))
-        .run(&translate(), text, &JobParts::default())
+        .run(&translate(), text, markup, &JobParts::default())
         .await
 }
 
@@ -237,6 +247,30 @@ async fn a_copied_reply_is_asked_for_again_without_examples() {
     assert_eq!((first, text), (second, again));
     assert!(turns.is_empty());
     assert_eq!(given.asked.lock().unwrap().len(), 1);
+}
+
+/// Examples are chosen and compared by the words, never by the tags, and the
+/// formatting comes back also from the second request.
+#[tokio::test]
+async fn a_formatted_text_gets_examples_and_keeps_its_formatting() {
+    let given = Given::new(&[HARBOUR]);
+    let html = "<p>The boat leaves the harbour on <b>Friday</b>.</p>";
+    let formatting = markup::parse(html, ON_FRIDAY).unwrap();
+    let reply = "Das Boot verlässt den Hafen am <1>Freitag</1>.";
+    let copied = "Das Boot verlässt den Hafen am <1>Montag</1>.";
+    for replies in [vec![reply], vec![copied, reply]] {
+        let provider = Scripted::new([]);
+        let script = replies.iter().map(|reply| Ok(reply.to_string()));
+        *provider.replies.lock().unwrap() = script.collect();
+        let result = run_formatted(&provider, &given, ON_FRIDAY, Some(&formatting));
+        let result = result.await.unwrap();
+        assert_eq!((result.text.as_str(), result.findings.len()), (RIGHT, 0));
+        let html = result.html.expect("the formatting");
+        assert!(html.contains("<b>Freitag</b>"), "{html}");
+        assert_eq!(provider.turns()[0], [turn(HARBOUR)]);
+        assert_eq!(provider.turns().len(), replies.len());
+        assert_eq!(given.asked.lock().unwrap().pop().unwrap().0, ON_FRIDAY);
+    }
 }
 
 /// The second reply is what the user gets, even if it is the same.
@@ -353,7 +387,7 @@ async fn a_request_sent_again_gets_the_examples_of_that_moment() {
         .with_examples(&given)
         .with_pauses(Duration::from_millis(1));
     let (action, parts) = (translate(), JobParts::default());
-    translator.run(&action, &text, &parts).await.unwrap();
+    translator.run(&action, &text, None, &parts).await.unwrap();
     let turns = provider.turns();
     assert_eq!((turns[0].len(), turns[1].len()), (1, 0));
 }

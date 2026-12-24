@@ -49,7 +49,7 @@ is hidden. Otherwise Ctrl+S after editing would send the text as `Shorter`: toda
 modifiers. The same after Ctrl was let go and the held S repeats. A letter is what the key writes, not where it is (Dvorak,
 Turkish F, no AltGr+E); layouts without Latin letters have it where the Latin one is, as for Ctrl+C. A letter that acted is
 disarmed until its release, so a held E types nothing into the editor. (`mute_letter` isn't enough: it ends after 500 ms, and
-X11 waits 660 ms before the first repeat.) If Enter and a letter come in one frame, Enter counts, unless it has to wait (see below).
+X11 waits 660 ms before the first repeat.) If Enter and a letter come in one frame, the first of them counts.
 
 **Whoever is typing presses no button.** The window can appear under the hands of somebody who goes on writing. So a letter
 acts only 500 ms after the last key, and 1.5 s after a letter that did nothing. Keys pressed in the progress window count, and
@@ -58,8 +58,10 @@ held work, another version). `B` once more goes back at once: that changes nothi
 `E` works at once), nor a letter whose button is off, nor what is typed into a field, nor the few keys with which one reads
 here: `↑`, `↓`, Tab, Page Up and Page Down. Everything else from the keyboard does, also copy, paste, `End` and what an input
 method writes: elsewhere, Enter often follows them. If several keys come in one frame, only the first can be a letter that
-acts. `Enter` waits in the same way while a warning is on screen, and only then: nobody has read it yet. If a key was held
-back, the footer says `A–Z after a pause` (and `Enter after a pause`) for that time.
+acts. `Enter` waits in the same way while a warning is on screen: nobody has read it yet. Without one, it waits only for the
+end of what somebody types: it does nothing if one of these keys came in the 500 ms before it. That a text has just appeared
+doesn't matter then, so whoever waited for the result copies it at once. If a key was held back, the footer says
+`A–Z after a pause` (and `Enter after a pause`) for that time.
 
 **Scrolling.** While nothing has the focus, the arrow keys, Page Up and Down, Home and End scroll the text. Changes, text and
 editor share the place in the text. When Changes opens at the start of the text and the first change is out of sight, it
@@ -93,9 +95,9 @@ For Fix grammar, Rewrite and Custom (against the source) and after a refinement 
 | Undo | Text undo in the editor, and `Previous version`. **The version it leaves is kept and offered beside it: `Your edits  B`** (`Newer text  B` after a refinement). B always goes to the version that was left, so B twice changes nothing; the icon goes further back, so every version stays reachable. **The order is the one in which they were last on screen** when the newest was made: Fix grammar → `S` → `B` → edit → `B` shows the text that was edited, and only then the short one. |
 | Edit or refinement of an older version | Becomes the newest version. Each opening of the editor in which something is typed makes one. None is dropped before Copy or Discard. |
 | Another text appears after a key | A short live text for screen readers: `Fix grammar, 4 changes`, `Shorter`, `Your edit`; the second Shorter is `Shorter, version 3`. It says as well that a warning is solved, and that letters wait. |
-| Flagged result, edited | The checks run again 400 ms after the last key, and at once when the editor closes, the text is copied or the window is left. Solved problems leave the banner; none are added. **Only four kinds can be solved by a change**: leftover model text, when it is gone, and a number, a kept span or a glossary term, when it stands as a whole in a line that was there before (not in an added or moved one) and the check of the whole text doesn't miss it any more. Everything else (a missing, short or untranslated paragraph, an unknown end …) stays until the text is copied or discarded and says `before your changes: …`: a warning that stays too long is a nuisance, one that goes too early is dangerous. Each version has its own warnings, so `B` brings them back, and held work says `Check result` for the version last shown. |
+| Flagged result, edited | The checks run again 400 ms after the last key, and at once when the editor closes, the text is copied or the window is left. Solved problems leave the banner; none are added. **Only four kinds can be solved by a change**: leftover model text, when it is gone, and a number, a kept span or a glossary term, when it stands as a whole in a line that was there before (not in an added or moved one) and the check of the whole text doesn't miss it any more. A number or a span also has to be there as often as in the source (a term doesn't: a pronoun can stand for it), and a number with its sign, separators, range and scale: 25 isn't in `25.000`, `-25`, `25-30` or `25 Mio.` If the line had wrong numbers, as many of them have to be gone as right ones were put in: `35 euros from 25 May` solves nothing. Everything else (a missing, short or untranslated paragraph, an unknown end …) stays until the text is copied or discarded and says `before your changes: …`: a warning that stays too long is a nuisance, one that goes too early is dangerous. Each version has its own warnings, so `B` brings them back, and held work says `Check result` for the version last shown. |
 | Flagged result, refined | The reply is compared with the text on screen, not with the source: a shorter text may lack numbers. What was wrong with that text and still is stays in the banner, because the source still has it. New ones: only leftovers of the chat format and an unknown end. |
-| Formatted result (native-selection), edited or refined | Copies plain text; the Source row says `Copies without formatting`. |
+| Formatted result (native-selection), edited or refined | Copies plain text; the Source row says `Copies without formatting`, or `No formatting` in a narrow window that needs the row for the address. A refinement is sent without the numbered tags. The reply as it came, also after going back to it or undoing the edit, is copied with its formatting. If pieces of several tags were left over, the warning stays until all of them are gone. |
 | `Shorter`, `More formal` | The usual progress window, one request, then Review with the new version. Cancel: Review as it was. |
 | Refinement failed | Review as it was, banner `Couldn't change the text: the connection to api.anthropic.com failed. Your text is unchanged.` It goes with the next edit, version or refinement, or with its button. |
 | Refinement under way, another app gets focus or the window is closed | It goes on hidden. Then held work with the new version, or with the banner. |
@@ -127,8 +129,8 @@ Copy and Enter work only while everything in the body fits (`copy_enabled`, `ui/
   four lines. A notice (`Couldn't change the text: …`) becomes one line, with the whole text under the pointer
   and for screen readers, if Copy would go off otherwise. The buttons that send are there only together with the address,
   which can move to the Source row; without room for either, `S` and `F` do nothing. What remains is today's layout,
-  where the Source row can go, too; then the tools get its place if they fit. It is shown with the text instead of Changes, as
-  nothing could switch back. By font widths the tools row fits one line at 520 pt, also with `Your edits  B` (about 480 of
+  where the Source row can go, too. Where only the tools or the closed Source row fit, the tools get the place; the memory line
+  shows the tick then, whatever else it would say. It is shown with the text instead of Changes, as nothing could switch back. By font widths the tools row fits one line at 520 pt, also with `Your edits  B` (about 480 of
   488 pt), but only with borderless buttons and the letters as plain text, not key caps. Narrower, it wraps; its measured height counts.
 
 Worst case: Source open, a memory line, and a check banner whose long German terms wrap to seven lines.
@@ -306,7 +308,7 @@ drawn. So `Forget`, `Delete all`, the switch and a new key also affect held work
 | Excluded | How |
 |---|---|
 | Copies nobody reviewed: inline, shortcuts, command line, unedited copies from the held list | only a copy in Review, or of a text edited there, calls `remember` |
-| Results with a check warning, refined results, `Original text` | – |
+| Results with a check warning that isn't solved, refined results, `Original text` | – |
 | **The whole text** if it may hold credentials | it contains a word such as password, PIN, passphrase, Kennwort, Zugangsdaten, şifre, mot de passe, 密码, 验证码, パスワード, 暗証番号, with or without a value; or a weaker word (code, token, login, key, passport, identity number …; close by also door, gate, garage) **and** a token of ≥ 4 characters with a digit; or a label such as `Login:`, `Key:`, `DB_PASS=`; or a login in a URL, a key with a known beginning, a word shaped like a password (`Tulpe!77`, `sunflower88`); or a private key header |
 | The segment, and the whole-text entry | ≥ 11 digits in a run, card number, IBAN, key-like token, email address, phone number |
 | Segments under 12 or over 400 weight | the whole text has no lower limit: `Speichern` or `Due date` is remembered |
@@ -560,8 +562,9 @@ pub struct Draft { pub newer: Vec<Version>, pub shown: usize, left: Option<usize
 // `unticked: bool`, `ticked: Option<Ticked>` (the version and the text that was on screen with its tick on, and when: `Since` is another
 // one after deleting, turning off or opening the memory), `asked: bool` and `asking: Option<Asking>` for the question, `suggested: Option<u64>` (which one was on screen, without its text); `Version` gains `translated: Option<Maker>`
 pub struct Version { pub text: String, pub made_from: usize, pub refined: Option<String>, findings: Option<Vec<Finding>> }
-// findings: None = those of `made_from`. With native-selection also html.
-// src/app/recheck.rs: which findings about a text are still true after a change by the user or by the service
+// findings: None = those of `made_from`. No html: only the first result can have it, and `HeldWork::html()` gives it out only while its text is on screen
+// src/app/recheck.rs: when a changed text is looked at again. src/checks/solved.rs: which findings are still true then;
+// it counts with src/numbers/counting.rs and `Counted` in src/spans.rs
 // Draft also has `failure: Option<String>`: why the last refinement didn't work.
 // A refinement carries its item in `retry_of` of AppState::Translating and ConfirmingSize; its kind tells the two apart.
 
@@ -751,7 +754,7 @@ Each step compiles, lints and passes on its own. *Checked* = types needed from c
 | A3 | `Changes` | **none** |
 | A4 | Refinements as Custom jobs, `retry_of`, size question, glossary terms | **none** |
 | A5 | `wanted_height`, giving way, the height test | **none**; `ResultModel.check` is one more banner text |
-| A6 | Checks after edits and refinements; `Version` keeps findings and, once native-selection has it, `html` | `Finding`, `Issue`, `Scope`, `check()`, `Translated.findings` |
+| A6 | Checks after edits and refinements; `Version` keeps findings; `html` stays with the first result | `Finding`, `Issue`, `Scope`, `check()`, `Translated.findings` |
 | A7 | README, CHANGELOG, TESTING.md. **Release** | none |
 
 **Part B**

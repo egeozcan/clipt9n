@@ -164,6 +164,7 @@ impl super::ClipApp {
         let result = Translated {
             text: entry.target.clone(),
             findings: Vec::new(),
+            html: None,
         };
         self.deliver_result(ctx, job, result, true);
         true

@@ -4,6 +4,8 @@
 //! A text is remembered only if its tick was on screen
 //! ([`memory_seen`]), so where there is no room for one, nothing is stored.
 
+use std::borrow::Cow;
+
 use egui::{vec2, Align, Context, FontId, Id, Label, Layout, Role, Ui, UiBuilder, WidgetInfo};
 
 use super::ResultOutcome;
@@ -94,6 +96,19 @@ impl MemoryRow {
     /// Whether the tick has to stand in the row of the source.
     pub(super) fn needs_short_tick(&self, line: bool) -> bool {
         self.tick.is_some() && !(line && self.has_long_tick())
+    }
+
+    /// What the line shows. Without the row of the source, the tick is more
+    /// important than anything the line says: the user has to see it, or the
+    /// text isn't remembered.
+    pub(super) fn line(&self, source_row: bool) -> Cow<'_, Self> {
+        if source_row || self.tick.is_none() {
+            return Cow::Borrowed(self);
+        }
+        Cow::Owned(Self {
+            says: None,
+            ..self.clone()
+        })
     }
 
     pub(super) fn short_tick_width(ctx: &Context) -> f32 {
