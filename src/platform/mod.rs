@@ -312,6 +312,11 @@ pub trait Platform {
         true
     }
 
+    /// Look at the keys now: one that is up isn't stuck. Called between the
+    /// waits for them, because a key that is down in two waits and wasn't
+    /// seen to come up in between counts as stuck.
+    fn note_released_keys(&self) {}
+
     /// Asked after a wait for the keys that was in vain: whether the ones
     /// that are down are stuck. They are if they have been down since the
     /// end of an earlier such wait. From then on,

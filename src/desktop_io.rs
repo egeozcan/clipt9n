@@ -675,6 +675,7 @@ pub(crate) fn capture_with<C: DesktopClipboard, P: Platform + ?Sized>(
         }
         SelectionRead::Unavailable => capture_by_copy(copy, platform, purpose, Hint::None),
     };
+    platform.note_released_keys();
     let captured = captured.map_err(|error| match error {
         TranslateError::EmptyOrNonTextClipboard => TranslateError::NoSelectedText,
         other => other,

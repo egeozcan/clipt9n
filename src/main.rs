@@ -9,7 +9,7 @@ use clipt9n::secrets::Secrets;
 use clipt9n::Cli;
 use directories::ProjectDirs;
 use eframe::NativeOptions;
-use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager};
+use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 
 fn main() -> anyhow::Result<()> {
     init_tracing();
@@ -440,6 +440,9 @@ fn install_hotkey_handler(
 ) {
     let ctx = ctx.clone();
     GlobalHotKeyEvent::set_event_handler(Some(move |ev: GlobalHotKeyEvent| {
+        if ev.state == HotKeyState::Released {
+            clipt9n::platform::current().note_released_keys();
+        }
         if clipt9n::desktop_io::may_be_own_keystroke(ev.id) {
             tracing::debug!("ignoring a shortcut set off by a keystroke of our own");
             return;
