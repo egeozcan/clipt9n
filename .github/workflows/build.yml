@@ -28,10 +28,7 @@ jobs:
           N: ${{ matrix.n }}
         run: |
           exe=$(ls target/debug/deps/clipt9n-*.exe | head -1)
-          services() { powershell -NoProfile -Command 'Get-Date -Format o; Get-CimInstance Win32_Service -Filter "Name like ''cbdhsvc%'' or Name like ''UmRdp%''" | Select Name,State,StartMode,ProcessId | Format-Table -Auto | Out-String; Get-Process | Sort StartTime -ErrorAction SilentlyContinue | Select -Last 25 Id,ProcessName,StartTime | Format-Table -Auto | Out-String' || true; }
-          services
-          if [ $((N % 2)) = 0 ]; then DIAG_WATCH=10 "$exe" --nocapture diag_a_paste_while || true; fi
-          DIAG_WATCH=240 "$exe" --nocapture diag_who_opens
-          services
-          DIAG_WATCH=10 "$exe" --nocapture diag_a_paste_while || true
-          powershell -NoProfile -Command 'Get-ItemProperty HKCU:\Software\Microsoft\Clipboard -ErrorAction SilentlyContinue | Out-String' || true
+          DIAG_WATCH=10 "$exe" --nocapture diag_when_a_paste || true
+          tasklist //svc //fo csv | grep -i "cbdh\|clipbrd\|rdp" || true
+          reg query 'HKLM\SOFTWARE\Policies\Microsoft\Windows\System' || true
+          reg query 'HKCU\Software\Microsoft\Clipboard' || true
