@@ -13,6 +13,23 @@ pub(super) fn texts(file: &str) -> BTreeMap<String, Vec<String>> {
         .collect()
 }
 
+/// The same for a file with pairs of texts, with the language of each pair.
+pub(super) fn pairs(file: &str) -> BTreeMap<String, Vec<(String, [String; 2])>> {
+    let tables: BTreeMap<String, BTreeMap<String, Vec<[String; 2]>>> =
+        toml::from_str(file).unwrap();
+    let flat = |pairs: BTreeMap<String, Vec<[String; 2]>>| {
+        let named = pairs.into_iter().flat_map(|(language, pairs)| {
+            let named = move |pair| (language.clone(), pair);
+            pairs.into_iter().map(named)
+        });
+        named.collect()
+    };
+    tables
+        .into_iter()
+        .map(|(name, pairs)| (name, flat(pairs)))
+        .collect()
+}
+
 /// Texts that break rules which count bytes, or expect a letter.
 pub(super) fn odd_texts() -> Vec<String> {
     let pieces = [
