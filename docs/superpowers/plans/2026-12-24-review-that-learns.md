@@ -293,8 +293,18 @@ target language and label ("Deutsch" is not "Deutsch (formell)"), same template,
 - Same number of non-empty lines: pair them. Otherwise there is only the whole text.
 - Inside a line, pair sentences if their number is equal, each pair has the same digits, and its length ratio is within
   0.6–1.67 of the line's ratio. Otherwise the line stays whole.
+- What the service wrote must have the same lines too, or only the whole text is stored.
 
-Trial: 4 pairs that looked wrong in 8,279 paragraphs of translated documentation.
+**Only better wording is learned.** Another number, weekday, month or name, an added or removed sentence, a changed order, or
+half or twice the length say something else. The text is then stored for the same source, as corrected but without
+`replaced`, and is no example and no suggestion. Entries that hold several sentences are no examples either.
+
+| Trial | Result |
+|---|---|
+| 8,279 paragraphs of translated documentation | 4 pairs that looked wrong |
+| Built rule, 11 language pairs, 498 real texts of 2–4 sentences with known pairs each | wrong pairs in 0–2 of them; 6–46 % stay whole, mostly numbers written as words |
+| The same with one sentence joined and another cut, so that the count is right again (589–871 texts each) | 1–2 % paired all the same |
+| 12 new corrections / 13 new edits of content | 12 learned / 10 not learned at the first run; "third" → "fourth", another statement of the same length and "Robert" → "Nadia" at the beginning were; the last is now recognised |
 
 ### 5.3 Similar
 

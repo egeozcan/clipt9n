@@ -4,7 +4,7 @@
 use std::ops::RangeInclusive;
 
 use crate::checks::size;
-use crate::scan::{digit, line_ranges};
+use crate::scan::{digit, is_cjk, line_ranges};
 use crate::split::{ends_sentence, weight, CLOSING, FULL_STOPS};
 
 /// The weight of a sentence that is kept on its own, and looked for. A
@@ -77,11 +77,11 @@ pub(super) fn sentences(line: &str) -> Vec<&str> {
         let end = at + c.len_utf8();
         let cut = if c.is_whitespace() {
             let begins = next.is_some_and(|(_, next)| !next.is_whitespace());
-            let last = &line[word..at];
+            let last = line[word..at].trim_end();
             if begins {
                 word = end;
             }
-            begins && !is_short_form(last) && ends_sentence(line[..at].trim_end(), &line[end..])
+            begins && !is_short_form(last) && ends(line[..at].trim_end(), last, &line[end..])
         } else {
             let goes_on = |c| FULL_STOPS.contains(&c) || CLOSING.contains(c) || c.is_whitespace();
             FULL_STOPS.contains(&c) && next.is_some_and(|(_, next)| !goes_on(next))
@@ -93,6 +93,31 @@ pub(super) fn sentences(line: &str) -> Vec<&str> {
     }
     sentences.push(line[start..].trim());
     sentences
+}
+
+/// Whether a sentence ends between two words. The parts of a long text must
+/// not begin with the "5" of "max. 5", nor end with the "24." of a date.
+/// Here a wrong cut does no harm, because both languages must have it.
+fn ends(before: &str, last: &str, after: &str) -> bool {
+    let count = |is: fn(char) -> bool| last.chars().filter(|c| is(*c)).count();
+    let is_word = count(|c| c.is_alphabetic() || is_cjk(c)) >= 5 || !last.ends_with('.');
+    let after = after.trim_start_matches(|c| is_word && digit(c).is_some());
+    let is_time_or_year = last.contains(':') || count(|c| digit(c).is_some()) >= 3;
+    // French puts a space before its closing quotes.
+    if after
+        .strip_prefix('»')
+        .is_some_and(|rest| !rest.starts_with(char::is_alphanumeric))
+    {
+        return false;
+    }
+    let before = before.trim_end_matches(|c: char| CLOSING.contains(c) || c.is_whitespace());
+    let is_number =
+        before.ends_with('.') && before[..before.len() - 1].ends_with(|c| digit(c).is_some());
+    if is_number && is_time_or_year {
+        ends_sentence("ok.", after)
+    } else {
+        ends_sentence(before, after)
+    }
 }
 
 /// A word with a dot that is followed by a name or a noun.
@@ -174,6 +199,22 @@ mod tests {
             (
                 "Version 2.4 is out.  See example.com. Bye",
                 &["Version 2.4 is out.", "See example.com.", "Bye"],
+            ),
+            (
+                "Talebiniz iletildi. 2 gün sürer. Azami 3 kişi, vgl. S. 5 und max. 12 Tage.",
+                &[
+                    "Talebiniz iletildi.",
+                    "2 gün sürer.",
+                    "Azami 3 kişi, vgl. S. 5 und max. 12 Tage.",
+                ],
+            ),
+            (
+                "Um 14:00. Bitte am 24. Mai 2027. Danke",
+                &["Um 14:00.", "Bitte am 24. Mai 2027.", "Danke"],
+            ),
+            (
+                "Il dit : « Oui. » Elle rit. »So?« Ja.",
+                &["Il dit : « Oui. »", "Elle rit.", "»So?«", "Ja."],
             ),
             ("no end", &["no end"]),
         ] {

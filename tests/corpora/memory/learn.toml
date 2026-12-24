@@ -1,0 +1,209 @@
+# What a user did to a translation, and which sentences are learned from it.
+# All texts are made up.
+
+# The wording was corrected. `learned` names the corrected sentences by
+# their number in the copied text; one that is the whole text isn't repeated.
+
+[[corrected]]
+source = "Der Vorgang wurde an die Fachabteilung übergeben."
+offered = "The process was handed over to the specialist department."
+copied = "The case was handed over to the specialist department."
+learned = []
+
+[[corrected]]
+source = "Guten Tag Frau Keller,\n\nIhre Bestellung 48213 wurde am 14. März versandt. Bitte prüfen Sie den Inhalt sofort nach Erhalt.\n\nMit freundlichen Grüßen\nJana Hofmann"
+offered = "Dear Ms. Keller,\n\nYour order 48213 was dispatched on 14 March. Please check the contents immediately after receipt.\n\nKind regards\nJana Hofmann"
+copied = "Dear Ms. Keller,\n\nYour order 48213 was shipped on 14 March. Please check the contents as soon as it arrives.\n\nKind regards\nJana Hofmann"
+learned = ["Your order 48213 was shipped on 14 March.", "Please check the contents as soon as it arrives."]
+
+[[corrected]]
+source = "We moved your contract to the new plan. The price stays the same."
+offered = "Wir haben Ihren Kontrakt auf den neuen Plan umgestellt. Der Preis bleibt gleich."
+copied = "Wir haben Ihren Vertrag auf den neuen Tarif umgestellt. Der Preis bleibt gleich."
+learned = ["Wir haben Ihren Vertrag auf den neuen Tarif umgestellt."]
+
+[[corrected]]
+source = "Your request was forwarded to our support team. We will answer within 2 days."
+offered = "İsteğiniz destek ekibimize iletildi. 2 gün içinde cevap vereceğiz."
+copied = "Talebiniz destek ekibimize iletildi. 2 gün içinde cevap vereceğiz."
+learned = ["Talebiniz destek ekibimize iletildi."]
+
+[[corrected]]
+source = "Hi Paul,\n\nCould you send me the quote before Friday? The client is waiting for it.\n\nThanks!"
+offered = "Salut Paul,\n\nPourrais-tu m'envoyer la citation avant vendredi ? Le client l'attend.\n\nMerci !"
+copied = "Salut Paul,\n\nPourrais-tu m'envoyer le devis avant vendredi ? Le client l'attend.\n\nMerci !"
+learned = ["Pourrais-tu m'envoyer le devis avant vendredi ?"]
+
+[[corrected]]
+source = "请查收附件中的资料。如有问题，请随时联系我们。"
+offered = "Please check the materials in the attachment. If you have any questions, please contact us at any time."
+copied = "Please find the documents attached. If you have any questions, please contact us at any time."
+learned = ["Please find the documents attached."]
+
+[[corrected]]
+source = "会議は木曜日の14時に変更されました。資料は明日お送りします。"
+offered = "Das Meeting wurde auf Donnerstag um 14 Uhr verschoben. Die Unterlagen sende ich Ihnen morgen."
+copied = "Die Besprechung wurde auf Donnerstag um 14 Uhr verschoben. Die Unterlagen sende ich Ihnen morgen."
+learned = ["Die Besprechung wurde auf Donnerstag um 14 Uhr verschoben."]
+
+# The number and the day of the source were wrong in the result.
+[[corrected]]
+source = "The meeting has been moved to Thursday at 14:00. Please bring your notes."
+offered = "Die Besprechung wurde auf Dienstag um 15:00 Uhr verschoben. Bitte bringen Sie Ihre Notizen mit."
+copied = "Die Besprechung wurde auf Donnerstag um 14:00 Uhr verschoben. Bitte bringen Sie Ihre Notizen mit."
+learned = ["Die Besprechung wurde auf Donnerstag um 14:00 Uhr verschoben."]
+
+# Only the changed line of a list.
+[[corrected]]
+source = "Settings\nTurn on automatic updates\nSend anonymous reports"
+offered = "Einstellungen\nAutomatische Updates einschalten\nSende anonyme Berichte"
+copied = "Einstellungen\nAutomatische Updates einschalten\nAnonyme Berichte senden"
+learned = ["Anonyme Berichte senden"]
+
+# A name that the service got wrong.
+[[corrected]]
+source = "Please ask Mr. Baker about the delivery. He knows the driver."
+offered = "Bitte fragen Sie Herrn Bäcker nach der Lieferung. Er kennt den Fahrer."
+copied = "Bitte fragen Sie Herrn Baker nach der Lieferung. Er kennt den Fahrer."
+learned = ["Bitte fragen Sie Herrn Baker nach der Lieferung."]
+
+# The user made one sentence of two, so the line stays whole.
+[[corrected]]
+source = "Hello,\nThe card has expired. Please use another one."
+offered = "Hallo,\nDie Karte ist abgelaufen, bitte nehmen Sie eine andere."
+copied = "Hallo,\nDie Karte ist abgelaufen, bitte verwenden Sie eine andere."
+learned = ["Die Karte ist abgelaufen, bitte verwenden Sie eine andere."]
+
+[[corrected]]
+source = "お世話になっております。見積書をお送りいたします。ご確認ください。"
+offered = "Thank you for your help. I am sending the estimate. Please check it."
+copied = "I hope you are well. Please find the quotation attached. Please check it."
+learned = ["I hope you are well.", "Please find the quotation attached."]
+
+[[corrected]]
+source = "Room 12 is booked. Room 14 is still free."
+offered = "Zimmer 12 ist gebucht. Zimmer 14 ist noch frei."
+copied = "Raum 12 ist belegt. Raum 14 ist noch frei."
+learned = ["Raum 12 ist belegt.", "Raum 14 ist noch frei."]
+
+# Something else was written into the translation. The text is kept for the
+# same source, but nothing is learned for others.
+
+[[content]]
+why = "another number"
+source = "Your refund of 149 euros will arrive in 5 days."
+offered = "Ihre Erstattung von 149 Euro kommt in 5 Tagen an."
+copied = "Ihre Erstattung von 129 Euro kommt in 5 Tagen an."
+
+[[content]]
+why = "another day"
+source = "Dear Anna,\nThe meeting takes place on Thursday in the large room."
+offered = "Liebe Anna,\ndie Besprechung findet am Donnerstag im großen Raum statt."
+copied = "Liebe Anna,\ndie Besprechung findet am Freitag im großen Raum statt."
+
+[[content]]
+why = "another month"
+source = "Der Vertrag endet im September."
+offered = "Sözleşme eylül ayında sona eriyor."
+copied = "Sözleşme ekim ayında sona eriyor."
+
+[[content]]
+why = "another name"
+source = "Dear Tom, thank you for your patience with us."
+offered = "Lieber Tom, vielen Dank für Ihre Geduld mit uns."
+copied = "Liebe Maria, vielen Dank für Ihre Geduld mit uns."
+
+[[content]]
+why = "another name"
+source = "Bitte geben Sie die Unterlagen direkt an Frau Lehmann weiter."
+offered = "Please pass the documents directly to Ms. Lehmann."
+copied = "Please pass the documents directly to Ms. Osman."
+
+[[content]]
+why = "another name"
+source = "请把合同发给Kevin，他会处理。"
+offered = "Please send the contract to Kevin, he will handle it."
+copied = "Please send the contract to Laura, she will handle it."
+
+[[content]]
+why = "another name at the beginning"
+source = "Robert will show you the new warehouse tomorrow."
+offered = "Robert vous montrera le nouvel entrepôt demain."
+copied = "Nadia vous montrera le nouvel entrepôt demain."
+
+[[content]]
+why = "a sentence was added"
+source = "The invoice was paid yesterday."
+offered = "La facture a été payée hier."
+copied = "La facture a été payée hier. Merci pour votre aide."
+
+[[content]]
+why = "a sentence was removed"
+source = "The invoice was paid yesterday. Please check your account. We are closed next week."
+offered = "Die Rechnung wurde gestern bezahlt. Bitte prüfen Sie Ihr Konto. Wir haben nächste Woche geschlossen."
+copied = "Die Rechnung wurde gestern bezahlt. Bitte prüfen Sie Ihr Konto."
+
+[[content]]
+why = "most of it is new"
+source = "The office is closed on public holidays."
+offered = "Das Büro ist an Feiertagen geschlossen."
+copied = "Das Büro ist an Feiertagen geschlossen, aber der Notdienst ist unter der bekannten Nummer rund um die Uhr zu erreichen"
+
+[[content]]
+why = "sentences were swapped"
+source = "The heating will be repaired today. Please leave the windows closed."
+offered = "Die Heizung wird heute repariert. Bitte lassen Sie die Fenster geschlossen."
+copied = "Bitte lassen Sie die Fenster geschlossen. Die Heizung wird heute repariert."
+
+[[content]]
+why = "lines were swapped"
+source = "Send anonymous reports\nTurn on automatic updates"
+offered = "Anonyme Berichte senden\nAutomatische Updates einschalten"
+copied = "Automatische Updates einschalten\nAnonyme Berichte senden"
+
+[[content]]
+why = "it was replaced by the source"
+source = "Hello,\nThe quick brown fox jumps over the lazy dog."
+offered = "Hallo,\nDer schnelle braune Fuchs springt über den faulen Hund."
+copied = "Hallo,\nThe quick brown fox jumps over the lazy dog."
+
+# Something else was written, and is learned all the same: no rule sees it.
+
+[[unseen]]
+why = "another thing"
+source = "Please bring the blue folder to the meeting."
+offered = "Bitte bringen Sie den blauen Ordner zur Besprechung mit."
+copied = "Bitte bringen Sie den roten Ordner zur Besprechung mit."
+
+[[unseen]]
+why = "another thing"
+source = "The printer is out of paper."
+offered = "Der Drucker hat kein Papier mehr."
+copied = "Der Drucker ist kaputt."
+
+[[unseen]]
+why = "another number in words"
+source = "She lives on the third floor."
+offered = "Sie wohnt im dritten Stock."
+copied = "Sie wohnt im vierten Stock."
+
+[[unseen]]
+why = "a name in place of a word"
+source = "Our support team will call you back today."
+offered = "Unser Support-Team ruft Sie heute zurück."
+copied = "Herr Weber ruft Sie heute zurück."
+
+[[unseen]]
+why = "the opposite"
+source = "The spare parts are included in the price."
+offered = "Die Ersatzteile sind im Preis enthalten."
+copied = "Die Ersatzteile sind nicht im Preis enthalten."
+
+# A real correction that isn't learned: a word with a capital looks like a
+# name.
+
+[[lost]]
+why = "a label that was left in English"
+source = "Click Settings to change the language of the app."
+offered = "Klicken Sie auf Settings, um die Sprache der App zu ändern."
+copied = "Klicken Sie auf Einstellungen, um die Sprache der App zu ändern."
