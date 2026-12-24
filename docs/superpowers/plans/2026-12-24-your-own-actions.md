@@ -64,11 +64,16 @@ the focus, Enter only selects the first match, the footer says `selects the firs
 (`late_focus.rs`). A slow later opening counts too: at 130 ms, `t` of `tr` was lost and the first match for `r` ran.
 
 If every letter is lost, nothing was searched, and Enter would run the row that has the focus. So after such a late focus,
-Enter or Space on a row does nothing within 250 ms of the focus, in a list without the search field too (there a `↓` can be
-lost). The row stays selected and the next Enter runs it. This means that the first opening after a start may need a second
-Enter if the first one comes within about half a second, also from someone who typed nothing: the window can't tell the
-two apart, and a wrong action may send the text to another provider. Digits and clicks always run at once. In every other
-case one Enter does it, as in the table.
+Enter or Space on a row does nothing within 250 ms of the focus. The row stays selected and the next Enter runs it. This
+means that the first opening after a start may need a second Enter if the first one comes within about half a second, also
+from someone who typed nothing: the window can't tell the two apart, and a wrong action may send the text to another
+provider. Digits and clicks always run at once. In every other case one Enter does it, as in the table.
+
+After an Enter that only selected a row, the footer says `Enter again to run` until the next key or click, and screen
+readers announce `Press Enter again to run.`
+
+All this is only for lists with the search field. In one of nine actions or fewer nobody types letters, and the shortcut plus
+Enter is the fastest way to repeat the last action: Enter always runs the focused row at once, as before.
 
 Nothing runs without Enter, a digit or a click, not even a single remaining match. Matching ignores case and accents and
 looks at name and language code: start of name, start of a word, anywhere. `↓` moves into the list. `Cmd/Ctrl+F` focuses
@@ -489,7 +494,7 @@ config.toml.bak.` If `actions.toml` is a symlink, its target is written.
 |---|---|
 | checked-translations | `Action` is unchanged, so its levels apply: translate / grammar / rewrite as for the standard ones; own instructions like Custom: one request, never split, markers only. With a base prompt the user has changed, nothing is split either. `glossary.enabled = false` in the effective config also switches off the glossary check. |
 | Long selections | settled in native-selection §4: above `confirm_size_threshold` straight to the size question for the action asked for, on every path. Action shortcuts follow it. |
-| native-selection reads and replaces | One way for all shortcuts: `capture_selection` with the purpose Replace for `output = "replace"`, otherwise Picker; then `send_selection`, which asks if the text is long and else starts the request. It waits up to 1.5 s until the keys are up, so its own Ctrl+C can't become Ctrl+Alt+Shift+C, the shortcut of another action. Checked on X11 with an action on K and another on C, each with its own provider: K held for 0.05 to 1 s runs K and never C, and a paste never runs an action on V. |
+| native-selection reads and replaces | One way for all shortcuts: `capture_selection` with the purpose Action, which reads like Replace for `output = "replace"`, otherwise like Picker; then `send_selection`, which asks if the text is long and else starts the request. It waits up to 1.5 s until the keys are up, so its own Ctrl+C can't become Ctrl+Alt+Shift+C, the shortcut of another action. Checked on X11 with an action on K and another on C, each with its own provider: K held for 0.05 to 1 s runs K and never C, and a paste never runs an action on V. |
 | native-selection §5.4, `last_highlighted` | text from the X11 highlight only goes to the picker, also for action shortcuts (§2.2) |
 | native-selection §4: original stays reachable; Replace card | the same code (`deliver_replacement`) for actions that replace, so the same checks, notifications, held work and **Copy last replaced text**; the card's text is extended (§2.4) |
 | [screen-text](2026-12-24-screen-text.md): key `E` for Edit text | works with up to nine actions; above that, letters go to the field and the button stays |

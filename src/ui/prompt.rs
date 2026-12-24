@@ -124,6 +124,8 @@ pub struct Search {
     pub into_list: bool,
     /// Enter in the field focuses the first match instead of running it.
     pub enter_selects: bool,
+    /// The last Enter only selected a row. The next one runs it.
+    pub enter_again: bool,
 }
 
 impl Search {
@@ -902,6 +904,17 @@ fn hints(
     if digits == 0 {
         return vec![hint("Esc", "clears the search")];
     }
+    let esc = hint(
+        "Esc",
+        if searching {
+            "clears the search"
+        } else {
+            "close"
+        },
+    );
+    if search.enter_again {
+        return vec![hint("Enter", "again to run"), esc];
+    }
     let blocked = |at: usize| list.rows[shown[at]].blocked.is_some();
     let send = if digits == 1 && blocked(0) {
         "shows why not"
@@ -939,14 +952,6 @@ fn hints(
         (false, _) => hints.push(hint("Enter", "sends focused")),
     }
     let review = hint("Shift", "hold to review");
-    let esc = hint(
-        "Esc",
-        if searching {
-            "clears the search"
-        } else {
-            "close"
-        },
-    );
     // Not all of them fit with the search field; the checkbox for a review
     // is in sight.
     hints.extend(if list.searchable {
@@ -1038,6 +1043,21 @@ fn draw_full(
         },
         |_| {},
     );
+    if search.enter_again {
+        announce_enter_again(ui);
+    }
+}
+
+/// Tell screen readers what the footer shows: Enter was heard, but did not
+/// run anything.
+fn announce_enter_again(ui: &mut Ui) {
+    let mut footer = ui.max_rect();
+    footer.min.y = footer.max.y - widgets::footer_height(ui.ctx());
+    let resp = ui.interact(footer, ui.scope_id().with("enter again"), Sense::hover());
+    resp.widget_info(|| WidgetInfo::labeled(egui::Role::Status, true, "Press Enter again to run."));
+    ui.ctx().accesskit_node_builder(resp.id, |node| {
+        node.set_live(egui::accesskit::Live::Polite);
+    });
 }
 
 /// Elided single-paragraph galley.

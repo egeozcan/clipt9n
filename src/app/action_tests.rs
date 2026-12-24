@@ -814,6 +814,7 @@ fn enter_only_selects_when_letters_can_be_missing() {
             let enter = |pressed| key_event(egui::Key::Enter, pressed, egui::Modifiers::NONE);
             assert_eq!(f.sent().len(), 0, "{case}");
             assert_eq!(f.app.picker_focus, Some(9), "{case}");
+            assert!(f.app.picker_search.enter_again, "{case}");
             frame(&mut f.app, &ctx, vec![enter(true)]);
             frame(&mut f.app, &ctx, vec![enter(false)]);
         }
@@ -827,9 +828,10 @@ fn enter_only_selects_when_letters_can_be_missing() {
 #[test]
 fn enter_only_selects_when_all_letters_can_be_missing() {
     use egui::Key::{Enter, Num2, Space};
-    // With and without a search field. Frames as above.
-    for rows in [14, 5] {
-        for (to_focus, to_key, key, runs) in [
+    // Without a search field nobody types letters: every key runs at once.
+    // Frames as above.
+    for rows in [14, 9, 5] {
+        for (to_focus, to_key, key, sure) in [
             (13, 1, Enter, false),
             (13, 14, Enter, false),
             (13, 1, Space, false),
@@ -851,6 +853,7 @@ fn enter_only_selects_when_all_letters_can_be_missing() {
                 frame(&mut f.app, &ctx, Vec::from_iter(focus));
             }
             let case = format!("{rows} rows, {key:?} {to_key} frames after {to_focus}");
+            let runs = sure || rows < 10;
             let event = |key, pressed| key_event(key, pressed, egui::Modifiers::NONE);
             // Held down, with its repeats.
             for _ in 0..30 {
@@ -859,6 +862,8 @@ fn enter_only_selects_when_all_letters_can_be_missing() {
             frame(&mut f.app, &ctx, vec![event(key, false)]);
             let shows = matches!(f.app.app_state, AppState::Showing);
             assert_eq!(shows, !runs, "{case}");
+            // The footer says so, and stays quiet otherwise.
+            assert_eq!(f.app.picker_search.enter_again, !runs && key == Enter);
             if !runs {
                 assert_eq!(f.sent().len(), 0, "{case}");
                 assert_eq!(f.app.picker_focus, Some(1), "{case}");
@@ -905,6 +910,7 @@ fn a_space_after_lost_letters_runs_nothing() {
     frame(&mut f.app, &ctx, types(egui::Key::Space, " "));
     frame(&mut f.app, &ctx, types(egui::Key::W, "w"));
     assert_eq!(f.app.picker_search.query, "w");
+    assert!(!f.app.picker_search.enter_again);
     f.press(&ctx, egui::Key::Enter);
     assert!(matches!(f.app.app_state, AppState::Showing));
     assert_eq!(f.sent().len(), 0);
@@ -935,8 +941,10 @@ fn enter_selects_only_once_and_not_while_held() {
     frame(&mut f.app, &ctx, vec![enter(false)]);
     assert!(matches!(f.app.app_state, AppState::Showing));
     assert_eq!(f.sent().len(), 0);
+    assert!(f.app.picker_search.enter_again);
     // Back in the field, one Enter is enough.
     frame(&mut f.app, &ctx, types(egui::Key::N, "n"));
+    assert!(!f.app.picker_search.enter_again);
     assert_eq!(f.app.picker_search.query, "wn");
     f.press(&ctx, egui::Key::Enter);
     settle(&mut f.app);

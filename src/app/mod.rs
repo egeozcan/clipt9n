@@ -688,8 +688,16 @@ impl ClipApp {
             keys::strip_window_shortcuts(&mut raw_input.events);
         }
         if matches!(self.app_state, AppState::Showing) {
-            self.key_arming
-                .hold_back_blind_keys(self.last_focus, &mut raw_input.events);
+            let events = &mut raw_input.events;
+            let search = &mut self.picker_search;
+            if self
+                .key_arming
+                .hold_back_blind_keys(self.last_focus, events)
+            {
+                search.enter_again = true;
+            } else if events.iter().any(keys::is_press) {
+                search.enter_again = false;
+            }
         }
         let routed = keys::route_keys(
             self.app_state.label(),

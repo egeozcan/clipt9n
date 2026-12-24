@@ -360,6 +360,7 @@ impl super::ClipApp {
                 self.key_arming.late_focus.settled();
                 // This Enter, still held, doesn't run the row either.
                 let _ = self.execute(ctx);
+                self.picker_search.enter_again = true;
                 Some(PickerKey::IntoList)
             }
             key => key,

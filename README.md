@@ -6,8 +6,8 @@ Copy some text, press `Cmd+Option+T`, choose what you want, and clipt9n replaces
 
 You can also work from a selection in another app:
 
-- `Cmd+Option+Y` (`Super+Alt+Y` on Windows and Linux) opens the picker with the selected text as the source. The result goes to your clipboard; pasting it is up to you.
-- `Cmd+Option+U` (`Super+Alt+U` on Windows and Linux) sends the selection straight to your last-used action and replaces it in place. Where clipt9n can't replace it safely, it copies the result and a notification says why. See [Selected Text](#selected-text).
+- `Cmd+Option+Y` (`Ctrl+Alt+Y` on Windows and Linux) opens the picker with the selected text as the source. The result goes to your clipboard; pasting it is up to you.
+- `Cmd+Option+U` (`Super+Alt+U` on Windows and Linux) sends the selection straight to the standard action you last used in the picker and replaces it in place. Where clipt9n can't replace it safely, it copies the result and a notification says why. See [Selected Text](#selected-text).
 
 <p>
   <img src="docs/images/prompt.png" width="520" alt="clipt9n picker, dark theme">
@@ -53,7 +53,7 @@ When the request finishes, clipt9n shows a metadata-only completion notification
 
 - **Add action** makes a translation into any language ("German, informal" works too), an instruction of your own, or one of five ready-made ones such as **Shorten** or **Reply politely**.
 - Move an action with its buttons or `Alt+↑/↓`, duplicate it or delete it. **Undo** brings deleted ones back until you save, and **Restore standard actions** adds the missing ones of the eight.
-- With more than nine actions the picker gets a search field: type a few letters and press Enter. A digit runs the match with that number.
+- With more than nine actions the picker gets a search field: type a few letters and press Enter. A digit runs the match with that number. If you type before the window is ready, letters can get lost; Enter then only selects a row, the footer says **Enter again to run**, and the next Enter runs it.
 
 **Result.** Each action copies its result, opens it in Review, or replaces the selection. Replacing needs a shortcut, because only then is the selection still where it was; from the picker such an action copies.
 
@@ -115,7 +115,7 @@ Undo in the app normally brings the old text back. **Copy last replaced text** i
 
 The most common cases in which clipt9n copies the result instead of replacing the selection:
 
-- in terminals, remote desktops and virtual machines
+- in terminals (on Linux the picker opens instead, see [Install On Linux](#install-on-linux)), remote desktops and virtual machines
 - on Windows and Linux, in editors with a built-in terminal, such as VS Code and the JetBrains editors
 - if the selection contains pictures or tables
 - if the selection is longer than 2,000 characters (`[ui] confirm_size_threshold`). clipt9n then asks before it sends anything.
@@ -330,7 +330,7 @@ The tray icon appears on desktops that show StatusNotifierItem icons, such as
 KDE Plasma, Xfce and Cinnamon. GNOME needs the
 [AppIndicator extension](https://extensions.gnome.org/extension/615/appindicator-support/).
 Without a tray icon, `clipt9n --settings` opens Settings, and History has its
-own shortcut (`Super+Alt+H`).
+own shortcut (`Ctrl+Alt+H`).
 
 Reading and replacing selected text needs an X11 session. On Wayland, the
 selection shortcuts tell you so and leave your clipboard alone; translating the
@@ -339,7 +339,7 @@ clipboard still works.
 In terminals clipt9n never presses `Ctrl+C`. There the selection shortcuts, those
 of your own actions too, open the picker with the text you highlighted last,
 labeled **Last highlighted text**, and nothing is sent before you pick an action.
-`Super+Alt+Y` does the same in other apps while the clipboard holds something
+`Ctrl+Alt+Y` does the same in other apps while the clipboard holds something
 clipt9n can't put back, such as files or LibreOffice content.
 
 A picture on the clipboard is put back as a picture. Of a copy from Chrome or
