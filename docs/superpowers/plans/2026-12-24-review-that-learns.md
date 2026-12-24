@@ -768,7 +768,7 @@ Each step compiles, lints and passes on its own. *Checked* = types needed from c
 | B5 | Glossary suggestions | none |
 | B6 | `earlier` as a slice; the rules of 5.5; `tests/examples_benefit.rs`. **The user runs it** | `ChatRequest.earlier` |
 | B7 | Unless B6 failed: second switch, an `ExampleSource` on the memory, marks | `Translator::run` with its second attempt, `ChatRequest.earlier` |
-| B8 | README, with the figures of 5.7 and the sentence that other services were not measured; CHANGELOG, TESTING.md | none |
+| B8 | README, CHANGELOG, TESTING.md: what is there without sending comes right after B5. With B7 the figures of 5.7 and the sentence that other services were not measured | none |
 
 After B5 the memory can ship without sending.
 
