@@ -731,6 +731,9 @@ fn an_i_that_was_read_as_a_line_is_an_i() {
     assert_eq!(read(question, 1.2), question);
     let menu = "Terms | Privacy | Contact";
     assert_eq!(read(menu, 0.72), menu);
+    // The box of a real one can be hardly higher than a capital.
+    let command = "cat access.log | grep error | sort";
+    assert_eq!(read(command, 0.81), command);
 }
 
 #[test]

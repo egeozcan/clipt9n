@@ -15,6 +15,8 @@ use super::{OcrLine, OcrWord, Quality, Rect};
 const GAP: f64 = 1.5;
 /// Lines of one paragraph are at most this far apart, baseline to baseline.
 const PITCH: f64 = 1.9;
+/// The box of a whole line gives a less exact font size, so a little more counts.
+const PITCH_WHOLE: f64 = 2.0;
 /// The same for telling text set in columns from the rows of a table.
 const TIGHT: f64 = 1.7;
 const TIGHT_WHOLE: f64 = 1.6;
@@ -41,8 +43,9 @@ const WHOLE_LINE_TELLS: usize = 8;
 /// A lone `|` higher than this is the side of a frame. A lower one is a
 /// misread "I".
 const FRAME_SIDE: f64 = 1.4;
-/// Sure to be an "I" if a small letter follows. A real `|` is 1.2 em high.
-const LETTER_I: f64 = 1.0;
+/// An "I" if a small letter follows: capitals are 0.72 em high, a real `|`
+/// 0.8 em or more.
+const LETTER_I: f64 = 0.77;
 /// Rows that one search for a strip looks ahead. A screen has fewer, so this
 /// only keeps absurd inputs from taking quadratic time.
 const MAX_STRIP_ROWS: usize = 300;
@@ -722,6 +725,14 @@ impl Page {
         out
     }
 
+    fn pitch(&self) -> f64 {
+        if self.whole {
+            PITCH_WHOLE
+        } else {
+            PITCH
+        }
+    }
+
     /// The first line of a block whose top is `top` follows a line at `base`.
     fn follows(&self, base: f64, top: f64, pitch: f64) -> bool {
         top + 0.75 * self.em - base <= pitch * self.em
@@ -739,7 +750,7 @@ impl Page {
                     base(&band) - row.base >= 0.8 * row_step && self.starts_cells(&band);
                 if row.columns.len() > 1
                     && left(&band) >= row.columns[1].0 - self.em
-                    && self.follows(row.base, top(&band), PITCH)
+                    && self.follows(row.base, top(&band), self.pitch())
                     && !is_next_row
                 {
                     for piece in &band {
@@ -896,7 +907,7 @@ impl Page {
                     let step = |k: usize| top(&rows[k + 1].pieces) + 0.75 * em - rows[k].base;
                     let usual = median((first..last).map(step).collect()).unwrap_or(0.0);
                     let sides: Vec<&Row> = both.iter().map(|&k| &rows[k]).collect();
-                    let limit = if usual <= PITCH * em && self.is_running_text(&sides, x) {
+                    let limit = if usual <= self.pitch() * em && self.is_running_text(&sides, x) {
                         (tight * em).max(1.1 * usual)
                     } else {
                         tight * em
@@ -1028,7 +1039,7 @@ impl Page {
             let block = &lines[range.clone()];
             if k > 0 {
                 let above = &blocks[k - 1];
-                let near = block[0].base - lines[above.end - 1].base <= PITCH * em;
+                let near = block[0].base - lines[above.end - 1].base <= self.pitch() * em;
                 let single = block.len() == 1 && above.len() == 1;
                 out.push_str(if near || single { "\n" } else { "\n\n" });
             }
@@ -1078,7 +1089,7 @@ impl Page {
         } else {
             SAME_SIZE
         };
-        next.base - line.base <= PITCH * em
+        next.base - line.base <= self.pitch() * em
             && overlap > 0.5 * (line.r - line.l).min(next.r - next.l)
             && em / line.em.min(next.em) < limit
     }

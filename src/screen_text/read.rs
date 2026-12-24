@@ -440,6 +440,11 @@ fn is_garbled(lines: &[OcrLine]) -> bool {
                 && pair[1].is_uppercase()
                 && !letters.get(i + 2).is_some_and(|c| c.is_lowercase())
         });
+        // Nor those at the end of "macOS" and "userID".
+        let capitals = letters.iter().rev().take_while(|c| c.is_ascii_uppercase());
+        let is_name = word.is_ascii() && capitals.count() > 1
+            || ["GmbH", "mbH", "PhD", "BaföG"].contains(&word);
+        let capital = capital && !is_name;
         let scripts = ["en", "ru", "el"];
         let scripts = scripts.iter().filter(|code| letters_of(code, word) > 0);
         total += 1;
@@ -457,7 +462,12 @@ fn is_hardly_japanese(text: &str) -> bool {
             .filter(|&c| letters_of("ja", c.encode_utf8(&mut [0; 4])) > 0)
     };
     let hiragana = letters().filter(|c| matches!(c, '\u{3040}'..='\u{309F}'));
-    letters().count() >= 20 && 5 * hiragana.count() < letters().count()
+    // A menu has hardly any, but words of the other syllables. One or two of
+    // them alone are often a misread sign.
+    let katakana = |c: char| matches!(c, '\u{30A1}'..='\u{30FA}' | '\u{30FC}');
+    let words = text.split(|c| !katakana(c)).map(|w| w.chars().count());
+    let katakana: usize = words.filter(|&n| n > 2).sum();
+    letters().count() >= 20 && 5 * (hiragana.count() + katakana) < letters().count()
 }
 
 /// The readable words with letters.

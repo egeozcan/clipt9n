@@ -6848,6 +6848,54 @@ B 514 158 1014 203 blelstees
 G 774 152 896 221 Licht
 G 918 152 1017 221 aus:
 unread 0
+=== footer@1
+look Normal en de tr ja
+line
+G 8 8.5 44.5 19.5 About
+G 49 11 63 19.5 us
+G 68 9 70 22 |
+G 75 9 123 19.5 Contact
+G 128 8.5 129.5 22 |
+G 135 9 184 19.5 Careers
+G 189 8.5 191 22 |
+G 196 9 233 19.5 Terms
+G 238 9 249 19.5 of
+G 254 11 275 19.5 use
+line
+G 8 32.5 73 46 Weekdays
+G 77.5 33 107.5 43.5 8-18
+G 113 32.5 115 46 |
+G 120 32.5 175 46 Saturday
+G 180 33 210 43.5 9-13
+G 215.5 32.5 217 46 |
+G 222.5 33 262 43.5 closed
+G 267 35 281.5 43.5 on
+G 286.5 33 333 46 Sunday
+unread 0
+=== footer@2
+look Normal en de tr ja
+line
+G 16 17 89 37 About
+G 99 22 125 37 us
+G 137 17 139 43 |
+G 151 17 246 37 Contact
+G 256 17 259 43 |
+G 270 17 367 37 Careers
+G 378 17 381 43 |
+G 391 18 466 37 Terms
+G 476 17 498 37 of
+G 508 22 550 37 use
+line
+G 16 65 145 91 Weekdays
+G 155 65 215 85 8-18
+G 226 65 229 91 |
+G 241 65 351 91 Saturday
+G 360 65 420 85 9-13
+G 431 65 434 91 |
+G 445 65 523 85 closed
+G 534 70 562 85 on
+G 573 65 667 91 Sunday
+unread 0
 === form@1
 look Normal en de tr ja
 line
@@ -11171,6 +11219,68 @@ G 971 243 1020 263 stays
 G 1028 240 1090 257 closed
 G 1098 239 1126 257 for
 G 1133 240 1205 262 repairs.
+unread 0
+=== pipe@1
+look Normal en de tr ja
+line
+G 9 9.5 30.5 19.5 cat
+G 40 9 116 21.5 access.log
+G 128 8 130 20.5 |
+G 141.5 11.5 171 21.5 grep
+G 180.5 11.5 218 19.5 error
+G 229.5 8 231 20.5 |
+G 243 9.5 272.5 19 sort
+G 284 8 286 20.5 |
+G 297.5 9 327 21 unig
+G 337 11.5 350 19.5 -c
+line
+D 8.5 30 22.5 40 ls
+G 33 30 46.5 40 -1
+G 56 29 100.5 42 notes/
+G 112.5 29 114 41.5 |
+G 125 32.5 139.5 40.5 we
+G 150 30 163.5 40 -1
+line
+G 9 53.5 22.5 63.5 ps
+G 32 53.5 54 61.5 aux
+G 65.5 50 67 62.5 |
+G 79 53.5 108.5 63.5 grep
+G 118 51 155.5 63.5 ferry
+G 167 50 169 62.5 |
+G 180.5 51.5 210 61.5 head
+G 220 53.5 233.5 61 -n
+G 243 51 249 61.5 5
+unread 0
+=== pipe@2
+look Normal en de tr ja
+line
+G 18 20 61 38 cat
+G 80 19 232 43 access.log
+G 257 16 259 41 |
+G 283 23 341 43 grep
+G 361 23 435 38 error
+G 459 16 462 41 |
+G 486 20 544 38 sort
+G 569 16 571 41 |
+G 596 18 653 43 uniq
+G 675 23 700 38 -c
+line
+G 17 61 45 80 ts
+G 66 61 93 80 -t
+G 112 58 201 83 notes/
+G 225 58 228 83 |
+G 251 65 279 80 wc
+G 300 61 327 80 -1
+line
+G 18 106 45 126 ps
+G 64 106 108 121 aux
+G 132 99 134 124 |
+G 159 106 217 126 grep
+G 236 102 311 126 ferry
+G 335 99 337 124 |
+G 362 102 419 121 head
+G 441 106 466 121 -n
+G 486 102 497 121 5
 unread 0
 === pl@1
 look Normal en de tr ja

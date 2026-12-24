@@ -279,6 +279,9 @@ Help by phone at night
 === film
 Wenn der Regen aufhört, gehen wir los.
 Bis dahin bleibt das Licht aus.
+=== footer
+About us | Contact | Careers | Terms of use
+Weekdays 8–18 | Saturday 9–13 | closed on Sunday
 === form
 Create account
 Full name
@@ -495,6 +498,10 @@ The river had been rising since the early hours, and by noon the lower meadow wa
 Nobody expected the rain to last for a whole week. The mayor asked residents to avoid the valley road until further notice.
 In the evening the sky finally cleared. Engineers inspected the dam and found no damage, although one of the pumps had stopped working during the night.
 Schools will open again on Monday. Buses follow the normal timetable, but the ferry stays closed for repairs.
+=== pipe
+cat access.log | grep error | sort | uniq -c
+ls -l notes/ | wc -l
+ps aux | grep ferry | head -n 5
 === pl
 Twoje zamówienie zostało wysłane. Dostawa potrwa od trzech do pięciu dni. Jeśli paczka nie dotrze na czas, napisz do nas.
 === plans

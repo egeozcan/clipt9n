@@ -735,6 +735,12 @@ Help by phone at night
 [doubtful]
 Wenn der Regen amincr, gehen wir los;
 Bis eahin blelstees Licht aus:
+=== footer@1
+[]
+About us | Contact | Careers | Terms of use Weekdays 8-18 | Saturday 9-13 | closed on Sunday
+=== footer@2
+[]
+About us | Contact | Careers | Terms of use Weekdays 8-18 | Saturday 9-13 | closed on Sunday
 === form@1
 []
 Create account
@@ -1196,6 +1202,16 @@ Flood waters recede after a week of heavy rain
 The river had been rising since the early hours, and by noon the lower meadow was under water. Farmers moved their animals to higher ground while volunteers filled sandbags near the old bridge.
 Nobody expected the rain to last for a whole week. The mayor asked residents to avoid the valley road until further notice.
 In the evening the sky finally cleared. Engineers inspected the dam and found no damage, although one of the pumps had stopped working during the night. Schools will open again on Monday. Buses follow the normal timetable, but the ferry stays closed for repairs.
+=== pipe@1
+[]
+cat access.log | grep error | sort | unig -c
+ls -1 notes/ | we -1
+ps aux | grep ferry | head -n 5
+=== pipe@2
+[]
+cat access.log | grep error | sort | uniq -c
+ts -t notes/ | wc -1
+ps aux | grep ferry | head -n 5
 === pl@1
 [pl is not installed]
 Twoje zamöwienie zostato wystane. Dostawa potrwa od trzech do pieciu dni. Jesli paczka nie dotrze na czas, napisz do nas.

@@ -1,11 +1,12 @@
 # Pages for reading text from the screen
 
-`pages/` holds 94 small pages: dialogs, chats, tables, articles, menus, settings and the like, in English, German,
+`pages/` holds 96 small pages: dialogs, chats, tables, articles, menus, settings and the like, in English, German,
 Turkish, Japanese and a few languages that the recording computer can't read. 25 of them were made to be hard: lists
 with an icon in front of every line, columns with generous lines, tables with empty cells or single digits, schedules, a
-log. All were written by hand for clipt9n by Claude in December 2026. All text is invented and nothing was copied from a
-source. They have the licence of the repository. A page names its font and contains none: Liberation, DejaVu, Inter,
-Carlito, Caladea, JetBrains Mono, Nimbus Sans, C059 and Noto Sans CJK.
+log. Two hold a `|` between words and in a shell command. All were written by hand for clipt9n by Claude in December
+2026. All text is invented and nothing was copied from a source. They have the licence of the repository. A page names
+its font and contains none: Liberation, DejaVu, Inter, Carlito, Caladea, JetBrains Mono, Nimbus Sans, C059 and Noto Sans
+CJK.
 
 | Folder | What |
 |---|---|

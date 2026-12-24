@@ -388,7 +388,7 @@ fn every_page_is_recorded_at_both_scales() {
         .map(|path| path.file_stem().unwrap().to_string_lossy().into_owned())
         .collect();
     pages.sort();
-    assert_eq!(pages.len(), 94);
+    assert_eq!(pages.len(), 96);
     let mut described: Vec<String> = truth().into_keys().collect();
     described.sort();
     assert_eq!(described, pages);

@@ -249,7 +249,7 @@ One line in warning colour may appear under the preview:
 |---|---|
 | Linux, Windows: the text has 40 letters or more (10 for a language of the user), its language was detected, and the list of installed languages was checked and lacks it | `German isn't installed for text recognition, so some letters may be wrong.` |
 | macOS: the same, with the list Vision reports | `This macOS version can't read Turkish. Words may be wrong or missing.` Nothing is added to it. |
-| else: ≥ 10 % of the characters are doubtful, or one word in eight (at least two) has a capital inside or letters of two scripts, as when an engine doesn't know the script; on Windows without Chinese also: 20 or more Japanese characters with under a fifth hiragana, which is Korean or Chinese read as Japanese | `Some words were hard to read. Check them before you send.` |
+| else: ≥ 10 % of the characters are doubtful, or one word in eight (at least two) has a capital inside or letters of two scripts, as when an engine doesn't know the script (`macOS`, `userID` and `GmbH` don't count); on Windows without Chinese also: 20 or more Japanese characters with under a fifth hiragana or katakana words, which is Korean or Chinese read as Japanese | `Some words were hard to read. Check them before you send.` |
 | after all looks, letters are still uncovered | `Some text may be missing.` (alone, or after one of the lines above) |
 
 ### 3.3 When it doesn't work
@@ -598,7 +598,8 @@ is the median.
 
 **Boxes that hold a whole line** (Vision) say less. Measured on macOS 15 with all 69 pages at both scales: their height is
 usually 1.2 em, but between 0.9 and 1.6 for one font (a tenth of the lines lie outside). They are too high by the same above and below, so
-the baseline is 0.28 em under their middle (nine in ten within 0.13 em). The size comes from the width divided by the usual widths of
+the baseline is 0.28 em under their middle (nine in ten within 0.13 em). Lines up to 2.0 em apart belong together there, not
+1.9: that kept the paragraphs of three long articles whole and made none of 275 recorded pictures worse. The size comes from the width divided by the usual widths of
 the characters, which is right to about a tenth from eight characters on; for shorter lines from the middle one of width,
 height and page. A line's sides are 0.4 em further in. Two lines count as the same size up to 1.2, and columns follow within
 1.6 em. Vision ends a line at every gap of 1.3 em, so nothing is lost by not knowing the words inside.
@@ -606,7 +607,8 @@ height and page. A line's sides are 0.4 em further in. Two lines count as the sa
 1. **Clean:** drop `Bad` words without a letter or digit. This removes icons read as symbols. At the very start and end of the text
    drop a lone `|` whose box is higher than 1.4 em: the side of a button (measured 1.5–2.5 em). A lower one stays, because
    Tesseract reads "I" as `|` ("| told you not to open that door"; 0.6–0.7 em, with a bad box up to 1.3) and the word would be
-   lost. Under 1.0 em and before a small letter it becomes "I". Drop also a word of two or more characters that is more than twice as high as wide and as the font: icons or numbers
+   lost. Under 0.77 em and before a small letter it becomes "I":
+   capitals are 0.72 em high, and the 180 real separators and pipes of 68 pictures 0.81 em or more. Drop also a word of two or more characters that is more than twice as high as wide and as the font: icons or numbers
    below each other. What it says is never right, and its box would join all the rows beside it.
 2. **Pieces and rows:** cut lines at gaps over 1.5 em. Pieces that share a height form a row. A row that leaves the first column
    empty and follows closely continues the row above (wrapped cells), unless it is (almost, boxes are uneven) as far away as the rows are from each other
@@ -686,7 +688,8 @@ There is no language setting, threshold, tool path or engine option: each would 
   packs; all optional, only for this feature.
 - README: a section *Translate from the screen* (use, the sentences on privacy from §4, languages per OS, install table), the
   macOS permission next to Accessibility, `[screen]` with the other keys of actions.toml, the limits of §1, and: `It can miss
-  text without saying so, for example highlighted words inside a paragraph. Compare before you send something important. On
+  text without saying so, for example highlighted words inside a paragraph, struck-through prices and very small speech
+  bubbles. Boxes side by side are read row by row, so select one of them. Compare before you send something important. On
   Windows there is no note about words that were hard to read, because Windows doesn't tell how sure it is.` And: `Japanese
   and Chinese are only read in lines from left to right.`
 
@@ -736,7 +739,8 @@ There is no language setting, threshold, tool path or engine option: each would 
     second Korean page → `ko_mail`.
 
   25 more pages come from the review of the result, which looked for weak points: icon lists, columns with generous lines,
-  tables with empty first cells or single digits, schedules, a log, hyphens in an address.
+  tables with empty first cells or single digits, schedules, a log, hyphens in an address. Two more hold `|` as a separator
+  and as a shell pipe.
 
   In the repo: the HTML, Tesseract's word boxes for every look at 1x and 2x (one line per word, about 290 KB in all) and the
   expected text, checked by eye, each in one file with a heading per picture. How many letters were missed is recorded too, so
@@ -874,8 +878,8 @@ use the new form. `blur_action(Showing)` for a clipboard text stays `Dismiss`.
 | macOS: holding Control while releasing sends the picture to the clipboard | behaviour of the system tool; seen as cancelled; README note |
 | The Windows overlay was never run by the author on real Windows | CI drives it with real messages; keyboard, right click and a time limit all close it; `unsafe` only in two functions; release notes say it |
 | Vision and Windows boxes differ from Tesseract's, on which the layout was measured | both were recorded for all pages on GitHub's computers and the rules adapted to them (§5.8); some of these recordings are fixtures; distances are relative to the font size; breaks are kept when in doubt; text is visible and editable |
-| Highlighted words inside a paragraph, subtitles over video and a two-letter word on its own can be missed or garbled **without** a note | stated in README (§7); the text is shown first; for selected text there is the selection shortcut |
-| Reading order in a code editor with a file tree, a board of cards or a calendar | words are there but mixed; visible in the preview; drag over one part instead |
+| Highlighted words inside a paragraph, struck-through prices, subtitles over video and a two-letter word on its own can be missed or garbled **without** a note | stated in README (§7); the text is shown first; for selected text there is the selection shortcut |
+| Reading order in a code editor with a file tree, boxes or cards side by side or a calendar | words are there but mixed, row by row; visible in the preview; drag over one part instead |
 | **Windows** reports no confidence: junk from a picture or from a script that isn't installed comes without a note there | stated in README (§7); the preview shows it before anything is sent |
 | A forgotten screen text in the background appears when something else was wanted | only the picker shortcut and tray › Translate clipboard bring it back, and only while the clipboard is the same; all other shortcuts pass it by. An **edited** text does come to the front of every shortcut until it is sent or closed with Esc: that is the price for not losing what was typed |
 | HDR or protected windows are pale or black in the picture | `No text found` with Try again |

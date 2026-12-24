@@ -162,6 +162,8 @@ fn letters_of_no_language_are_doubtful() {
     ));
     assert!(!doubtful("Open the PDFs on macOS with the app you like"));
     assert!(!doubtful("Das Wort Книга heißt Buch, βιβλίο auch"));
+    assert!(!doubtful("Lindenhof GmbH und Seeblick GmbH"));
+    assert!(!doubtful("For macOS, iOS and tvOS, enter your userID"));
 }
 
 #[test]
@@ -639,6 +641,8 @@ fn what_is_hardly_japanese_is_doubtful() {
     assert!(doubtful("ja", false, korean));
     assert!(doubtful("ja", false, chinese));
     assert!(!doubtful("ja", false, japanese));
+    let menu = "ファイル 編集 表示 履歴 ブックマーク ツール ウィンドウ ヘルプ 設定 印刷";
+    assert!(!doubtful("ja", false, menu));
     assert!(
         !doubtful("ja", false, "東京都千代田区丸の内"),
         "too short to say"
