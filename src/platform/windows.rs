@@ -266,7 +266,7 @@ fn control_kind(class: &str) -> ControlKind {
     };
     if own == "edit" {
         ControlKind::Edit(edit_text::LineBreaks::TwoUnits)
-    } else if own.starts_with("richedit") {
+    } else if own.contains("richedit") || own == "richtextwndclass" {
         ControlKind::Edit(edit_text::LineBreaks::OneUnit)
     } else if own.starts_with("chrome_") || own == "mozillawindowclass" {
         ControlKind::Browser
@@ -1120,6 +1120,9 @@ mod tests {
                 "WindowsForms10.RichEdit20W.app.0.1",
                 ControlKind::Edit(OneUnit),
             ),
+            // Delphi, Visual Basic 6.
+            ("TRichEdit", ControlKind::Edit(OneUnit)),
+            ("RichTextWndclass", ControlKind::Edit(OneUnit)),
             ("Chrome_RenderWidgetHostHWND", ControlKind::Browser),
             ("Chrome_WidgetWin_1", ControlKind::Browser),
             ("MozillaWindowClass", ControlKind::Browser),

@@ -86,7 +86,8 @@ jobs:
         env:
           CLIPT9N_DESKTOP_TESTS: "1"
         # Without the Accessibility permission the test does nothing but say
-        # so. On this runner a test process has it.
+        # so. GitHub's image grants it to the shell. If this step fails with
+        # "TEXTEDIT: SKIPPED", the image has changed, not clipt9n.
         run: |
           cargo test --locked --all-features --lib -- \
             --nocapture platform::macos::textedit 2>&1 | tee textedit.log
@@ -146,7 +147,7 @@ jobs:
       - name: no desktop test was skipped
         shell: bash
         run: |
-          grep -o "WINDOWS: \(RAN\|SKIPPED\).*" test.log
+          grep -o "WINDOWS: \(RAN\|SKIPPED\|the clipboard\).*" test.log
           if grep -q "WINDOWS: SKIPPED" test.log; then exit 1; fi
           for what in "the keystrokes" "the console" "the control's id" "UI Automation"; do
             grep -q "WINDOWS: RAN $what" test.log || { echo "didn't run: $what"; exit 1; }

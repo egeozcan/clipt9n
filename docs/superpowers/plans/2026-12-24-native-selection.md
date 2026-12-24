@@ -204,6 +204,7 @@ fn snapshot_rich_clipboard(&self) -> Option<(RichClipboard, Option<i64>)>;      
 fn restore_rich_clipboard(&self, saved: &RichClipboard) -> Result<(), TranslateError>;
 fn keys_released(&self) -> bool;                                                    // true
 fn note_stuck_keys(&self);                                                          // nothing; X11, once at start (§5.8)
+fn note_released_keys(&self);                                                       // nothing; X11: a key that is up isn't stuck (§5.8)
 fn send_chord(&self, chord: Chord, expected: Option<&DestinationIdentity>) -> Result<ChordResult, TranslateError>;
 ```
 
@@ -303,7 +304,8 @@ trait DesktopIo {
   For a shortcut on the bare keys, or a modifier pressed in the last moment (Windows), `own_keys.rs` marks the time from the
   keystroke to 300 ms after it, and to 300 ms after the end of the capture, check or paste that sent it: on Windows and macOS the
   shortcuts are reported on the main thread, which is busy until then. The hotkey handler in `main.rs` drops what is reported then
-  for a shortcut on the C or V key. Any other one is the user's. (With two Latin layouts that have C in different places, such as US
+  for a shortcut on the C or V key. Any other one is the user's. A paste that isn't sent after all doesn't end the time of the
+  copy before it. (With two Latin layouts that have C in different places, such as US
   and Dvorak on X11, a shortcut on the other key isn't recognised as ours.)
 - `capture_with(open_clipboard, platform, purpose, mode, delay)` is the tree in §5.4. It waits for the keys, then takes the
   identity, and only then asks what the app is and what is selected. The keystroke goes to that identity or to nobody, so an app that gets the
@@ -407,11 +409,14 @@ check_selection
 ```
 
 - **An empty result is a failed request**, for every action (`EmptyReply`, as in checked translations). `""` or a bare
-  `Translation:` leaves nothing after the clean-up, and written in place it would delete the selection.
+  `Translation:` leaves nothing after the clean-up (nor does a reply of characters that show nothing, such as U+200B), and written in place it would delete the selection.
 - **White space around the selection stays.** The provider's reply is trimmed, so in place of a whole line it would be joined with
   the next one. What is written in place or pasted gets the source's leading and trailing white space, and CRLF line breaks if the
-  source has any. If the copy came with HTML, at most one line break stays at the end: apps add an empty line after a paragraph,
-  which would come back as an empty paragraph. History, Review, held work
+  source has any. If the copy's HTML has paragraphs (`p`, headings, `blockquote`; `has_paragraphs`), at most one line break stays at
+  the end: apps write an empty line after a paragraph, which would come back as an empty paragraph. Without
+  them (VS Code, Monaco, Gmail) the user has selected the empty line, and it stays. At the start nothing is changed: from the end
+  of one paragraph to the end of the next, Chromium copies one line break and pastes it as an extra empty paragraph, but without it
+  the two would be joined. History, Review, held work
   and a result that is only copied stay trimmed. After a paste the clipboard keeps the text as it was pasted, because the app may
   still be about to read it; if nothing was pasted after all, it gets the trimmed one.
 - Of web content, the captured text is what the system says is selected, not the copy: a browser may add a line break to it.
@@ -501,7 +506,9 @@ check_selection
   without HTML is `Unreadable` if the RTF has `\pict`, `\object` or `\trowd`.
 - **Tables and links in a `RichEdit`.** `RichEdit20W` (Windows Forms) shows a table as text with tabs. So a selection with a tab
   counts as `web` too, unless the control holds plain text only (`EM_GETTEXTMODE`). `RICHEDIT50W` has a link's hidden address in its
-  text (`HYPERLINK "…"` before the words); such a selection is read by copying.
+  text (`HYPERLINK "…"` before the words); such a selection is read by copying. Other hidden text isn't recognised (§11).
+- Class names with `richedit` anywhere (Delphi's `TRichEdit`) and `RichTextWndclass` (Visual Basic 6) count as `RichEdit`. UIA
+  reports neither pictures nor tables for these.
 - **UIA has no "replace the selection" call.** `ValuePattern.SetValue` replaces the whole field and drops undo, so it is not
   used. `EditControl` implements `TextControl` with `EM_REPLACESEL` (undo flag set); not for `ES_READONLY`, nor for texts
   over 1 M characters. A result with several lines for a control that takes one → `NativeWrite::Refused(OneLine)`: a paste would
@@ -547,7 +554,8 @@ check_selection
 - `keys_released`: `QueryKeymap` shows no key down, because the grab of a hotkey ends only when its own key goes up. A key that
   was already reported down when the app started (a stuck key) is ignored until it comes up once. The same goes for
   a key that was down at the end of one wait and through all of the next one (`held_keys_are_stuck`): the first try says that a key
-  is pressed, the second one works. Modifiers never count as
+  is pressed, the second one works. Between the waits, `note_released_keys` looks at the keys after each capture and when the
+  shortcut's release is reported. Otherwise a letter that is held too long twice would count as stuck. Modifiers never count as
   stuck: clipt9n may have been started by a shortcut.
 - `Shift`, `Ctrl`, `Alt` or `Super` latched or locked by sticky keys would change the shortcut as if they were held, so
   they count as held (`KeysHeld`). `Caps Lock` and `Num Lock` don't.
@@ -844,6 +852,7 @@ If a row fails: repeat it with `--selection=copy` and send the two log lines (§
 | Same text selected in a second field of the same window | Accepted: identical selected text is replaced, one undo |
 | `Ctrl+C` in a terminal inside another app | Known editors are never copied from twice (§5.4). Remainder: a web terminal in a browser tab, a terminal pane in an app that isn't on the list. There, moving into the terminal while a replacement runs can interrupt a command. README note |
 | A native app shows no sign of a picture or table in its text (TextEdit tables; on Windows, apps that don't report embedded objects) | Undo works in both. The original text: §4, with a hidden tray icon only History |
+| Hidden text in a `RichEdit` (`\v` in RTF), other than a link's address: `WM_GETTEXT` returns it like the rest, so it is sent and replaced with the selection | Accepted: rare, and undo restores it. The way out would be to always copy from a `RichEdit` with formatted text, which costs its clipboard-free reading |
 | An X11 server grab that hangs would freeze the desktop | Held 5.5 ms at most in the test; guard, own connection, nothing else called inside it (§5.8) |
 | The layout switch for one keystroke makes a layout indicator flicker | Only if the active layout has no `c`/`v`; restored in the same grab |
 | Layouts set only on the physical keyboard: the user is back on the first one after a keystroke | As with `xdotool` today; `setxkbmap` at login avoids it, README line |

@@ -88,9 +88,11 @@ impl EditText {
 }
 
 /// Whether a `RichEdit`'s text has the address of a link in it, which the
-/// control doesn't show: `HYPERLINK "https://x.example"` before its words.
+/// control doesn't show: `HYPERLINK "https://x.example"` before its words,
+/// or `HYPERLINK \l "chapter"` within the document. If the user wrote that
+/// word, it only costs a copy.
 pub(super) fn has_hidden_address(text: &str) -> bool {
-    text.contains("HYPERLINK \"")
+    text.contains("HYPERLINK ")
 }
 
 /// Edit controls want CR LF, whatever a text has.
@@ -200,9 +202,12 @@ mod tests {
 
     #[test]
     fn only_the_code_of_a_link_hides_an_address() {
-        assert!(has_hidden_address(
-            r#"a HYPERLINK "https://x.example"link b"#
-        ));
+        for text in [
+            r#"a HYPERLINK "https://x.example"link b"#,
+            r#"HYPERLINK \l "_Toc1"1. Morgen"#,
+        ] {
+            assert!(has_hidden_address(text), "{text}");
+        }
         for text in ["", "a hyperlink", "HYPERLINK", "https://x.example"] {
             assert!(!has_hidden_address(text), "{text}");
         }
