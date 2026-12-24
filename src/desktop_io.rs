@@ -1439,7 +1439,7 @@ fn finish_attributed_capture<C: DesktopClipboard, P: Platform + ?Sized>(
 
 /// Send the paste keystroke, if `target` still has the focus and no key is
 /// held. No waiting here: the selection was checked a moment ago.
-pub(crate) fn paste_if_target_current_with<P: Platform + ?Sized>(
+fn paste_if_target_current_with<P: Platform + ?Sized>(
     platform: &P,
     target: &DesktopTarget,
 ) -> Result<PasteDisposition, TranslateError> {

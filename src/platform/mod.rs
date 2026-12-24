@@ -504,8 +504,8 @@ pub trait Platform {
     /// it picks the display there (monitor rectangles don't overlap) and
     /// converts its physical work area with the *window's* scale, not the
     /// display's (`monitors::work_area_containing`).
-    /// `None` where the system names none (Linux); callers then take the
-    /// whole display. macOS reports one global point space for every screen.
+    /// `None` where unsupported (Linux); callers then leave placement
+    /// unchanged. macOS reports one global point space for every screen.
     fn work_area_at(&self, _point: egui::Pos2, _window_scale: f32) -> Option<egui::Rect> {
         None
     }
@@ -560,7 +560,8 @@ pub use linux::LinuxPlatform as ActivePlatform;
 #[cfg(target_os = "linux")]
 mod x11;
 
-pub(crate) mod monitors;
+#[cfg(any(target_os = "windows", test))]
+mod monitors;
 #[cfg(any(target_os = "windows", test))]
 mod windows;
 #[cfg(target_os = "windows")]

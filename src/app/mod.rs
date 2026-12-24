@@ -3,14 +3,11 @@
 //! prompt-window state machine. All UI is paint-only (`src/ui/prompt.rs`);
 //! input handling lives in the sub-modules.
 
-mod action_hotkeys;
 #[cfg(test)]
 mod action_key_tests;
 mod action_list;
 #[cfg(test)]
 mod action_settings_tests;
-#[cfg(test)]
-mod action_shortcut_tests;
 #[cfg(test)]
 mod action_tests;
 pub(crate) mod atomic;
@@ -23,7 +20,6 @@ mod golden_tests;
 mod held;
 mod history;
 mod keys;
-mod late_focus;
 mod prompt;
 mod providers;
 mod pure;
@@ -43,12 +39,12 @@ use std::sync::mpsc;
 use crossbeam_channel::Receiver as CrossbeamReceiver;
 use eframe::CreationContext;
 use egui::ViewportCommand;
+use global_hotkey::GlobalHotKeyEvent;
 use tokio::runtime::Runtime;
 
 use crate::config::Config;
 use crate::desktop_io::{DesktopIo, DesktopTarget, SystemDesktopIo};
 use crate::error::TranslateError;
-use crate::hotkeys::HotkeyEvent;
 use crate::llm::LlmProvider;
 use crate::platform::Platform;
 use crate::secrets::Secrets;
@@ -298,9 +294,7 @@ pub struct ClipApp {
     glossary_malformed: std::sync::atomic::AtomicBool,
 
     runtime: Runtime,
-    hotkey_rx: CrossbeamReceiver<HotkeyEvent>,
-    /// Taken from `hotkey_rx`, to be handled before what is still in it.
-    hotkey_backlog: std::collections::VecDeque<HotkeyEvent>,
+    hotkey_rx: CrossbeamReceiver<GlobalHotKeyEvent>,
     result_tx: mpsc::Sender<translation::TranslationOutcome>,
     result_rx: mpsc::Receiver<translation::TranslationOutcome>,
 
@@ -413,6 +407,9 @@ pub struct ClipApp {
     last_translation_at: Option<std::time::Instant>,
     /// Bumped per size confirmation; salts its preview scroll state.
     size_confirm_seq: u64,
+    /// The size confirmation (its `size_confirm_seq`) that the Replace
+    /// shortcut opened: it says that the selection stays as it is.
+    replace_confirm: Option<u64>,
 
     /// Whether the user has reduced motion enabled at OS level. Queried
     /// once at construction; the translating overlay reads this to decide
@@ -463,12 +460,6 @@ pub struct ClipApp {
     /// Last transient window size requested (`app/window.rs`), before
     /// work-area clamping; `None` after an editor sized the window.
     last_sent_size: Option<egui::Vec2>,
-
-    /// The displays, where the system names no work area (Linux).
-    displays: Vec<crate::platform::monitors::MonitorRects>,
-
-    /// Set after the window was sized, until its place is certain.
-    settling: Option<window::Settling>,
 
     /// Window chrome last applied (`app/window.rs`): native editor window
     /// or chromeless transient. `None` = as built in `main.rs`.
@@ -528,8 +519,6 @@ pub struct ClipApp {
     /// The hotkeys registered at startup — what is live until relaunch,
     /// whatever later Settings saves put in `cfg` (restart notices).
     startup_hotkeys: crate::config::HotkeyConfig,
-    /// The shortcuts of the actions. These follow the list at once.
-    action_hotkeys: action_hotkeys::ActionHotkeys,
 }
 
 impl ClipApp {
@@ -547,7 +536,7 @@ impl ClipApp {
         secrets: Box<dyn Secrets>,
         cfg_path: PathBuf,
         state_path: PathBuf,
-        hotkey_rx: CrossbeamReceiver<HotkeyEvent>,
+        hotkey_rx: CrossbeamReceiver<GlobalHotKeyEvent>,
         prompt_hotkey_id: Option<u32>,
         history_hotkey_id: Option<u32>,
         selection_hotkey_id: Option<u32>,
@@ -597,7 +586,6 @@ impl ClipApp {
             glossary_malformed: std::sync::atomic::AtomicBool::new(false),
             runtime,
             hotkey_rx,
-            hotkey_backlog: Default::default(),
             result_tx,
             result_rx,
             desktop_io,
@@ -628,6 +616,7 @@ impl ClipApp {
             dispatch_gen: 0,
             last_translation_at: None,
             size_confirm_seq: 0,
+            replace_confirm: None,
             reduced_motion,
             pending_preview: false,
             previous_app_pid: None,
@@ -637,8 +626,6 @@ impl ClipApp {
             last_sent_visible: None,
             last_sent_on_top: Some(true),
             last_sent_size: None,
-            displays: Vec::new(),
-            settling: None,
             last_chrome: None,
             frame_insets: None,
             fullscreen_exit_at: None,
@@ -657,7 +644,6 @@ impl ClipApp {
             history_pending_delete: None,
             history_failed_delete: None,
             startup_hotkeys: cfg_hotkeys,
-            action_hotkeys: Default::default(),
         }
     }
 
@@ -673,7 +659,6 @@ impl ClipApp {
     /// `raw_input_hook` body: arm/disarm, then route window commands.
     pub(crate) fn preprocess_input(&mut self, raw_input: &mut egui::RawInput) {
         self.input_view = Some(self.app_state.label());
-        self.drain_hotkey_releases();
         self.key_arming.filter(&mut raw_input.events);
         if self.app_state.has_modal() {
             keys::strip_window_shortcuts(&mut raw_input.events);
@@ -707,7 +692,6 @@ impl ClipApp {
         if visible {
             // Size first, so the window never appears at a stale size.
             self.apply_window_size(ctx);
-            self.settle_again();
         }
         self.last_sent_visible = Some(visible);
         ctx.send_viewport_cmd(ViewportCommand::Visible(visible));
@@ -751,9 +735,6 @@ impl ClipApp {
                 return;
             }
         };
-        if self.moved_under_picker(&run) {
-            return;
-        }
         if run.output == crate::actions::Output::Review {
             self.pending_preview = true;
         }
@@ -774,9 +755,21 @@ impl ClipApp {
                 self.dispatch_translate(ctx, &run, request);
             }
             pure::Intent::EnterCustom => {
-                // Checkbox value, or on when Shift was held.
-                let review = std::mem::take(&mut self.pending_preview);
-                self.enter_custom(run, review);
+                self.app_state = AppState::EnteringCustom {
+                    model: prompt_custom::CustomPromptModel {
+                        clipboard_text: self.prompt_model.clipboard_text.clone(),
+                        instruction: String::new(),
+                        focus_textarea_next_frame: true,
+                        // Checkbox value, or on when Shift was held.
+                        review: std::mem::take(&mut self.pending_preview),
+                        destination: held::origin_of(&run.cfg),
+                        notice: None,
+                        // A new entry: nothing from an earlier one is
+                        // recalled, not even through Undo.
+                        session: Default::default(),
+                        run: Some(Box::new(run)),
+                    },
+                };
                 tracing::info!(position, "entering custom prompt mode");
             }
         }
@@ -920,9 +913,7 @@ impl eframe::App for ClipApp {
     /// that must react while the app sits in the tray (hotkeys, tray menu,
     /// translation outcomes, the window-visibility switch itself) lives
     /// here rather than in `ui`.
-    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
-        // First: everything below may show or size the window.
-        self.note_displays(frame);
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         if self.cfg.ui.theme != self.applied_theme {
             theme::install_with(ctx, theme::ThemePref::from_config(&self.cfg.ui.theme));
             self.applied_theme = self.cfg.ui.theme.clone();
@@ -944,7 +935,6 @@ impl eframe::App for ClipApp {
         self.handle_focus_change(ctx);
         self.drain_channels(ctx);
         self.drain_tray_events(ctx);
-        self.register_some_hotkeys(ctx);
         self.forget_previous_app_if_replaced();
         // Refresh even when the window remains hidden. Tray actions (notably
         // glossary reload) must update their status in this same cycle.

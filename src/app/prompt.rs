@@ -52,9 +52,9 @@ impl super::ClipApp {
     }
 
     pub(super) fn show_window_from_selection(&mut self, ctx: &egui::Context) {
+        let copy_delay = Duration::from_millis(self.cfg.hotkey.selection.copy_delay_ms);
         self.prompt_model.notice = None;
         self.prompt_model.clipboard_offer = false;
-        let copy_delay = Duration::from_millis(self.cfg.hotkey.selection.copy_delay_ms);
         match self
             .desktop_io
             .capture_selection(CapturePurpose::Picker, copy_delay)
@@ -158,20 +158,21 @@ impl super::ClipApp {
                             overlay_label,
                         },
                     )) => {
-                        // The capture restored the previous clipboard:
-                        // mark *that*, so a copy made while the request
-                        // runs is never overwritten (or pasted over).
-                        let mark = self.capture_clipboard_mark();
                         let request = Request {
                             action,
                             action_label,
                             overlay_label,
                         };
-                        let job = Job {
-                            replaces: true,
-                            ..Job::new(run, request, snapshot.selected_text, mark)
-                        };
-                        self.send_selection(ctx, job, snapshot.target);
+                        if pure::requires_size_confirm(&snapshot.selected_text, &self.cfg) {
+                            self.confirm_large_replacement(ctx, snapshot, run, request);
+                            return;
+                        }
+                        // The capture restored the previous clipboard:
+                        // mark *that*, so a copy made while the request
+                        // runs is never overwritten (or pasted over).
+                        let mark = self.capture_clipboard_mark();
+                        let job = Job::new(run, request, snapshot.selected_text, mark);
+                        self.start_translation_inline(ctx, job, snapshot.target);
                     }
                     _ => {
                         tracing::warn!(
@@ -330,19 +331,7 @@ impl super::ClipApp {
             Command::Picker(key) => Some(key),
             Command::History(_) => None,
         });
-        // With letters missing, the first match may not be what was meant.
-        self.picker_search.enter_selects = self.key_arming.late_focus.letters_may_be_missing();
-        let key = match key {
-            Some(PickerKey::RunFirst { .. }) if self.picker_search.enter_selects => {
-                self.key_arming.late_focus.settled();
-                // This Enter, still held, doesn't run the row either.
-                let _ = self.execute(ctx);
-                Some(PickerKey::IntoList)
-            }
-            key => key,
-        };
         self.picker_search.into_list = key == Some(PickerKey::IntoList);
-        let searched = !self.picker_search.query.is_empty();
         let click = prompt::draw_searching(
             ui,
             &self.cfg,
@@ -353,16 +342,6 @@ impl super::ClipApp {
             &mut focused_slot,
         );
         let routed = key.and_then(|key| self.picked_by_key(key));
-        // The search was erased: Enter runs the row the picker opened on
-        // again. Not while an input method composes, it needs the field.
-        let composes = ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Ime(_))));
-        if searched && self.picker_search.query.is_empty() && !composes {
-            self.key_arming.late_focus.settled();
-            focused_slot = None;
-            self.picker_focus = None;
-            self.initial_focus_pending = true;
-            ctx.request_repaint();
-        }
         // Kept while focus sits elsewhere (the Held control, the Review
         // toggle): the last slot focused is the one to come back to.
         if focused_slot.is_some() {
@@ -405,7 +384,6 @@ impl super::ClipApp {
             Some(prompt::PromptOutcome::ClearSearch) => {
                 self.app_state = AppState::Showing;
                 self.picker_search = prompt::Search::default();
-                self.key_arming.late_focus.settled();
                 // Back to the row it opened on.
                 self.picker_focus = None;
                 self.initial_focus_pending = true;
@@ -511,8 +489,8 @@ impl super::ClipApp {
             // Destination stated up front, for fresh sends and retries.
             destination: job.origin.clone(),
             review: job.review,
-            replaces: job.replaces,
             selection: self.prompt_model.source_kind != prompt::SourceKind::Clipboard,
+            replace: self.replace_confirm == Some(self.size_confirm_seq),
             large: pure::requires_size_confirm(&job.source_text, &self.cfg),
             origin_change: retry_origin_change(&job, retry_of.as_deref()),
             confirm_id: self.size_confirm_seq,
@@ -732,7 +710,9 @@ impl super::ClipApp {
         match outcome {
             result::ResultOutcome::Later => self.later(ctx),
             result::ResultOutcome::Discard => {
-                tracing::info!("result discarded");
+                if let AppState::ShowingResult { item, .. } = &self.app_state {
+                    tracing::info!(action = %item.job.action_label, "result discarded");
+                }
                 self.dismiss_to_idle(ctx);
             }
             result::ResultOutcome::Copy => {
@@ -751,10 +731,6 @@ impl super::ClipApp {
         let search = &self.picker_search;
         let (at, review) = match key {
             PickerKey::Run { n, review } => (usize::from(n) - 1, review),
-            // Erased in this very pass: the row that gets the focus back.
-            PickerKey::RunFirst { review } if search.query.is_empty() => {
-                return Some((self.prompt_model.last_slot.unwrap_or(1), review));
-            }
             PickerKey::RunFirst { review } => (search.is_active().then_some(0)?, review),
             PickerKey::IntoList => return None,
         };

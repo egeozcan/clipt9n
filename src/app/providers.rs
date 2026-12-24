@@ -5,12 +5,10 @@
 //! make the system ask the user, and nothing else may read one.
 
 use std::collections::HashMap;
-use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use zeroize::Zeroizing;
 
-use crate::actions::{self, Actions};
 use crate::config::{Config, ConnectionId};
 use crate::error::TranslateError;
 use crate::llm::LlmProvider;
@@ -57,14 +55,9 @@ impl ProviderCache {
         self.built.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The provider for `cfg`'s connection, as long as `config.toml` at
-    /// `cfg_path` or the actions.toml next to it still has that connection.
-    /// Blocks: call it off the UI thread and the async workers.
-    pub(super) fn get(
-        &self,
-        cfg: &Config,
-        cfg_path: &Path,
-    ) -> Result<Arc<dyn LlmProvider>, TranslateError> {
+    /// The provider for `cfg`'s connection. Blocks: call it off the UI
+    /// thread and the async workers.
+    pub(super) fn get(&self, cfg: &Config) -> Result<Arc<dyn LlmProvider>, TranslateError> {
         let key = (
             cfg.connection_id(),
             cfg.provider.model.clone(),
@@ -79,8 +72,6 @@ impl ProviderCache {
         };
         // Not under the lock: a keychain may ask the user first.
         let secret = crate::llm::factory::connection_key(&cfg.provider)?;
-        // After the key: a save writes the address before it.
-        still_set_up(cfg, cfg_path)?;
         let provider = (self.build)(cfg, secret)?;
         let mut built = self.lock();
         if built.round == round {
@@ -102,37 +93,6 @@ impl ProviderCache {
         built.round += 1;
         built.providers.retain(|(id, ..), _| id != connection);
     }
-}
-
-/// Another running copy of the app may have saved another address and its
-/// key, in the place this connection's key is read from.
-pub(super) fn still_set_up(cfg: &Config, cfg_path: &Path) -> Result<(), TranslateError> {
-    let provider = &cfg.provider;
-    if provider.api_key.source == "env" {
-        return Ok(());
-    }
-    let name = actions::provider_name(&provider.kind);
-    if provider.api_key.account == actions::credential_place(&provider.kind) {
-        let dir = cfg_path.parent().unwrap_or(Path::new(""));
-        let list = Actions::read(dir, cfg).ok();
-        let list = list.or_else(|| Actions::last_good(dir, cfg));
-        let now = list.as_ref().and_then(|l| l.connection(&provider.kind));
-        let now = now.map(|c| ConnectionId::new(c, &c.api_key.source));
-        if now != Some(cfg.connection_id()) {
-            return Err(TranslateError::Config(format!(
-                "{name} was set up differently in the meantime, so nothing was sent"
-            )));
-        }
-    } else if cfg_path.exists() {
-        let now = Config::load(cfg_path);
-        if now.is_ok_and(|now| now.connection_id() != cfg.connection_id()) {
-            return Err(TranslateError::Config(format!(
-                "config.toml has another connection than this window, so nothing was sent to \
-                 {name}. Restart clipt9n to use it"
-            )));
-        }
-    }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -163,17 +123,17 @@ mod tests {
         other_address.provider.base_url = "https://llm.example.com/v1".into();
         for _ in 0..2 {
             for cfg in [&main, &other_model, &other_address] {
-                cache.get(cfg, Path::new("")).unwrap();
+                cache.get(cfg).unwrap();
             }
         }
         assert_eq!(builds.load(Ordering::Relaxed), 3);
         cache.forget(&main.connection_id());
         for cfg in [&main, &other_model, &other_address] {
-            cache.get(cfg, Path::new("")).unwrap();
+            cache.get(cfg).unwrap();
         }
         assert_eq!(builds.load(Ordering::Relaxed), 5, "both models over it");
         cache.clear();
-        cache.get(&other_address, Path::new("")).unwrap();
+        cache.get(&other_address).unwrap();
         assert_eq!(builds.load(Ordering::Relaxed), 6);
     }
 
@@ -182,21 +142,21 @@ mod tests {
         let cache = ProviderCache::default();
         let mut cfg = cfg("CLIPT9N_CACHE_KEY_LATER");
         assert!(matches!(
-            cache.get(&cfg, Path::new("")),
+            cache.get(&cfg),
             Err(TranslateError::MissingApiKey { .. })
         ));
         std::env::set_var("CLIPT9N_CACHE_KEY_LATER", " ");
         assert!(matches!(
-            cache.get(&cfg, Path::new("")),
+            cache.get(&cfg),
             Err(TranslateError::MissingApiKey { .. })
         ));
         std::env::set_var("CLIPT9N_CACHE_KEY_LATER", "sk-later");
-        assert!(cache.get(&cfg, Path::new("")).is_ok());
+        assert!(cache.get(&cfg).is_ok());
         // A local model needs none.
         cfg.provider.kind = "ollama".into();
         cfg.provider.base_url = "http://localhost:11434/v1".into();
         cfg.provider.api_key.env_var = "CLIPT9N_CACHE_KEY_NEVER".into();
-        assert!(cache.get(&cfg, Path::new("")).is_ok());
+        assert!(cache.get(&cfg).is_ok());
     }
 
     #[test]
@@ -211,7 +171,7 @@ mod tests {
             })
         });
         let cfg = cfg("CLIPT9N_CACHE_KEY_OLD");
-        cache.get(&cfg, Path::new("")).unwrap();
+        cache.get(&cfg).unwrap();
         assert!(cache.lock().providers.is_empty());
     }
 }

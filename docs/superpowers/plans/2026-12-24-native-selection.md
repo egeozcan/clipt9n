@@ -1,8 +1,8 @@
 # Select and replace without the clipboard
 
-Built together with two siblings. This one lands before `2026-12-24-your-own-actions.md`, whose copy, review and replace
-shortcuts all use the capture and replace paths of this plan (`send_selection`). Highlighted text (`PRIMARY`) from such a
-shortcut opens the picker on that action and sends nothing. Step 5 needs `Translator::run` and `Output` of `2026-12-24-checked-translations.md`; steps 1 to 4 don't.
+Built together with two siblings. `2026-12-24-your-own-actions.md` lands first: its copy, review and replace shortcuts all
+move to the capture and replace paths of this plan, and highlighted text (`PRIMARY`) from such a shortcut opens the picker
+and sends nothing. Step 5 needs `Translator::run` and `Output` of `2026-12-24-checked-translations.md`; steps 1 to 4 don't.
 
 ## 1. Goal
 
@@ -427,9 +427,8 @@ check_selection
 - History insertion moves out of `write_result_if_unchanged`'s success path to its callers (`schedule_history_insert`),
   once per delivery.
 - A keystroke that fails with an error is told like `No(Unsafe)`; today it is only logged.
-- The confirmed long selection is an ordinary picker job from then on, so cancel, retry and Review behave as for the
-  picker (`send_selection`, for all shortcuts; `Job.replaces` picks the result line). A clipboard mark is taken before the
-  window opens. If the text is one part, its formatting reaches the clipboard too (§6).
+- The confirmed long selection goes through `submit_job`, so rate limit and cancel behave as for the picker. A clipboard mark
+  is taken before the window opens. If the text is one part, its formatting reaches the clipboard too (§6).
 - `prompt::SourceKind` gains `LastHighlighted`.
 
 ### 5.6 macOS

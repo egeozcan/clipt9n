@@ -111,10 +111,7 @@ fn review_width_id() -> egui::Id {
 pub fn draw(ui: &mut egui::Ui, model: &mut CustomPromptModel) -> Option<CustomPromptOutcome> {
     let mut clicked = None;
     widgets::transient_window(ui, |ui| {
-        // Its own name tells which of several actions asks.
-        let name = model.run.as_ref().and_then(|run| run.name.as_deref());
-        let title = name.unwrap_or("Custom instruction");
-        widgets::header(ui, title, model.notice.as_deref(), |_| {});
+        widgets::header(ui, "Custom instruction", model.notice.as_deref(), |_| {});
         let enabled = submit_enabled(&model.instruction);
         let body_click = widgets::with_footer(
             ui,
