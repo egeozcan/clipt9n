@@ -883,6 +883,10 @@ fn review_checkbox(
     let mut shown = model.review || shift;
     if shift {
         widgets::kbd(ui, "Shift").on_hover_text("Shift is held: this pick opens Review result");
+    } else {
+        // The checkbox keeps its id, and with it the focus that Shift+Tab
+        // gave it, when Shift is released.
+        ui.skip_ahead_auto_ids(1);
     }
     let resp = widgets::checkbox(ui, &mut shown, label)
         .on_hover_text("You see the result after it's sent, before it's copied");
