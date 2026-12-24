@@ -3,7 +3,9 @@
 //! `tests/fixtures/screen/pages` holds the pages, `words` what Tesseract
 //! answered to every look at their pictures, `text` what comes out. The known
 //! mistakes are in the expected texts too, so that every change is seen.
+//! `scripts/record-screen-fixtures.sh` makes `words` and `text` again.
 
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
@@ -165,4 +167,147 @@ fn every_page_is_recorded_at_both_scales() {
     expected.sort();
     assert_eq!(names("words"), expected);
     assert_eq!(names("text"), expected);
+}
+
+/// Passes looks on to the real engine and writes the answers down.
+struct Recorder<'a> {
+    eyes: Box<dyn Eyes + 'a>,
+    out: String,
+}
+
+impl Eyes for Recorder<'_> {
+    fn look(
+        &mut self,
+        look: Look,
+        languages: &[String],
+    ) -> Result<Option<Vec<OcrLine>>, ScreenTextError> {
+        writeln!(self.out, "look {look:?} {}", languages.join(" ")).unwrap();
+        let lines = self.eyes.look(look, languages)?;
+        let Some(lines) = lines else {
+            self.out.push_str("nothing to look at\n");
+            return Ok(None);
+        };
+        for line in &lines {
+            self.out.push_str("line\n");
+            for OcrWord {
+                text,
+                rect: Rect { l, t, r, b },
+                quality,
+            } in &line.words
+            {
+                let quality = match quality {
+                    Quality::Good => 'G',
+                    Quality::Doubtful => 'D',
+                    Quality::Bad | Quality::Unknown => 'B',
+                };
+                writeln!(self.out, "{quality} {l} {t} {r} {b} {text}").unwrap();
+            }
+        }
+        Ok(Some(lines))
+    }
+
+    fn unread(&mut self, lines: &[OcrLine]) -> usize {
+        let letters = self.eyes.unread(lines);
+        writeln!(self.out, "unread {letters}").unwrap();
+        letters
+    }
+}
+
+/// Pages whose picture is kept too.
+const PICTURES: [&str; 5] = ["chat", "dialog", "sheet", "darkmail", "board"];
+
+/// Not a test: records the pages anew. Called by the script with the folder of
+/// the screenshots.
+#[test]
+#[ignore = "development tool, needs screenshots of the pages and Tesseract"]
+fn record_pages() {
+    use super::picture::{crop, Rgb};
+    use crate::platform::screen::TextEngine;
+
+    let shots = PathBuf::from(std::env::var_os("CLIPT9N_SCREEN_SHOTS").expect("folder"));
+    let to = std::env::var_os("CLIPT9N_SCREEN_RECORDS").map_or_else(fixtures, PathBuf::from);
+    let mut files: Vec<PathBuf> = std::fs::read_dir(&shots)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    files.sort();
+    for file in files {
+        let name = file.file_stem().unwrap().to_string_lossy().into_owned();
+        let (page, scale) = name.split_once('@').unwrap();
+        let scale: usize = scale.parse().unwrap();
+        let shot = image::open(&file).unwrap().into_rgb8();
+        let rgb = Rgb {
+            w: shot.width() as usize,
+            h: shot.height() as usize,
+            px: shot.into_raw(),
+        };
+        let area = dragged(page, scale, &rgb);
+        let picture = crop(&rgb, area).unwrap();
+        if scale == 1 && PICTURES.contains(&page) {
+            // The board is larger, so that a test can start the drag elsewhere.
+            let more = if page == "board" { 8 } else { 0 };
+            let area = super::Area {
+                w: area.w + more,
+                h: area.h + more,
+                ..area
+            };
+            let super::Grey { w, h, px } = crop(&rgb, area).unwrap();
+            image::GrayImage::from_raw(w as u32, h as u32, px)
+                .unwrap()
+                .save(to.join(format!("pictures/{page}.png")))
+                .unwrap();
+        }
+        let control = super::ReadControl::new(Default::default(), || {});
+        let mut engine = TextEngine::find(&control).unwrap();
+        engine.end_by(std::time::Instant::now() + std::time::Duration::from_secs(600));
+        let mut recorder = Recorder {
+            eyes: Box::new(super::read::PictureAndEngine::new(
+                &picture,
+                scale as f32,
+                &mut engine,
+            )),
+            out: String::new(),
+        };
+        let text = written(&read_with(&mut recorder));
+        std::fs::write(to.join(format!("words/{name}.txt")), recorder.out).unwrap();
+        std::fs::write(to.join(format!("text/{name}.txt")), text).unwrap();
+        println!("{name}");
+    }
+}
+
+/// What a user would drag over: everything that differs from the colour of the
+/// page, with 8 points around it; a part of the pages that are one picture.
+fn dragged(page: &str, scale: usize, rgb: &super::Rgb) -> super::Area {
+    let whole = |x0: usize, y0: usize, x1: usize, y1: usize| super::Area {
+        x: x0 * scale,
+        y: y0 * scale,
+        w: (x1 - x0) * scale,
+        h: (y1 - y0) * scale,
+    };
+    match page {
+        "subs" => return whole(150, 110, 620, 190),
+        "film" => return whole(60, 80, 700, 195),
+        "hero" => return whole(0, 10, 640, 215),
+        "game" => return whole(16, 14, 612, 190),
+        _ => {}
+    }
+    let last = &rgb.px[rgb.px.len() - 3..];
+    let (mut x0, mut x1, mut y0, mut y1) = (rgb.w, 0, rgb.h, 0);
+    for (i, px) in rgb.px.chunks_exact(3).enumerate() {
+        let d = |c: usize| u32::from(px[c].abs_diff(last[c]));
+        if d(0) * 299 + d(1) * 587 + d(2) * 114 > 12_500 {
+            x0 = x0.min(i % rgb.w);
+            x1 = x1.max(i % rgb.w + 1);
+            y0 = y0.min(i / rgb.w);
+            y1 = y1.max(i / rgb.w + 1);
+        }
+    }
+    let margin = 8 * scale;
+    let (x, y) = (x0.saturating_sub(margin), y0.saturating_sub(margin));
+    super::Area {
+        x,
+        y,
+        w: (x1 + margin).min(rgb.w) - x,
+        h: (y1 + margin).min(rgb.h) - y,
+    }
 }

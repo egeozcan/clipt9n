@@ -444,6 +444,8 @@ impl super::ClipApp {
     }
 
     pub(super) fn on_screen_action(&mut self, ctx: &egui::Context, action: ScreenAction) {
+        // A notice moves the buttons, and the keyboard would lose its place.
+        self.initial_focus_pending = true;
         match action {
             ScreenAction::Start => self.translate_from_screen(ctx, false),
             ScreenAction::AllowAccess => {
@@ -451,7 +453,6 @@ impl super::ClipApp {
                 self.screen.reader.request_access();
                 self.prompt_model.screen_problem =
                     ScreenProblem::new(&ScreenTextError::NoAccess, SYSTEM, true);
-                self.initial_focus_pending = true;
             }
             ScreenAction::CopyCommand => {
                 let problem = self.prompt_model.screen_problem.as_ref();

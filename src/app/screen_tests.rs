@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use super::channels::HotkeyAction;
-use super::flow_tests::{frame, held_kinds, key_event, native_close, new_app};
+use super::flow_tests::{frame, frame_focus, held_kinds, key_event, native_close, new_app};
 use super::held::{blur_action, BlurAction, ClipboardMark, HeldKind, HeldWork};
 use super::screen::{ReadPhase, ReadStep, ScreenState, PROGRESS_AFTER};
 use super::test_support::{FakeDesktop, FakeReader, FakeScreen};
@@ -564,6 +564,11 @@ fn the_other_buttons_of_a_problem() {
         t.app.prompt_model.notice.as_deref(),
         Some("Command copied.")
     );
+    // The notice comes above the buttons, and the first keeps the keyboard.
+    for _ in 0..2 {
+        let focused = frame_focus(&mut t.app, &t.window, Vec::new());
+        assert_eq!(focused.as_deref(), Some("Copy command"));
+    }
     t.app
         .on_screen_action(&ctx(IN_FRONT), ScreenAction::OpenLanguageSettings);
     assert_eq!(t.screen.lock().unwrap().opened_languages, 1);

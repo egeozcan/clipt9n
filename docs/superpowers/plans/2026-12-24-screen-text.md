@@ -270,18 +270,20 @@ So nobody would be told. The tray item is always there.
 ### 5.1 Modules
 
 ```text
-src/screen_text/mod.rs         types, ScreenReader and Engine traits, SystemScreenReader, messages (§3.3)
+src/screen_text/mod.rs         types, ScreenReader and Engine traits, messages (§3.3)
+src/screen_text/system.rs      SystemScreenReader: one reading, from the wait before dragging to the text
 src/screen_text/read.rs        which looks to take (§5.4), pure apart from the Engine it is given
 src/screen_text/picture.rs     crop, border, scale, invert, inside a frame, local background, unread letters (pure)
 src/screen_text/layout.rs      words with boxes → text (pure)
 src/screen_text/languages.rs   codes, names, ranking, install commands (pure)
-src/platform/screen/mod.rs     the only cfg switch; ScratchPicture; run_tool()
+src/platform/screen/mod.rs     the only cfg switch
+src/platform/screen/tool.rs    run_tool(), ScratchPicture (Linux and macOS)
 src/platform/screen/{macos,windows,linux}.rs    capture and one Engine each
 src/app/screen.rs              state machine glue
 src/ui/screen_text.rs          progress window, text editor
 ```
 
-Everything that decides what is read is in the first five files: portable, safe Rust, tested on every system. The
+Everything that decides what is read is in `src/screen_text`: portable, safe Rust, tested on every system. The
 platform files only take a picture and ask one engine once. `Platform` does not grow.
 
 ### 5.2 Types
@@ -457,7 +459,8 @@ function with the cases of §2.4 as its tests.
 - Tool choice (pure: session type, desktop, what is on `PATH`): X11 → `maim`, `spectacle`, `gnome-screenshot`. Wayland →
   KDE: `spectacle`; GNOME: `gnome-screenshot`; otherwise `slurp` then `grim -g … -`. The first installed one is used; if
   none, the message names the first of its row.
-- `tesseract stdin stdout -l <codes> --psm 3 tsv`, picture as PGM on stdin, **`OMP_THREAD_LIMIT=1`** in the child's
+- `tesseract stdin stdout -l <codes> --psm 3 -c tessedit_create_tsv=1` (some language folders lack the config file `tsv`),
+  picture as PGM on stdin, **`OMP_THREAD_LIMIT=1`** in the child's
   environment (§2.1). Confidence < 50 → `Bad`, < 70 → `Doubtful`.
 - `installed()` is `--list-langs` without `osd`, `*_vert` and `script/*`: they are not languages.
 
@@ -627,7 +630,7 @@ There is no language setting, threshold, tool path or engine option: each would 
   In the repo: the HTML, Tesseract's word boxes for every look at 1x and 2x (one line per word, about 220 KB in all) and the
   expected text, checked by eye. The replay fails if another look is asked for than the recorded one. Known mistakes stay
   in the expected files, so a change is seen. No page from the web, no picture made by others, no font file: the pages name
-  free fonts (Liberation, Noto CJK, DejaVu, Inter, Carlito …) that the recording computer has.
+  free fonts (Liberation, Noto CJK, DejaVu, Inter, Carlito …) that the recording computer has. Who made what is in the README there.
   `scripts/record-screen-fixtures.sh` renders and records them again; it is a development tool, CI only uses the recorded boxes.
 - `layout` in addition: German and Turkish hyphenation; Thai, Korean; Arabic columns and table; one word; no lines; 5,000 lines
   in about 100 ms (release build; the test allows a slow debug build 20 s, quadratic steps would need minutes); seeded random
@@ -638,7 +641,7 @@ There is no language setting, threshold, tool path or engine option: each would 
   dialog, sheet, dark mail, board; fonts Liberation Sans and Inter, both under the OFL) with expected counts 0 or ≥ 4.
 - **Shifted crop:** the board PNG is 8 px larger than the crop. Cropped at all 64 starting points (0–7 px in x and y), the
   distance inside the five labels differs by at most 1 grey level (prototype 0.5; first rule 163), and nothing is left of
-  their rim. In `test-linux` Tesseract reads eight of these crops, one per pixel on the diagonal, and finds `Office`,
+  their rim. In `screen-text-linux` Tesseract reads eight of these crops, one per pixel on the diagonal, and finds `Office`,
   `Urgent`, `Text`, `Outside` and `Safety` in each.
 - `read` with a scripted engine: every numbered step of §5.4 taken and not taken; never more than six looks; 39 and 40
   letters; `not_installed` only when `installed()` lacks the language; added words never overlap; cancel between looks; time
@@ -671,11 +674,13 @@ There is no language setting, threshold, tool path or engine option: each would 
 
 ### 9.2 Against the real thing
 
-`test-linux` and `test-windows` belong to native-selection; this plan adds steps to them.
+`test-windows` belongs to native-selection; this plan adds steps to it. The Linux tests have a job of their own, so that they
+don't depend on that change. **When both are on `main`**, `test-linux` runs every test with `CLIPT9N_DESKTOP_TESTS=1` and
+needs the packages of `screen-text-linux`, or leaves out `--test screen_text_x11`.
 
 | Where | What |
 |---|---|
-| `test-linux` (Xvfb, `CLIPT9N_DESKTOP_TESTS=1`; plus `maim`, `tesseract` with eng, deu, tur, jpn, `xdotool`) | `ScratchPicture`: modes, `take`, drop on panic, sweep ignores foreign folders and symlinks. `run_tool`: cancel, timeout, pipe held open by a grandchild, output limit. End to end: window with known text → drag → expected text; Esc; no text; shortcut held for 2 s; missing tools via an empty `PATH`. **Under load:** with two busy threads per core, reading the article ends within 20 s (without the limit it takes more than 40) |
+| `screen-text-linux` (Xvfb, `CLIPT9N_DESKTOP_TESTS=1`, `maim`, `tesseract` with eng, deu, tur, jpn; `tests/screen_text_x11.rs` draws the windows and moves the pointer through `x11rb`, a dev-dependency) | `ScratchPicture`: modes, `take`, drop on panic, sweep ignores foreign folders and symlinks. `run_tool`: cancel, timeout, pipe held open by a grandchild, output limit. End to end: window with known text → drag → expected text; Esc; no text; shortcut held for 2 s; missing tools via an empty `PATH`. **Under load:** with two busy threads per core, three pictures of the fixtures are read within a generous limit (with four threads of Tesseract they don't finish in a minute). Every test says `X11: RAN` or `X11: SKIPPED`; the job fails if one was skipped |
 | `test-macos`, separate step `--ignored vision_` | prints macOS version and `supportedRecognitionLanguages`. Reads five PNG fixtures (< 20 KB each): English prose, German two columns, Turkish, Japanese, dark chat. Turkish: exact text if listed, else `not_installed`. Prints box height / font size for §5.8. First `continue-on-error`; made blocking after it has passed on `main` |
 | `test-windows` (`platform::` is already in its filter) | overlay opens on a real desktop, takes posted mouse messages, returns the area, Esc cancels, no handles leak over 50 runs. A step before it tries `Add-WindowsCapability -Online -Name Language.OCR~~~en-US~0.0.1.0` (may fail). The test then prints `Windows OCR: read the fixture` or `Windows OCR: NOT RUN, no language installed` and the step writes that line into the job summary |
 
@@ -726,7 +731,7 @@ use the new form. `blur_action(Showing)` for a clipboard text stays `Dismiss`.
    | `h/`, `r2/h/` with `r2/truth.json`, `r2/s/h/` | the reviewer's 22 and 21 pages (one of them Korean) and the other foreign scripts |
    | `wl/` | the app's language detector as a command, called by `final.py` |
 2. **App and UI with a fake reader:** states, blur, picker changes, problems, progress window, size question, flow and kittest tests.
-3. **Linux:** `ScratchPicture`, `run_tool`, tools, Tesseract, tray item, end-to-end and load tests in `test-linux`. First,
+3. **Linux:** `ScratchPicture`, `run_tool`, tools, Tesseract, tray item, end-to-end and load tests in `screen-text-linux`. First,
    because it can be run for real here and proves the whole path. Until steps 4 and 5 land, the other systems have a reader
    that answers `Failed`, and the branch is not merged before both are in.
 4. **macOS:** permission, `screencapture`, Vision, fixtures, CI step, Info.plist.

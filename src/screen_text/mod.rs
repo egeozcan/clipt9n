@@ -2,9 +2,9 @@
 //!
 //! The user drags over an area, a tool or an overlay of the system takes the
 //! picture, and an engine on this device recognises the text. This module
-//! holds everything that decides *what* is read. It is portable and has no
-//! access to the system; `platform::screen` takes the picture and asks
-//! one engine once.
+//! holds everything that decides *what* is read. It is portable;
+//! `platform::screen` takes the picture and asks one engine once, and
+//! `system.rs` puts the two together.
 //!
 //! Neither the picture nor the text may reach a log. Only durations, sizes,
 //! counts and names of tools do.
@@ -15,6 +15,7 @@ pub mod layout;
 mod page_tests;
 pub mod picture;
 pub mod read;
+mod system;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -22,6 +23,7 @@ use std::time::Duration;
 
 use crate::error::TranslateError;
 pub use picture::{Area, Grey, Rgb};
+pub use system::SystemScreenReader;
 
 /// Box of a word in pixels, origin at the top left.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -221,29 +223,6 @@ pub trait ScreenReader: Send + Sync {
         request: &ReadRequest,
         control: &ReadControl,
     ) -> Result<ScreenText, ScreenTextError>;
-}
-
-/// The reader of this system.
-pub struct SystemScreenReader;
-
-impl ScreenReader for SystemScreenReader {
-    fn access(&self) -> ScreenAccess {
-        ScreenAccess::Allowed
-    }
-
-    fn request_access(&self) {}
-
-    fn open_language_settings(&self) -> Result<(), TranslateError> {
-        Ok(())
-    }
-
-    fn read(
-        &self,
-        _request: &ReadRequest,
-        _control: &ReadControl,
-    ) -> Result<ScreenText, ScreenTextError> {
-        Err(ScreenTextError::Failed(Stage::Capture))
-    }
 }
 
 // ---------------------------------------------------------------- messages

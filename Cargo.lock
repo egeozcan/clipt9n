@@ -925,6 +925,7 @@ dependencies = [
  "whatlang",
  "windows-sys 0.101.0",
  "wiremock",
+ "x11rb",
  "zeroize",
 ]
 

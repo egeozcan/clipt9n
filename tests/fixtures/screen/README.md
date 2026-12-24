@@ -14,3 +14,5 @@ Nimbus Sans, C059 and Noto Sans CJK.
 | `pictures/` | five of the pictures in grey at 1x, with the fonts Liberation Sans and Inter, both under the SIL Open Font License |
 
 The tests in `src/screen_text` use them.
+
+`scripts/record-screen-fixtures.sh` makes `words/`, `text/` and `pictures/` again. Read the difference before you commit it.

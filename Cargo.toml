@@ -70,6 +70,10 @@ wiremock = "0.6"
 tempfile = "3"
 egui_kittest = { version = "0.38", features = ["wgpu", "snapshot"] }
 
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+# Already in the tree through arboard and winit. Lets a test drag and press keys.
+x11rb = { version = "0.13", features = ["xtest"] }
+
 [features]
 internal-test-helpers = []
 
