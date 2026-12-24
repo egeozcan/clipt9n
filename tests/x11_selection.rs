@@ -934,7 +934,7 @@ fn a_held_shortcut_never_sets_off_another_one() {
         [SHIFT, CTRL, KEY_K, ALT],
         [ALT, KEY_K, CTRL, SHIFT],
     ] {
-        for time in [50, 200, 1_000] {
+        for time in [50, 200, 1_000, 2_000] {
             let what = format!("released {release:?} after {time} ms");
             let mut io = system();
             app.own_clipboard(text("mine"));
@@ -951,7 +951,7 @@ fn a_held_shortcut_never_sets_off_another_one() {
             };
             assert_eq!(app.meanings(), vec!["ctrl+c"; copies], "{what}");
             assert_eq!(clipboard_text().as_deref(), Some("mine"), "{what}");
-            assert!(time < 1_000 || copies == 0, "it gives up: {what}");
+            assert_eq!(copies == 0, time > 1_500, "it gives up in the end: {what}");
 
             // The next one is pressed just before the result is pasted.
             let snapshot = capture(&mut io, CapturePurpose::Replace).unwrap();
@@ -1041,7 +1041,7 @@ fn a_shortcut_that_is_held_too_long_again_and_again_is_not_stuck() {
             capture(&mut io, CapturePurpose::Replace)
         })
     };
-    for (ctrl_for, letter_for) in [(1200, 1200), (50, 1000)] {
+    for (ctrl_for, letter_for) in [(2200, 2200), (50, 2000)] {
         for time in 1..=2 {
             let slow = press(ctrl_for, letter_for);
             assert!(matches!(slow, Err(TranslateError::KeysHeld)), "{time}");
@@ -1142,6 +1142,46 @@ fn a_terminal_that_gets_the_focus_during_the_capture_gets_no_key() {
             }
             other.settle();
             assert_eq!(other.meanings().len(), copies, "not copied from again");
+        }
+    }
+}
+
+#[test]
+fn a_window_switch_while_the_shortcut_is_held_sends_no_key_anywhere() {
+    let Some(_desktop) =
+        desktop("a_window_switch_while_the_shortcut_is_held_sends_no_key_anywhere")
+    else {
+        return;
+    };
+    let terminal = App::start("xterm");
+    let editor = App::start("code");
+    let app = App::start("test-app");
+    app.own_clipboard(text("mine"));
+    let keyboard = connect();
+    // The last one is another window of the same app.
+    for (other, window) in [(&terminal, 0), (&editor, 0), (&app, 1)] {
+        for purpose in [CapturePurpose::Picker, CapturePurpose::Replace] {
+            app.focus(0);
+            app.settle();
+            app.state().pressed.clear();
+            other.state().pressed.clear();
+            let mut io = system();
+            key(&keyboard, KEY_PRESS_EVENT, CTRL);
+            let captured = std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    std::thread::sleep(Duration::from_millis(1_000));
+                    other.focus(window);
+                    std::thread::sleep(Duration::from_millis(200));
+                    key(&keyboard, KEY_RELEASE_EVENT, CTRL);
+                });
+                capture(&mut io, purpose)
+            });
+            assert!(matches!(captured, Err(TranslateError::NoSelectedText)));
+            app.settle();
+            other.settle();
+            assert_eq!(app.meanings(), [""; 0]);
+            assert_eq!(other.meanings(), [""; 0]);
+            assert_eq!(clipboard_text().as_deref(), Some("mine"));
         }
     }
 }

@@ -117,7 +117,7 @@ What the automated tests can't cover: real shortcuts, real keychains and screen 
 | OS | Check | Expected | Result |
 |----|-------|----------|--------|
 | macOS, Windows, X11 | Give an action a shortcut and press it with text selected in a browser, an editor and a terminal | Copy, Review and Replace each do what the action says; nothing is sent without a selection | [ ] |
-| macOS, Windows, X11 | Give one action the letter K and another, with another provider, the letter C; hold K's shortcut for 0.1 s and for 1 s | C's action never runs | [ ] |
+| macOS, Windows, X11 | Give one action the letter K and another, with another provider, the letter C; hold K's shortcut for 0.1 s and for 1 s | K's action runs, C's never | [ ] |
 | macOS, Windows, X11 | Choose a shortcut another app has, then Save | Settings stays open on it, "Saved. … is used by another app."; tray amber until it is changed | [ ] |
 | macOS | Choose a shortcut macOS itself uses | Note what happens: macOS may not report it | [ ] |
 | Windows | Choose `Ctrl+Alt+S` with a Polish keyboard layout | The AltGr note is shown | [ ] |
