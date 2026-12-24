@@ -35,7 +35,7 @@ G 346 185 421 202 können
 G 431 185 463 202 Sie
 G 473 185 521 202 nicht
 G 529 185 649 202 abschalten.
-look Normal de en tr ja
+look Normal de en tr
 line
 G 18 17 224 47 Einstellungen
 G 235 17 277 40 für
@@ -73,7 +73,7 @@ G 431 185 463 202 Sie
 G 473 185 521 202 nicht
 G 529 185 649 202 abschalten.
 unread 22
-look Local de en tr ja
+look Local de en tr
 line
 G 18 17 224 47 Einstellungen
 G 235 17 277 40 für

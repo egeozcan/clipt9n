@@ -177,6 +177,47 @@ fn letters_in_a_row_are_missed_until_a_word_covers_them() {
     );
 }
 
+/// Tesseract leaves out single digits, as they stand in a table.
+#[test]
+fn single_digits_beside_a_word_are_missed() {
+    let digits = |n: usize, x: usize, below: usize| {
+        let page = drawn(300, 200, 255, |g| {
+            for row in 0..n {
+                letters(g, 20, 20 + 30 * row, 6, 0);
+                letters(g, x, 20 + 30 * row + below, 1, 0);
+            }
+        });
+        let words = |row| read_word(area(20, 20 + 30 * row, 51, 10));
+        let lines: Vec<OcrLine> = (0..n).map(words).collect();
+        Contrast::new(&page, 1.0).unread(&lines)
+    };
+    assert_eq!(digits(4, 200, 0), 4);
+    assert_eq!(digits(3, 200, 0), 0, "more often parts of an icon");
+    assert_eq!(digits(4, 200, 8), 0, "on no baseline");
+}
+
+#[test]
+fn one_digit_missing_in_a_column_of_numbers_is_enough() {
+    let missing = |text: &str, number: Area| {
+        let page = drawn(300, 100, 255, |g| {
+            letters(g, 20, 20, 6, 0);
+            letters(g, 200, 20, 1, 0);
+            letters(g, 20, 50, 6, 0);
+        });
+        let mut other = read_word(number);
+        other.words[0].text = text.into();
+        let lines = [
+            read_word(area(20, 20, 51, 10)),
+            read_word(area(20, 50, 51, 10)),
+            other,
+        ];
+        Contrast::new(&page, 1.0).unread(&lines)
+    };
+    assert!(missing("12", area(196, 50, 14, 10)) >= 4);
+    assert_eq!(missing("12", area(230, 50, 14, 10)), 0, "another column");
+    assert_eq!(missing("ab", area(196, 50, 14, 10)), 0, "no number");
+}
+
 #[test]
 fn two_lines_read_as_one_are_missed() {
     let page = drawn(200, 60, 255, |g| {
@@ -347,8 +388,11 @@ fn real_pages_say_how_many_letters_are_left_over() {
     for (name, any) in [
         ("chat", true),
         ("dialog", true),
-        ("sheet", false),
+        // The numbers 4, 2 and 8 of its second column.
+        ("sheet", true),
         ("darkmail", true),
+        ("paper", false),
+        ("trnews", false),
     ] {
         let letters = Contrast::new(&fixture(name), 1.0).unread(&first_look(name));
         let expected = if any { letters >= 4 } else { letters == 0 };

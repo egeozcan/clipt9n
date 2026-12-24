@@ -23,6 +23,7 @@ Two more limits. Global shortcuts do not work on Wayland, so the tray item is th
 shows StatusNotifierItem icons there is none: the button in the empty picker doesn't help, because only the shortcut and the
 tray open the picker. The Windows part
 is untested on a real desktop until someone has run the manual script (§9.4); the release notes say so.
+Japanese and Chinese from top to bottom, as in a comic, isn't read (§5.8).
 
 **Non-goals.** Keeping or re-reading the picture; translating in place on the screen; a command-line flag;
 choosing an area without a pointer; Wayland shortcuts; bundling an OCR engine or models.
@@ -420,16 +421,21 @@ A *look* is one call of the engine. Most pictures need one, none can take more t
 1. **Normal look** with the first languages: `preferred` that are installed, then English, then the other installed ones,
    as many as `at_once` allows.
 2. **Another script?** If fewer than half of the characters are readable (quality `Good` or `Unknown`, in words with a letter or
-   digit) and other languages are installed, look once with the next group; keep the better one (more readable
-   characters). Windows gives no quality, so there the best-ranked language of each installed script is tried, at most
+   digit) and other languages are installed, look with another group, at most twice; keep the better one (more readable
+   characters). The first of these groups has one language of every script that wasn't tried yet, because a language with the
+   letters of the first ones would have been half readable. Windows gives no quality, so there the best-ranked language of each installed script is tried, at most
    three, and the reading with the most letters of its own script wins (CJK counts double; the earlier one wins within 10 %).
 3. **Another language?** `detect_source_lang` on the readable words. If there are at least 40 letters and the detected
-   language is installed, but was not the first of this look and is not English: look again with it first. If it is not
-   installed: `not_installed`. This statement is made only here, after comparing with `installed()`.
+   language is installed, but was not the first of this look and is not English: look again with it first, and with the
+   others that use Latin letters or a script the text has words in (Tesseract takes arrows and ticks for く and を). The new
+   reading is taken unless a tenth of the readable characters is gone. If the language is not installed: `not_installed`, but only
+   if the detection is certain, or the text has 100 letters and some that English lacks. The single words of an English table
+   looked like French. This statement is made only here, after comparing with `installed()`.
 4. **Only a frame seen?** If still fewer than half are readable, or nothing: a normal look at the inside of the outermost
    shape (§5.5). Taken if it reads more. This is the button case.
 5. **Letters left over?** If at least 4 uncovered letters stand in a row, one look with the local background. Its readable
-   words are added where they touch no word already read. Letters still uncovered → `missing`.
+   words are added where they touch no word already read; one that was `Bad` gives way, and the note about doubtful words
+   stays. Letters still uncovered → `missing`. The same note if numbers below each other came as one word (§5.8, rule 1).
    Letters inside the box of a whole line count too, if there are 1.3 times as many (and 3 more) as its text has: Vision
    took two lines of Turkish for one and answered with half of their text. A line that was read right never had more
    shapes than characters in 1,300 lines. Only for scripts whose letters stand apart.
@@ -471,7 +477,9 @@ On macOS steps 2 and 3 only lead to the note: Vision gets every language at once
     neighbourhood: they are neither read nor missed.
 - `unread(words) -> usize`: connected shapes that differ from their local background by more than 50 of 255 grey
   levels, with a height of 0.35–1.3 and a width of 0.08–1.6 of the font size (13 points if nothing was read); minus those
-  that a word's box covers; counted only in rows of 4 or more (gaps under 0.6 font sizes, overlapping heights).
+  that a word's box covers; counted only in rows of 4 or more (gaps under 0.6 font sizes, overlapping heights). Shorter rows
+  count if there are four shapes as high as a digit on the baseline of a word, or one of them stands above or below a number:
+  Tesseract leaves out the single digits of a table. Lists with an icon in front of every line may get the note for nothing.
 
 Each takes time linear in the pixels and no dependency. `image` 0.25 (PNG only) decodes what the macOS and Linux tools deliver and
 encodes for Vision; it is already compiled in through `eframe` and `arboard` and becomes a direct dependency.
@@ -564,7 +572,8 @@ height and page. A line's sides are 0.4 em further in. Two lines count as the sa
    lost. Drop also a word of two or more characters that is more than twice as high as wide and as the font: icons or numbers
    below each other. What it says is never right, and its box would join all the rows beside it.
 2. **Pieces and rows:** cut lines at gaps over 1.5 em. Pieces that share a height form a row. A row that leaves the first column
-   empty and follows closely continues the row above (wrapped cells).
+   empty and follows closely continues the row above (wrapped cells), unless it is as far away as the rows are from each other
+   and has several cells that all start with a capital or a digit: then it is a row that doesn't repeat the first column.
 3. **Columns:** find the longest run of rows with one empty strip of at least 1.1 em in common.
      Rows that lie on one side only don't end the run; they may narrow the strip.
    - Lines left and right are mostly **not level** → a sidebar: left side, then right side. A line on one side that has none
@@ -580,17 +589,24 @@ height and page. A line's sides are 0.4 em further in. Two lines count as the sa
 5. **Paragraphs:** a line joins the one above if the baselines are ≤ 1.9 em apart, they overlap by at least half the
    narrower width, and the font sizes differ by less than 12 % (CJK 25 %). So a heading stays on its own line.
 6. **Line breaks inside a paragraph** stay before a list marker (`•`, `-`, `1.`, and `・` or `«`, which is how Tesseract reads
-   round bullets), if the longest line has under 25 characters, if three or more lines all start with a capital, and if the
-   first word of the next line would have fitted on the line above (short line, then longer text: greeting,
-   signature). Otherwise the lines are one sentence and are joined.
+   round bullets), if the longest line has under 25 characters, if all lines start with a digit, if three or more all start
+   with a capital or a digit, and if the first word of the next line would have fitted on the line above (short line, then
+   longer text: greeting, signature). They stay in three or more lines too where no sign like a comma or a point comes
+   inside a line, and not just one ends the last: search suggestions, a song. Otherwise the lines are one sentence and
+   are joined. In doubt they stay: one too many costs less than a schedule run together.
 7. **Joining:** a space; nothing between CJK or Thai characters (Thai words in one line get a space where there is a gap); `Über-` + `setzung` → `Übersetzung`; hyphen kept
-   before a capital or digit; `Vor- und` keeps hyphen and space (und, oder, and, or, ve, veya, y, et, ou). A sentence that
-   runs from one column to the next is joined too.
+   before a capital or digit, and in a word with another hyphen, `/` or `:` (`mother-in-law`, an address); `Vor- und` keeps
+   hyphen and space (und, oder, and, or, ve, veya, y, et, ou). `two-` + `minute` becomes `twominute`: only a dictionary could
+   tell. A sentence that runs from one column to the next is joined too.
 8. **Between paragraphs:** an empty line, or a single break if they are close or both are single lines.
 
 If most letters are right-to-left, columns and cells go from right to left, and inside a piece the words keep the order of the
 engine, which knows where a name or a number runs the other way. That, Thai and Korean were not run on real
 output; they need the tests of §9.1 most.
+
+**Japanese or Chinese from top to bottom isn't supported.** The engines read across it. Where they find rows of single
+characters whose neighbours are below them, the text gets the note about words that were hard to read; often it is
+`Unreadable`.
 
 This is what makes the result good to translate: a sentence broken over five screen lines arrives as one sentence, and a
 table row stays a row.
@@ -634,7 +650,8 @@ There is no language setting, threshold, tool path or engine option: each would 
 - README: a section *Translate from the screen* (use, the sentences on privacy from §4, languages per OS, install table), the
   macOS permission next to Accessibility, `[screen]` with the other keys of actions.toml, the limits of §1, and: `It can miss
   text without saying so, for example highlighted words inside a paragraph. Compare before you send something important. On
-  Windows there is no note about words that were hard to read, because Windows doesn't tell how sure it is.`
+  Windows there is no note about words that were hard to read, because Windows doesn't tell how sure it is.` And: `Japanese
+  and Chinese are only read in lines from left to right.`
 
   | | Tesseract | Language, e.g. German |
   |---|---|---|
@@ -681,9 +698,14 @@ There is no language setting, threshold, tool path or engine option: each would 
   - Neutral file names: `wa`, `wadark`, `imsg`, `tgreply`, `signalde` and the author's `slack` → `chat_2` to `chat_7`; the
     second Korean page → `ko_mail`.
 
-  In the repo: the HTML, Tesseract's word boxes for every look at 1x and 2x (one line per word, about 220 KB in all) and the
+  25 more pages come from the review of the result, which looked for weak points: icon lists, columns with generous lines,
+  tables with empty first cells or single digits, schedules, a log, hyphens in an address.
+
+  In the repo: the HTML, Tesseract's word boxes for every look at 1x and 2x (one line per word, about 290 KB in all) and the
   expected text, checked by eye. The replay fails if another look is asked for than the recorded one. Known mistakes stay
-  in the expected files, so a change is seen. No page from the web, no picture made by others, no font file: the pages name
+  in the expected files, so a change is seen. Whether it is one for the better stands in `scores.txt`: the share of the page's
+  words (`truth.txt`) that is found, and in order. The test fails if either drops, and if under 95 % come without a note and
+  the file doesn't say why. No page from the web, no picture made by others, no font file: the pages name
   free fonts (Liberation, Noto CJK, DejaVu, Inter, Carlito …) that the recording computer has. Who made what is in the README there.
   `scripts/record-screen-fixtures.sh` renders and records them again; it is a development tool, CI only uses the recorded boxes.
 - `layout` in addition: German and Turkish hyphenation; Thai, Korean; Arabic columns and table; one word; no lines; 5,000 lines

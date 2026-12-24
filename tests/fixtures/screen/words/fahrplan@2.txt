@@ -49,7 +49,7 @@ G 1255 207 1268 228 5
 line
 G 1184 265 1245 287 Gleis
 G 1257 266 1285 287 11
-look Normal de en tr ja
+look Normal de en tr
 line
 G 16 16 140 43 Nächste
 G 149 16 307 43 Abfahrten

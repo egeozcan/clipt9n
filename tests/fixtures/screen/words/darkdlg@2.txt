@@ -27,7 +27,7 @@ G 468 259 543 283 Später
 G 551 258 644 277 erinnern
 G 726 259 781 278 Jetzt
 G 789 258 911 278 installieren
-look Normal de en tr ja
+look Normal de en tr
 line
 G 78 83 171 105 Neues
 G 183 82 288 112 Update

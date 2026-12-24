@@ -58,7 +58,7 @@ G 107.5 201 152 211.5 Grüßen
 line
 G 8.5 220.5 48.5 233 Jürgen
 G 53 220 84 230.5 Weiß
-look Normal de en tr ja
+look Normal de en tr
 line
 G 8 8 153 23.5 Zusammenfassung
 line
@@ -86,7 +86,7 @@ line
 G 9 80 70 92.5 Nächste
 G 75 80 134 92.5 Schritte
 line
-G 33 120 37 124 ・
+G 33 120 37 124 «
 G 48 116.5 98.5 129 Verträge
 G 103.5 116 121 126 mit
 G 125 116 146.5 126.5 den

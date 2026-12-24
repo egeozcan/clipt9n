@@ -20,7 +20,7 @@ line
 G 231.5 110 263 125.5 Sonra
 G 302 112 330 123 Şimdi
 G 334 112 364.5 123 başlat
-look Normal tr en de ja
+look Normal tr en de
 line
 G 26.5 29 85 43 Bilgisayar
 G 89 29 138 42.5 yeniden

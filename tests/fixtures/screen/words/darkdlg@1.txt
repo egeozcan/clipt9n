@@ -27,7 +27,7 @@ G 234 129 271.5 141 Später
 G 275.5 128.5 322 138 erinnern
 G 363 129 390 138.5 Jetzt
 G 394 128 455.5 138.5 installieren
-look Normal de en tr ja
+look Normal de en tr
 line
 G 39 41 85.5 52 Neues
 G 91.5 40.5 144 55 Update

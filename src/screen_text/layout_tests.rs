@@ -87,7 +87,11 @@ fn spaced(drawing: &str, pitch: f32) -> Vec<OcrLine> {
 fn boxed(drawing: &str, pitch: f32) -> Vec<OcrLine> {
     let mut out = Vec::new();
     for (i, row) in drawing.trim_matches('\n').lines().enumerate() {
-        for part in row.split("  ").filter(|part| !part.trim().is_empty()) {
+        for part in row
+            .split("  ")
+            .map(str::trim)
+            .filter(|part| !part.is_empty())
+        {
             let at = part.as_ptr() as usize - row.as_ptr() as usize;
             let x = columns_of(&row[..at]) as f32 * CHAR;
             // Its characters are half an em wide, as everywhere here.
@@ -313,6 +317,161 @@ Support       Answers from other users       A person who answers
         "Storage\tFive gigabytes for each user, shared with mail\tOne terabyte for each user, \
          with old versions\nSupport\tAnswers from other users within a few days\tA person who \
          answers within one working day"
+    );
+}
+
+/// A row that doesn't repeat what stands in its first column.
+#[test]
+fn a_row_with_an_empty_first_cell_is_a_row() {
+    let agenda = "
+9 March       Board meeting at the harbour       Tove
+              Visit from the insurance           Marit
+10 March      Inspection of the pier             Ivar
+              Lunch with the new captain         Tove
+";
+    let expected = "9 March\tBoard meeting at the harbour\tTove\nVisit from the insurance\tMarit\n\
+                    10 March\tInspection of the pier\tIvar\nLunch with the new captain\tTove";
+    for pitch in [1.4, 1.7] {
+        assert_eq!(text(&spaced(agenda, pitch)), expected);
+        assert_eq!(text(&boxed(agenda, pitch)), expected);
+    }
+}
+
+/// German nouns begin with a capital, so that alone makes no row. The lines of
+/// a cell are closer to each other than the rows.
+#[test]
+fn a_wrapped_cell_can_go_on_with_a_capital() {
+    let cells = "
+Speicher      Fünf Gigabyte für jeden         Ein Terabyte für jede
+              Nutzer samt Postfach            Nutzerin und alle Dateien
+
+Hilfe         Antworten der anderen           Ein Mensch antwortet am
+              Nutzer nach ein paar Tagen      Tag danach
+";
+    let expected = "Speicher\tFünf Gigabyte für jeden Nutzer samt Postfach\tEin Terabyte für \
+                    jede Nutzerin und alle Dateien\nHilfe\tAntworten der anderen Nutzer nach \
+                    ein paar Tagen\tEin Mensch antwortet am Tag danach";
+    assert_eq!(read(cells), expected);
+    assert_eq!(text(&boxed(cells, 1.4)), expected);
+}
+
+#[test]
+fn text_from_top_to_bottom_is_noticed() {
+    // Two columns, as in the balloons of a comic.
+    let mut lines = Vec::new();
+    for (i, pair) in ["まも", "だう", "早帰", "いる", "よの"].iter().enumerate() {
+        let y = 1.3 * EM * (i + 1) as f32;
+        let mut row = Vec::new();
+        for (k, c) in pair.chars().enumerate() {
+            row.extend(line(&c.to_string(), 2.0 * EM * k as f32, y).words);
+        }
+        lines.push(OcrLine {
+            words: row,
+            whole: false,
+        });
+    }
+    assert!(runs_downwards(&lines));
+    // Tesseract often takes the characters of a usual line one by one too.
+    let across: Vec<OcrLine> = (1..5)
+        .map(|i| {
+            let mut words = Vec::new();
+            for (k, c) in "新しい橋が開通".chars().enumerate() {
+                words.extend(line(&c.to_string(), EM * k as f32, 1.6 * EM * i as f32).words);
+            }
+            OcrLine {
+                words,
+                whole: false,
+            }
+        })
+        .collect();
+    assert!(!runs_downwards(&across));
+    assert!(!runs_downwards(&page(
+        "日   月   火   水\n\n1    2    3    4"
+    )));
+    assert!(!runs_downwards(&[]));
+}
+
+#[test]
+fn single_lines_of_equal_length_stay_lines() {
+    let kept = |drawing: &str| {
+        let lines: Vec<&str> = drawing.trim_matches('\n').lines().collect();
+        assert_eq!(read(drawing), lines.join("\n"));
+    };
+    kept(
+        "
+08:30 - 09:15 Doors open and coffee
+09:15 - 10:00 How ropes are made
+",
+    );
+    kept(
+        "
+06:12:09 INFO ferry[214]: pump 2 started
+06:12:11 WARN ferry[214]: pressure 1.8 bar
+06:12:40 INFO ferry[214]: pump 2 stopped
+",
+    );
+    kept(
+        "
+lighthouse keeper jobs near me
+lighthouse for sale by owner
+lighthouse hotel with sauna
+",
+    );
+    kept(
+        "
+the tide went out and took the key,
+the door was left for you and me,
+we knocked and nobody was home.
+",
+    );
+}
+
+#[test]
+fn a_sentence_without_a_comma_is_one_line() {
+    let one = |drawing: &str| {
+        let words: Vec<&str> = drawing.split_whitespace().collect();
+        assert_eq!(read(drawing), words.join(" "));
+    };
+    one("
+the report says that the harbour office
+opens again on Monday and that no boat
+has to leave before the end of the year.
+");
+    // A comma inside a line, but no end: the area was cut off here.
+    one("
+the report says that the harbour office
+opens again on Monday, so no boat has to
+leave before the end of the year and the
+");
+    // The end of a paragraph, and two sentences that happen to end a line.
+    one("
+before the first of March in the office.
+The market is closed on Wednesday since
+the trees around it have to be cut down.
+Please leave your wishes in the wooden
+box beside the entrance of the building.
+");
+    // A heading of two lines.
+    one("
+A longer day for the visitors of the
+Harbour Museum begins this summer
+");
+}
+
+#[test]
+fn hyphens_of_a_word_or_an_address_stay() {
+    let joined = |drawing: &str| read(&drawing.replace('|', "\n"));
+    assert_eq!(
+        joined("The form is at example.org/part-|time/re-entry for all who need it."),
+        "The form is at example.org/part-time/re-entry for all who need it."
+    );
+    assert_eq!(
+        joined("The house of her brother-in-|law stands beside the harbour."),
+        "The house of her brother-in-law stands beside the harbour."
+    );
+    assert_eq!(
+        joined("He asked the captain for one exam-|ple: the bridge that was closed."),
+        "He asked the captain for one example: the bridge that was closed."
     );
 }
 

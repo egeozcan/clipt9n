@@ -53,7 +53,7 @@ G 895 222 989 247 kapıdaki
 G 999 222 1074 246 kutuya
 line
 G 644 258 812 277 bırakabilirsiniz.
-look Normal tr en de ja
+look Normal tr en de
 line
 G 18 16 154 45 Mahalle
 G 168 16 288 45 bülteni

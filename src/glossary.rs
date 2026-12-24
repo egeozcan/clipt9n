@@ -251,6 +251,12 @@ pub fn detect_source_lang(text: &str) -> Option<String> {
     Some(info.lang().code().to_string())
 }
 
+/// Whether the detected language of `text` is beyond doubt. A table of single
+/// words often looks like another language, but hardly ever for sure.
+pub fn source_lang_is_certain(text: &str) -> bool {
+    whatlang::detect(text).is_some_and(|info| info.is_reliable())
+}
+
 /// English name of a detected language ("German"), for the
 /// `{{ source_language }}` template variable.
 pub fn language_name(iso3: &str) -> Option<&'static str> {
@@ -783,6 +789,18 @@ source = "no-target-here"
         let g = "Das ist ein deutscher Satz mit ganz normalen deutschen Wörtern.";
         let detected = detect_source_lang(g);
         assert_eq!(detected.as_deref(), Some("deu"));
+    }
+
+    #[test]
+    fn single_words_of_a_table_are_no_certain_language() {
+        let table = "Feature Offline maps Traffic Storage Devices Support Price per month \
+                     Basic No GB Email Plus Yes Live GB Phone email";
+        assert_eq!(detect_source_lang(table).as_deref(), Some("fra"));
+        assert!(!source_lang_is_certain(table));
+        assert!(source_lang_is_certain(
+            "Le bureau du port ouvre à sept heures, mais l'équipage arrive bien avant."
+        ));
+        assert!(!source_lang_is_certain(""));
     }
 
     #[test]

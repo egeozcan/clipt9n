@@ -52,7 +52,7 @@ G 444 248 532 266 return
 G 552 251 626 266 summe
 G 647 256 656 259 -
 G 678 247 766 266 rabatt
-look Normal de en tr ja
+look Normal de en tr
 line
 G 318 21 416 44 kasse.py
 G 439 27 450 38 x
@@ -62,7 +62,7 @@ G 17 37 71 60 shop
 line
 G 18 79 116 116 kasse.py
 G 319 87 345 106 12
-G 379 87 393 106 #
+D 379 87 393 106 #
 G 412 86 501 106 Preise
 G 520 87 610 106 werden
 G 630 86 657 106 in

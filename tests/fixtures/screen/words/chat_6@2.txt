@@ -27,7 +27,7 @@ G 258 576 295 598 bin
 G 306 578 355 598 erst
 G 364 576 420 603 spät
 G 430 576 525 598 zurück.
-look Normal de en tr ja
+look Normal de en tr
 line
 G 44 40 102 62 Hast
 G 111 40 142 62 du
@@ -57,7 +57,7 @@ G 306 578 355 598 erst
 G 364 576 420 603 spät
 G 430 576 525 598 zurück.
 unread 149
-look Local de en tr ja
+look Local de en tr
 line
 G 44 40 102 62 Hast
 G 111 40 142 62 du
@@ -116,19 +116,19 @@ G 306 578 355 598 erst
 G 365 576 420 603 spät
 G 430 576 525 598 zurück.
 line
-D 313 635 340 660 ア
+D 313 635 340 660 r
 line
 G 362 666 438 684 Kannst
 G 446 666 472 684 du
 G 483 671 566 689 morgen
 G 576 666 628 684 auch
 G 638 666 670 684 die
-G 680 666 803 684 Mulltonnen
+G 680 666 803 684 Mülltonnen
 line
 G 362 698 495 716 rausstellen?
 line
 G 340 753 427 773 Mache
 G 437 752 481 773 ich.
 line
-B 313 772 340 797 も
+B 313 772 340 797 vu
 unread 0

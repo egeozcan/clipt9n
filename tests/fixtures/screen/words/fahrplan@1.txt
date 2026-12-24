@@ -41,7 +41,7 @@ G 468 131 522 142.5 Minuten
 G 527 131.5 567 145 später
 G 592 131 622.5 142.5 Gleis
 G 628 131.5 642 142 11
-look Normal de en tr ja
+look Normal de en tr
 line
 G 8 8.5 70 22.5 Nächste
 G 74.5 8.5 153.5 22.5 Abfahrten

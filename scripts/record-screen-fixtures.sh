@@ -26,3 +26,6 @@ done
 
 CLIPT9N_SCREEN_SHOTS="$work/shots" \
   cargo test --locked --lib screen_text::page_tests::record_pages -- --ignored --nocapture
+# Fails if a page is read worse than before, but writes all texts and scores.
+CLIPT9N_UPDATE_SCREEN_TEXTS=1 \
+  cargo test --locked --lib screen_text::page_tests:: -- --nocapture

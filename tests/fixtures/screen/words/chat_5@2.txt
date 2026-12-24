@@ -50,7 +50,7 @@ line
 G 685 560 746 586 Evet,
 G 758 560 894 587 çantamda.
 G 916 570 971 586 10:05
-look Normal tr en de ja
+look Normal tr en de
 line
 G 37 35 102 57 Selin
 line
@@ -103,7 +103,7 @@ G 685 560 746 586 Evet,
 G 758 560 894 587 çantamda.
 G 916 570 971 586 10:05
 unread 4
-look Local tr en de ja
+look Local tr en de
 line
 G 37 35 102 57 Selin
 line
@@ -135,7 +135,7 @@ line
 B 373 298 559 339 projeksiyonu
 G 571 294 667 328 kurarız.
 G 916 308 971 324 10:04
-G 980 324 991 338 」
+D 980 324 991 338 ,
 line
 G 37 373 102 395 Selin
 line

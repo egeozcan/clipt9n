@@ -179,7 +179,7 @@ fn the_users_languages_are_looked_for_first() {
 fn unreadable_text_is_tried_with_the_next_languages() {
     let case = Case { at_once: 2, ..CASE };
     let outcome = case.run(vec![bad("xq zzv qqk"), good("短い文章です")], &[]);
-    assert_eq!(outcome.asked, ["Normal en de", "Normal tr ja"]);
+    assert_eq!(outcome.asked, ["Normal en de", "Normal ja tr"]);
     assert_eq!(outcome.text().text, "短い文章です");
 
     // The next ones read no better: the first reading is kept, and the inside
@@ -188,7 +188,7 @@ fn unreadable_text_is_tried_with_the_next_languages() {
     let outcome = case.run(vec![bad("abc defg"), nothing.clone(), nothing], &[]);
     assert_eq!(
         outcome.asked,
-        ["Normal en de", "Normal tr ja", "Inside en de"]
+        ["Normal en de", "Normal ja tr", "Inside en de"]
     );
     assert_eq!(
         outcome.result,
@@ -196,6 +196,51 @@ fn unreadable_text_is_tried_with_the_next_languages() {
             installed: codes("en de tr ja")
         })
     );
+}
+
+#[test]
+fn every_script_gets_a_look_before_more_languages_of_one() {
+    let many = Case {
+        installed: "de en es fr it ja nl ru th",
+        preferred: "en de",
+        at_once: 2,
+        ..CASE
+    };
+    let nothing = || bad("abc defg");
+    let outcome = many.run(vec![nothing(), nothing(), good("ภาษาไทย")], &[]);
+    assert_eq!(
+        outcome.asked,
+        ["Normal en de", "Normal ja ru", "Normal th es"]
+    );
+    assert_eq!(outcome.text().text, "ภาษาไทย");
+    // Two further groups are the most.
+    let outcome = many.run(vec![nothing(), nothing(), nothing(), nothing()], &[]);
+    assert_eq!(outcome.asked[3], "Inside en de");
+}
+
+#[test]
+fn a_language_brings_only_the_scripts_that_are_there() {
+    let case = Case {
+        installed: "de en ja ru",
+        preferred: "en ja ru de",
+        ..CASE
+    };
+    let asked = |text: &str| {
+        let outcome = case.run(vec![good(text), good(text)], &[]);
+        outcome.asked[1].clone()
+    };
+    assert_eq!(asked(GERMAN), "Normal de en");
+    assert_eq!(asked(&format!("{GERMAN} く を")), "Normal de en", "icons");
+    assert_eq!(asked(&format!("{GERMAN} 東京")), "Normal de en ja");
+    assert_eq!(asked(&format!("{GERMAN} Книга")), "Normal de en ru");
+}
+
+#[test]
+fn a_worse_reading_in_the_detected_language_is_dropped() {
+    let less = cut(GERMAN, 60);
+    let outcome = CASE.run(vec![good(GERMAN), good(&less)], &[]);
+    assert_eq!(outcome.asked.len(), 2);
+    assert_eq!(outcome.text().text, GERMAN);
 }
 
 #[test]
@@ -216,7 +261,7 @@ fn readable_text_and_a_last_group_need_no_other_languages() {
 fn text_in_another_language_is_read_again_with_it_first() {
     let garbled = TURKISH.replace('ğ', "g").replace('ı', "i");
     let outcome = CASE.run(vec![good(&garbled), good(TURKISH)], &[]);
-    assert_eq!(outcome.asked, ["Normal en de tr ja", "Normal tr en de ja"]);
+    assert_eq!(outcome.asked, ["Normal en de tr ja", "Normal tr en de"]);
     assert_eq!(outcome.text().text, TURKISH);
 
     let first = Case {
@@ -257,11 +302,15 @@ fn cut(text: &str, letters: usize) -> String {
 #[test]
 fn a_language_is_believed_from_forty_letters_on() {
     let short = cut(GERMAN, 39);
-    assert_eq!(detect(&good(&short)), (Some("de"), 39), "sure, but short");
+    let language = |text| {
+        let found = detect(text).unwrap();
+        (found.code, found.letters, found.certain)
+    };
+    assert_eq!(language(&short), ("de", 39, true), "certain, but short");
     let outcome = CASE.run(vec![good(&short)], &[]);
     assert_eq!(outcome.asked.len(), 1);
     let long = cut(GERMAN, 40);
-    assert_eq!(detect(&good(&long)), (Some("de"), 40));
+    assert_eq!(language(&long), ("de", 40, true));
     let outcome = CASE.run(vec![good(&long), good(&long)], &[]);
     assert_eq!(outcome.asked.len(), 2);
 }
@@ -278,6 +327,22 @@ fn a_language_that_is_not_installed_is_named() {
     assert_eq!(outcome.text().not_installed, None);
     let outcome = CASE.run(vec![good(GERMAN), good(GERMAN)], &[]);
     assert_eq!(outcome.text().not_installed, None);
+
+    // The single words of an English table only look like French.
+    let table = "Feature Offline maps Traffic Storage Devices Support Price per month \
+                 Basic No GB Email Plus Yes Live GB Phone email";
+    assert_eq!(detect(table).unwrap().code, "fr");
+    let outcome = english.run(vec![good(table)], &[]);
+    assert_eq!(outcome.text().not_installed, None);
+    // Vision's answer to Turkish where it can't read that.
+    let garbled = "Bogazda vapur seferleri yeniden bagladi Aksam saatlerinde rüzgârn \
+                   güçlenmesi bekleniyor. Bazi hatlarda gecikmeler yasanabilir.";
+    let german = Case {
+        installed: "en de",
+        ..CASE
+    };
+    let outcome = german.run(vec![good(garbled)], &[]);
+    assert_eq!(outcome.text().not_installed.as_deref(), Some("tr"));
 }
 
 #[test]
@@ -342,6 +407,54 @@ fn added_words_touch_nothing_that_was_read() {
         .map(|w| w.text.as_str())
         .collect();
     assert_eq!(words, ["one", "two", "tre", "below"]);
+}
+
+#[test]
+fn words_the_engine_did_not_believe_give_way() {
+    let mut lines = good("Did you water the plants?");
+    lines.extend(words_at(40.0, "~Yp thj= mrn1ng", Quality::Bad));
+    let mut new = words_at(40.0, "Yes, this morning.", Quality::Good);
+    let outcome = CASE.run(vec![lines.clone(), new.clone()], &[4, 0]);
+    assert_eq!(
+        outcome.text().text,
+        "Did you water the plants?\nYes, this morning."
+    );
+    assert!(outcome.text().doubtful, "there may be more of that kind");
+
+    // What is no better doesn't replace them.
+    for word in &mut new[0].words {
+        word.quality = Quality::Doubtful;
+    }
+    let outcome = CASE.run(vec![lines, new], &[4, 0]);
+    assert!(outcome.text().text.contains("mrn1ng"));
+}
+
+/// Tesseract took the digits of a column for one high word.
+#[test]
+fn numbers_read_as_one_word_are_missing() {
+    let run = |stack: &str| {
+        let mut lines = good("Rovers Harbour City");
+        lines.extend(words_at(30.0, "Lighthouse United", Quality::Good));
+        lines.extend(words_at(60.0, "Pier Athletic", Quality::Good));
+        lines.push(OcrLine {
+            words: vec![OcrWord {
+                text: stack.into(),
+                rect: Rect {
+                    l: 300.0,
+                    t: 0.0,
+                    r: 310.0,
+                    b: 74.0,
+                },
+                quality: Quality::Good,
+            }],
+            whole: false,
+        });
+        CASE.run(vec![lines], &[]).text().clone()
+    };
+    let numbers = run("2o1");
+    assert!(numbers.missing);
+    assert!(!numbers.text.contains("2o1"), "{}", numbers.text);
+    assert!(!run("<<<").missing, "icons are no loss");
 }
 
 #[test]
@@ -451,8 +564,11 @@ fn no_picture_gets_more_than_six_looks() {
         installed: "en de ja ru",
         ..ONE
     };
-    let mut answers = vec![unknown(GERMAN), unknown("二"), unknown("в")];
-    answers.push(unknown("~ ~ ~"));
+    // More signs without a letter than text: unreadable, in any language.
+    let mut poor = unknown(GERMAN);
+    poor.extend(words_at(80.0, &"~~~~~ ".repeat(40), Quality::Unknown));
+    let mut answers = vec![poor.clone(), unknown("二"), unknown("в")];
+    answers.push(poor);
     answers.push(vec![]);
     answers.push(words_at(40.0, "Weiter", Quality::Unknown));
     let outcome = scripts.run(answers, &[7, 0]);
@@ -462,6 +578,29 @@ fn no_picture_gets_more_than_six_looks() {
             "Normal en",
             "Normal ja",
             "Normal ru",
+            "Normal de",
+            "Inside de",
+            "Local de"
+        ]
+    );
+
+    let groups = Case {
+        installed: "en de es fr ru",
+        preferred: "en",
+        at_once: 1,
+        ..CASE
+    };
+    let mut poor = good(GERMAN);
+    poor.extend(words_at(80.0, &"x ".repeat(200), Quality::Bad));
+    let mut answers = vec![bad("Dl"), bad("Dle")];
+    answers.extend([poor.clone(), poor, vec![], good("Weiter")]);
+    let outcome = groups.run(answers, &[7, 0]);
+    assert_eq!(
+        outcome.asked,
+        [
+            "Normal en",
+            "Normal ru",
+            "Normal de",
             "Normal de",
             "Inside de",
             "Local de"

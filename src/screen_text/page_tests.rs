@@ -3,8 +3,12 @@
 //! `tests/fixtures/screen/pages` holds the pages, `words` what Tesseract
 //! answered to every look at their pictures, `text` what comes out. The known
 //! mistakes are in the expected texts too, so that every change is seen.
-//! `scripts/record-screen-fixtures.sh` makes `words` and `text` again.
+//! Whether it is a change for the better or the worse stands in `scores.txt`:
+//! how much of what is on the page (`truth.txt`) is found, and in order.
+//! `scripts/record-screen-fixtures.sh` makes `words`, `text` and `scores.txt`
+//! again; with `CLIPT9N_UPDATE_SCREEN_TEXTS=1` the tests write the last two.
 
+use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
@@ -83,7 +87,7 @@ impl Eyes for Recorded<'_> {
             let mut words = Vec::new();
             while let Some(row) = self
                 .rows
-                .next_if(|r| r.starts_with(|c: char| "GDB".contains(c)))
+                .next_if(|r| r.starts_with(|c: char| "GDBU".contains(c)))
             {
                 words.push(word_from(row));
             }
@@ -116,7 +120,8 @@ pub(crate) fn word_from(row: &str) -> OcrWord {
         quality: match fields[0] {
             "G" => Quality::Good,
             "D" => Quality::Doubtful,
-            _ => Quality::Bad,
+            "B" => Quality::Bad,
+            _ => Quality::Unknown,
         },
     }
 }
@@ -131,35 +136,191 @@ fn names(folder: &str) -> Vec<String> {
     names
 }
 
+/// A file of the fixtures. Git may have checked it out with Windows line ends.
+fn fixture(name: &str) -> String {
+    let text = std::fs::read_to_string(fixtures().join(name));
+    text.unwrap_or_default().replace("\r\n", "\n")
+}
+
+/// What clipt9n makes of the recorded answers for a page.
+fn text_of(name: &str) -> String {
+    let words = fixture(&format!("words/{name}.txt"));
+    let mut eyes = Recorded {
+        page: name,
+        rows: words.lines().peekable(),
+    };
+    let text = written(&read_with(&mut eyes));
+    let next = eyes.rows.next();
+    assert_eq!(next, None, "{name}: a recorded look wasn't taken");
+    text
+}
+
+fn is_updating() -> bool {
+    std::env::var_os("CLIPT9N_UPDATE_SCREEN_TEXTS").is_some()
+}
+
 #[test]
 fn recorded_pages_become_the_expected_texts() {
     let mut wrong = Vec::new();
     for name in names("words") {
-        let words = std::fs::read_to_string(fixtures().join(format!("words/{name}.txt"))).unwrap();
-        // Git may have checked the file out with Windows line ends.
-        let expected = std::fs::read_to_string(fixtures().join(format!("text/{name}.txt")))
-            .map(|text| text.replace("\r\n", "\n"));
-        let mut eyes = Recorded {
-            page: &name,
-            rows: words.lines().peekable(),
-        };
-        let text = written(&read_with(&mut eyes));
-        assert_eq!(
-            eyes.rows.next(),
-            None,
-            "{name}: a recorded look wasn't taken"
-        );
-        if expected.as_deref().ok() != Some(text.as_str()) {
+        let text = text_of(&name);
+        let file = format!("text/{name}.txt");
+        if is_updating() {
+            std::fs::write(fixtures().join(file), text).unwrap();
+        } else if fixture(&file) != text {
             wrong.push(format!("--- {name}\n{text}"));
         }
     }
     assert!(wrong.is_empty(), "other texts:\n{}", wrong.join("\n"));
 }
 
+/// The words and numbers of a text as they are compared: without signs and
+/// spaces between them, which the expected texts show, and Chinese and Japanese
+/// by character.
+fn words_of(text: &str) -> Vec<String> {
+    let mut words: Vec<String> = Vec::new();
+    let mut before = None;
+    for c in text
+        .chars()
+        .filter(|c| !"\u{AD}\u{200E}\u{200F}".contains(*c))
+    {
+        let kind = match c {
+            '\u{0E00}'..='\u{0E7F}' | '\u{2E80}'..='\u{9FFF}' => 'c',
+            _ if c.is_ascii_digit() => '1',
+            _ if c.is_alphanumeric() => 'a',
+            _ => ' ',
+        };
+        match words.last_mut() {
+            _ if kind == ' ' => {}
+            Some(word) if before == Some(kind) && kind != 'c' => word.push(c),
+            _ => words.push(c.into()),
+        }
+        before = Some(kind);
+    }
+    words
+}
+
+/// How much of `truth` is in `text`, and how much of it in the right order, in
+/// percent.
+pub(crate) fn score(truth: &str, text: &str) -> [f64; 2] {
+    let (truth, text) = (words_of(truth), words_of(text));
+    let mut there: HashMap<&str, usize> = HashMap::new();
+    for word in &text {
+        *there.entry(word).or_default() += 1;
+    }
+    let mut found = 0;
+    for word in &truth {
+        if let Some(left) = there.get_mut(word.as_str()).filter(|n| **n > 0) {
+            *left -= 1;
+            found += 1;
+        }
+    }
+    // The longest sequence of words that both have.
+    let mut row = vec![0; text.len() + 1];
+    for word in &truth {
+        let mut before = 0;
+        for (i, other) in text.iter().enumerate() {
+            let above = row[i + 1];
+            row[i + 1] = if word == other {
+                before + 1
+            } else {
+                above.max(row[i])
+            };
+            before = above;
+        }
+    }
+    [found, row[text.len()]].map(|n| 100.0 * n as f64 / truth.len().max(1) as f64)
+}
+
+/// What stands on every page, in the order in which it is read.
+pub(crate) fn truth() -> HashMap<String, String> {
+    let file = fixture("truth.txt");
+    file.split("=== ")
+        .filter_map(|page| page.split_once('\n'))
+        .map(|(name, text)| (name.to_string(), text.to_string()))
+        .collect()
+}
+
+/// A page from which more than one word in twenty is missing or wrong.
+const LOSS: f64 = 95.0;
+
+/// `scores.txt` holds a line per picture: the page and its scale, how much is
+/// found and how much in order, and after a `#` what is wrong without a note.
+#[test]
+fn no_page_gets_worse_and_no_loss_is_forgotten() {
+    let truth = truth();
+    let file = fixture("scores.txt");
+    let known: HashMap<&str, (&str, &str)> = file
+        .lines()
+        .map(|line| {
+            let (scores, reason) = line.split_once(" # ").unwrap_or((line, ""));
+            let (name, scores) = scores.split_once(' ').unwrap();
+            (name, (scores.trim(), reason))
+        })
+        .collect();
+    let mut wrong = Vec::new();
+    let mut out = String::new();
+    let mut sums = [[0.0; 2]; 2];
+    let names = names("words");
+    for name in &names {
+        let text = text_of(name);
+        let (notes, text) = text.split_once('\n').unwrap();
+        let (page, scale) = name.split_once('@').unwrap();
+        let [found, order] = score(&truth[page], text);
+        let sum = &mut sums[usize::from(scale == "2")];
+        *sum = [sum[0] + found, sum[1] + order];
+        let new = format!("{found:.1} {order:.1}");
+        let (old, reason) = known.get(name.as_str()).copied().unwrap_or(("0 0", ""));
+        if old != new {
+            println!("{name}: {old} -> {new}");
+        }
+        let was: Vec<f64> = old.split(' ').map(|n| n.parse().unwrap()).collect();
+        if found + 0.1 < was[0] || order + 0.1 < was[1] {
+            wrong.push(format!("{name} is worse: {old} -> {new}"));
+        }
+        let silent = notes == "[]" && found.min(order) < LOSS;
+        if silent && reason.is_empty() {
+            wrong.push(format!("{name} loses text without a note: {new}"));
+        }
+        let reason = if silent { reason } else { "" };
+        let separator = if reason.is_empty() { "" } else { " # " };
+        writeln!(out, "{name} {new}{separator}{reason}").unwrap();
+    }
+    for (scale, [found, order]) in ["1x", "2x"].iter().zip(sums) {
+        let pages = names.len() as f64 / 2.0;
+        println!(
+            "{scale}: {:.1} % found, {:.1} % in order",
+            found / pages,
+            order / pages
+        );
+    }
+    if is_updating() {
+        std::fs::write(fixtures().join("scores.txt"), out).unwrap();
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn scores_count_words_and_their_order() {
+    assert_eq!(
+        score("one two three four", "one two three four"),
+        [100.0; 2]
+    );
+    assert_eq!(score("one two three four", "three four one"), [75.0, 50.0]);
+    assert_eq!(score("a a b", "a b b"), [200.0 / 3.0; 2]);
+    assert_eq!(score("“4.31 m” – ’tis", "\"4.31m\" - 'tis ▾"), [100.0; 2]);
+    assert_eq!(score("1.440,00 a b", "144000 ab"), [0.0; 2]);
+    assert_eq!(score("新しい 橋", "新しい橋"), [100.0; 2]);
+    assert_eq!(score("one", ""), [0.0; 2]);
+}
+
 #[test]
 fn every_page_is_recorded_at_both_scales() {
     let pages = names("pages");
-    assert_eq!(pages.len(), 69);
+    assert_eq!(pages.len(), 94);
+    let mut described: Vec<String> = truth().into_keys().collect();
+    described.sort();
+    assert_eq!(described, pages);
     let mut expected: Vec<String> = pages
         .iter()
         .flat_map(|page| [format!("{page}@1"), format!("{page}@2")])
@@ -199,7 +360,8 @@ impl Eyes for Recorder<'_> {
                 let quality = match quality {
                     Quality::Good => 'G',
                     Quality::Doubtful => 'D',
-                    Quality::Bad | Quality::Unknown => 'B',
+                    Quality::Bad => 'B',
+                    Quality::Unknown => 'U',
                 };
                 writeln!(self.out, "{quality} {l} {t} {r} {b} {text}").unwrap();
             }
@@ -272,9 +434,8 @@ fn record_pages() {
             )),
             out: String::new(),
         };
-        let text = written(&read_with(&mut recorder));
+        let _ = read_with(&mut recorder);
         std::fs::write(to.join(format!("words/{name}.txt")), recorder.out).unwrap();
-        std::fs::write(to.join(format!("text/{name}.txt")), text).unwrap();
         println!("{name}");
     }
 }
@@ -567,8 +728,11 @@ fn zz_replay() {
             cancelled: &AtomicBool::new(false),
             time_over: &|| false,
         };
-        let read = decide(&mut eyes, &strings(&["en", "de"]), &abilities, &watch);
-        std::fs::write(folder.join(format!("new/{name}.txt")), written(&read)).unwrap();
+        let read = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            decide(&mut eyes, &strings(&["en", "de"]), &abilities, &watch)
+        }));
+        let text = read.map_or("[other looks]\n".into(), |read| written(&read));
+        std::fs::write(folder.join(format!("new/{name}.txt")), text).unwrap();
     }
 }
 

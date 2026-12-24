@@ -77,7 +77,7 @@ G 54 492 115 510 Team
 G 124 496 171 510 vom
 G 182 491 291 510 Lichthaus
 G 301 491 349 510 Köln
-look Normal de en tr ja
+look Normal de en tr
 line
 G 18 17 74 40 Ihre
 G 86 17 245 47 Bestellung

@@ -62,7 +62,7 @@ G 441.5 174.5 495 184.5 erreichen
 G 500 174.5 517.5 184.5 Sie
 G 522 177 542 184.5 uns
 G 546 174.5 598 187 werktags
-look Normal de en tr ja
+look Normal de en tr
 line
 G 9 8.5 80 18 Malerbetrieb
 G 84.5 8.5 113.5 18.5 Kühn

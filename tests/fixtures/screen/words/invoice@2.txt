@@ -62,7 +62,7 @@ G 883 354 989 373 erreichen
 G 999 354 1034 373 Sie
 G 1044 359 1083 373 uns
 G 1091 354 1194 379 werktags
-look Normal de en tr ja
+look Normal de en tr
 line
 G 17 16 158 35 Malerbetrieb
 G 169 16 226 35 Kühn

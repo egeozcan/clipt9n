@@ -58,7 +58,7 @@ G 16 427 140 446 Sorularınız
 G 150 427 185 452 için
 G 196 427 241 446 bize
 G 251 427 409 452 ulaşabilirsiniz.
-look Normal tr en de ja
+look Normal tr en de
 line
 G 17 17 163 40 Hesabınız
 G 174 17 271 47 askıya
@@ -95,7 +95,7 @@ line
 G 16 223 90 242 dakika
 G 98 224 160 242 sürer.
 line
-G 32 294 40 302 ・
+G 32 294 40 302 ¢
 G 57 288 129 312 Hesap
 G 139 287 264 311 ayarlarınızı
 G 274 292 321 312 açın

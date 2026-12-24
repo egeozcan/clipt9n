@@ -53,7 +53,7 @@ G 447.5 110.5 494.5 123 kapıdaki
 G 499.5 110.5 537 123 kutuya
 line
 G 321.5 128 406 138.5 bırakabilirsiniz.
-look Normal tr en de ja
+look Normal tr en de
 line
 G 9 8 77 22.5 Mahalle
 G 84 8 144 22.5 bülteni

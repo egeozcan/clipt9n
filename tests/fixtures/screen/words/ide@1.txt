@@ -61,7 +61,7 @@ G 222 123.5 266.5 133.5 return
 G 276 125.5 313 133.5 summe
 G 323.5 128 328 129.5 -
 G 339 123.5 383.5 133.5 rabatt
-look Normal de en tr ja
+look Normal de en tr
 line
 G 8.5 19 36 30.5 shop
 line

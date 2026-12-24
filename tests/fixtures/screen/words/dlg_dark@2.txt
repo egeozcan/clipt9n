@@ -20,7 +20,7 @@ line
 G 467 227 525 245 Sonra
 G 604 226 660 249 Şimdi
 G 668 226 729 249 başlat
-look Normal tr en de ja
+look Normal tr en de
 line
 G 54 59 170 85 Bilgisayar
 G 178 59 276 85 yeniden

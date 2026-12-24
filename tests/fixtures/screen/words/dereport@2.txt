@@ -58,7 +58,7 @@ G 215 403 304 423 Grüßen
 line
 G 17 442 97 467 Jürgen
 G 106 441 167 461 Weiß
-look Normal de en tr ja
+look Normal de en tr
 line
 G 17 17 305 47 Zusammenfassung
 line

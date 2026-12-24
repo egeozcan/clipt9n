@@ -51,7 +51,7 @@ line
 G 342 280.5 373.5 294 Evet,
 G 378.5 280.5 447 294 çantamda.
 G 458 285 485.5 293 10:05
-look Normal tr en de ja
+look Normal tr en de
 line
 G 18.5 18 51 29.5 Selin
 line

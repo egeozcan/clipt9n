@@ -73,6 +73,48 @@ pub fn is_stack(word: &OcrWord, em: f64) -> bool {
     height > 2.0 * width.max(em) && word.text.chars().nth(1).is_some()
 }
 
+/// Japanese or Chinese from top to bottom, which the engines take for rows of
+/// single characters. Most of them have a neighbour below, but none beside them.
+pub fn runs_downwards(lines: &[OcrLine]) -> bool {
+    let words = || lines.iter().flat_map(|l| l.words.iter());
+    let Some(em) = font_size(lines) else {
+        return false;
+    };
+    let near = 0.5 * em as f32;
+    let is_single = |word: &OcrWord| {
+        let mut chars = word.text.chars();
+        chars.next().is_some_and(is_unspaced) && chars.next().is_none()
+    };
+    // Of two ranges: how much they share, and how far they are from each other.
+    let shared = |a: (f32, f32), b: (f32, f32)| a.1.min(b.1) - a.0.max(b.0);
+    let across = |w: &OcrWord| (w.rect.l, w.rect.r);
+    let down = |w: &OcrWord| (w.rect.t, w.rect.b);
+    let half = |(from, to): (f32, f32)| 0.5 * (to - from);
+    let mut of_columns = 0;
+    let mut others = 0;
+    for word in words().filter(|w| w.text.contains(is_unspaced)) {
+        let beside = words().any(|w| {
+            !std::ptr::eq(w, word)
+                && shared(down(w), down(word)) > half(down(word))
+                && shared(across(w), across(word)) > -near
+        });
+        let below = || {
+            words().any(|w| {
+                is_single(w)
+                    && w.rect.t > word.rect.t
+                    && shared(across(w), across(word)) > half(across(word))
+                    && shared(down(w), down(word)) > -near
+            })
+        };
+        if is_single(word) && !beside && below() {
+            of_columns += 1;
+        } else {
+            others += 1;
+        }
+    }
+    of_columns >= 3 && of_columns >= others
+}
+
 /// A word with a letter or a digit.
 pub fn has_content(word: &OcrWord) -> bool {
     word.text.chars().any(char::is_alphanumeric)
@@ -224,6 +266,12 @@ fn size_and_descent(word: &OcrWord) -> (f64, f64) {
     (height / (up + down), down)
 }
 
+/// Where the letters of a word stand, in pixels from the top.
+pub fn baseline(word: &OcrWord) -> f64 {
+    let (size, descent) = size_and_descent(word);
+    f64::from(word.rect.b) - size * descent
+}
+
 /// Two estimates of the font size of a box that holds a whole line: from its
 /// height and from its width.
 fn sizes_of_whole_line(line: &OcrWord) -> [f64; 2] {
@@ -306,6 +354,61 @@ const AFTER_KEPT_HYPHEN: [&str; 11] = [
     "und", "oder", "bzw.", "and", "or", "ve", "veya", "y", "o", "et", "ou",
 ];
 
+/// Whether the hyphen between two parts of a word is one of several in it, or
+/// part of an address: "mother-in-law", "example.org/part-time". No dictionary
+/// is asked, so "two-minute" becomes "twominute".
+fn has_own_hyphens(begun: &str, rest: &str) -> bool {
+    let begun = begun.trim_end_matches(['-', '\u{2010}', '\u{00AD}']);
+    let rest = rest.trim_end_matches(|c: char| !c.is_alphanumeric());
+    [begun, rest].iter().any(|p| p.contains(['/', ':', '-']))
+}
+
+/// Lines that were written as lines, although they are about equally long: a
+/// schedule, a log, search suggestions, a song. In a sentence that was broken
+/// to fit, signs like commas come anywhere. Where nothing tells, the breaks
+/// stay: one too many costs less than a schedule run together.
+fn are_single_lines(lines: &[Piece]) -> bool {
+    let all_start = |with: fn(char) -> bool| {
+        let first = |line: &Piece| line.text.chars().next().is_some_and(with);
+        lines.iter().all(first)
+    };
+    if all_start(|c| c.is_ascii_digit()) {
+        return true;
+    }
+    if lines.len() < 3 {
+        return false;
+    }
+    if all_start(|c| c.is_uppercase() || c.is_ascii_digit()) {
+        return true;
+    }
+    let is_sign = |c: char| ".,;:!?…。、，；：！？．".contains(c);
+    let has_inside = |line: &Piece| {
+        let text = line.text.trim_end_matches(is_sign);
+        let mut chars = text.chars().peekable();
+        let mut found = false;
+        while let Some(c) = chars.next() {
+            // Not the point in "1.8".
+            let ends = !c.is_ascii() || chars.peek().is_some_and(|c| c.is_whitespace());
+            found |= is_sign(c) && ends;
+        }
+        found
+    };
+    if lines
+        .iter()
+        .any(|l| has_inside(l) || starts_with_list_marker(&l.text))
+    {
+        return false;
+    }
+    let ends: Vec<bool> = lines
+        .iter()
+        .map(|line| line.text.ends_with(is_sign))
+        .collect();
+    let (last, others) = (ends[ends.len() - 1], &ends[..ends.len() - 1]);
+    let signs = others.iter().filter(|sign| **sign).count();
+    // One sentence, or a verse with a sign after most lines.
+    !last || 3 * signs >= 2 * others.len()
+}
+
 /// Continue `out` with `next`, which stood on another line.
 fn glue(out: &mut String, next: &str) {
     let mut back = out.chars().rev();
@@ -315,10 +418,11 @@ fn glue(out: &mut String, next: &str) {
     };
     let hyphen = matches!(last, Some('-' | '\u{2010}' | '\u{00AD}'));
     if hyphen && before.is_some_and(char::is_alphabetic) {
-        let word = next.split(' ').next().unwrap_or(next).to_lowercase();
-        if AFTER_KEPT_HYPHEN.contains(&word.as_str()) {
+        let word = next.split(' ').next().unwrap_or(next);
+        let begun = out.rsplit([' ', '\n']).next().unwrap_or_default();
+        if AFTER_KEPT_HYPHEN.contains(&word.to_lowercase().as_str()) {
             out.push(' ');
-        } else if first.is_lowercase() {
+        } else if first.is_lowercase() && !has_own_hyphens(begun, word) {
             out.pop();
         }
     } else if !(last.is_some_and(is_unspaced) && is_unspaced(first)) {
@@ -616,11 +720,16 @@ impl Page {
     /// closely continues the row above: a wrapped cell.
     fn rows<'p, 'a>(&self, pieces: &[&'p Piece<'a>]) -> Vec<Row<'p, 'a>> {
         let mut out: Vec<Row> = Vec::new();
-        for band in self.bands(pieces) {
+        let bands = self.bands(pieces);
+        let row_step = self.row_step(&bands);
+        for band in bands {
             if let Some(row) = out.last_mut() {
+                let is_next_row =
+                    base(&band) - row.base >= 0.95 * row_step && self.starts_cells(&band);
                 if row.columns.len() > 1
                     && left(&band) >= row.columns[1].0 - self.em
                     && self.follows(row.base, top(&band), PITCH)
+                    && !is_next_row
                 {
                     for piece in &band {
                         add_column(&mut row.columns, piece.l, piece.r, GAP * self.em);
@@ -641,6 +750,28 @@ impl Page {
             });
         }
         out
+    }
+
+    /// The smallest step down to a band with something in the first column.
+    /// Lines inside a cell are closer to each other than rows.
+    fn row_step(&self, bands: &[Pieces]) -> f64 {
+        let first = bands.iter().map(|b| left(b)).fold(f64::INFINITY, f64::min);
+        bands
+            .windows(2)
+            .filter(|pair| left(&pair[1]) < first + self.em)
+            .map(|pair| base(&pair[1]) - base(&pair[0]))
+            .fold(f64::INFINITY, f64::min)
+    }
+
+    /// Several cells, and each begins like one: with a capital or a digit. Then
+    /// it is a row of its own that doesn't repeat what stands in the first
+    /// column.
+    fn starts_cells(&self, band: &[&Piece]) -> bool {
+        let begins = |piece: &&Piece| {
+            let first = piece.text.chars().find(|c| c.is_alphanumeric());
+            first.is_none_or(|c| c.is_uppercase() || c.is_ascii_digit())
+        };
+        self.columns(band).len() > 1 && band.iter().all(begins)
     }
 
     fn level(&self, [a, b]: [Side; 2]) -> bool {
@@ -894,13 +1025,12 @@ impl Page {
             let end = block.iter().map(|l| l.r).fold(f64::NEG_INFINITY, f64::max);
             let end = end.max(margins.right(start - 1.2 * em, start + 1.2 * em));
             let longest = block.iter().map(|l| l.columns).max().unwrap_or(0);
-            let headings =
-                block.len() >= 3 && block.iter().all(|l| starts_uppercase(l.text.as_str()));
+            let single_lines = are_single_lines(block);
             out.push_str(&block[0].text);
             for pair in block.windows(2) {
                 let keep_break = starts_with_list_marker(&pair[1].text)
                     || !in_cell
-                        && (longest < 25 || headings || self.had_room(&pair[0], &pair[1], end));
+                        && (longest < 25 || single_lines || self.had_room(&pair[0], &pair[1], end));
                 if keep_break {
                     out.push('\n');
                     out.push_str(&pair[1].text);
@@ -957,10 +1087,6 @@ impl Page {
         };
         right - line.r > needed
     }
-}
-
-fn starts_uppercase(text: &str) -> bool {
-    text.chars().next().is_some_and(char::is_uppercase)
 }
 
 /// Columns that follow one another. A sentence may run from one to the next.

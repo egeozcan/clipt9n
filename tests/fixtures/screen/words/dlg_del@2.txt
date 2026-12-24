@@ -18,7 +18,7 @@ G 70 160 116 180 sich
 G 127 160 186 180 nicht
 G 195 160 329 186 rückgängig
 G 340 161 442 180 machen.
-look Normal de en tr ja
+look Normal de en tr
 line
 G 69 74 160 96 Album
 G 170 73 305 103 endgültig
@@ -39,7 +39,7 @@ G 127 160 186 180 nicht
 G 195 160 329 186 rückgängig
 G 340 161 442 180 machen.
 unread 16
-look Local de en tr ja
+look Local de en tr
 line
 G 69 74 160 96 Album
 G 170 73 305 103 endgültig

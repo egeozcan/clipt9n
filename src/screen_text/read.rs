@@ -7,7 +7,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use super::languages::{letters_of, one_per_script, ranked};
+use super::languages::{letters_of, one_per_script, ranked, together_with};
 use super::picture::{inside, prepare, Contrast};
 use super::{
     languages, layout, Area, Engine, Grey, OcrLine, OcrWord, Quality, ScreenText, ScreenTextError,
@@ -17,9 +17,14 @@ use super::{
 const ENOUGH_LETTERS: usize = 40;
 /// Uncovered letters that are worth another look, and afterwards a note.
 const LEFT_OVER: usize = 4;
+/// From here on a language that is only likely is believed too, if the text has
+/// letters that English lacks.
+const MANY_LETTERS: usize = 100;
 /// Scripts tried one after the other when the engine takes one language and
 /// doesn't say how sure it is.
 const MOST_SCRIPTS: usize = 3;
+/// Groups of other languages tried when the user's own can't read the text.
+const MOST_GROUPS: usize = 2;
 
 /// When to stop.
 pub struct Watch<'a> {
@@ -144,6 +149,8 @@ pub(super) fn decide(
         looked_for: Vec::new(),
         not_installed: None,
         missing: false,
+        doubtful: false,
+        stacks: false,
     };
     let outcome = reading.look_until_read(preferred);
     tracing::info!(
@@ -170,6 +177,10 @@ struct Reading<'a> {
     looked_for: Vec<String>,
     not_installed: Option<String>,
     missing: bool,
+    /// Whatever the last reading looks like.
+    doubtful: bool,
+    /// Numbers below each other came as one word, which says none of them.
+    stacks: bool,
 }
 
 impl Reading<'_> {
@@ -192,6 +203,9 @@ impl Reading<'_> {
             Err(error) => return Err(error),
         };
         self.looks.push(look);
+        if look != Look::Local {
+            self.stacks = has_stacked_digits(&lines);
+        }
         for code in languages {
             if !self.looked_for.contains(code) {
                 self.looked_for.push(code.clone());
@@ -210,20 +224,23 @@ impl Reading<'_> {
 
         // Another language? Every engine reads letters like ğ and ß better if
         // it is told the language first.
-        let (detected, letters) = detect(&self.lines);
-        if let Some(code) = detected.filter(|_| letters >= ENOUGH_LETTERS) {
+        let text = readable_text(&self.lines);
+        let detected = detect(&text).filter(|found| found.letters >= ENOUGH_LETTERS);
+        if let Some(Detected { code, certain, .. }) = detected {
             if !self.abilities.installed.iter().any(|c| c == code) {
-                self.not_installed = Some(code.to_string());
+                self.not_installed = certain.then(|| code.to_string());
             } else if self.abilities.at_once != usize::MAX
                 && code != "en"
                 && languages.first().is_none_or(|first| first != code)
             {
-                languages.retain(|c| c != code);
-                languages.insert(0, code.to_string());
-                languages.truncate(self.abilities.at_once);
-                let again = self.look(Look::Normal, &languages)?;
-                if !again.is_empty() {
+                let mut better = together_with(code, &languages, &text);
+                better.truncate(self.abilities.at_once);
+                let again = self.look(Look::Normal, &better)?;
+                // A little less is no loss: with the right language the engine
+                // no longer takes icons for letters of another one.
+                if 10 * Count::of(&again).readable >= 9 * Count::of(&self.lines).readable {
                     self.lines = again;
+                    languages = better;
                 }
             }
         }
@@ -242,6 +259,9 @@ impl Reading<'_> {
         if self.eyes.unread(&self.lines) >= LEFT_OVER {
             self.missing = true;
             let lines = self.look(Look::Local, &languages)?;
+            // Also if the words in question give way to better ones: around
+            // them there may be more of that kind.
+            self.doubtful = Count::of(&self.lines).is_doubtful();
             add_new_words(&mut self.lines, lines);
             self.missing = self.eyes.unread(&self.lines) >= LEFT_OVER;
         }
@@ -249,20 +269,41 @@ impl Reading<'_> {
     }
 
     /// The user's languages; if fewer than half of the characters are readable
-    /// with them, the next installed ones.
+    /// with them, other installed ones. The usual reason is another script, so
+    /// one language of each comes first.
     fn first_languages(&mut self, ranked: &[String]) -> Result<Vec<String>, ScreenTextError> {
-        let mut groups = ranked.chunks(self.abilities.at_once);
-        let first = groups.next().unwrap_or_default().to_vec();
-        self.lines = self.look(Look::Normal, &first)?;
-        let read = Count::of(&self.lines);
-        if let Some(next) = groups.next().filter(|_| read.is_unreadable()) {
-            let lines = self.look(Look::Normal, next)?;
-            if Count::of(&lines).readable > read.readable {
+        let at_once = self.abilities.at_once.min(ranked.len());
+        let (first, rest) = ranked.split_at(at_once);
+        self.lines = self.look(Look::Normal, first)?;
+        let mut read = Count::of(&self.lines);
+        let tried = one_per_script(first);
+        let mut others = one_per_script(rest);
+        others.retain(|code| {
+            let script = languages::script(code);
+            tried.iter().all(|t| languages::script(t) != script)
+        });
+        let left: Vec<String> = rest
+            .iter()
+            .filter(|c| !others.contains(c))
+            .cloned()
+            .collect();
+        others.extend(left);
+        for group in others.chunks(at_once).take(MOST_GROUPS) {
+            if !read.is_unreadable() {
+                break;
+            }
+            let lines = self.look(Look::Normal, group)?;
+            let new = Count::of(&lines);
+            if new.readable > read.readable {
                 self.lines = lines;
-                return Ok(next.to_vec());
+                read = new;
+                if !read.is_unreadable() {
+                    return Ok(group.to_vec());
+                }
             }
         }
-        Ok(first)
+        // Whatever makes it readable after this, it isn't the language.
+        Ok(first.to_vec())
     }
 
     /// The engine takes one language and always sounds sure. With the wrong
@@ -310,8 +351,11 @@ impl Reading<'_> {
         }
         Ok(ScreenText {
             text,
-            doubtful: 10 * read.doubtful >= read.total || is_garbled(&self.lines),
-            missing: self.missing,
+            doubtful: self.doubtful
+                || read.is_doubtful()
+                || is_garbled(&self.lines)
+                || layout::runs_downwards(&self.lines),
+            missing: self.missing || self.stacks,
             not_installed: self.not_installed,
         })
     }
@@ -345,6 +389,10 @@ impl Count {
         count
     }
 
+    fn is_doubtful(&self) -> bool {
+        10 * self.doubtful >= self.total
+    }
+
     /// Fewer than half of the characters can be read.
     fn is_unreadable(&self) -> bool {
         2 * self.readable < self.total
@@ -353,6 +401,13 @@ impl Count {
 
 fn is_readable(word: &OcrWord) -> bool {
     word.quality.is_readable() && layout::has_content(word)
+}
+
+/// Icons below each other are no loss, numbers are.
+fn has_stacked_digits(lines: &[OcrLine]) -> bool {
+    let em = layout::font_size(lines).unwrap_or(f64::INFINITY);
+    let mut words = lines.iter().flat_map(|l| l.words.iter());
+    words.any(|w| layout::is_stack(w, em) && w.text.contains(|c: char| c.is_ascii_digit()))
 }
 
 /// What an engine makes of a script it doesn't know, often without any doubt:
@@ -381,23 +436,50 @@ fn is_garbled(lines: &[OcrLine]) -> bool {
     strange >= 2 && 8 * strange >= total
 }
 
-/// The language of the readable words, and how many letters they have.
-fn detect(lines: &[OcrLine]) -> (Option<&'static str>, usize) {
-    let words: Vec<&str> = lines
-        .iter()
-        .flat_map(|l| l.words.iter())
+/// The readable words with letters.
+fn readable_text(lines: &[OcrLine]) -> String {
+    let words = lines.iter().flat_map(|l| l.words.iter());
+    let readable: Vec<&str> = words
         .filter(|w| w.quality.is_readable() && w.text.chars().any(char::is_alphabetic))
         .map(|w| w.text.as_str())
         .collect();
-    let text = words.join(" ");
-    let letters = text.chars().filter(|c| c.is_alphabetic()).count();
-    let detected =
-        crate::glossary::detect_source_lang(&text).and_then(|iso3| languages::from_detected(&iso3));
-    (detected, letters)
+    readable.join(" ")
 }
 
-/// Add the words of `new` that touch nothing already read.
+struct Detected {
+    code: &'static str,
+    letters: usize,
+    /// Enough to tell the user that it isn't installed.
+    certain: bool,
+}
+
+fn detect(text: &str) -> Option<Detected> {
+    let iso3 = crate::glossary::detect_source_lang(text)?;
+    let letters = text.chars().filter(|c| c.is_alphabetic()).count();
+    // Garbled words look less certain, but no English table has these letters.
+    let has_accents = text.contains(|c: char| c.is_alphabetic() && !c.is_ascii());
+    Some(Detected {
+        code: languages::from_detected(&iso3)?,
+        letters,
+        certain: crate::glossary::source_lang_is_certain(text)
+            || letters >= MANY_LETTERS && has_accents,
+    })
+}
+
+/// Add the words of `new` that touch nothing already read. What the engine
+/// didn't believe itself gives way to them.
 fn add_new_words(lines: &mut Vec<OcrLine>, new: Vec<OcrLine>) {
+    let better: Vec<_> = new
+        .iter()
+        .flat_map(|l| l.words.iter())
+        .filter(|w| is_readable(w))
+        .map(|w| w.rect)
+        .collect();
+    for line in lines.iter_mut() {
+        line.words
+            .retain(|w| w.quality != Quality::Bad || !better.iter().any(|r| r.overlaps(&w.rect)));
+    }
+    lines.retain(|line| !line.words.is_empty());
     let read: Vec<_> = lines
         .iter()
         .flat_map(|l| l.words.iter())

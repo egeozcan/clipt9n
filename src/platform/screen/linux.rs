@@ -381,7 +381,8 @@ fn parse_tsv(table: &str) -> Vec<OcrLine> {
             continue;
         };
         let text = text.trim();
-        let number = |field: &str| field.parse::<f32>().ok();
+        // A comma, if the language of the system writes numbers with one.
+        let number = |field: &str| field.replace(',', ".").parse::<f32>().ok();
         let (Some(l), Some(t), Some(w), Some(h), Some(confidence)) = (
             number(l),
             number(t),
@@ -580,7 +581,7 @@ mod tests {
              1\t1\t0\t0\t0\t0\t0\t0\t200\t100\t-1\t\n\
              4\t1\t1\t1\t1\t0\t10\t10\t90\t12\t-1\t\n\
              5\t1\t1\t1\t1\t1\t10\t10\t40\t12\t96.5\tDer\n\
-             5\t1\t1\t1\t1\t2\t55\t10\t45\t12\t69.9\tAufzug\n\
+             5\t1\t1\t1\t1\t2\t55\t10\t45\t12\t69,9\tAufzug\n\
              5\t1\t1\t1\t2\t1\t10\t30\t40\t12\t49.9\tist\n\
              5\t1\t1\t2\t1\t1\t10\t50\t40\t12\t70\t \n\
              5\t1\t2\t1\t1\t1\t10\t70\t40\t12\t70\ta\tb\n\

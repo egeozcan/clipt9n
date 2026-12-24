@@ -308,8 +308,9 @@ impl Contrast {
         Prepared::new(picture, self.area, self.scale, max_side)
     }
 
-    /// Letter-sized shapes in rows of four or more that no word covers, and
-    /// those in the box of a line whose text is too short for them.
+    /// Letter-sized shapes that no word covers: in rows of four or more, or as
+    /// high as a digit and on the baseline of a word that was read. And those in
+    /// the box of a line whose text is too short for them.
     pub fn unread(&self, lines: &[OcrLine]) -> usize {
         let em = layout::font_size(lines).unwrap_or(USUAL_FONT * f64::from(self.scale)) as f32;
         let words: Vec<Rect> = lines
@@ -332,12 +333,14 @@ impl Contrast {
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
         let mut used = vec![false; free.len()];
-        let mut letters = lines
+        let mut letters: usize = lines
             .iter()
             .filter(|line| line.whole)
             .flat_map(|line| line.words.iter())
             .map(|line| left_out(line, &covered))
             .sum();
+        // The ends of shorter rows.
+        let mut short: Vec<Rect> = Vec::new();
         for start in 0..free.len() {
             if used[start] {
                 continue;
@@ -359,9 +362,12 @@ impl Contrast {
             }
             if row >= 4 {
                 letters += row;
+            } else {
+                short.push(free[start]);
+                short.extend((row > 1).then_some(last));
             }
         }
-        letters
+        letters + lone_digits(&short, lines, em)
     }
 
     /// Boxes of the connected shapes that stand out from their background, in
@@ -404,6 +410,41 @@ impl Contrast {
             });
         }
         out
+    }
+}
+
+/// How many of `shapes` can be the single digits of a table or a short word: as
+/// high and wide as a digit, on the baseline of a word. Fewer than four are
+/// more often the parts of an icon, but one below or above a number is missing
+/// from its column, which is as bad as a missing word.
+fn lone_digits(shapes: &[Rect], lines: &[OcrLine], em: f32) -> usize {
+    let words = || {
+        let lines = lines.iter().filter(|line| !line.whole);
+        lines.flat_map(|line| line.words.iter())
+    };
+    let baselines: Vec<f32> = words().map(|word| layout::baseline(word) as f32).collect();
+    let can_be = |s: &&Rect| {
+        let (w, h) = (s.r - s.l, s.b - s.t);
+        h > 0.5 * em
+            && h < 0.85 * em
+            && w < 0.75 * em
+            && baselines.iter().any(|base| (s.b - base).abs() < 0.12 * em)
+    };
+    let digits: Vec<&Rect> = shapes.iter().filter(can_be).collect();
+    let is_number = |word: &&OcrWord| {
+        word.text.contains(|c: char| c.is_ascii_digit()) && !word.text.contains(char::is_alphabetic)
+    };
+    let numbers: Vec<Rect> = words().filter(is_number).map(|word| word.rect).collect();
+    let in_column = |s: &&&Rect| {
+        numbers.iter().any(|n| {
+            let below_or_above = s.t > n.b || s.b < n.t;
+            below_or_above && s.r.min(n.r) - s.l.max(n.l) > 0.5 * (s.r - s.l)
+        })
+    };
+    if digits.len() >= 4 {
+        digits.len()
+    } else {
+        4 * digits.iter().filter(in_column).count()
     }
 }
 

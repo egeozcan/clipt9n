@@ -1,0 +1,28 @@
+look Normal en de tr ja
+line
+D 16 16 43 292 3833433833
+line
+G 66 20 111 46 Fog
+G 123 24 179 40 over
+G 188 20 228 40 the
+G 239 19 287 46 pier
+line
+G 66 70 149 90 Eleven
+G 161 70 240 90 letters
+line
+G 65 120 114 140 The
+G 124 121 200 146 gutter
+G 210 124 272 146 song
+line
+G 66 170 132 196 Forty
+G 140 169 187 196 jars
+line
+G 65 220 82 240 A
+G 93 220 154 246 lamp
+G 163 219 199 240 for
+G 210 220 307 246 nobody
+line
+G 66 270 140 290 Bread
+G 151 270 197 290 and
+G 207 269 252 296 jam
+unread 0

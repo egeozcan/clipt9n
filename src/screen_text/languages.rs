@@ -230,6 +230,20 @@ pub fn one_per_script(ranked: &[String]) -> Vec<String> {
         .collect()
 }
 
+/// `code` first, then those of `languages` that `text` can also contain.
+/// Tesseract finds letters of every script it is told to look for: arrows and
+/// check marks become く and を. So a script counts from a word on that has two
+/// characters, or three letters.
+pub fn together_with(code: &str, languages: &[String], text: &str) -> Vec<String> {
+    let is_there = |other: &str| text.split_whitespace().any(|w| letters_of(other, w) > 2);
+    let fits = |other: &&String| {
+        let other = other.as_str();
+        other != code && ([Script::Latin, script(code)].contains(&script(other)) || is_there(other))
+    };
+    let others = languages.iter().filter(fits).cloned();
+    std::iter::once(code.to_string()).chain(others).collect()
+}
+
 /// How much of `text` is written in the script of `code`. A Chinese or
 /// Japanese character counts double, because it says as much as two letters.
 pub fn letters_of(code: &str, text: &str) -> usize {

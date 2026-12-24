@@ -36,7 +36,7 @@ G 329 89 355 99 Bazı
 G 360.5 88.5 410 99 hatlarda
 G 415 88.5 481.5 102 gecikmeler
 G 486 88.5 555 102 yaşanabilir.
-look Normal tr en de ja
+look Normal tr en de
 line
 G 9 8 91.5 27.5 Boğazda
 G 97 12 151 27.5 vapur

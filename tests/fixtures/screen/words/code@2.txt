@@ -55,4 +55,63 @@ G 161 244 369 268 (!file.closed)
 G 393 244 682 268 file.close("done");
 line
 G 80 282 90 306 }
-unread 0
+unread 4
+look Local en de tr ja
+line
+G 16 17 44 36 41
+line
+G 16 55 44 74 42
+line
+G 16 93 44 112 43
+line
+G 16 169 44 188 45
+line
+G 16 207 44 226 46
+line
+G 16 283 44 302 48
+line
+G 79 17 106 38 //
+G 124 16 184 36 Wait
+G 205 16 278 36 until
+G 298 16 342 36 the
+G 361 22 436 41 queue
+G 455 16 481 36 is
+G 502 18 577 41 empty
+G 596 16 686 36 before
+G 706 16 810 41 closing
+G 830 16 874 36 the
+G 894 16 963 40 file,
+line
+G 79 55 106 76 //
+G 126 54 264 74 otherwise
+G 282 54 326 74 the
+G 346 54 403 74 last
+G 423 54 528 74 entries
+G 547 54 623 74 would
+G 643 54 671 74 be
+G 690 54 760 74 lost.
+line
+G 79 98 153 117 async
+G 174 92 294 112 function
+G 314 92 619 118 flushAndClose(queue,
+G 643 92 714 116 file)
+G 737 92 748 116 {
+line
+G 109 130 185 151 while
+G 208 130 404 156 (queue.length
+G 423 136 436 148 >
+G 455 130 479 154 0)
+G 503 130 513 154 {
+line
+G 142 168 216 189 await
+G 236 168 385 194 sleep(50);
+line
+G 111 206 122 230 }
+line
+G 111 244 138 264 if
+G 161 244 369 268 (!file.closed)
+G 393 244 682 268 file.close("done")
+G 672 240 685 275 ;
+line
+G 80 282 90 306 }
+unread 4

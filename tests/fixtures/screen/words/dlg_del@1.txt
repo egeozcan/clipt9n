@@ -20,7 +20,7 @@ G 97.5 82 165 95 rückgängig
 G 170 82.5 221 92.5 machen.
 line
 G 215 121 282 131.5 Abbrechen
-look Normal de en tr ja
+look Normal de en tr
 line
 G 34 38 80 49.5 Album
 G 85 37 153 52.5 endgültig
@@ -43,7 +43,7 @@ G 170 82.5 221 92.5 machen.
 line
 G 215 121 282 131.5 Abbrechen
 unread 7
-look Local de en tr ja
+look Local de en tr
 line
 G 34 38 80 49.5 Album
 G 85 37 153 52.5 endgültig
@@ -68,5 +68,5 @@ G 215 121 282 131.5 Abbrechen
 G 300 124 304 132 ı
 G 321.5 121 372 131.5 Löschen
 line
-B 17 148 20 152.5 *
+B 17 148 20 152.5 \
 unread 0

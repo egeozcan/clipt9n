@@ -38,7 +38,7 @@ G 265 92.5 324.5 101 abschalten.
 line
 G 25 122 98.5 133 Übernehmen
 G 126.5 123.5 203 133 Zurücksetzen
-look Normal de en tr ja
+look Normal de en tr
 line
 G 9 8 112 24 Einstellungen
 G 117 8 139 20.5 für

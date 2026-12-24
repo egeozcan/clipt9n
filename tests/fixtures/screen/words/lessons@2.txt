@@ -1,0 +1,49 @@
+look Normal en de tr ja
+line
+G 19 17 129 45 Monday
+line
+G 17 175 135 203 Tuesday
+line
+G 17 280 182 308 Wednesday
+line
+G 236 17 317 39 09:00
+line
+G 236 70 310 92 10:00
+line
+G 236 122 296 144 11:15
+line
+G 236 175 317 197 09:00
+line
+G 236 227 310 249 10:00
+line
+G 236 280 317 302 09:00
+line
+G 373 17 456 39 Maths
+line
+G 373 70 471 99 English
+line
+G 372 122 412 144 Art
+line
+G 373 175 475 204 Biology
+line
+G 373 227 471 255 History
+line
+G 373 280 462 308 Sports
+line
+G 531 17 607 39 Room
+G 619 17 646 39 12
+line
+G 531 70 635 92 Room
+G 619 66 638 103 4
+line
+G 531 122 608 144 Hall
+G 596 117 613 155 B
+line
+G 531 175 633 197 Room
+G 616 171 635 208 7
+line
+G 531 227 607 249 Room
+G 619 227 646 249 12
+line
+G 530 280 591 308 Gym
+unread 0

@@ -1,0 +1,35 @@
+look Normal en de tr ja
+line
+G 8 110.5 18 119 く
+G 8 85.5 18 94 く
+D 8 10.5 18 69 くく
+G 5.5 8.5 23 23.5 く
+line
+G 31 8.5 58.5 19.5 Free
+G 64 9 119 22 changes
+G 124.5 8.5 151 19 until
+G 155.5 8.5 176 19.5 the
+G 181 8.5 204 22 day
+G 209 8 251 19.5 before
+line
+G 30.5 33.5 39 44 A
+G 44 34.5 71.5 44.5 seat
+G 76.5 33.5 91.5 47 by
+G 96 34 116 44.5 the
+G 121 33.5 171.5 44.5 window
+line
+G 31 58 92.5 69.5 Breakfast
+G 97 61 113 69.5 on
+G 118 58.5 155 69.5 board
+line
+G 31 83.5 48.5 94.5 No
+G 53 83 73 94.5 fee
+G 78 83 96 94.5 for
+G 101 84 153 97 luggage
+line
+G 31 108.5 60 122 Help
+G 65 108.5 80 122 by
+G 85.5 109 125.5 122 phone
+G 131 109.5 142 119.5 at
+G 147 108.5 179 122 night
+unread 0
