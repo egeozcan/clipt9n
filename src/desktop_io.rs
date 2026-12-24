@@ -781,7 +781,7 @@ fn capture_by_copy<P: Platform + ?Sized>(
             let may_be_caret_line = purpose == CapturePurpose::Replace
                 && hint.allows_caret_line(&copied.text, &copied.html);
             if may_be_caret_line && hint == Hint::Empty {
-                return ("copy", Err(TranslateError::NoSelectedText));
+                return ("copy", Err(TranslateError::AppReportsNoSelection));
             }
             let recheck = match gestures {
                 Gestures::CopyOnly(why) => Recheck::Never(why),

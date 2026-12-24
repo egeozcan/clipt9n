@@ -116,6 +116,7 @@ instead of `was copied`. Reasons:
 - `ProtectedField`: `this field is protected, so its text was not read` (the picker shows only this sentence, without
   "select the text and try again")
 - `NoSelectedText`: `no text is selected`
+- `AppReportsNoSelection`: `the app says that nothing is selected; if that is wrong, copy the text yourself`
 - `KeysHeld`: `the shortcut keys are still pressed; release them and try again`
 - `AccessibilityPermissionDenied` (macOS, asked before anything else): the notification says `Accessibility permission is not granted`,
   the picker also where to turn it on. Without the permission every question to the OS stays unanswered, which would read as
@@ -328,7 +329,7 @@ wait for the keys → identity                            keys still held: a nat
 read_selection()                                        bounded: AX 300 ms in total, UIA 400 ms
 ├─ Protected                                → error ProtectedField, no copy, no paste
 ├─ Empty                                    → like Unavailable: some apps say so wrongly, a copy settles it.
-│                                             Replace: a copy that may be the caret's line → NoSelectedText
+│                                             Replace: a copy that may be the caret's line → AppReportsNoSelection
 ├─ Text, focused                              the live selection
 │  ├─ may_be_cut, and Picker or
 │  │  gestures ≠ CopyAndPaste               → copy route; without a copy: its error
@@ -358,7 +359,7 @@ Replace, whatever the route: loses_content(text, html) → Never(Objects), unles
   like a selected part of a line in any text box. What the system says about the selection decides:
   - X11: apps announce what the user selects as `PRIMARY`. One line without HTML that it doesn't confirm → `Never(Unsafe)`.
     Text that a page selects by script isn't announced, so it is only copied.
-  - The system says that nothing is selected (macOS, UIA): one line without HTML, or a whole line, → `NoSelectedText` for Replace.
+  - The system says that nothing is selected (macOS, UIA): one line without HTML, or a whole line, → `AppReportsNoSelection` for Replace.
     Other copies are used as before, because some apps say so wrongly.
   - Windows browsers are not asked (§5.7), so there the result is inserted at the caret. One undo removes it. The README says so.
 - *`loses_content(text, html)`* (in `markup.rs`, pure): the text contains U+FFFC, U+FFF9 to U+FFFB (RichEdit's table rows) or U+0007

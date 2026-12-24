@@ -679,15 +679,24 @@ fn an_app_that_says_nothing_is_selected_is_asked_by_copying() {
         let desk = desk();
         *desk.read.borrow_mut() = SelectionRead::Empty;
         desk.copies(text, html);
+        // The user may see a selection, so it is said who says otherwise.
         assert!(matches!(
             desk.capture(CapturePurpose::Replace),
-            Err(TranslateError::NoSelectedText)
+            Err(TranslateError::AppReportsNoSelection)
         ));
         assert_eq!(*desk.clipboard.borrow(), "mine");
         // The picker shows it before anything is sent.
         let snapshot = desk.capture(CapturePurpose::Picker).unwrap();
         assert_eq!(snapshot.selected_text, text);
     }
+    // Neither the app nor a copy has anything.
+    let desk = desk();
+    *desk.read.borrow_mut() = SelectionRead::Empty;
+    *desk.copied.borrow_mut() = None;
+    assert!(matches!(
+        desk.capture(CapturePurpose::Replace),
+        Err(TranslateError::NoSelectedText)
+    ));
 }
 
 #[test]
