@@ -341,7 +341,7 @@ pub struct ReadControl { cancelled: Arc<AtomicBool>, captured: Box<dyn Fn() + Se
 pub struct ScreenText { pub text: String, pub doubtful: bool, pub missing: bool, pub not_installed: Option<String> }
 pub enum ScreenTextError {
     Cancelled, NoAccess, NoCaptureTool(Install), NoTextEngine(Install), NoTextLanguage(Install), NoLanguages,
-    NothingFound { looked_for: Vec<String> }, Unreadable { installed: Vec<String> }, TimedOut, Failed(Stage),
+    NothingFound { looked_for: Vec<String> }, Unreadable { installed: Vec<String> }, TimedOut, ToolIsOpen, Failed(Stage),
 }
 pub struct Install { pub what: String, pub command: Option<String> } // command for the known distributions
 pub enum Stage { Capture, Recognise }
@@ -561,7 +561,8 @@ height and page. A line's sides are 0.4 em further in. Two lines count as the sa
 1. **Clean:** drop `Bad` words without a letter or digit. This removes icons read as symbols. At the very start and end of the text
    drop a lone `|` whose box is higher than 1.4 em: the side of a button (measured 1.5–2.5 em). A lower one stays, because
    Tesseract reads "I" as `|` ("| told you not to open that door"; 0.6–0.7 em, with a bad box up to 1.3) and the word would be
-   lost.
+   lost. Drop also a word of two or more characters that is more than twice as high as wide and as the font: icons or numbers
+   below each other. What it says is never right, and its box would join all the rows beside it.
 2. **Pieces and rows:** cut lines at gaps over 1.5 em. Pieces that share a height form a row. A row that leaves the first column
    empty and follows closely continues the row above (wrapped cells).
 3. **Columns:** find the longest run of rows with one empty strip of at least 1.1 em in common.
@@ -569,7 +570,9 @@ height and page. A line's sides are 0.4 em further in. Two lines count as the sa
    - Lines left and right are mostly **not level** → a sidebar: left side, then right side. A line on one side that has none
      beside it, but one on the other side less than one em away, counts as not level.
    - Level → columns only if the lines follow each other within 1.7 em and are typically 20 characters or longer on both
-     sides. Otherwise it is a table, form, menu or list and stays in rows.
+     sides. Otherwise it is a table, form, menu or list and stays in rows. Lines further apart, up to 1.9 em, are columns
+     if both sides are running text: at least 11 em wide, six in ten lines reach four fifths of the width, and at least one
+     starts with a small letter for every two that start with a capital.
 
    Repeat inside each side, and above and below.
 4. **A row** with several pieces: cells separated by a tab, each cell joined to one line. If a cell has separate blocks (cards

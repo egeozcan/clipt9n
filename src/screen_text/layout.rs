@@ -18,6 +18,8 @@ const PITCH: f64 = 1.9;
 /// The same for telling text set in columns from the rows of a table.
 const TIGHT: f64 = 1.7;
 const TIGHT_WHOLE: f64 = 1.6;
+/// Running text beside other running text is at least this wide.
+const MIN_COLUMN: f64 = 11.0;
 /// Font sizes that differ by more are different text, for example a heading.
 const SAME_SIZE: f64 = 1.12;
 const SAME_SIZE_CJK: f64 = 1.25;
@@ -46,16 +48,29 @@ const MAX_STRIP_ROWS: usize = 300;
 const MAX_DEPTH: usize = 8;
 
 /// Drop what an engine makes of icons, bullets and lines: words it doesn't
-/// trust itself that contain neither a letter nor a digit.
+/// trust itself that contain neither a letter nor a digit, and stacks.
 pub fn clean(lines: Vec<OcrLine>) -> Vec<OcrLine> {
+    let em = font_size(&lines).unwrap_or(f64::INFINITY);
     lines
         .into_iter()
         .filter_map(|mut line| {
-            line.words
-                .retain(|w| !w.text.is_empty() && (w.quality != Quality::Bad || has_content(w)));
+            line.words.retain(|w| {
+                !w.text.is_empty()
+                    && (w.quality != Quality::Bad || has_content(w))
+                    && !is_stack(w, em)
+            });
             (!line.words.is_empty()).then_some(line)
         })
         .collect()
+}
+
+/// Icons or numbers below each other that the engine took for one word. What it
+/// says is never right, and its box would join the rows it stands beside. In
+/// vertical text `em` is as high as the boxes, so nothing is dropped there.
+pub fn is_stack(word: &OcrWord, em: f64) -> bool {
+    let width = f64::from(word.rect.r - word.rect.l);
+    let height = f64::from(word.rect.b - word.rect.t);
+    height > 2.0 * width.max(em) && word.text.chars().nth(1).is_some()
 }
 
 /// A word with a letter or a digit.
@@ -633,6 +648,51 @@ impl Page {
             || (a.top + a.base - b.top - b.base).abs() < 0.8 * self.em
     }
 
+    /// Whether the lines left and right of `x` in these rows are two columns
+    /// of running text and not the cells of a table. The rhythm is the same in
+    /// both, so the lines themselves must tell: they are long, most of them
+    /// reach the right end, and enough start in the middle of a sentence. On
+    /// one side there is nothing else, on the other the strip may be the first
+    /// or last of several.
+    fn is_running_text(&self, rows: &[&Row], x: f64) -> bool {
+        let is_left = |&(l, r): &(f64, f64)| (l + r) / 2.0 <= x;
+        let mostly = |n: usize, all: usize| 10 * n >= 6 * all;
+        let is_single = |on_left: bool| {
+            let single = |row: &&&Row| {
+                let side = row.columns.iter().filter(|c| is_left(c) == on_left);
+                side.count() == 1
+            };
+            mostly(rows.iter().filter(single).count(), rows.len())
+        };
+        let runs = |on_left: bool| {
+            let mut lines: Pieces = Vec::new();
+            for row in rows {
+                let mut side = row.columns.iter().filter(|c| is_left(c) == on_left);
+                let next_to_strip = if on_left {
+                    side.next_back()
+                } else {
+                    side.next()
+                };
+                if let Some(&(l, r)) = next_to_strip {
+                    lines.extend(row.pieces.iter().filter(|p| p.l >= l && p.r <= r));
+                }
+            }
+            let l = left(&lines);
+            let r = lines.iter().map(|p| p.r).fold(f64::NEG_INFINITY, f64::max);
+            let long = lines.iter().filter(|p| p.r - l >= 0.8 * (r - l)).count();
+            let (mut inside, mut start) = (0, 0);
+            for piece in &lines {
+                match piece.text.chars().find(|c| c.is_alphabetic()) {
+                    Some(c) if c.is_lowercase() => inside += 1,
+                    Some(c) if c.is_uppercase() => start += 1,
+                    _ => {}
+                }
+            }
+            r - l >= MIN_COLUMN * self.em && mostly(long, lines.len()) && 2 * inside >= start
+        };
+        (is_single(true) || is_single(false)) && runs(true) && runs(false)
+    }
+
     /// The longest run of rows with one empty strip in common that separates
     /// independent columns. A table has such strips too, but its rows belong
     /// together.
@@ -691,10 +751,16 @@ impl Page {
                 if levels as f64 >= 0.75 * (both.len() + between) as f64 {
                     // Both sides have the same rhythm: a table, unless it is
                     // running text on both sides. A sidebar has its own rhythm.
+                    let step = |k: usize| top(&rows[k + 1].pieces) + 0.75 * em - rows[k].base;
+                    let usual = median((first..last).map(step).collect()).unwrap_or(0.0);
+                    let sides: Vec<&Row> = both.iter().map(|&k| &rows[k]).collect();
+                    let limit = if usual <= PITCH * em && self.is_running_text(&sides, x) {
+                        (tight * em).max(1.1 * usual)
+                    } else {
+                        tight * em
+                    };
                     last = first;
-                    while last + 1 < end
-                        && self.follows(rows[last].base, top(&rows[last + 1].pieces), tight)
-                    {
+                    while last + 1 < end && step(last) <= limit {
                         last += 1;
                     }
                     both.retain(|&k| k <= last);

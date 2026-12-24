@@ -69,13 +69,34 @@ fn whole(text: &str, x: f32, baseline: f32, height: f32) -> OcrLine {
 /// A page as it is drawn here: 1.4 em from one line to the next, half an em
 /// per character. Tesseract reads across the gaps, so a row is one line.
 fn page(drawing: &str) -> Vec<OcrLine> {
+    spaced(drawing, 1.4)
+}
+
+/// The same with `pitch` em from one line to the next.
+fn spaced(drawing: &str, pitch: f32) -> Vec<OcrLine> {
     drawing
         .trim_matches('\n')
         .lines()
         .enumerate()
         .filter(|(_, row)| !row.trim().is_empty())
-        .map(|(i, row)| line(row, 0.0, 28.0 * (i + 1) as f32))
+        .map(|(i, row)| line(row, 0.0, pitch * EM * (i + 1) as f32))
         .collect()
+}
+
+/// The same as Vision sees it: a box around every piece.
+fn boxed(drawing: &str, pitch: f32) -> Vec<OcrLine> {
+    let mut out = Vec::new();
+    for (i, row) in drawing.trim_matches('\n').lines().enumerate() {
+        for part in row.split("  ").filter(|part| !part.trim().is_empty()) {
+            let at = part.as_ptr() as usize - row.as_ptr() as usize;
+            let x = columns_of(&row[..at]) as f32 * CHAR;
+            // Its characters are half an em wide, as everywhere here.
+            let mut one = whole(part, x, pitch * EM * (i + 1) as f32, 1.2);
+            one.words[0].rect.r = x + columns_of(part) as f32 * CHAR;
+            out.push(one);
+        }
+    }
+    out
 }
 
 fn read(drawing: &str) -> String {
@@ -215,6 +236,38 @@ nobody could reach the barn.            all on either side of it.
          under water and nobody could reach the barn.\n\nIn the evening the sky finally \
          cleared. Engineers inspected the dam and found no damage at all on either side of it."
     );
+}
+
+/// Far apart, lines look like the rows of a table. Text tells itself: it goes
+/// on in the next line.
+#[test]
+fn columns_with_generous_lines_are_columns() {
+    let columns = "
+The harbour office opens at seven,      Tourists think it is a local
+but the ferry crew is there much        recipe. In fact it came with a
+earlier to take the first cars on       cook from the capital, who had
+board before the fog comes in.          only lost his way in the storm.
+";
+    let rows = "
+Ferry to the northern islands           Every day except on Sundays
+Night bus to the central station        Friday and Saturday after one
+Guided walk around the old walls        From May until late September
+Market on the square by the river       Wednesdays in the morning only
+";
+    for pitch in [1.4, 1.6, 1.75, 1.85] {
+        for lines in [spaced(columns, pitch), boxed(columns, pitch)] {
+            let text = text(&lines);
+            assert!(text.starts_with("The harbour office opens at seven, but the"));
+            assert!(text.contains("fog comes in.\n\nTourists think"), "{text}");
+        }
+    }
+    for pitch in [1.75, 1.85, 2.2] {
+        for lines in [spaced(rows, pitch), boxed(rows, pitch)] {
+            let text = text(&lines);
+            assert_eq!(text.matches('\t').count(), 4, "{pitch}: {text}");
+            assert!(text.contains("central station\tFriday"), "{text}");
+        }
+    }
 }
 
 #[test]
@@ -469,6 +522,55 @@ fn clean_drops_only_what_the_engine_took_for_a_symbol() {
     assert_eq!(words, ["Settings", "a"]);
 }
 
+/// A column of arrows or hearts comes as one "word" that is several rows high,
+/// and would make one line of all these rows.
+#[test]
+fn icons_below_each_other_dont_join_the_rows() {
+    let rows = "
+     What does a season ticket cost?
+     Where can I leave my bicycle?
+     How do I cancel?
+";
+    let mut lines = spaced(rows, 2.0);
+    let icons = OcrWord {
+        text: "くくく".into(),
+        rect: Rect {
+            l: 0.0,
+            t: 24.0,
+            r: 14.0,
+            b: 122.0,
+        },
+        quality: Quality::Good,
+    };
+    lines[1].words.insert(0, icons.clone());
+    assert_eq!(
+        text(&clean(lines)),
+        "What does a season ticket cost?\nWhere can I leave my bicycle?\nHow do I cancel?"
+    );
+    // The side of a frame is one sign, and in vertical text all boxes are high.
+    let kept = |words: Vec<OcrWord>| {
+        let lines = clean(vec![OcrLine {
+            words,
+            whole: false,
+        }]);
+        lines.iter().map(|l| l.words.len()).sum::<usize>()
+    };
+    let side = OcrWord {
+        text: "|".into(),
+        ..icons.clone()
+    };
+    assert_eq!(kept(vec![side, word("Save", 30.0, 60.0)]), 2);
+    let column = |l: f32| OcrWord {
+        rect: Rect {
+            l,
+            r: l + 20.0,
+            ..icons.rect
+        },
+        ..icons.clone()
+    };
+    assert_eq!(kept(vec![column(0.0), column(40.0), column(80.0)]), 3);
+}
+
 /// The boxes of Vision reach into each other, and for the same font one is
 /// half as high again as the next.
 #[test]
@@ -588,6 +690,47 @@ fn random_boxes_never_panic_and_never_lose_a_word() {
             let word = format!("w{i}");
             assert_eq!(found.get(word.as_str()), Some(&1), "seed {seed}, {word}");
         }
+    }
+}
+
+/// Rows and columns, cells that are empty or run over several lines, at all
+/// distances: what boxes thrown anywhere never become.
+#[test]
+fn random_tables_and_columns_never_panic_and_never_lose_a_word() {
+    for seed in 1..=600 {
+        let mut dice = Dice((seed as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        let boxes = dice.roll(2) == 0;
+        let (columns, rows) = (1 + dice.roll(4), 1 + dice.roll(14));
+        let pitch = 1.0 + dice.roll(15) as f32 / 10.0;
+        let wide = 5 + dice.roll(30);
+        let mut count = 0;
+        let mut lines: Vec<OcrLine> = Vec::new();
+        for row in 0..rows {
+            for column in 0..columns {
+                if dice.roll(4) == 0 {
+                    continue;
+                }
+                let mut cell = String::new();
+                while (cell.len() as u64) < wide && (cell.is_empty() || dice.roll(8) > 0) {
+                    let start = if dice.roll(3) == 0 { "W" } else { "w" };
+                    cell.push_str(&format!("{start}{count} "));
+                    count += 1;
+                }
+                let x = (column * (wide + 4)) as f32 * CHAR + dice.roll(20) as f32;
+                let y = (row + 2) as f32 * pitch * EM + dice.roll(6) as f32;
+                lines.push(if boxes {
+                    whole(cell.trim(), x, y, 0.9 + dice.roll(8) as f32 / 10.0)
+                } else {
+                    line(cell.trim(), x, y)
+                });
+            }
+        }
+        let text = text(&lines).to_lowercase();
+        let mut found: Vec<&str> = text.split_whitespace().collect();
+        found.sort_unstable();
+        let mut all: Vec<String> = (0..count).map(|i| format!("w{i}")).collect();
+        all.sort_unstable();
+        assert_eq!(found, all, "seed {seed}");
     }
 }
 
