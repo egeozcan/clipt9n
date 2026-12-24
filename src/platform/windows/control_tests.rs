@@ -65,9 +65,7 @@ mod host {
 
     use windows_sys::Win32::Foundation::GetLastError;
     use windows_sys::Win32::Foundation::LRESULT;
-    use windows_sys::Win32::System::DataExchange::{
-        CloseClipboard, GetClipboardSequenceNumber, IsClipboardFormatAvailable, OpenClipboard,
-    };
+    use windows_sys::Win32::System::DataExchange::GetClipboardSequenceNumber;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetFocus, GetKeyState, SetFocus};
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
@@ -129,17 +127,7 @@ mod host {
         if message != WM_PASTE {
             return call();
         }
-        // SAFETY: opened and closed again at once.
-        let probe = unsafe {
-            if OpenClipboard(window) == 0 {
-                let error = GetLastError();
-                format!("closed, error {error}, open for {}", clipboard_holder())
-            } else {
-                let text = IsClipboardFormatAvailable(13);
-                CloseClipboard();
-                format!("open, text {text}")
-            }
-        };
+        let probe = format!("before for {}", clipboard_holder());
         let length = || unsafe { SendMessageW(window, WM_GETTEXTLENGTH, 0, 0) };
         let before = length();
         let revision = unsafe { GetClipboardSequenceNumber() };
@@ -1189,53 +1177,59 @@ fn diag_who_opens_the_clipboard() {
     println!("DIAG watched: {looks} looks, longest gap {longest:?}, {writes} writes");
 }
 
-/// Temporary: what does a paste do while another program has the clipboard?
+/// Temporary: when is a paste dropped, in milliseconds after the write?
 #[test]
-fn diag_a_paste_while_the_clipboard_is_open() {
-    use windows_sys::Win32::System::DataExchange::{CloseClipboard, OpenClipboard};
+fn diag_when_a_paste_is_dropped() {
     if std::env::var_os("DIAG_WATCH").is_none() {
         return;
     }
-    for at in [EDIT, RICH_EDIT] {
-        for hold in [0u64, 2, 5, 20, 50, 100, 300, 1000] {
-            let host = Host::start();
-            host.fill(at, "Hallo,\r\n[Guten Morgen]!");
-            assert!(host.come_forward(at));
-            let mut io = SystemDesktopIo::new(SelectionMode::Copy);
-            io.write_clipboard("mine").unwrap();
-            let snapshot = io
-                .capture_selection(CapturePurpose::Replace, Duration::from_millis(100))
-                .unwrap();
-            io.write_clipboard("Good morning").unwrap();
-            let (target, source) = (&snapshot.target, &snapshot.selected_text);
-            let sent = std::thread::scope(|scope| {
-                let (is_open, opened) = mpsc::channel();
-                scope.spawn(move || {
-                    // SAFETY: closed by the same thread.
-                    unsafe {
-                        if hold > 0 {
-                            assert_ne!(OpenClipboard(std::ptr::null_mut()), 0);
-                        }
-                        is_open.send(()).unwrap();
-                        std::thread::sleep(Duration::from_millis(hold));
-                        if hold > 0 {
-                            CloseClipboard();
-                        }
+    let host = Host::start();
+    assert!(host.come_forward(EDIT));
+    let mut io = SystemDesktopIo::new(SelectionMode::Copy);
+    // The write comes after another one by that much.
+    for (earlier, times) in [
+        (None, vec![0u64, 2, 50, 100, 150]),
+        (None, (196..222).collect()),
+        (None, vec![230, 250, 300]),
+        (Some(198u64), vec![0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 100]),
+        (Some(150), vec![50, 52, 54, 56, 58, 60, 62, 64, 66, 68]),
+    ] {
+        for after in times {
+            let mut dropped = Vec::new();
+            const ROUNDS: usize = 12;
+            for round in 0..ROUNDS {
+                std::thread::sleep(Duration::from_millis(260));
+                host.fill(EDIT, "Hallo,\r\n[Guten Morgen]!");
+                let identity = WindowsPlatform.active_destination_identity().unwrap();
+                let wait = |from: Instant, time: u64| {
+                    while from.elapsed() < Duration::from_millis(time) {
+                        std::hint::spin_loop();
                     }
-                });
-                opened.recv().unwrap();
-                io.paste_if_target_current(target, source).unwrap()
-            });
-            std::thread::sleep(Duration::from_millis(700));
-            println!(
-                "DIAG hold {hold} ms, control {at}: {sent:?}, text {:?}",
-                host.text(at)
-            );
-            for (_, line) in host.events.lock().unwrap().iter() {
-                if line.starts_with("pasted") {
-                    println!("DIAG   {line}");
+                };
+                if let Some(earlier) = earlier {
+                    io.write_clipboard("earlier").unwrap();
+                    wait(Instant::now(), earlier);
+                }
+                io.write_clipboard("Good morning").unwrap();
+                wait(Instant::now(), after);
+                host.events.lock().unwrap().clear();
+                let sent = WindowsPlatform
+                    .send_chord(crate::platform::Chord::Paste, Some(&identity))
+                    .unwrap();
+                assert_eq!(sent, crate::platform::ChordResult::Sent);
+                std::thread::sleep(Duration::from_millis(30));
+                let text = host.text(EDIT);
+                if text != "Hallo,\nGood morning!" {
+                    let events = host.events.lock().unwrap();
+                    let last = events.iter().rfind(|(_, line)| line.starts_with("pasted"));
+                    dropped.push((round, text, last.map(|(_, line)| line.clone())));
                 }
             }
+            println!(
+                "DIAG earlier {earlier:?} ms, paste after {after} ms: {} of {ROUNDS} dropped {:?}",
+                dropped.len(),
+                dropped.first()
+            );
         }
     }
 }
