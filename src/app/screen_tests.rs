@@ -1324,12 +1324,14 @@ fn a_screen_text_survives_a_click_elsewhere() {
         kind: HeldKind::Result {
             text: "done".into(),
             reason: None,
+            findings: Vec::new(),
         },
     };
     let retry = AppState::ConfirmingSize {
         job,
         char_count,
         preview,
+        parts: None,
         custom_draft: None,
         retry_of: Some(Box::new(work)),
     };
@@ -1887,6 +1889,7 @@ fn held_result() -> HeldWork {
         kind: HeldKind::Result {
             text: "done".into(),
             reason: None,
+            findings: Vec::new(),
         },
     }
 }

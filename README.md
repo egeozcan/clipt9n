@@ -39,9 +39,9 @@ Tick **Review before copying**, or hold `Shift` while you pick, to see the resul
 
 ![clipt9n review window](docs/images/review.png)
 
-Nothing you asked for is lost silently. If you switch apps while a translation runs, it keeps going in the background. If you copy something else in the meantime, if writing to the clipboard fails, or if a request fails (for example, a rejected API key or a network error), the result or the failed request is kept as **held work**. The picker then shows a `Held` button that lets you copy, retry, open Settings or discard each item. Held work lives in memory only and is gone when you quit; clipt9n asks before quitting while anything is held.
+Nothing you asked for is lost silently. If you switch apps while a translation runs, it keeps going in the background. If you copy something else in the meantime, if writing to the clipboard fails, or if a request fails (for example, a rejected API key or a network error), the result or the failed request is kept as **held work**. The picker then shows a `Held` button that lets you copy, retry, open Settings or discard each item. Held work lives in memory only and is gone when you quit; clipt9n asks before quitting while anything is held or a translation runs.
 
-While clipt9n is working, it shows an in-progress view with a cancel button. Cancelling stops the request, including any pending retries.
+While clipt9n is working, it shows an in-progress view with a cancel button. Cancelling stops the request, including any pending retries. What is finished of a [long text](#long-texts-and-the-check) is kept.
 
 <img src="docs/images/translating.png" width="520" alt="clipt9n translating view">
 
@@ -102,6 +102,19 @@ Keys are never in this file. An action with a mistake is switched off and keeps 
 Saving in Settings rewrites the file. If that would drop comments, the old one is kept as `actions.toml.bak`; the same goes for `config.toml`.
 
 **Going back to 0.2.0** is safe: it ignores `actions.toml` and shows its eight actions with the languages in `config.toml`. Your list is there again after the next update.
+
+## Long Texts and the Check
+
+**Long texts**, from about 5,000 characters on (1,250 in Chinese, Japanese and Korean), go to the provider in parts, one after another. The progress window says which part is being worked on, and if clipt9n asks before it sends a large text, it says how many requests that takes. If a part fails or you cancel, the finished parts are kept as held work: **Retry** sends only the rest.
+
+**The check.** Before clipt9n copies a result, it compares it with your text. It notices most changed numbers above 12, links, @names and placeholders, and most lost paragraphs (not in Rewrite, which may join them); then it asks once more, and if that doesn't help, it warns you instead of copying. It doesn't notice a wrong word, a changed name, a number up to 12, most changed times or a lost short sentence, so a text without a warning can still be wrong.
+
+With a warning, the review window opens and lists what to look at. If you had switched to another app, the result waits as held work, and a notification tells you. Such a result never replaces a selection. If the only warning is about a glossary term and you copy the result anyway, clipt9n doesn't warn about that term again until the glossary changes or you quit.
+
+Two kinds of requests are sent in one piece and hardly compared, because the result may look very different on purpose:
+
+- **Custom…** and your own instructions: clipt9n only notices leftovers of the model's own format.
+- An edited [prompt template](#prompt-templates): it also notices lost links, @names and placeholders, but not changed numbers, lost paragraphs or unused glossary terms.
 
 ## Selected Text
 
@@ -275,7 +288,8 @@ variables:
 | `{{ user_instruction }}` | custom | What you typed after choosing **Custom…**, or the instruction of your own action |
 
 A file that is missing means "use the built-in", so you only need the
-templates you actually changed.
+templates you actually changed. With a changed one, clipt9n sends long
+texts in one piece and [compares less](#long-texts-and-the-check).
 
 Use **Reload prompt templates** from the menu bar after editing these
 files outside clipt9n. A template that fails to parse on reload is
@@ -366,7 +380,7 @@ clipt9n --custom "make this more diplomatic"
 clipt9n --action "Kundenmail DE"
 ```
 
-`--action` runs one of [your actions](#your-own-actions) by name or id, with its own provider and key. The result is always copied. The other options always use your main provider, whatever is in your list.
+`--action` runs one of [your actions](#your-own-actions) by name or id, with its own provider and key. The result is always copied; if it [looks damaged](#long-texts-and-the-check), a warning on stderr says so. The other options always use your main provider, whatever is in your list.
 
 ## Configuration
 
@@ -462,6 +476,9 @@ enabled = true
 enabled = true
 store_text = true
 ```
+
+`timeout_seconds` is how long the provider may send nothing before clipt9n
+gives up. A long answer that keeps coming is not cut off.
 
 ## Troubleshooting
 

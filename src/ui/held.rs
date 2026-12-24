@@ -39,6 +39,11 @@ pub struct HeldItemView {
     /// Short, single-line snippet of the source (or result).
     pub snippet: String,
     pub is_problem: bool,
+    /// A result that looks damaged: Review shows what, so that is where it
+    /// is copied from.
+    pub check: bool,
+    /// Cancelled by the user: nothing went wrong.
+    pub stopped: bool,
     /// Retry is offered (problems from the picker path, never inline).
     pub can_retry: bool,
     /// Open Settings is offered (key / endpoint problems).
@@ -165,10 +170,11 @@ fn draw_item(ui: &mut egui::Ui, item: &HeldItemView, outcome: &mut Option<HeldLi
                 ui.spacing_mut().item_spacing.x = space::S;
                 widgets::pill(
                     ui,
-                    if item.is_problem {
-                        Tone::Bad
-                    } else {
-                        Tone::Good
+                    match (item.is_problem, item.check) {
+                        (true, _) if item.stopped => Tone::Neutral,
+                        (true, _) => Tone::Bad,
+                        (false, true) => Tone::Warn,
+                        (false, false) => Tone::Good,
                     },
                     &item.status,
                 );
@@ -199,20 +205,20 @@ fn draw_item(ui: &mut egui::Ui, item: &HeldItemView, outcome: &mut Option<HeldLi
             // Settings) the preserved request is resent with an explicit
             // Retry; an origin change since the failure is confirmed
             // before anything is sent.
-            let mut actions: Vec<(Kind, &str, Option<Icon>, HeldListOutcome)> = vec![
-                (
-                    Kind::Secondary,
-                    "Show",
-                    None,
-                    HeldListOutcome::Show(item.id),
-                ),
-                (
+            let mut actions: Vec<(Kind, &str, Option<Icon>, HeldListOutcome)> = vec![(
+                Kind::Secondary,
+                "Show",
+                None,
+                HeldListOutcome::Show(item.id),
+            )];
+            if !item.check {
+                actions.push((
                     Kind::Ghost,
                     copy_label,
                     Some(Icon::Copy),
                     HeldListOutcome::Copy(item.id),
-                ),
-            ];
+                ));
+            }
             if item.can_open_settings {
                 actions.push((
                     Kind::Ghost,
@@ -291,6 +297,10 @@ pub struct ProblemModel {
     /// Set when the provider origin changed since the failed attempt:
     /// both origins are stated before the user retries.
     pub origin_change: Option<String>,
+    /// "6 of 12 parts are done and kept. …", if some are.
+    pub kept_line: Option<String>,
+    /// The user cancelled it; nothing failed.
+    pub stopped: bool,
     /// Result of the last "Copy original text" (success or failure text).
     pub status: Option<String>,
     /// The held Problem shown: scroll state is keyed by it.
@@ -316,7 +326,12 @@ pub enum ProblemOutcome {
 pub fn draw_problem(ui: &mut egui::Ui, model: &ProblemModel) -> Option<ProblemOutcome> {
     let mut outcome = None;
     widgets::transient_window(ui, |ui| {
-        widgets::header(ui, "Request failed", Some(&model.action_label), |_| {});
+        let title = if model.stopped {
+            "Stopped"
+        } else {
+            "Request failed"
+        };
+        widgets::header(ui, title, Some(&model.action_label), |_| {});
         let mut footer_out = None;
         // The body is drawn before the footer: its answer gates Retry.
         let retry_visible = std::cell::Cell::new(false);
@@ -410,7 +425,12 @@ fn problem_body(ui: &mut egui::Ui, model: &ProblemModel) -> (Option<ProblemOutco
                 .inner_margin(egui::Margin::symmetric(space::L as i8, space::M as i8))
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = space::S;
-                    widgets::banner(ui, Tone::Bad, &model.cause);
+                    let tone = if model.stopped {
+                        Tone::Neutral
+                    } else {
+                        Tone::Bad
+                    };
+                    widgets::banner(ui, tone, &model.cause);
                     egui::Frame::new()
                         .fill(p.surface_2)
                         .stroke(egui::Stroke::new(1.0_f32, p.border_soft))
@@ -475,6 +495,13 @@ fn problem_body(ui: &mut egui::Ui, model: &ProblemModel) -> (Option<ProblemOutco
             ui.spacing_mut().item_spacing.y = space::S;
             if let Some(change) = &model.origin_change {
                 widgets::banner(ui, Tone::Warn, change);
+            }
+            if let Some(kept) = &model.kept_line {
+                ui.add(
+                    egui::Label::new(text::body(kept).color(p.ink))
+                        .wrap()
+                        .selectable(false),
+                );
             }
             ui.add(
                 egui::Label::new(text::body(&model.retry_line).color(p.ink))
@@ -622,6 +649,8 @@ mod tests {
             can_retry,
             retry_line: "Retry Translate to English — sends to api.openai.com".into(),
             origin_change: None,
+            kept_line: None,
+            stopped: false,
             status: None,
             item_id: 1,
         }
@@ -660,6 +689,8 @@ mod tests {
                 action_label: "Translate to English".into(),
                 snippet: "Hallo".into(),
                 is_problem: true,
+                check: false,
+                stopped: false,
                 can_retry: true,
                 can_open_settings: true,
                 destination: "sends to https://api.openai.com".into(),
@@ -752,6 +783,8 @@ mod tests {
                 action_label: format!("Translate to English #{id}"),
                 snippet: "Lorem ipsum dolor sit amet, consectetur adipiscing elit".into(),
                 is_problem: true,
+                check: false,
+                stopped: false,
                 can_retry: true,
                 can_open_settings: true,
                 destination: "sends to https://api.openai.com".into(),

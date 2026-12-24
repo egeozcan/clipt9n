@@ -132,6 +132,23 @@ What the automated tests can't cover: real shortcuts, real keychains and screen 
 | Linux (Wayland) | Run `clipt9n --action <name>` from a shortcut of the desktop | The clipboard is replaced | [ ] |
 | Any | Use a 0.2.0 folder, change the list, start 0.2.0 again, then this version | 0.2.0 shows its eight actions; the list is back afterwards | [ ] |
 
+## Long text and warnings matrix
+
+What the automated tests can't cover: real models and screen readers. Use a text of about 40,000 characters with numbers, links and several paragraphs, for example a long article.
+
+The warning never means that the rest is right: a wrong word, a changed name, a number up to 12, most changed times and a lost short sentence aren't noticed.
+
+| OS | Check | Expected | Result |
+|----|-------|----------|--------|
+| Any | Translate it with each provider you have a key for | Parts are counted up, the bar never goes back, all paragraphs are there and the wording is consistent across parts. Note false warnings | [ ] |
+| Any | The same with Ollama and a small model | As above; it can take minutes without "sent nothing for 30 s" | [ ] |
+| Any | Press Esc after a few parts, then Retry | Title `Stopped`; the result is complete, and the provider's usage page shows no part twice | [ ] |
+| Any | Switch the network off after a few parts, on again, then Retry | The failed request says how many parts are kept; Retry sends the rest | [ ] |
+| Any | Switch to another app while it runs, then quit from the tray menu | Quit asks; Cancel lets it run on, hidden | [ ] |
+| Any | Put a glossary term into the text that the model won't use, and translate | A warning names the term; after Copy, the same text is copied without one | [ ] |
+| macOS | VoiceOver during a long text, a wait for the rate limit and a warning | Each part is announced once; the warning is read with its first 12 lines; Tab reaches Show all, the open list, Source, Discard, Later and Copy, and the arrow keys scroll the list | [ ] |
+| Windows | The same with Narrator | As above | [ ] |
+
 ## Selected text matrix
 
 "Replace" is `Cmd+Option+U` (`Super+Alt+U` on Windows and Linux), "Translate" is `Cmd+Option+Y` (`Ctrl+Alt+Y`).

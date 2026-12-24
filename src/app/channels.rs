@@ -218,6 +218,8 @@ impl super::ClipApp {
     pub(super) fn install_glossary(&mut self, path: PathBuf, glossary: crate::glossary::Glossary) {
         let entries = glossary.len();
         *crate::glossary::Glossary::write_shared(&self.glossary) = glossary;
+        self.quiet_terms.clear();
+        self.counted.get_mut().clear();
         self.glossary_path = path;
         self.set_glossary_malformed(false);
         tracing::info!(
@@ -235,6 +237,8 @@ impl super::ClipApp {
             Ok(g) => {
                 let entry_count = g.len();
                 *crate::glossary::Glossary::write_shared(&self.glossary) = g;
+                self.quiet_terms.clear();
+                self.counted.get_mut().clear();
                 tracing::info!(
                     path = %self.glossary_path.display(),
                     entries = entry_count,
@@ -421,8 +425,7 @@ mod tests {
     fn rerunning_the_wizard_does_not_clobber_an_in_flight_inline_replacement() {
         let (_dir, mut app) = app_translating(AppState::TranslatingInline {
             gen: 3,
-            action_label: "Replace".into(),
-            provider_model: String::new(),
+            job: super::super::flow_tests::job("Hallo", false),
             started_at: std::time::Instant::now(),
             target: crate::desktop_io::DesktopTarget::for_test(42, 1),
             visible: false,

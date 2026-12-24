@@ -139,7 +139,12 @@ impl super::ClipApp {
         crate::tray::TrayActivity {
             translating: matches!(
                 self.app_state,
-                AppState::Translating { .. } | AppState::TranslatingInline { .. }
+                AppState::Translating { .. }
+                    | AppState::TranslatingInline { .. }
+                    | AppState::ConfirmingQuit {
+                        running: Some(_),
+                        ..
+                    }
             ),
             held: self.held.len(),
             replaced: self.last_replaced.is_some(),
@@ -167,6 +172,7 @@ impl super::ClipApp {
 
     /// Tray "Translating… — Show": bring a running job's window back.
     pub(super) fn dispatch_show_job(&mut self, ctx: &egui::Context) {
+        self.resume_job();
         match &self.app_state {
             AppState::Translating { visible: false, .. }
             | AppState::TranslatingInline { visible: false, .. } => self.reshow_job(ctx),
@@ -181,6 +187,7 @@ impl super::ClipApp {
 
     /// Tray "Cancel translation" — a picker job or an inline replacement.
     pub(super) fn dispatch_cancel_job(&mut self, ctx: &egui::Context) {
+        self.resume_job();
         if matches!(
             self.app_state,
             AppState::Translating { .. } | AppState::TranslatingInline { .. }

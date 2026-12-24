@@ -285,6 +285,7 @@ pub fn draw_reading(ui: &mut Ui, elapsed: Duration, reduced_motion: bool) -> boo
             title: "Reading the text…",
             status: "On this device",
             status_name: "Reading the text on this device",
+            fraction: None,
             detail: &translating::format_elapsed(elapsed),
             reduced_motion,
         },

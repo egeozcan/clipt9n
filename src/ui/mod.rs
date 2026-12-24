@@ -1,3 +1,4 @@
+pub mod check;
 pub mod conflict;
 pub mod custom_prompt;
 pub mod glossary;

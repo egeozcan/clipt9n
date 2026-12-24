@@ -24,6 +24,8 @@ mod held;
 mod history;
 mod keys;
 mod late_focus;
+#[cfg(test)]
+mod long_text_tests;
 mod prompt;
 mod providers;
 mod pure;
@@ -98,6 +100,9 @@ enum AppState {
         /// editor with the draft, blur doesn't dismiss, and the guard
         /// treats it as the user's open draft.
         custom_draft: Option<prompt_custom::CustomPromptModel>,
+        /// How many parts will be sent, and how many the text has, if it is
+        /// cut into several.
+        parts: Option<(usize, usize)>,
         /// Set when the send retries a held Problem: Cancel / blur put the
         /// Problem back into held work.
         retry_of: Option<Box<held::HeldWork>>,
@@ -118,9 +123,7 @@ enum AppState {
     /// paste, which stays bound to `target` and its own checks.
     TranslatingInline {
         gen: u64,
-        action_label: String,
-        /// What it runs on, for the progress window ("OpenAI · gpt-5").
-        provider_model: String,
+        job: held::Job,
         started_at: std::time::Instant,
         target: DesktopTarget,
         visible: bool,
@@ -154,8 +157,13 @@ enum AppState {
     },
     /// Held work list. `from_picker`: Back returns to the picker session.
     ShowingHeld { expanded: bool, from_picker: bool },
-    /// "Quit and discard …?" — asked once when held work exists.
-    ConfirmingQuit { model: crate::ui::held::QuitModel },
+    /// "Quit and discard …?" — asked once when held work or a running job
+    /// would be lost.
+    ConfirmingQuit {
+        model: crate::ui::held::QuitModel,
+        /// The state of the running job. It goes on behind the question.
+        running: Option<Box<AppState>>,
+    },
     /// Encrypted history viewer is open. The model holds the
     /// most-recent query results plus search/selection state.
     ShowingHistory {
@@ -310,6 +318,13 @@ pub struct ClipApp {
     /// Path to the glossary file on disk. The SIGHUP handler reuses
     /// this for re-reads.
     glossary_path: PathBuf,
+
+    /// Glossary entries whose warning the user has overruled, until the
+    /// glossary changes. In memory only.
+    quiet_terms: crate::translator::QuietTerms,
+
+    /// Kept until the glossary changes; `held::Counted` knows the rest.
+    counted: std::cell::RefCell<Vec<held::Counted>>,
 
     /// Set to true at startup iff `Glossary::load` returned an error
     /// (file existed but was malformed). Cleared by `reload_glossary`
@@ -629,6 +644,8 @@ impl ClipApp {
             job_abort: None,
             glossary,
             glossary_path,
+            quiet_terms: Default::default(),
+            counted: Default::default(),
             glossary_malformed: std::sync::atomic::AtomicBool::new(false),
             runtime,
             hotkey_rx,
@@ -1178,30 +1195,16 @@ impl ClipApp {
             AppState::Idle => {}
             AppState::TranslatingInline {
                 gen,
-                action_label,
-                provider_model,
+                job,
                 started_at,
                 target,
                 visible,
-            } => self.update_translating_inline(
-                ui,
-                gen,
-                action_label,
-                provider_model,
-                started_at,
-                target,
-                visible,
-            ),
+            } => self.update_translating_inline(ui, gen, job, started_at, target, visible),
             AppState::Showing => self.update_showing(ui),
             AppState::EnteringCustom { model } => self.update_entering_custom(ui, model),
-            AppState::ConfirmingSize {
-                job,
-                char_count,
-                preview,
-                custom_draft,
-                retry_of,
-            } => {
-                self.update_confirming_size(ui, job, char_count, preview, custom_draft, retry_of);
+            state @ AppState::ConfirmingSize { .. } => {
+                self.app_state = state;
+                self.update_confirming_size(ui);
             }
             AppState::Translating {
                 gen,
@@ -1232,7 +1235,9 @@ impl ClipApp {
                 self.update_reading_screen(ui);
             }
             AppState::EditingSource { model } => self.update_editing_source(ui, model),
-            AppState::ConfirmingQuit { model } => self.update_confirming_quit(ui, model),
+            AppState::ConfirmingQuit { model, running } => {
+                self.update_confirming_quit(ui, model, running);
+            }
             AppState::ConfirmingTrayHide { model } => {
                 self.update_confirming_tray_hide(ui, model);
             }

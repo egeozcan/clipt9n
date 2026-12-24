@@ -1168,6 +1168,11 @@ pub fn pill_width(ui: &Ui, label: &str) -> f32 {
     layout(ui, label, font, Color32::PLACEHOLDER).size().x + 2.0 * space::S + 2.0
 }
 
+/// What a [`banner`] is painted on.
+pub fn banner_fill(ui: &Ui, tone: Tone) -> Color32 {
+    tone_colors(theme::palette(ui), tone).0
+}
+
 /// Small rounded status label.
 pub fn pill(ui: &mut Ui, tone: Tone, label: &str) -> Response {
     let p = theme::palette(ui);
@@ -1241,26 +1246,54 @@ pub fn pill_button(ui: &mut Ui, tone: Tone, label: &str) -> Response {
     resp
 }
 
-/// Full-width status/error message. AccessKit role `Status` (or `Alert`
-/// for [`Tone::Bad`]) with `live = polite`, so screen readers announce
-/// it when it appears or changes.
 /// The height [`banner`] takes for `message` at `width` — for windows that
 /// size themselves to their content.
 pub fn banner_height(ctx: &Context, width: f32, message: &str) -> f32 {
-    let (pad_x, pad_y) = (space::M, 10.0);
-    let text_x = pad_x + ICON_SIZE + space::S;
-    let galley = ctx.fonts_mut(|f| {
-        f.layout(
-            message.to_owned(),
-            FontId::proportional(size::BODY),
-            Color32::PLACEHOLDER,
-            (width - text_x - pad_x).max(40.0),
-        )
-    });
-    galley.size().y.max(ICON_SIZE) + 2.0 * pad_y
+    let text = banner_text_height(ctx, width, message);
+    text.max(ICON_SIZE) + 2.0 * BANNER_PAD_Y
 }
 
+/// The height of `text` in a [`banner`] of `width`.
+pub fn banner_text_height(ctx: &Context, width: f32, text: &str) -> f32 {
+    let font = FontId::proportional(size::BODY);
+    let width = banner_text_width(width);
+    let galley = ctx.fonts_mut(|f| f.layout(text.to_owned(), font, Color32::PLACEHOLDER, width));
+    galley.size().y
+}
+
+/// Where the text of a [`banner`] begins.
+pub const BANNER_TEXT_X: f32 = space::M + ICON_SIZE + space::S;
+pub const BANNER_PAD_Y: f32 = 10.0;
+
+/// How much of the `width` of a [`banner`] its text has.
+pub fn banner_text_width(width: f32) -> f32 {
+    (width - BANNER_TEXT_X - space::M).max(40.0)
+}
+
+/// Full-width status/error message. AccessKit role `Status` (or `Alert`
+/// for [`Tone::Bad`]) with `live = polite`, so screen readers announce
+/// it when it appears or changes.
 pub fn banner(ui: &mut Ui, tone: Tone, message: &str) -> Response {
+    // Painted (not a child Label) so the banner is a single AccessKit
+    // node whose name is the message.
+    let ink = theme::palette(ui).ink;
+    let galley = ui.painter().layout(
+        message.to_owned(),
+        FontId::proportional(size::BODY),
+        ink,
+        banner_text_width(ui.available_width()),
+    );
+    let first_row_h = galley.rows.first().map_or(ICON_SIZE, |r| r.height());
+    let height = galley.size().y.max(ICON_SIZE) + 2.0 * BANNER_PAD_Y;
+    let resp = banner_card(ui, tone, height, BANNER_PAD_Y + first_row_h / 2.0, message);
+    let text = resp.rect.min + vec2(BANNER_TEXT_X, BANNER_PAD_Y);
+    ui.painter().galley(text.round(), galley, ink);
+    resp
+}
+
+/// A [`banner`] without its text, for one that holds more than that.
+/// `icon_y` is the middle of the icon; `name` is read out.
+pub fn banner_card(ui: &mut Ui, tone: Tone, height: f32, icon_y: f32, name: &str) -> Response {
     let p = theme::palette(ui);
     let (fill, fg) = tone_colors(p, tone);
     let glyph = match tone {
@@ -1268,38 +1301,15 @@ pub fn banner(ui: &mut Ui, tone: Tone, message: &str) -> Response {
         Tone::Warn | Tone::Bad => Icon::Warning,
         Tone::Good => Icon::Check,
     };
-    // Painted (not a child Label) so the banner is a single AccessKit
-    // node whose name is the message.
-    let (pad_x, pad_y) = (space::M, 10.0);
-    let width = ui.available_width();
-    let text_x = pad_x + ICON_SIZE + space::S;
-    let galley = ui.painter().layout(
-        message.to_owned(),
-        FontId::proportional(size::BODY),
-        p.ink,
-        (width - text_x - pad_x).max(40.0),
-    );
-    let first_row_h = galley.rows.first().map_or(ICON_SIZE, |r| r.height());
-    let height = galley.size().y.max(ICON_SIZE) + 2.0 * pad_y;
-    let (rect, resp) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
     if ui.is_rect_visible(rect) {
         let painter = ui.painter();
         painter.rect_filled(rect, RADIUS_CARD, fill);
-        let icon_rect = Rect::from_center_size(
-            pos2(
-                rect.left() + pad_x + ICON_SIZE / 2.0,
-                rect.top() + pad_y + first_row_h / 2.0,
-            ),
-            Vec2::splat(ICON_SIZE),
-        );
-        paint_icon(painter, glyph, icon_rect, fg);
-        painter.galley(
-            pos2(rect.left() + text_x, rect.top() + pad_y).round(),
-            galley,
-            p.ink,
-        );
+        let icon = rect.min + vec2(space::M + ICON_SIZE / 2.0, icon_y);
+        let icon = Rect::from_center_size(icon, Vec2::splat(ICON_SIZE));
+        paint_icon(painter, glyph, icon, fg);
     }
-    let name = message.to_owned();
+    let name = name.to_owned();
     let role = if tone == Tone::Bad {
         Role::Alert
     } else {
