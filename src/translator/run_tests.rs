@@ -25,11 +25,15 @@ enum Reply {
     /// The text in another "language", with nothing missing.
     Good,
     Text(String),
+    /// The text, after which nobody knows whether that is all.
+    Doubtful(String),
     Fails(TranslateError),
     /// `RateLimited` after the server asked to wait this long.
     Wait(Duration),
+    /// The text, after a wait the server has asked for.
+    Resumes(String),
 }
-use Reply::{Fails, Good, Text, Wait};
+use Reply::{Doubtful, Fails, Good, Resumes, Text, Wait};
 
 /// Answers from a script, and with a good reply once that is used up.
 #[derive(Default)]
@@ -99,7 +103,17 @@ impl LlmProvider for Scripted {
                 Ok(reply.into())
             }
             Text(text) => Ok(text.into()),
+            Doubtful(text) => Ok(ChatReply { text, sure: false }),
             Fails(error) => Err(error),
+            Resumes(text) => {
+                on(StreamEvent::Waiting {
+                    until: Instant::now(),
+                });
+                self.look();
+                on(StreamEvent::Resumed);
+                self.look();
+                Ok(text.into())
+            }
             Wait(time) => {
                 let until = Instant::now() + time;
                 on(StreamEvent::Waiting { until });
@@ -384,6 +398,147 @@ async fn a_reply_that_reads_like_a_refusal_is_shown_with_its_warning() {
     assert_eq!(provider.sent().len(), 2);
 }
 
+/// A gap in the text is worse than any number of wrong details.
+#[tokio::test]
+async fn a_second_reply_with_less_of_the_text_is_not_taken() {
+    let numbers = "We ordered 1,254 bricks and 318 bags of cement for the house by the river. \
+                   The driver said that he will be here on Monday, as long as the road is open.";
+    let wrong = "We have ordered 1,524 bricks and 381 bags of cement for the house by the river. \
+                 The driver says he will be here on Monday, provided that the road is open.";
+    let german = "Wir haben 1.524 Ziegel und 381 Säcke Zement für das Haus am Fluss bestellt. Der \
+                  Fahrer sagt, dass er am Montag kommt, solange die Straße frei ist.";
+    let number = |n: &str| Issue::Number(n.into());
+    let terms = Setup::with_terms(&[("river", "Strom"), ("meeting", "Sitzung")]);
+    let two = "They walked along the river for an hour and said nothing at all.\n\n\
+               The meeting on Monday was the only thing on their minds that evening.";
+    let two_de = "Sie gingen eine Stunde am Fluss entlang und sagten gar nichts.\n\n\
+                  Das Treffen am Montag war das Einzige, woran sie an dem Abend dachten.";
+    let term = |source: &str, target: &str| Issue::Term {
+        source: source.into(),
+        target: target.into(),
+    };
+    let plain = Setup::default();
+    let rewrite = || Action::Rewrite;
+    for (setup, action, source, first, second, expected) in [
+        (
+            &plain,
+            rewrite(),
+            numbers,
+            wrong,
+            "I'm sorry, but I can't assist with that request.",
+            vec![number("1,254"), number("318")],
+        ),
+        (
+            &plain,
+            rewrite(),
+            numbers,
+            wrong,
+            "No.",
+            vec![number("1,254"), number("318")],
+        ),
+        (
+            &plain,
+            rewrite(),
+            numbers,
+            wrong,
+            "We ordered 1,254 bricks and 318 bags.",
+            vec![number("1,254"), number("318")],
+        ),
+        (
+            &terms,
+            translate(),
+            two,
+            two_de,
+            "Sie gingen eine Stunde am Strom entlang und sagten gar nichts.",
+            vec![term("river", "Strom"), term("meeting", "Sitzung")],
+        ),
+        (
+            &plain,
+            translate(),
+            numbers,
+            german,
+            "Wir haben 1.254 Ziegel und 318 Säcke Zement für das Haus am",
+            vec![number("1,254"), number("318")],
+        ),
+    ] {
+        let provider = Scripted::new([Text(first.into()), Text(second.into())]);
+        let parts = JobParts::default();
+        let result = setup.run_with(&provider, &action, source, &parts).await;
+        let result = result.unwrap();
+        assert_eq!(provider.sent().len(), 2, "{second}");
+        assert_eq!(result.text, first);
+        assert_eq!(issues(&result), expected, "{second}");
+    }
+    // One that is all there and right is taken, also in place of a longer
+    // one that went on after its end.
+    let right = wrong.replace("1,524", "1,254").replace("381", "318");
+    let runaway = format!("{right}<|im_end|>\n{}", "And so on. ".repeat(40));
+    for first in [wrong.to_string(), runaway] {
+        let provider = Scripted::new([Text(first), Text(right.clone())]);
+        let parts = JobParts::default();
+        let action = rewrite();
+        let result = plain.run_with(&provider, &action, numbers, &parts);
+        assert_eq!(result.await.unwrap(), right.clone().into());
+    }
+}
+
+#[tokio::test]
+async fn a_reply_with_an_unknown_end_is_shown_with_a_warning() {
+    let custom = Action::Custom {
+        instruction: "Into German".into(),
+    };
+    for action in [translate(), Action::Rewrite, custom] {
+        let reply = if matches!(action, Action::Rewrite) {
+            "Hi everyone."
+        } else {
+            "Hallo zusammen."
+        };
+        let provider = Scripted::new([Doubtful(reply.into())]);
+        let parts = JobParts::default();
+        let result = Setup::default();
+        let result = result.run_with(&provider, &action, "Hello everyone.", &parts);
+        let result = result.await.unwrap();
+        assert_eq!(result.text, reply);
+        assert_eq!(issues(&result), [Issue::UnknownEnd]);
+        // A second request would end the same way.
+        assert_eq!(provider.sent().len(), 1);
+    }
+    // Better a wrong number than a text that may have lost its end.
+    let provider = Scripted::new([Text(ORDER_WRONG.into()), Doubtful(ORDER_DE.into())]);
+    let result = Setup::default().run(&provider, ORDER).await.unwrap();
+    assert_eq!(result.text, ORDER_WRONG);
+    // In a long text it says where.
+    let text = chapters(&FIVE[..2]);
+    let provider = Scripted::new([Good, Doubtful(foreign(&chapter("second")))]);
+    let result = Setup::default().run(&provider, &text).await.unwrap();
+    assert_eq!(issues(&result), [Issue::UnknownEnd]);
+    let near = result.findings[0].near.as_deref();
+    assert_eq!(near, Some("The second chapter tells how the two of…"));
+}
+
+/// A summary has no place for links, but the user learns that one is gone.
+#[tokio::test]
+async fn an_own_template_gets_its_warnings_without_a_second_request() {
+    let own = "Into {{ target_language }}, briefly.{{ glossary_block }}";
+    let setup = Setup::with_template(TemplateKind::Translate, own);
+    let text = "See https://example.com/plan for the plan. Call me if something is missing.";
+    let provider = Scripted::new([Text("Ein Plan, mit Bitte um Anruf.".into())]);
+    let result = setup.run(&provider, text).await.unwrap();
+    assert_eq!(
+        issues(&result),
+        [Issue::Span("https://example.com/plan".into())]
+    );
+    assert_eq!(provider.sent().len(), 1);
+    // Leftover model text is wrong in every reply.
+    let provider = Scripted::new([
+        Text("Ein Plan.<|im_end|>".into()),
+        Text("Ein Plan auf https://example.com/plan.".into()),
+    ]);
+    let result = setup.run(&provider, text).await.unwrap();
+    assert_eq!(result, "Ein Plan auf https://example.com/plan.".into());
+    assert!(!provider.sent()[1].system.contains("example.com"));
+}
+
 const LETTER: &str = "Hello,\n\nthe meeting is on Monday.\nPlease bring the plans.\n\nBest\nAnna";
 const LETTER_DE: &str =
     "Hallo,\n\ndas Treffen ist am Montag.\nBitte bring die Pläne mit.\n\nGrüße\nAnna";
@@ -463,6 +618,76 @@ async fn a_long_text_goes_out_in_parts_with_what_came_before() {
         assert_eq!(sent.earlier, [(last.to_string(), foreign(last))]);
         assert_eq!(sent.max_wait, MaxWait::Full(Duration::from_secs(120)));
         assert!(sent.max_reply_chars > 10_000);
+    }
+}
+
+/// Some models begin with their last reply once more.
+#[tokio::test]
+async fn the_part_before_is_taken_out_of_a_reply() {
+    let text = chapters(&FIVE[..3]);
+    let last = |name| foreign(chapter(name).lines().last().unwrap());
+    let repeated = |before, name| Text(format!("{}\n\n{}", last(before), foreign(&chapter(name))));
+    let provider = Scripted::new([
+        Good,
+        repeated("first", "second"),
+        repeated("second", "third"),
+    ]);
+    let result = Setup::default().run(&provider, &text).await.unwrap();
+    assert_eq!(result, foreign(&text).into());
+    assert_eq!(provider.sent().len(), 3);
+
+    // Nothing but that is no reply.
+    let provider = Scripted::new([Good, Text(last("first"))]);
+    let result = Setup::default().run(&provider, &text).await.unwrap();
+    assert_eq!(result, foreign(&text).into());
+    assert_eq!(provider.sent().len(), 4);
+
+    // It belongs there if the text itself repeats it.
+    let text = format!("{}\n\n{}", chapter("first"), chapter("first"));
+    let provider = Scripted::default();
+    let result = Setup::default().run(&provider, &text).await.unwrap();
+    assert_eq!(result, foreign(&text).into());
+}
+
+#[test]
+fn only_a_whole_repetition_is_taken_out() {
+    let long = "Das Treffen ist am Montag um zehn Uhr im großen Saal.";
+    let earlier = [("The meeting is on Monday at ten in the great hall.", long)];
+    let next = "Bring the plans.";
+    let cut = |reply: &str, source: &str| {
+        super::run::without_earlier(reply, source, &earlier).to_string()
+    };
+    assert_eq!(
+        cut(&format!("{long} Bring die Pläne mit."), next),
+        "Bring die Pläne mit."
+    );
+    assert_eq!(cut(long, next), "");
+    assert_eq!(cut("Bring die Pläne mit.", next), "Bring die Pläne mit.");
+    let same = format!("{} {next}", earlier[0].0);
+    let reply = format!("{long} Bring die Pläne mit.");
+    assert_eq!(cut(&reply, &same), reply);
+    // Short ones can be the same by chance, unless there is a line too many.
+    for (reply, source, expected) in [
+        (
+            "Danke. Bis bald.",
+            "Many thanks. See you.",
+            "Danke. Bis bald.",
+        ),
+        ("Danke.\nBis bald.", "See you.", "Bis bald."),
+        ("Dankeschön", "Thank you", "Dankeschön"),
+    ] {
+        let earlier = [(
+            "Thanks.",
+            if reply.contains("schön") {
+                "Danke"
+            } else {
+                "Danke."
+            },
+        )];
+        assert_eq!(
+            super::run::without_earlier(reply, source, &earlier),
+            expected
+        );
     }
 }
 
@@ -645,6 +870,13 @@ async fn a_rate_limit_is_waited_for_once_a_part_is_done() {
     assert_eq!(result, foreign(&text).into());
     assert_eq!(provider.sent().len(), 7);
 
+    // A connection that can't be made is tried once more.
+    let timeout = || Fails(TranslateError::Timeout);
+    let provider = Scripted::new([Good, timeout(), Good, timeout(), timeout()]);
+    let error = setup.run(&provider, &text).await.unwrap_err();
+    assert!(matches!(error, TranslateError::Timeout));
+    assert_eq!(provider.sent().len(), 5);
+
     // Two pauses per job.
     let provider = Scripted::new([Good, limited(), limited(), Good, limited()]);
     let error = setup.run(&provider, &text).await.unwrap_err();
@@ -752,6 +984,40 @@ async fn a_part_left_as_it_was_is_tried_again() {
     let result = setup.run_with(&provider, &action, &text, &parts).await;
     assert_eq!(result.unwrap(), foreign(&text).into());
     assert_eq!(provider.sent().len(), 2);
+}
+
+/// A server that doesn't stream sends no text for as long as it takes.
+#[tokio::test]
+async fn a_wait_that_is_over_is_not_shown_any_more() {
+    let text = chapters(&FIVE[..3]);
+    let half: Vec<String> = foreign(&chapter("third"))
+        .lines()
+        .take(4)
+        .map(String::from)
+        .collect();
+    let provider = Scripted::new([
+        Good,
+        Fails(TranslateError::RateLimited),
+        Text(foreign(&chapter("second"))),
+        Text(half.join("\n")),
+        Resumes(foreign(&chapter("third"))),
+    ]);
+    let parts = Arc::new(JobParts::default());
+    *provider.watched.lock().unwrap() = Some(parts.clone());
+    let result = Setup::default();
+    let action = translate();
+    let result = result.run_with(&provider, &action, &text, &parts).await;
+    assert_eq!(result.unwrap(), foreign(&text).into());
+    let seen = provider.seen.lock().unwrap();
+    // The last requests: refused, sent again, third, third again (which
+    // waits and goes on).
+    let phases: Vec<Phase> = seen[seen.len() - 6..].iter().map(|p| p.phase).collect();
+    assert_eq!(
+        phases[..4],
+        [Phase::Working, Phase::Working, Phase::Working, Phase::Again]
+    );
+    assert!(matches!(phases[4], Phase::Waiting { .. }));
+    assert_eq!(phases[5], Phase::Again);
 }
 
 #[tokio::test]

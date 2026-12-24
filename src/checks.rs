@@ -734,8 +734,9 @@ const TRANSLATING: [&str; 15] = [
     "překl",
     "přelož",
 ];
-/// Other words a source about translating can use.
-const ABOUT_TRANSLATING: [&str; 14] = [
+/// Other words a text about translating can use, and one about the people
+/// who do it.
+const ABOUT_TRANSLATING: [&str; 30] = [
     "vertal",
     "çevir",
     "tłumacz",
@@ -750,6 +751,22 @@ const ABOUT_TRANSLATING: [&str; 14] = [
     "अनुवाद",
     "แปล",
     "transfer",
+    "tercüm",
+    "dolmetsch",
+    "interpret",
+    "intérpret",
+    "interprèt",
+    "fordít",
+    "käänn",
+    "käänt",
+    "preklad",
+    "prevod",
+    "prijevod",
+    "превод",
+    "μετάφρ",
+    "terjemah",
+    "תרגו",
+    "dịch",
 ];
 const UNABLE: [&str; 22] = [
     "can't",
@@ -776,6 +793,16 @@ const UNABLE: [&str; 22] = [
     "nemohu",
 ];
 
+fn has_any(text: &str, words: &[&str]) -> bool {
+    words.iter().any(|word| text.contains(word))
+}
+
+/// Whether a text is about translating, in any of many languages.
+pub(crate) fn mentions_translating(text: &str) -> bool {
+    let text = text.to_lowercase();
+    has_any(&text, &TRANSLATING) || has_any(&text, &ABOUT_TRANSLATING)
+}
+
 /// Whether the reply declines instead of answering. `language`: what the
 /// reply should be written in. Into English, or into an unknown language,
 /// "I can't help with this request" can be the correct result, so there
@@ -784,12 +811,10 @@ fn is_refusal(source: &str, output: &str, language: Option<&str>, translate: boo
     let start: String = output.trim().chars().take(200).collect();
     let start = start.to_lowercase();
     let source_lower = source.to_lowercase();
-    let any = |text: &str, words: &[&str]| words.iter().any(|word| text.contains(word));
     if translate
-        && any(&start, &TRANSLATING)
-        && (any(&start, &UNABLE) || cannot_in_german(&start))
-        && !any(&source_lower, &TRANSLATING)
-        && !any(&source_lower, &ABOUT_TRANSLATING)
+        && has_any(&start, &TRANSLATING)
+        && (has_any(&start, &UNABLE) || cannot_in_german(&start))
+        && !mentions_translating(source)
     {
         return true;
     }

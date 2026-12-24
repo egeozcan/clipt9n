@@ -264,7 +264,7 @@ impl Translator<'_> {
         if learned.is_some_and(|learned| !learned.keeps_lines()) {
             best.checked.again = None;
         }
-        let corrections = memory.corrections(&best.checked);
+        let corrections = memory.corrections(&best.checked, piece.scope.level);
         if !corrections.is_empty() {
             let asked_for_lines = best.checked.again.is_some();
             let system = format!(
@@ -279,7 +279,7 @@ impl Translator<'_> {
                 learned.note_lines(second.checked.again.is_none());
             }
             match second {
-                Ok(second) if second.rank(piece) < best.rank(piece) => best = second,
+                Ok(second) if second.improves(&best, piece) => best = second,
                 _ => memory.in_vain += 1,
             }
         }
@@ -323,7 +323,10 @@ impl Asker<'_> {
                     self.shown.waiting(Instant::now() + pause);
                     pause
                 }
-                Err(TranslateError::Network(_)) if self.patient && !self.resent => {
+                // Either way nobody has answered, or will.
+                Err(TranslateError::Network(_) | TranslateError::Timeout)
+                    if self.patient && !self.resent =>
+                {
                     self.resent = true;
                     pauses.dropped
                 }
@@ -370,6 +373,7 @@ impl Asker<'_> {
         if built_in {
             text = spans::without_fence(&text, source).trim().to_string();
         }
+        text = without_earlier(&text, source, self.earlier).to_string();
         if text.is_empty() {
             return Err(TranslateError::EmptyReply);
         }
@@ -388,11 +392,38 @@ impl Asker<'_> {
 }
 
 impl Attempt {
-    /// Less is better: first fewer findings, then all lines kept, then
-    /// more of the source's paragraphs.
-    fn rank(&self, piece: &Piece<'_>) -> (usize, bool, Reverse<usize>) {
+    /// Whether to take this second attempt instead of the first.
+    fn improves(&self, first: &Self, piece: &Piece<'_>) -> bool {
+        let level = piece.scope.level;
+        // Nothing else notices that half of such a text is gone.
+        let may_shorten = matches!(level, Level::Rewrite | Level::OwnTemplate | Level::Custom);
+        let shorter = 3.0 * checks::size(&self.text) < 2.0 * checks::size(first.up_to_marker());
+        if may_shorten && shorter && self.worst() == first.worst() {
+            return false;
+        }
+        self.rank(piece) < first.rank(piece)
+    }
+
+    /// The text without what a model wrote after its own end mark.
+    fn up_to_marker(&self) -> &str {
+        let markers = self.checked.findings.iter().filter_map(|f| match &f.issue {
+            Issue::Marker(marker) => self.text.find(marker.as_str()),
+            _ => None,
+        });
+        &self.text[..markers.min().unwrap_or(self.text.len())]
+    }
+
+    fn worst(&self) -> u8 {
+        let findings = self.checked.findings.iter();
+        findings.map(|f| severity(&f.issue)).max().unwrap_or(0)
+    }
+
+    /// Less is better: first less grave findings, then fewer, then all
+    /// lines kept, then more of the source's paragraphs.
+    fn rank(&self, piece: &Piece<'_>) -> (u8, usize, bool, Reverse<usize>) {
         let units = |text| checks::units_like(piece.source, text).len();
         (
+            self.worst(),
             self.checked.findings.len(),
             self.checked.again.is_some(),
             Reverse(units(&self.text).min(units(piece.source))),
@@ -400,21 +431,47 @@ impl Attempt {
     }
 }
 
+/// A wrong number is in a text that is there. Of these the text is
+/// missing, or isn't what was asked for.
+fn severity(issue: &Issue) -> u8 {
+    match issue {
+        Issue::Refusal => 5,
+        Issue::Missing => 4,
+        Issue::Short | Issue::UnknownEnd => 3,
+        Issue::NotTranslated => 2,
+        Issue::LeftInSource => 1,
+        Issue::Long
+        | Issue::Number(_)
+        | Issue::Span(_)
+        | Issue::CodeBlock
+        | Issue::Term { .. }
+        | Issue::Marker(_) => 0,
+    }
+}
+
+/// Whether a second request may help. An own template can ask for a
+/// summary, in which links have no place, and the model can't do anything
+/// about how the provider ends its replies.
+fn is_worth_asking(issue: &Issue, level: Level) -> bool {
+    match issue {
+        Issue::Span(_) | Issue::CodeBlock => level != Level::OwnTemplate,
+        Issue::UnknownEnd => false,
+        _ => true,
+    }
+}
+
 impl Memory {
     /// What to tell the model in a second request; nothing if there should
     /// be none.
-    fn corrections(&mut self, checked: &Checked) -> Vec<String> {
+    fn corrections(&mut self, checked: &Checked, level: Level) -> Vec<String> {
         const MOST: usize = 5;
         if self.in_vain >= MOST_IN_VAIN {
             return Vec::new();
         }
         let mut lines: Vec<String> = Vec::new();
         lines.extend(checked.again.map(|again| again.correction()));
-        for finding in &checked.findings {
-            // The model can't do anything about it.
-            if finding.issue == Issue::UnknownEnd {
-                continue;
-            }
+        let findings = checked.findings.iter();
+        for finding in findings.filter(|f| is_worth_asking(&f.issue, level)) {
             let line = finding.issue.correction();
             if lines.len() == MOST || lines.contains(&line) {
                 continue;
@@ -558,6 +615,33 @@ fn context(source: &str, result: &Translated) -> Option<(String, String)> {
     let sentences = || Some((last_sentence(source), last_sentence(output))).filter(fits);
     let (a, b) = paragraphs.or_else(sentences)?;
     Some((a.to_string(), b.to_string()))
+}
+
+/// A reply without the end of the part before, in case the model has
+/// repeated its translation of that in front.
+pub(super) fn without_earlier<'t>(
+    reply: &'t str,
+    source: &str,
+    earlier: &[(&str, &str)],
+) -> &'t str {
+    // Two short sentences can become the same one.
+    const LONG: usize = 40;
+    let Some((before, answer)) = earlier.last() else {
+        return reply;
+    };
+    let answer = answer.trim();
+    let Some(rest) = reply.strip_prefix(answer) else {
+        return reply;
+    };
+    let units = |text| checks::units_like(source, text).len();
+    let whole = answer.ends_with(|c: char| !c.is_alphanumeric())
+        || !rest.starts_with(|c: char| !c.is_whitespace());
+    let repeated = weight(answer) >= LONG || units(reply) > units(source);
+    if whole && repeated && !source.trim_start().starts_with(before.trim()) {
+        rest.trim_start()
+    } else {
+        reply
+    }
 }
 
 /// `text` from the start of its piece `unit` on.

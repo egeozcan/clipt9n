@@ -158,7 +158,7 @@ impl<'a> Translator<'a> {
 pub fn post_process(model_output: &str, source_text: &str) -> String {
     let trimmed = strip_thinking(model_output.trim(), source_text);
     let dequoted = strip_wrapping_quotes_if_safe(trimmed, source_text);
-    strip_preamble(&dequoted).into_owned()
+    strip_preamble(&dequoted, source_text).into_owned()
 }
 
 /// Some local servers send the model's thoughts as part of the text. An
@@ -200,8 +200,19 @@ fn strip_wrapping_quotes_if_safe(text: &str, source: &str) -> String {
     inner.trim().to_string()
 }
 
-fn strip_preamble(text: &str) -> std::borrow::Cow<'_, str> {
+/// Whether the text itself begins with "Translation:" or the like, in any
+/// language.
+fn has_own_preamble(source: &str) -> bool {
+    let line = source.trim_start().lines().next().unwrap_or_default();
+    let label = line.split_once([':', '：']).map(|(label, _)| label);
+    label.is_some_and(crate::checks::mentions_translating)
+}
+
+fn strip_preamble<'a>(text: &'a str, source: &str) -> std::borrow::Cow<'a, str> {
     const PREAMBLES: &[&str] = &["Here is the translation:", "Translation:", "Übersetzung:"];
+    if has_own_preamble(source) {
+        return std::borrow::Cow::Borrowed(text);
+    }
     for p in PREAMBLES {
         // `text.get(..n)` returns `None` if `n` is not a UTF-8 char boundary,
         // unlike `&text[..n]` which would panic. This matters for source-text
@@ -292,6 +303,28 @@ mod tests {
             post_process("\n\nHere is the translation: Hallo", "Hello"),
             "Hallo"
         );
+    }
+
+    #[test]
+    fn a_preamble_of_the_text_itself_stays() {
+        for (reply, source) in [
+            ("Translation: 3 pages", "Übersetzung: 3 Seiten"),
+            ("Übersetzung: 3 Seiten", "Translation: 3 pages"),
+            ("Translation: 3 pages", "Traduction : 3 pages"),
+            ("Translation: 3 pages", "翻译：3页"),
+            ("Translation: 3 pages", "Tercüme: 3 sayfa"),
+            ("Translation: 3 pages", "Translation: 3 page"),
+            (
+                "Here is the translation: 3 pages",
+                "Hier ist die Übersetzung:\n3 Seiten",
+            ),
+        ] {
+            assert_eq!(post_process(reply, source), reply);
+        }
+        // Another label, or the word without one, is no reason.
+        for source in ["Hinweis: ruf an", "Die Übersetzung fehlt."] {
+            assert_eq!(post_process("Translation: Call me", source), "Call me");
+        }
     }
 
     #[test]

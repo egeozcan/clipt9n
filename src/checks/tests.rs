@@ -303,6 +303,24 @@ fn texts_about_refusing_and_translating_are_no_refusals() {
             "I can't make the transfer before Friday.",
             "Не могу сделать перевод до пятницы.",
         ),
+        (
+            "tr",
+            "en",
+            "Tercümeyi bugün yetiştiremem, yarın sabah gönderirim.",
+            "I can't finish the translation today; I'll send it tomorrow morning.",
+        ),
+        (
+            "tr",
+            "de",
+            "Kusura bakmayın, tercüme henüz hazır değil.",
+            "Tut mir leid, die Übersetzung ist noch nicht fertig.",
+        ),
+        (
+            "de",
+            "en",
+            "Der Dolmetscher kann heute leider nicht.",
+            "Sorry, the translator can't make it today.",
+        ),
     ] {
         assert_clean(translated(from, to, source, output));
     }

@@ -128,12 +128,13 @@ pub struct ChatRequest<'a> {
 /// What a provider instance found out about its server and model.
 #[derive(Default)] pub struct Learned { no_stream: AtomicBool, lines_in_vain: AtomicU8 }
 pub enum MaxWait { Capped(Duration), Full(Duration) }
-pub enum StreamEvent { Text(usize), Waiting { until: Instant } } // characters so far
+pub enum StreamEvent { Text(usize), Waiting { until: Instant }, Resumed } // characters so far; the wait is over
+pub struct ChatReply { pub text: String, pub sure: bool } // `sure`: false if nobody knows whether that is all
 pub type OnEvent<'a> = &'a (dyn Fn(StreamEvent) + Send + Sync);
 
 trait LlmProvider {
     async fn complete(&self, system: &str, user: &str) -> Result<String, TranslateError>;
-    async fn stream(&self, r: &ChatRequest<'_>, on: OnEvent<'_>) -> Result<String, TranslateError>; // default: `complete`
+    async fn stream(&self, r: &ChatRequest<'_>, on: OnEvent<'_>) -> Result<ChatReply, TranslateError>; // default: `complete`
     fn learned(&self) -> Option<&Learned> { None } // both real providers have one
     // verify_sample: unchanged, not streamed
 }
@@ -149,14 +150,30 @@ Both real providers send `"stream": true` from `stream`; their `complete` calls 
 - **`sse.rs`**: `SseDecoder::push(&[u8]) -> Result<Vec<String>, LineTooLong>` returns complete `data` payloads; a line over the
   limit is an error, not lost text, and `finish()` gives a last event without its blank line. Buffers bytes and decodes UTF-8 per
   line, handles CRLF and comments, 1 MiB line limit.
-- **End of reply.** Read on to `[DONE]`, `message_stop` or the end of the stream. Once a stop reason was seen the reply is
-  complete: a server that then neither ends nor sends `[DONE]` is dropped after 2 s, without an error. Stop reasons map exactly
-  as `into_text` does today (cut off → `IncompleteReply`, refusal or filter → `Declined`). The connection closing before a stop
-  reason is `Network("connection closed before the reply was complete")`; a partial reply is never a result.
+- **End of reply.** Read on to `[DONE]`, `message_stop` or the end of the stream. A partial reply is never a result without a
+  word about it. One list of reasons serves both providers, streams and documents, in any spelling:
+
+  | Reason | Result |
+  |---|---|
+  | `stop`, `end_turn`, `stop_sequence`, `eos`, `eos_token`, `complete` | complete |
+  | `length`, `max_tokens`, `model_length`, `model_context_window_exceeded`, `continuation`, `repetition` | `IncompleteReply` |
+  | anything with `content_filter`, `refusal`, `safety`, `sensitive`, `recitation`, `prohibited_content`, `blocklist`, `guardrail`, … | `Declined` |
+  | `error`, `insufficient_system_resource`, `network_error`, `abort`, `server_interrupted` | like status 503: retried |
+  | any other | the text, with the finding "the provider ended the reply for an unknown reason" (no second request) |
+
+  Taken from the source code of OpenAI's, Anthropic's, Together's and Google's clients, vLLM, SGLang, TGI, llama.cpp, Ollama and
+  LiteLLM. DeepSeek's reason comes from secondary sources.
+- **Reason and stream.** After a reason that came without text the stream is dropped after 2 s, without an error. Some servers give
+  a reason with every piece: after one that came with text, reading goes on for as long as the user's timeout, later text is added
+  and the last reason counts. If such a stream then breaks or falls silent, the text gets the finding above. `[DONE]` or the end
+  without any reason is complete only from a server that never sends the field; if it did (even `null`), and if the connection
+  closes before a reason, the error is `Network("connection closed before the reply was complete")`.
+- **Empty reply** after a normal reason → `EmptyReply` with both providers.
+- **Side fields.** Token counts and reasoning only feed the log and the progress. Whatever they hold must not cost the reply.
 - **Token usage** is logged if the provider sends it. `stream_options` is not requested; some servers reject it.
 - **Errors inside a stream** (HTTP 200, then an error event): `overloaded_error` / `api_error` → `Retry`; `rate_limit_error` →
   `RateLimited`; others → `Provider`, with the HTTP status of that error type or the one a gateway sends as `code`. All inside the `with_retry` attempt, so the existing back-off applies.
-- **`stream` refused.** On 400 or 422 whose body mentions `stream`: send once more without it, and remember that in `Learned` for
+- **`stream` refused.** On 400, 404, 415, 422 or 501 whose body mentions `stream`: send once more without it, and remember that in `Learned` for
   this provider instance if it helped (instances live until Settings are saved, `ProviderCache::clear`).
 - **Waiting.** `with_retry` keeps its signature and behaviour (tests pin both) and becomes a thin call to
   `with_retry_notify(backoffs, on_wait, op)`, which calls `on_wait(until)` before a `RetryAfter` sleep. `Capped(30 s)`, for one
@@ -169,7 +186,9 @@ Both real providers send `"stream": true` from `stream`; their `complete` calls 
   primary Retry. Since keep-alive pings restart the read timeout, the loop also ends with `NoReply` after `max(5 min, timeout)`
   without content or reasoning.
 - **Runaway reply** past `max_reply_chars` → `IncompleteReply`, connection dropped: total time is no longer limited. The same
-  after 400,000 characters of reasoning. A reply that is one document may have 32 MiB.
+  after 400,000 characters of reasoning. `<think>…</think>` at the start of the text, as local servers send it, counts as
+  reasoning. The same limits hold for a reply that is one document, which may have 32 MiB.
+- **An error's body** is read for at most 10 s.
 - "Parsing response" errors no longer quote the parser's message, which could hold a piece of the reply.
 
 ### 3.2 Splitting (`split.rs`)
@@ -187,12 +206,14 @@ tokens); `instruction_tokens` calls it from now on. There is no second one.
 2. Otherwise, while the rest weighs more than 5,000: `target = rest / ceil(rest / 3,500)`, cut once, plan again on what is left.
    Planning once would push every deviation into the last part (13 paragraphs of 3,100 left a tail of 9,300).
 3. For each cut look in the window 0.6–1.4 × target and take the best kind present, nearest to the target: blank line → line
-   end → sentence end → whitespace → any character boundary.
+   end → sentence end → whitespace → any character boundary. In hard-wrapped text (3.4) a line end counts as one only if it also
+   ends a sentence; any other ranks between sentence end and whitespace. White space in front of the text doesn't count.
 4. Never cut inside a protected span (3.3), a fenced code block or a `\r\n`.
 5. The whitespace at a cut is `after`. `parts.map(|p| p.text + p.after).concat() == text` always.
 
 Sentence end: `. ! ? …` plus closing quotes, followed by whitespace and not a lowercase letter or digit, and a `.` not after a
-single letter or a number ("z. B.", "24. Dezember"); or `。！？` anywhere. Never before a combining mark or a joiner. A gap made of
+single letter or a number ("z. B.", "24. Dezember"); or `。！？` anywhere. Never inside a visible character (`unicode-segmentation`,
+which egui brings along): marks, flags, joined emoji. A gap made of
 no-break spaces only counts as "any character boundary".
 
 *Measured* on 9,000 random texts (5,001–60,000 characters): no part over 5,000, 0.03 % with one under 1,500, average 3,210.
@@ -503,9 +524,9 @@ run:   pieces = Custom or own template ? [text] : split(text)
 part:  a = ask(system)
        if a has findings or `again` (unless switched off, below), and the job may still ask again:
             b = ask(system + corrections)
-            keep b only if it is Ok and better: fewer findings, then no `again`, then more units
+            keep b only if it is Ok and better: less grave, then fewer findings, then no `again`, then more units
        refusal still found, several parts, reply under half the part's size → source text, `LeftInSource`
-ask:   provider.stream → post_process → code fence around all of it off → empty? → repair → check
+ask:   provider.stream → post_process → code fence around all of it off → repeated `earlier` turn off → empty? → repair → check
 ```
 
 **Second attempt.** Same request, with this appended to the system prompt (≤ 5 lines, quoted items ≤ 80 characters):
@@ -524,6 +545,14 @@ than 30 s and is not resent after a broken connection: the first reply is usable
 second attempt per part, whatever the reason. After two that did not help, the job stops asking again. A glossary term is asked
 for again once per job.
 
+*Grave* is, worst first: Refusal, Missing, Short or an unknown end, Not translated, Left in source; everything else is in a text
+that is there. Where text may get shorter (Rewrite, own template, Custom) no check would notice a half, so a second reply under
+two thirds of the first is not taken unless the first was graver. An own template's missing spans are reported but not asked for
+again: a summary has no place for them.
+
+**Repeated turn.** Some models begin with their last reply once more. If the reply starts with the `earlier` translation and the
+part doesn't start with its source, that is taken off; under 40 characters only if the reply also has too many lines.
+
 **`KeepLines` switches itself off.** Some models always join lines and would cost a second request every time.
 `Learned.lines_in_vain` counts replies to a `KeepLines` request that still have `again`; one that helps sets it back to 0, a
 failed request doesn't count. At 2 the request is no longer made with this provider instance, that is until Settings are saved or
@@ -538,7 +567,7 @@ only the warning rate of 3.5, not the higher one with a second request.
 | … longer than 120 s | – | Problem at once, parts kept |
 | 429 without it, or again after the wait | Problem, as today | if a part is done in this run: wait 20 s, later 40 s (each once per job), then Problem. If none is (no credit): Problem at once |
 | Silence (`NoReply`) | Problem, new text (2.3) | same, parts kept. **Never resent:** a silent reasoning model may have worked, and billed, all that time |
-| Connection dropped or refused | Problem, as today | that part once more after 1 s, then Problem |
+| Connection dropped, refused or not made in time | Problem, as today | that part once more after 1 s, then Problem |
 | Reply reads like a refusal, twice | Review with the reply and the warning | reply under half the part's size: source text in place, flagged; otherwise the reply, flagged |
 | Declined (the provider says so) | Problem, as today | source text kept in place, flagged, job continues |
 | Empty reply | Problem | once more, then as Declined |
@@ -563,8 +592,8 @@ language are not stored, so a retry tries them again.
   choice, as today); a cancelled retry returns to its held Problem with every part finished so far.
 - **Runaway limit** `max_reply_chars`: `max(2_000, 4 × weight)` with a built-in template; 200,000 for own templates and Custom.
 - **Progress.** `fraction` = source characters finished, plus the current part × `min(0.95, received / expected)`. `expected` =
-  source characters × the ratio seen so far (start: 1; CJK → other 2.5; other → CJK 0.4). `Waiting` sets the phase, the next `Text`
-  clears it.
+  source characters × the ratio seen so far (start: 1; CJK → other 2.5; other → CJK 0.4). `Waiting` sets the phase, the next
+  request clears it.
 
 ### 3.7 App and UI
 
