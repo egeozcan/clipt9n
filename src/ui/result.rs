@@ -381,7 +381,12 @@ fn card(ui: &mut egui::Ui, model: &mut ResultModel, rows: Rows) {
                 if let Some(id) = editor {
                     edit(ui, &mut model.result_text, id, height, first_visible);
                 }
-                let now = view(ui, &model.result_text, width);
+                // Laid out already, unless a scroll bar came or went, or
+                // the user typed.
+                let now = match width == last_width && editor.is_none() {
+                    true => last,
+                    false => view(ui, &model.result_text, width),
+                };
                 if editor.is_none() {
                     now.draw(ui);
                 }

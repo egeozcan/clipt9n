@@ -468,6 +468,55 @@ mod tests {
         assert_eq!(back(&draft), ["formal", "short", "edited", FIRST]);
     }
 
+    /// Whatever the user does: no version gets lost, and the buttons lead to
+    /// every one of them.
+    #[test]
+    fn every_version_stays_reachable() {
+        let mut random = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut below = move |n: u64| {
+            random ^= random << 13;
+            random ^= random >> 7;
+            random ^= random << 17;
+            random % n
+        };
+        for _ in 0..500 {
+            let mut draft = Draft::default();
+            let mut finished: Vec<String> = Vec::new();
+            for step in 0..30 {
+                match below(6) {
+                    0 => draft.refined(format!("refined {step}"), "Shorter"),
+                    // Typed and, sometimes, taken back.
+                    1 | 2 => {
+                        let before = draft.text(FIRST).to_string();
+                        draft.edit(FIRST, &format!("edited {step}"));
+                        if below(3) == 0 {
+                            draft.edit(FIRST, &before);
+                        }
+                        draft.close_editor(FIRST);
+                    }
+                    3 => switch(&mut draft),
+                    4 => draft.show(draft.previous().unwrap_or(draft.shown)),
+                    _ => draft.show(draft.next().unwrap_or(draft.shown)),
+                }
+                for text in &finished {
+                    assert!(texts(&draft).contains(&text.as_str()), "{text}");
+                }
+                finished = texts(&draft).into_iter().map(String::from).collect();
+
+                let mut from_the_end = draft.clone();
+                while let Some(next) = from_the_end.next() {
+                    from_the_end.show(next);
+                }
+                let mut reached = back(&from_the_end);
+                reached.sort_unstable();
+                let mut all = texts(&draft);
+                all.push(FIRST);
+                all.sort_unstable();
+                assert_eq!(reached, all);
+            }
+        }
+    }
+
     #[test]
     fn each_opening_of_the_editor_makes_a_version() {
         let mut draft = edited(&["one"]);

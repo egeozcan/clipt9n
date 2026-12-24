@@ -584,6 +584,33 @@ fn text_that_somebody_types_on_presses_nothing() {
     }
 }
 
+/// A letter arrives together with the result. It is dropped, and it is one
+/// of a word all the same.
+#[test]
+fn a_letter_in_the_frame_of_the_result_counts_as_typed() {
+    let (dir, mut app, desktop) = new_app();
+    translating(&mut app, job("Hallo", true), true);
+    let ctx = super::flow_tests::ctx();
+    frame(&mut app, &ctx, vec![]);
+    let mut input = egui::RawInput {
+        events: down(Key::T, None, Modifiers::NONE, "t"),
+        ..Default::default()
+    };
+    app.preprocess_input(&mut input);
+    finish(&mut app, Ok("Hello".into()));
+    let mut output = ctx.run_ui(input, |ui| app.render(ui));
+    output.textures_delta.clear();
+    let mut review = Review {
+        _dir: dir,
+        app,
+        desktop,
+        ctx,
+    };
+    review.pause(120);
+    review.letter('e');
+    assert!(!review.editing());
+}
+
 /// The window comes to the front between two letters for another app.
 #[test]
 fn text_for_the_app_before_presses_nothing() {
