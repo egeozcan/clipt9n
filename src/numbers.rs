@@ -891,14 +891,13 @@ pub(crate) fn missing(
     let years: Vec<Value> = wanted.iter().flat_map(Number::as_year).collect();
     let got_years: Vec<Value> = got.iter().flat_map(Number::as_year).collect();
 
-    let output_runs = digit_runs(&output);
-    let mut shared_runs = digit_runs(&source);
-    shared_runs.retain(|run| {
-        let run_without_zero = run.trim_start_matches('0');
-        output_runs
-            .iter()
-            .any(|other| other.contains(run_without_zero) || run.contains(other.as_str()))
-    });
+    let (mut runs, mut output_runs) = (digit_runs(&source), digit_runs(&output));
+    let is_shared = |run: &String, other: &String| {
+        other.contains(run.trim_start_matches('0')) || run.contains(other.as_str())
+    };
+    let all_of_output = output_runs.clone();
+    output_runs.retain(|other| runs.iter().any(|run| is_shared(run, other)));
+    runs.retain(|run| all_of_output.iter().any(|other| is_shared(run, other)));
     let in_run = |number: &Number, runs: &[String]| {
         let digits = number.digits();
         runs.iter().any(|run| run.contains(&digits))
@@ -934,7 +933,7 @@ pub(crate) fn missing(
                 .any(|v| explained.contains(v) || years.contains(v))
             && !n.is_split(&wanted_alone)
             && !n.as_year().iter().any(|v| explained.contains(v))
-            && (shared_runs.is_empty() || !in_run(n, &output_runs))
+            && !in_run(n, &output_runs)
             && !is_among(n.size, &source_words)
             && !is_evening(n)
             && !is_unscaled(n)
@@ -947,7 +946,7 @@ pub(crate) fn missing(
             .any(|v| have.contains(v) || got_years.contains(v))
             || n.plain.iter().any(|v| loose.contains(v))
             || n.as_year().iter().any(|v| have.contains(v))
-            || in_run(n, &shared_runs)
+            || in_run(n, &runs)
             || n.is_split(&got_alone)
             || moment_is_there(n, &have);
         if small || found {
@@ -1272,6 +1271,13 @@ mod tests {
             ("tr", "en", "1 milyon 250 bin lira", "1,520,000 lira"),
             ("en", "hi", "12,34,567 rupees", "12,43,567 रुपये"),
             ("en", "de", "at 18.30", "um 18.45 Uhr"),
+            // The other number is the same.
+            (
+                "de",
+                "en",
+                "Nr. 4711-0815 zum 31.12.2026",
+                "No. 4711-0815, by December 31, 2062",
+            ),
             ("en", "de", "20 chairs by 5 pm", "Stühle bis 18 Uhr"),
             ("en", "de", "20 chairs by 5", "Stühle bis 18 Uhr"),
             ("zh", "en", "上午5点有20把椅子", "chairs by 17:00"),
