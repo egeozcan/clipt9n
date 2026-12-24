@@ -36,6 +36,7 @@
   In terminals, remote desktops and virtual machines, and if the selection
   contains pictures or tables, the result is copied instead; on Windows and
   Linux also in editors with a built-in terminal. A notification says why.
+  In terminals on Linux, the picker opens instead.
 - Selected text can be read while the clipboard holds formatted text or web
   content, which is then put back, on Linux also a picture. Password fields are
   not read.
@@ -47,6 +48,8 @@
 - Fixed (Windows, Linux): in terminals, the selection shortcuts pressed `Ctrl+C`,
   which could stop the running command. On Linux, the picker now shows the text
   highlighted last there.
+- Fixed (Windows): the selection shortcuts failed with "another app changed the
+  clipboard" as long as nothing had been copied since you signed in.
 - Fixed (Linux): the selection shortcuts worked only if you let go of the keys
   almost at once.
 - Fixed: a reply cut off at the model's output limit was treated as complete,

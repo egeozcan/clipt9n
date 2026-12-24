@@ -433,6 +433,20 @@ fn the_footer_says_what_enter_does_now() {
     assert_eq!(state.lock().unwrap().focused, Some(5));
     assert!(has(&h, "sends focused") && !has(&h, "runs the first"));
     assert!(has(&h, "clears the search"));
+
+    // Enter was heard, but only selected the row. Screen readers hear it too.
+    let spoken = "Press Enter again to run.";
+    assert!(!has(&h, spoken));
+    state.lock().unwrap().search.enter_again = true;
+    settle(&mut h);
+    assert!(has(&h, "again to run") && !has(&h, "sends focused"));
+    assert!(has(&h, "clears the search"));
+    let node = h.get_by_label(spoken);
+    let node = node.accesskit_node();
+    assert_eq!(node.role(), egui::accesskit::Role::Status);
+    assert_eq!(node.live(), egui::accesskit::Live::Polite);
+    // The rows under it can still be clicked, and the row has the focus.
+    assert_eq!(state.lock().unwrap().focused, Some(5));
 }
 
 #[test]

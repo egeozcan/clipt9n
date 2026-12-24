@@ -14,13 +14,14 @@ use super::golden_tests::settle;
 use super::held::HeldKind;
 use super::AppState;
 use crate::actions::Actions;
-use crate::desktop_io::{PasteDisposition, SelectionCheck};
+use crate::desktop_io::{CapturePurpose, PasteDisposition, SelectionCheck};
 use crate::hotkeys::{HotkeyEvent, HotkeyRegistrar};
 use crate::platform::SelectionRead;
 use crate::platform::{Gestures, NativeSelection, NativeWrite, NoWrite, SelectionAutomation};
 use crate::state::State;
 use crate::tray::{TrayStatus, WarnReason};
 use crate::ui::prompt::SourceKind;
+use crate::ui::result::CLIPBOARD_CHANGED;
 use crate::ui::settings::{SettingsModel, SettingsTab};
 use crate::ui::size_confirm::SizeConfirmOutcome;
 
@@ -229,6 +230,32 @@ fn an_action_replaces_as_safely_as_the_replace_shortcut() {
         assert_eq!(f.app.last_replaced, None);
     }
 
+    // Pasted, but the app can't say so: the user hears it once per app.
+    let f = replacing(&|d| d.disposition = PasteDisposition::Sent);
+    assert_eq!(f.pastes(), 1);
+    assert_eq!(f.app.paste_hinted.len(), 1);
+    assert_eq!(f.app.last_replaced.as_deref(), Some(SELECTED));
+
+    // The app couldn't have read the clipboard: the result stays there.
+    let f = replacing(&|d| d.disposition = PasteDisposition::ClipboardInUse);
+    assert_eq!(f.clipboard().as_deref(), Some("done by main"));
+    assert_eq!(f.pastes(), 0);
+    assert_eq!(f.app.last_replaced, None);
+    assert!(f.app.held.is_empty() && f.app.paste_hinted.is_empty());
+
+    // The user copied something at the last moment: the result is held under
+    // the name of the action.
+    let f = replacing(&|d| d.disposition = PasteDisposition::ClipboardChanged);
+    assert_eq!(f.pastes(), 0);
+    assert_eq!(f.app.last_replaced, None);
+    let held = f.app.held.last().expect("the result is kept");
+    assert_eq!(held.job.action_label, "Mail");
+    assert_eq!(held.text(), Some("done by main"));
+    let HeldKind::Result { reason, .. } = &held.kind else {
+        panic!("{:?}", held.kind);
+    };
+    assert_eq!(reason.as_deref(), Some(CLIPBOARD_CHANGED));
+
     // Unconfirmed: the original is kept.
     let f = replacing(&|d| d.native_write = NativeWrite::Unconfirmed);
     assert_eq!(f.clipboard().as_deref(), Some("done by main"));
@@ -281,6 +308,74 @@ fn text_highlighted_last_is_shown_before_an_action_gets_it() {
         let sent = f.sent().remove(0);
         assert!(sent.system.contains("Shorten it."), "{}", sent.system);
         assert_eq!(f.pastes(), 0);
+    }
+}
+
+/// Editors copy the line of the caret when nothing is selected. If that
+/// can't be ruled out, the user sees the text before an action gets it.
+#[test]
+fn a_line_that_may_not_be_selected_is_shown_before_an_action_gets_it() {
+    let ask = "does = \"ask\"\n";
+    for output in ["", "output = \"review\"\n", "output = \"replace\"\n", ask] {
+        for line in ["password = hunter2", "password = hunter2\n"] {
+            let mut list = mail(output).replace(
+                "[[action]]\nid = \"mail\"",
+                "[[action]]\nid = \"slot_1\"\n[[action]]\nid = \"mail\"",
+            );
+            if output == ask {
+                let instruction = "does = \"instruction\"\ninstruction = \"Shorten it.\"\n";
+                list = list.replace(instruction, "");
+            }
+            let (mut f, _) = app(&list, "");
+            {
+                let mut desktop = f.desktop.lock().unwrap();
+                desktop.native = SelectionRead::Empty;
+                desktop.selection = Some(line.into());
+            }
+            f.press_shortcut();
+            let case = format!("{output:?} {line:?}");
+            assert!(matches!(f.app.app_state, AppState::Showing), "{case}");
+            assert_eq!(f.app.prompt_model.clipboard_text, line);
+            assert_eq!(f.app.prompt_model.source_kind, SourceKind::MaybeUnselected);
+            assert_eq!(f.clipboard().as_deref(), Some(TEXT));
+            assert!(f.sent().is_empty(), "{case}");
+
+            // Enter runs this action, Esc none.
+            let ctx = ctx();
+            frame(&mut f.app, &ctx, vec![]);
+            frame(&mut f.app, &ctx, vec![]);
+            f.press(&ctx, egui::Key::Enter);
+            if output == ask {
+                assert_eq!(f.state(), "entering_custom", "{case}");
+                continue;
+            }
+            settle(&mut f.app);
+            let sent = f.sent().remove(0);
+            assert!(sent.system.contains("Shorten it."), "{}", sent.system);
+            assert_eq!(f.pastes(), 0);
+        }
+    }
+    // Several lines are a selection, whatever the app says.
+    let (mut f, _) = app(&mail(""), "");
+    f.desktop.lock().unwrap().native = SelectionRead::Empty;
+    f.desktop.lock().unwrap().selection = Some("a\nb".into());
+    f.press_shortcut();
+    settle(&mut f.app);
+    assert_eq!(f.texts(), ["a\nb"]);
+}
+
+/// Pictures and tables, for example, only matter where text is replaced.
+#[test]
+fn a_selection_is_read_for_what_becomes_of_the_result() {
+    for (output, replaces) in [
+        ("", false),
+        ("output = \"review\"\n", false),
+        ("output = \"replace\"\n", true),
+    ] {
+        let (mut f, _) = app(&mail(output), "");
+        f.press_shortcut();
+        let purpose = f.desktop.lock().unwrap().purpose;
+        assert_eq!(purpose, Some(CapturePurpose::Action { replaces }));
     }
 }
 
@@ -702,6 +797,110 @@ fn private(output: &str) -> String {
     )
 }
 
+/// Replace always sends to the main provider. In a terminal the picker opens
+/// instead: if the standard action it means is gone, Enter must not run the
+/// user's own one that ran last, which sends somewhere else.
+#[test]
+fn replace_in_a_terminal_starts_on_no_row_that_sends_elsewhere() {
+    use egui::Key::{ArrowDown, Backspace, Enter};
+    std::env::set_var("CLIPT9N_OWN_KEYS_KEY", "sk-private");
+    let list = private("");
+    let at = list.find("[[connection]]").unwrap();
+    let connection = &list[at..];
+    let elsewhere = "provider = \"openai\"\nmodel = \"small\"\n";
+    let own = |n: usize| -> String {
+        let one = |i| {
+            format!(
+                "[[action]]\nid = \"own-{i}\"\nname = \"Own {i}\"\ndoes = \"rewrite\"\n{elsewhere}"
+            )
+        };
+        (1..=n).map(one).collect()
+    };
+    let open = |rows: &str| {
+        let (mut f, _) = app(&format!("{rows}{connection}"), "");
+        f.app.state.last_action = Some("own-1".into());
+        f.app.state.last_slot = Some(7);
+        {
+            let mut desktop = f.desktop.lock().unwrap();
+            desktop.gestures = Gestures::Neither;
+            desktop.native = SelectionRead::Text(NativeSelection {
+                text: "ls -l".into(),
+                range: None,
+                focused: false,
+                writable: false,
+                web: false,
+                may_be_cut: false,
+            });
+        }
+        let ctx = ctx();
+        // The last session left the focus on the first row.
+        f.open_picker(&ctx);
+        frame(&mut f.app, &ctx, vec![]);
+        assert_eq!(f.app.picker_focus, Some(1));
+        f.app.dismiss_to_idle(&ctx);
+        f.app.on_hotkey(&ctx, HotkeyAction::Replace);
+        assert!(matches!(f.app.app_state, AppState::Showing));
+        frame(&mut f.app, &ctx, vec![]);
+        frame(&mut f.app, &ctx, vec![]);
+        (f, ctx)
+    };
+    let standard = |id: &str, more: &str| format!("[[action]]\nid = \"{id}\"\n{more}");
+    let (rewrite, grammar) = (standard("rewrite", ""), standard("fix_grammar", ""));
+    let rewrite_elsewhere = standard("rewrite", elsewhere);
+    for (rows, row) in [
+        (own(2) + &grammar + &rewrite, 4),
+        // Deleted, or sent somewhere else by the user.
+        (own(2) + &grammar, 3),
+        (own(2) + &rewrite_elsewhere + &grammar, 4),
+    ] {
+        let (mut f, ctx) = open(&rows);
+        assert_eq!(f.app.picker_focus, Some(row), "{rows}");
+        f.press(&ctx, Enter);
+        settle(&mut f.app);
+        assert_eq!(f.sent().remove(0).to, "main", "{rows}");
+    }
+
+    // None is left: Enter runs nothing until the user has chosen a row.
+    for (rows, n) in [
+        (own(2), 2),
+        (own(2) + &rewrite_elsewhere, 3),
+        // With the search field.
+        (own(12), 12),
+    ] {
+        let (mut f, ctx) = open(&rows);
+        assert_eq!(f.app.prompt_model.actions.len(), n);
+        assert_eq!(f.app.picker_focus, None, "{n}");
+        f.press(&ctx, Enter);
+        if n == 12 {
+            // Searched, and erased again.
+            let key = |pressed| key_event(egui::Key::O, pressed, egui::Modifiers::NONE);
+            let o = vec![key(true), egui::Event::Text("o".into()), key(false)];
+            frame(&mut f.app, &ctx, o);
+            assert_eq!(f.app.picker_search.query, "o");
+            f.press(&ctx, Backspace);
+            f.press(&ctx, Enter);
+        }
+        // Held work and back.
+        f.app.initial_focus_pending = true;
+        frame(&mut f.app, &ctx, vec![]);
+        f.press(&ctx, Enter);
+        assert_eq!(f.app.dispatch_gen, 0, "{n}");
+        assert!(matches!(f.app.app_state, AppState::Showing), "{n}");
+
+        f.press(&ctx, ArrowDown);
+        assert_eq!(f.app.picker_focus, Some(1), "{n}");
+        f.press(&ctx, ArrowDown);
+        assert_eq!(f.app.picker_focus, Some(2), "{n}");
+        f.press(&ctx, Enter);
+        settle(&mut f.app);
+        assert_eq!(f.sent().remove(0).to, GATEWAY);
+        // The next session starts as always.
+        f.open_picker(&ctx);
+        frame(&mut f.app, &ctx, vec![]);
+        assert_eq!(f.app.picker_focus, f.app.prompt_model.last_slot);
+    }
+}
+
 /// A system on which the shortcuts are pressed for real: the ids of K, C
 /// and V, and where their events go.
 struct Pressed {
@@ -733,7 +932,18 @@ impl Pressed {
     }
 
     fn press(&mut self, id: u32) {
+        self.press_at(id, std::time::Instant::now());
+    }
+
+    fn press_at(&mut self, id: u32, at: std::time::Instant) {
         let state = HotKeyState::Pressed;
+        let event = GlobalHotKeyEvent { id, state };
+        self.system.send(HotkeyEvent { event, at }).unwrap();
+        self.f.app.drain_channels(&ctx());
+    }
+
+    fn release(&mut self, id: u32) {
+        let state = HotKeyState::Released;
         let event = GlobalHotKeyEvent { id, state };
         self.system.send(HotkeyEvent::now(event)).unwrap();
         self.f.app.drain_channels(&ctx());
@@ -860,6 +1070,61 @@ fn the_apps_own_paste_keys_run_no_other_action() {
     assert_eq!(p.f.pastes(), 1);
     assert!(matches!(p.f.app.app_state, AppState::Idle));
     assert_eq!(p.f.desktop.lock().unwrap().captures, 1);
+    assert_eq!(p.receivers(), [GATEWAY]);
+}
+
+/// The key repeats, and without Shift it is another shortcut on the same
+/// letter, with another provider.
+#[test]
+fn the_rest_of_a_held_shortcut_runs_no_other_action() {
+    let list = private("").replacen("key = \"C\"", "key = \"K\"", 1);
+    let without_shift = hotkey("K").replace("shift = true", "shift = false");
+    let at = list.find("fix_grammar").unwrap();
+    let list = format!(
+        "{}{}",
+        &list[..at],
+        list[at..].replacen(&hotkey("K"), &without_shift, 1)
+    );
+    let mut p = pressed(&list);
+    // Held until the app gave up, then Shift came up first.
+    p.f.desktop.lock().unwrap().selection = None;
+    p.press(p.k);
+    p.f.desktop.lock().unwrap().selection = Some(SELECTED.into());
+    p.press(p.c);
+    assert!(matches!(p.f.app.app_state, AppState::Idle));
+    // Now the letter too: the system reports both.
+    p.release(p.k);
+    p.release(p.c);
+    p.press(p.c);
+    settle(&mut p.f.app);
+    assert_eq!(p.receivers(), ["main"]);
+}
+
+/// Pressed twice, then the user went to another window: the second press
+/// was not meant for what is selected there.
+#[test]
+fn a_press_from_before_the_end_of_a_capture_reads_nothing() {
+    let mut p = pressed(&private(""));
+    p.f.app.replace_hotkey_id = Some(77);
+    p.f.app.selection_hotkey_id = Some(78);
+    p.f.app.prompt_hotkey_id = Some(79);
+    let earlier = std::time::Instant::now();
+    p.f.desktop.lock().unwrap().selection = None;
+    p.press(p.k);
+    p.f.desktop.lock().unwrap().selection = Some(SELECTED.into());
+    let captures = p.f.desktop.lock().unwrap().captures;
+    for id in [p.k, p.c, 77, 78] {
+        p.press_at(id, earlier);
+        assert!(matches!(p.f.app.app_state, AppState::Idle), "{id}");
+    }
+    assert_eq!(p.f.desktop.lock().unwrap().captures, captures);
+    assert_eq!(p.receivers(), Vec::<String>::new());
+    // The picker with the clipboard's text reads no window.
+    p.press_at(79, earlier);
+    assert!(matches!(p.f.app.app_state, AppState::Showing));
+    p.f.app.dismiss_to_idle(&ctx());
+    p.press(p.k);
+    settle(&mut p.f.app);
     assert_eq!(p.receivers(), [GATEWAY]);
 }
 

@@ -4,7 +4,7 @@
 //! actions follow the list while the app runs ([`reconcile`]).
 
 use std::fmt;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use global_hotkey::hotkey::{Code, HotKey, Modifiers};
 use global_hotkey::GlobalHotKeyEvent;
@@ -22,11 +22,55 @@ pub struct HotkeyEvent {
 
 impl HotkeyEvent {
     pub fn now(event: GlobalHotKeyEvent) -> Self {
-        Self {
-            event,
-            at: Instant::now(),
-        }
+        Self::reported(event, Duration::ZERO)
     }
+
+    /// An event that has waited this long until somebody took it.
+    pub fn reported(event: GlobalHotKeyEvent, waited: Duration) -> Self {
+        let now = Instant::now();
+        let at = now.checked_sub(waited).unwrap_or(now);
+        Self { event, at }
+    }
+}
+
+/// Keeps a held key to the shortcut that it was pressed for. The key
+/// repeats, and if a modifier comes up first, the rest of the repeats are
+/// another shortcut: `Ctrl+Alt+Shift+K` turns into `Ctrl+Alt+K`, maybe that
+/// of an action with another provider.
+#[derive(Debug, Default)]
+pub struct HeldShortcut(Option<(u32, Instant)>);
+
+/// Nobody holds a shortcut for so long. A release can get lost: a shortcut
+/// that is given up while it is held never reports one.
+const LOST_RELEASE: Duration = Duration::from_secs(10);
+
+impl HeldShortcut {
+    /// Whether this press is one of the user's, not the rest of a held one.
+    /// A shortcut is reported only once while it is held, so the same one
+    /// again is always a new press.
+    pub fn is_new_press(&mut self, press: HotkeyEvent) -> bool {
+        let id = press.event.id;
+        let is_rest = self.0.is_some_and(|(held, since)| {
+            held != id
+                && key_of(held) == key_of(id)
+                && press.at.saturating_duration_since(since) < LOST_RELEASE
+        });
+        if !is_rest {
+            self.0 = Some((id, press.at));
+        }
+        !is_rest
+    }
+
+    /// The key of this shortcut is up, whichever shortcut on it was held.
+    pub fn released(&mut self, id: u32) {
+        self.0.take_if(|(held, _)| key_of(*held) == key_of(id));
+    }
+}
+
+/// The part of a shortcut's id that stands for its key. The rest are the
+/// modifiers.
+fn key_of(id: u32) -> u32 {
+    id & 0xFFFF
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -336,6 +380,7 @@ fn letter_to_code(key: &str) -> Option<Code> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use global_hotkey::HotKeyState;
     use std::cell::Cell;
 
     fn binding<'a>(modifier: &'a str, key: &'a str, enabled: bool) -> HotkeyBinding<'a> {
@@ -347,6 +392,68 @@ mod tests {
             key,
             enabled,
         }
+    }
+
+    /// It is not documented what the ids are made of.
+    #[test]
+    fn the_id_of_a_shortcut_tells_its_key() {
+        let modifiers = [
+            Modifiers::SHIFT,
+            Modifiers::CONTROL,
+            Modifiers::ALT,
+            Modifiers::META,
+            Modifiers::CONTROL | Modifiers::ALT,
+            Modifiers::CONTROL | Modifiers::ALT | Modifiers::SHIFT,
+        ];
+        let id = |modifiers, code| HotKey::new(Some(modifiers), code).id();
+        let codes = [Code::KeyA, Code::KeyK, Code::Digit1, Code::F12, Code::Space];
+        for (i, a) in codes.into_iter().enumerate() {
+            for (j, b) in codes.into_iter().enumerate() {
+                for one in modifiers {
+                    for other in modifiers {
+                        let same = key_of(id(one, a)) == key_of(id(other, b));
+                        assert_eq!(same, i == j, "{one:?} {a:?}, {other:?} {b:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_held_key_stays_with_its_shortcut() {
+        let start = Instant::now();
+        let id = |modifiers, code| HotKey::new(Some(modifiers), code).id();
+        let long = id(
+            Modifiers::CONTROL | Modifiers::ALT | Modifiers::SHIFT,
+            Code::KeyK,
+        );
+        let short = id(Modifiers::CONTROL | Modifiers::ALT, Code::KeyK);
+        let other = id(Modifiers::CONTROL | Modifiers::ALT, Code::KeyT);
+        let mut held = HeldShortcut::default();
+        let press = |held: &mut HeldShortcut, id, after| {
+            let state = HotKeyState::Pressed;
+            let event = GlobalHotKeyEvent { id, state };
+            let at = start + Duration::from_millis(after);
+            held.is_new_press(HotkeyEvent { event, at })
+        };
+        assert!(press(&mut held, long, 0));
+        assert!(!press(&mut held, short, 1_700));
+        // Another key is another shortcut.
+        assert!(press(&mut held, other, 1_800));
+        held.released(other);
+        // Its own release, or that of the other one: both say that it is up.
+        for up in [long, short] {
+            assert!(press(&mut held, long, 2_000));
+            assert!(!press(&mut held, short, 2_100));
+            held.released(up);
+            assert!(press(&mut held, short, 2_200));
+            held.released(short);
+        }
+        // The release got lost. The same one works at once, others later.
+        assert!(press(&mut held, long, 3_000));
+        assert!(press(&mut held, long, 3_500));
+        assert!(!press(&mut held, short, 4_000));
+        assert!(press(&mut held, short, 13_500));
     }
 
     #[test]

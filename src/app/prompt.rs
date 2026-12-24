@@ -51,14 +51,25 @@ impl super::ClipApp {
         self.show_window_with_current_prompt_text(ctx);
     }
 
+    /// Read the selection for a shortcut.
+    pub(super) fn capture(
+        &mut self,
+        purpose: CapturePurpose,
+        copy_delay_ms: u64,
+    ) -> Result<SelectionSnapshot, crate::error::TranslateError> {
+        let copy_delay = Duration::from_millis(copy_delay_ms);
+        let captured = self.desktop_io.capture_selection(purpose, copy_delay);
+        self.captured_at = Some(std::time::Instant::now());
+        captured
+    }
+
     pub(super) fn show_window_from_selection(&mut self, ctx: &egui::Context) {
         self.prompt_model.notice = None;
         self.prompt_model.clipboard_offer = false;
-        let copy_delay = Duration::from_millis(self.cfg.hotkey.selection.copy_delay_ms);
-        match self
-            .desktop_io
-            .capture_selection(CapturePurpose::Picker, copy_delay)
-        {
+        match self.capture(
+            CapturePurpose::Picker,
+            self.cfg.hotkey.selection.copy_delay_ms,
+        ) {
             Ok(snapshot) => self.open_picker_with(ctx, snapshot),
             Err(e) => {
                 // Fail closed, but never silently: nothing is armed
@@ -97,6 +108,8 @@ impl super::ClipApp {
         self.prompt_model.clipboard_text = snapshot.selected_text;
         self.prompt_model.source_kind = if snapshot.last_highlighted {
             prompt::SourceKind::LastHighlighted
+        } else if snapshot.maybe_unselected {
+            prompt::SourceKind::MaybeUnselected
         } else {
             prompt::SourceKind::Selection
         };
@@ -139,13 +152,19 @@ impl super::ClipApp {
     }
 
     pub(super) fn replace_selection_inline(&mut self, ctx: &egui::Context) {
-        let copy_delay = Duration::from_millis(self.cfg.hotkey.replace.copy_delay_ms);
-        match self
-            .desktop_io
-            .capture_selection(CapturePurpose::Replace, copy_delay)
-        {
-            // Not known to be selected now: the user sees it first.
-            Ok(snapshot) if snapshot.last_highlighted => self.open_picker_with(ctx, snapshot),
+        match self.capture(
+            CapturePurpose::Replace,
+            self.cfg.hotkey.replace.copy_delay_ms,
+        ) {
+            // Not known to be selected now: the user sees it first, and
+            // Enter does what this shortcut would have done, if it is in the
+            // list.
+            Ok(snapshot) if snapshot.last_highlighted => {
+                let slot = pure::inline_slot(self.state.last_slot, &self.cfg);
+                self.open_picker_with(ctx, snapshot);
+                self.picker_focus = self.row_for_replace(slot);
+                self.picker_starts_without_row = self.picker_focus.is_none();
+            }
             Ok(snapshot) => {
                 let slot = pure::inline_slot(self.state.last_slot, &self.cfg);
                 let run = self.standard_run(slot);
@@ -167,8 +186,12 @@ impl super::ClipApp {
                             action_label,
                             overlay_label,
                         };
+                        // The result of a long text is only copied, as after
+                        // the picker.
+                        let long = pure::requires_size_confirm(&snapshot.selected_text, &self.cfg);
                         let job = Job {
                             replaces: true,
+                            review: long && self.prompt_model.review,
                             ..Job::new(run, request, snapshot.selected_text, mark)
                         };
                         self.send_selection(ctx, job, snapshot.target);
@@ -287,6 +310,7 @@ impl super::ClipApp {
         self.initial_focus_pending = true;
         // A new picker session: focus starts on the last-used slot.
         self.picker_focus = None;
+        self.picker_starts_without_row = false;
         self.picker_search = prompt::Search::default();
         // State before visibility: `set_window_visible` sizes the window
         // for the state it is about to show.
@@ -314,11 +338,14 @@ impl super::ClipApp {
         // Back from Held work restores the slot that had focus.
         let focus_target = if self.initial_focus_pending {
             self.initial_focus_pending = false;
-            Some(
-                self.picker_focus
-                    .or(self.prompt_model.last_slot)
-                    .unwrap_or(1),
-            )
+            let target = self.picker_focus.or_else(|| self.first_row());
+            if target.is_none() {
+                // Not on what had it in the last session either.
+                if let Some(old) = ctx.memory(|m| m.focused()) {
+                    ctx.memory_mut(|m| m.surrender_focus(old));
+                }
+            }
+            target
         } else {
             None
         };
@@ -337,11 +364,20 @@ impl super::ClipApp {
                 self.key_arming.late_focus.settled();
                 // This Enter, still held, doesn't run the row either.
                 let _ = self.execute(ctx);
+                self.picker_search.enter_again = true;
                 Some(PickerKey::IntoList)
             }
             key => key,
         };
-        self.picker_search.into_list = key == Some(PickerKey::IntoList);
+        // With nothing selected yet, the arrow has nowhere to go from.
+        let enters = self.picker_starts_without_row
+            && ctx.memory(|m| m.focused().is_none())
+            && ctx.input(|i| i.key_pressed(Key::ArrowDown));
+        if enters {
+            // To the first row, not on to the second.
+            ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
+        }
+        self.picker_search.into_list = enters || key == Some(PickerKey::IntoList);
         let searched = !self.picker_search.query.is_empty();
         let click = prompt::draw_searching(
             ui,
@@ -699,13 +735,19 @@ impl super::ClipApp {
             PickerKey::Run { n, review } => (usize::from(n) - 1, review),
             // Erased in this very pass: the row that gets the focus back.
             PickerKey::RunFirst { review } if search.query.is_empty() => {
-                return Some((self.prompt_model.last_slot.unwrap_or(1), review));
+                return Some((self.first_row()?, review));
             }
             PickerKey::RunFirst { review } => (search.is_active().then_some(0)?, review),
             PickerKey::IntoList => return None,
         };
         let row = *search.shown.get(at).filter(|_| at < 9)?;
         Some((u8::try_from(row + 1).ok()?, review))
+    }
+
+    /// The row the picker starts on.
+    fn first_row(&self) -> Option<u8> {
+        let row = self.prompt_model.last_slot.unwrap_or(1);
+        (!self.picker_starts_without_row).then_some(row)
     }
 
     /// The picker's own keys, with the modifiers of the event that fired.
@@ -722,8 +764,8 @@ impl super::ClipApp {
                 };
                 return Some((outcome, i.modifiers));
             }
-            // No global Enter handler: a slot row is always focused after
-            // show_window (initial_focus_pending), and egui's Sense::click
+            // No global Enter handler: a slot row is focused after
+            // show_window (initial_focus_pending), or none is meant, and egui's Sense::click
             // handling fires the focused row's clicked() on Enter. The
             // digits run the first nine rows directly.
             for (key, n) in [

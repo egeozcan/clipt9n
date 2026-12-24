@@ -182,17 +182,16 @@ impl super::ClipApp {
             }
         };
         let hotkey = &self.cfg.hotkey;
-        let (purpose, copy_delay) = match run.output {
-            Output::Replace => (CapturePurpose::Replace, hotkey.replace.copy_delay_ms),
-            Output::Copy | Output::Review => {
-                (CapturePurpose::Picker, hotkey.selection.copy_delay_ms)
-            }
+        let replaces = run.output == Output::Replace;
+        let copy_delay = if replaces {
+            hotkey.replace.copy_delay_ms
+        } else {
+            hotkey.selection.copy_delay_ms
         };
-        let copy_delay = Duration::from_millis(copy_delay);
-        let snapshot = match self.desktop_io.capture_selection(purpose, copy_delay) {
+        let snapshot = match self.capture(CapturePurpose::Action { replaces }, copy_delay) {
             // Not known to be selected now: the user sees it first, and
             // Enter runs this action on it.
-            Ok(snapshot) if snapshot.last_highlighted => {
+            Ok(snapshot) if snapshot.last_highlighted || snapshot.maybe_unselected => {
                 self.open_picker_with(ctx, snapshot);
                 self.picker_focus = self.row_of(id);
                 return;
@@ -232,7 +231,7 @@ impl super::ClipApp {
             review: run.output == Output::Review,
             // The picker keeps starting on the action last used there.
             remember: false,
-            replaces: run.output == Output::Replace,
+            replaces,
             ..Job::new(&run, request, snapshot.selected_text, mark)
         };
         self.last_translation_at = Some(std::time::Instant::now());

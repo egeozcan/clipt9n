@@ -4,7 +4,8 @@
 //! keyboard only after it is drawn, the first time after a fifth of a
 //! second or more. What is typed in between is lost: of "re" the search
 //! gets "e", and its first match may be another action, with another
-//! provider.
+//! provider. If it gets nothing at all, Enter would run the row that has
+//! the focus.
 
 use std::time::{Duration, Instant};
 
@@ -12,8 +13,8 @@ use std::time::{Duration, Instant};
 /// after the first take 50 to 120 ms (X11, without a GPU), few of them
 /// longer. At 130 ms a letter was seen to be lost.
 const PROMPT_FOCUS: Duration = Duration::from_millis(120);
-/// A first letter that comes later than this after the focus was typed
-/// with the window in sight.
+/// A first key that comes later than this after the focus was pressed with
+/// the window in sight.
 const TYPED_BLIND: Duration = Duration::from_millis(250);
 
 /// What is known about the shortcut that opened the window.
@@ -60,15 +61,20 @@ impl LateFocus {
 
     /// Whether the letters that arrived may not be the first ones typed.
     pub(super) fn letters_may_be_missing(&self) -> bool {
-        let (Some(shortcut), Some(focus), Some(letter)) = (self.shortcut, self.focus, self.letter)
-        else {
+        self.letter.is_some_and(|letter| self.typed_blind(letter))
+    }
+
+    /// Whether something pressed at this time may follow a key that was
+    /// lost.
+    pub(super) fn typed_blind(&self, at: Instant) -> bool {
+        let (Some(shortcut), Some(focus)) = (self.shortcut, self.focus) else {
             return false;
         };
         focus.saturating_duration_since(shortcut) > PROMPT_FOCUS
-            && letter.saturating_duration_since(focus) < TYPED_BLIND
+            && at.saturating_duration_since(focus) < TYPED_BLIND
     }
 
-    /// The user has seen what was found, or starts again.
+    /// The user has seen what is selected, or starts again.
     pub(super) fn settled(&mut self) {
         *self = Self::default();
     }
@@ -146,12 +152,16 @@ mod tests {
         late.window_focused(true, at(300));
         late.typed(at(310));
         assert!(!late.letters_may_be_missing());
+        assert!(!late.typed_blind(at(310)));
         late.window_focused(false, at(400));
 
         // A window on its way up can lose the keyboard once more.
         late.shortcut_pressed(at(1_000));
         late.window_focused(false, at(1_050));
         late.window_focused(true, at(1_300));
+        assert!(!late.letters_may_be_missing(), "none arrived");
+        assert!(late.typed_blind(at(1_549)));
+        assert!(!late.typed_blind(at(1_550)));
         late.typed(at(1_310));
         late.typed(at(2_000));
         assert!(late.letters_may_be_missing());
