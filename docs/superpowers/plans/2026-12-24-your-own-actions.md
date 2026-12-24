@@ -462,7 +462,9 @@ With it, a Wayland desktop's own shortcut settings can run an action. Errors, ex
 - `No action "Kunden". Available: English, Deutsch, …`
 - `Two actions are called "Kundenmail". Use the id: kundenmail, kundenmail-2`
 - `Custom… asks for an instruction. Use --custom "…"`
-- a broken file; the last good copy is not used here
+- an action that can't run, with the reason Settings gives; `There is no API key for api.openai.com yet. Open Settings,
+  Actions.`
+- a broken file; the last good copy is not used here, and nothing is written
 
 `Cli::action_or_none` stays as it is; `main.rs` asks a new `Cli::is_cli()`.
 

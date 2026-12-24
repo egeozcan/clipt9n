@@ -745,6 +745,52 @@ impl Actions {
         }))
     }
 
+    /// The action a user calls `called`, by name or id, as the command line
+    /// runs it. The error says what to type instead.
+    pub fn prepare_called(&self, called: &str, cfg: &Config) -> Result<Prepared, String> {
+        let name = |row: &Item<Entry>| match row {
+            Item::Ok(entry) => entry.display_name(cfg),
+            Item::Broken { raw, .. } => broken_name(raw, cfg),
+        };
+        let folded = called.trim().to_lowercase();
+        let is_called = |text: &str| text.to_lowercase() == folded;
+        // The id as it is written settles it: that is what the error about
+        // two equal names asks for.
+        let found: Vec<usize> = match self.rows.iter().position(|r| item_id(r) == Some(called)) {
+            Some(row) => vec![row],
+            None => (0..self.rows.len())
+                .filter(|row| {
+                    let row = &self.rows[*row];
+                    is_called(&name(row)) || item_id(row).is_some_and(is_called)
+                })
+                .collect(),
+        };
+        let join = |rows: &mut dyn Iterator<Item = String>| rows.collect::<Vec<_>>().join(", ");
+        let row = match found.as_slice() {
+            [row] => *row,
+            [] => {
+                let mut names = self.rows.iter().map(name);
+                return Err(format!(
+                    "No action \"{called}\". Available: {}",
+                    join(&mut names)
+                ));
+            }
+            [_, _] | [_, _, ..] => {
+                let count = match found.len() {
+                    2 => "Two".to_string(),
+                    n => n.to_string(),
+                };
+                let ids = found.iter().filter_map(|row| item_id(&self.rows[*row]));
+                return Err(format!(
+                    "{count} actions are called \"{called}\". Use the id: {}",
+                    join(&mut ids.map(String::from))
+                ));
+            }
+        };
+        let run = self.prepare_row(row, cfg).expect("a row of this list");
+        run.map_err(|unusable| unusable.to_string())
+    }
+
     /// The config a request made for action `id` over `captured` is sent
     /// with when it is tried again: the action's connection now. If the
     /// action was deleted, the captured connection, as long as it is still
@@ -1044,6 +1090,17 @@ impl Actions {
             }
             Err(why) => Self::fallback(dir, cfg, baseline, why),
         }
+    }
+
+    /// Read the list as the file has it now, and write nothing. No file is
+    /// the standard list; one that can't be used is an error.
+    pub fn read(dir: &Path, cfg: &Config) -> Result<Self, String> {
+        let parsed = match std::fs::read(file_path(dir)) {
+            Ok(bytes) => Self::parse_bytes(&bytes, dir, cfg),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Self::standard()),
+            Err(e) => Err(e.to_string()),
+        };
+        parsed.map_err(|why| format!("{FILE} has an error: {why}"))
     }
 
     fn fallback(dir: &Path, cfg: &Config, baseline: FileBaseline, why: String) -> Loaded {
