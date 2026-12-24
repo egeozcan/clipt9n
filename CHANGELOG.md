@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- **Your own actions.** Settings › Actions replaces the five language slots
+  with a list you can add to, reorder and shorten: more languages and styles,
+  and instructions you use often. The first nine run with one digit; with more
+  than nine the picker gets a search field. An action can open its result in
+  Review or replace the selection, can have its own shortcut for the selected
+  text, and can use another model or another provider with its own key. The
+  picker marks every action that sends somewhere else.
+- Until you change something, all eight actions work and send exactly what
+  they did before. The list is in the new file `actions.toml`; 0.2.0 ignores
+  that file, so going back to it is safe.
+- New: `clipt9n --action <name>` runs one of your actions from the command
+  line.
+- Settings now keeps your `config.toml` as `config.toml.bak` before a save
+  that would drop comments. Until now they were lost without a copy.
 - Fixed: a reply cut off at the model's output limit was treated as complete,
   so a partial translation could be copied, or pasted over a selection, with
   no warning. Cut-off and declined replies are now kept as a failed request

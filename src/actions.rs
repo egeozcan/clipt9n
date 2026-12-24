@@ -2699,4 +2699,26 @@ glossary = false
         assert_eq!(instruction_tokens("要約してください"), 8);
         assert!(instruction_tokens("Сократи текст") > instruction_tokens("Shorten text"));
     }
+
+    /// The example in the README is what people start from.
+    #[test]
+    fn the_example_in_the_readme_works() {
+        let readme = include_str!("../README.md");
+        let section = readme.split("## Your Own Actions").nth(1).unwrap();
+        let example = section.split("```toml\n").nth(1).unwrap();
+        let example = example.split("```").next().unwrap();
+        let cfg = Config::default();
+        let list = Actions::parse(example, Path::new("/x"), &cfg).unwrap();
+        assert!(list.extra.is_empty());
+        assert_eq!(list.rows.len(), 4);
+        for (row, item) in list.rows.iter().enumerate() {
+            let entry = item.ok().expect("a valid entry");
+            assert!(entry.extra.is_empty(), "{}", entry.id);
+            assert!(entry.notes().is_empty(), "{:?}", entry.notes());
+            list.prepare_row(row, &cfg).unwrap().unwrap();
+        }
+        let mail = list.entry("kundenmail-de").unwrap();
+        assert_eq!(mail.output, Output::Replace);
+        assert!(mail.usable_hotkey().is_some());
+    }
 }
