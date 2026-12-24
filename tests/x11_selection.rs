@@ -241,6 +241,24 @@ fn a_selection_is_read_checked_and_replaced() {
 }
 
 #[test]
+fn a_slow_copy_is_waited_for_and_does_not_take_the_clipboard() {
+    let Some(_desktop) = desktop("a_slow_copy_is_waited_for_and_does_not_take_the_clipboard")
+    else {
+        return;
+    };
+    let app = App::start("test-app");
+    let other = App::start("other-app");
+    other.own_clipboard(text("mine"));
+    app.focus(0);
+    app.state().copy_takes = COPY_DELAY + Duration::from_millis(150);
+    let mut io = system();
+    let snapshot = capture(&mut io, CapturePurpose::Replace).unwrap();
+    assert_eq!(snapshot.selected_text, "Guten Morgen");
+    app.settle();
+    assert_eq!(clipboard_text().as_deref(), Some("mine"));
+}
+
+#[test]
 fn a_changed_selection_or_window_is_noticed() {
     let Some(_desktop) = desktop("a_changed_selection_or_window_is_noticed") else {
         return;

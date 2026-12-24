@@ -20,14 +20,14 @@ use crate::platform::RichClipboard;
 pub(super) struct Open(());
 
 impl Open {
-    pub(super) fn try_now() -> Option<Self> {
+    fn try_now() -> Option<Self> {
         // SAFETY: no window is needed to read, nor to write data that is
         // there at once.
         (unsafe { OpenClipboard(std::ptr::null_mut()) } != 0).then(|| Self(()))
     }
 
-    /// Another program may have it open, most likely to look at a copy.
-    fn with_patience() -> Option<Self> {
+    /// Another program may have it open, to copy or to look at a copy.
+    pub(super) fn soon() -> Option<Self> {
         for _ in 0..20 {
             if let Some(open) = Self::try_now() {
                 return Some(open);
@@ -115,7 +115,7 @@ pub(super) fn snapshot() -> Option<(RichClipboard, i64)> {
     // SAFETY: plain getters; the clipboard is open for the first ones, so
     // only its owner can change it, by making a format it has promised.
     let (saved, revision) = unsafe {
-        let open = Open::try_now()?;
+        let open = Open::soon()?;
         let owner = GetClipboardOwner();
         let saved = save_all(&open)?;
         if GetClipboardOwner() != owner {
@@ -205,7 +205,7 @@ pub(super) fn restore(saved: &RichClipboard) -> bool {
             Some((format, Block::with(bytes)?))
         })
         .collect();
-    let (Some(blocks), Some(open)) = (blocks, Open::with_patience()) else {
+    let (Some(blocks), Some(open)) = (blocks, Open::soon()) else {
         return false;
     };
     // SAFETY: the clipboard is open.

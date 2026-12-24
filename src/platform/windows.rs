@@ -796,7 +796,7 @@ fn locked_clipboard_read(
     // SAFETY: plain Win32 clipboard calls; the clipboard is open until
     // `open` is dropped.
     unsafe {
-        let open = clipboard::Open::try_now()?;
+        let open = clipboard::Open::soon()?;
         let owner_window = GetClipboardOwner();
         // Formats first: materializing a delayed format below renders an
         // announced format, it doesn't add one.
@@ -835,7 +835,7 @@ fn locked_clipboard_read(
 
 #[cfg(target_os = "windows")]
 fn clipboard_formats() -> Option<Vec<u32>> {
-    clipboard::Open::try_now()?.formats()
+    clipboard::Open::soon()?.formats()
 }
 
 #[cfg(test)]

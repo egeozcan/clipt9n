@@ -503,6 +503,31 @@ fn wait_for_keys(mut keys_released: impl FnMut() -> bool, mut sleep: impl FnMut(
     false
 }
 
+/// How long an app may take to act on a synthetic copy, if that takes
+/// longer than the configured delay, and how often to look.
+const COPY_ARRIVES: Duration = Duration::from_millis(500);
+const COPY_ARRIVES_POLL: Duration = Duration::from_millis(10);
+/// Between the first sign of a late copy and its last format.
+const COPY_SETTLES: Duration = Duration::from_millis(50);
+
+/// Wait for a synthetic copy to reach the clipboard. A copy that came after
+/// the clipboard was put back would take its place for good.
+fn wait_for_copy(delay: Duration, arrived: &dyn Fn() -> bool, sleep: &mut dyn FnMut(Duration)) {
+    sleep(delay);
+    if arrived() {
+        return;
+    }
+    let mut waited = delay;
+    while waited < COPY_ARRIVES {
+        sleep(COPY_ARRIVES_POLL);
+        waited += COPY_ARRIVES_POLL;
+        if arrived() {
+            sleep(COPY_SETTLES);
+            return;
+        }
+    }
+}
+
 /// Whether two readings of a selection are the same text. Apps differ in
 /// line endings, and in whether a line's own break belongs to it.
 pub(crate) fn same_text(a: &str, b: &str) -> bool {
@@ -1009,6 +1034,7 @@ fn copy_selection<C: DesktopClipboard, P: Platform + ?Sized>(
         None
     };
 
+    let mark = platform.clipboard_mark();
     let sent = match platform.send_chord(Chord::Copy, from.as_ref()) {
         Ok(ChordResult::Sent) => Ok(()),
         Ok(ChordResult::KeysHeld) => Err(TranslateError::KeysHeld),
@@ -1032,7 +1058,14 @@ fn copy_selection<C: DesktopClipboard, P: Platform + ?Sized>(
         }
         return Err(e);
     }
-    std::thread::sleep(copy_delay);
+    // Where nothing tells, there is only the delay.
+    let arrived = || mark.is_none() || platform.clipboard_mark() != mark;
+    wait_for_copy(copy_delay, &arrived, &mut std::thread::sleep);
+    if before_change_count.is_some() && platform.clipboard_revision() == before_change_count {
+        // Nothing was copied, so there is nothing to put back.
+        restore.disarm();
+        return Err(TranslateError::EmptyOrNonTextClipboard);
+    }
     if attribute {
         return finish_attributed_capture(
             restore,

@@ -37,6 +37,9 @@ struct DeskState {
     gestures: Cell<Gestures>,
     /// What a copy puts on the clipboard; `None`: it does nothing.
     copied: RefCell<Option<(String, CopiedHtml)>>,
+    /// The copy arrives when the clipboard is looked at this many times.
+    copy_takes: Cell<usize>,
+    copy_on_its_way: RefCell<Option<(String, CopiedHtml)>>,
     /// Another app writes right after the copy.
     foreign_write: Cell<bool>,
     clipboard: RefCell<String>,
@@ -69,6 +72,8 @@ fn desk() -> Desk {
         now: Cell::new(Instant::now()),
         gestures: Cell::new(Gestures::CopyAndPaste),
         copied: RefCell::new(Some((SOURCE.into(), CopiedHtml::None))),
+        copy_takes: Cell::new(0),
+        copy_on_its_way: RefCell::new(None),
         foreign_write: Cell::new(false),
         clipboard: RefCell::new("mine".into()),
         clipboard_html: RefCell::default(),
@@ -257,7 +262,10 @@ impl Platform for Desk {
 
     fn copy_selection_to_clipboard(&self) -> Result<(), TranslateError> {
         self.note("ctrl+c");
-        if let Some((text, html)) = self.copied.borrow().clone() {
+        let copied = self.copied.borrow().clone();
+        if self.copy_takes.get() > 0 {
+            *self.copy_on_its_way.borrow_mut() = copied;
+        } else if let Some((text, html)) = copied {
             self.write(&text, html);
         }
         if self.foreign_write.get() {
@@ -285,6 +293,13 @@ impl Platform for Desk {
     }
 
     fn clipboard_revision(&self) -> Option<i64> {
+        if self.copy_on_its_way.borrow().is_some() {
+            self.copy_takes.set(self.copy_takes.get() - 1);
+            if self.copy_takes.get() == 0 {
+                let (text, html) = self.copy_on_its_way.take().unwrap();
+                self.write(&text, html);
+            }
+        }
         Some(self.revision.get())
     }
 
@@ -823,10 +838,12 @@ fn a_rich_clipboard_is_put_back_through_the_platform() {
     assert_eq!(desk.count("restore"), 0);
     assert_eq!(*desk.clipboard.borrow(), "mine");
 
-    // Also when nothing was copied.
+    // Nothing was copied: it is still there, and isn't touched.
     *desk.copied.borrow_mut() = None;
+    let before = desk.revision.get();
     assert!(desk.capture(CapturePurpose::Picker).is_err());
-    assert_eq!(desk.count("restore rich"), 2);
+    assert_eq!(desk.count("restore rich"), 1);
+    assert_eq!(desk.revision.get(), before);
 
     // Not over another app's copy.
     desk.foreign_write.set(true);
@@ -835,8 +852,45 @@ fn a_rich_clipboard_is_put_back_through_the_platform() {
         desk.capture(CapturePurpose::Picker),
         Err(TranslateError::ClipboardChangedDuringCapture)
     ));
-    assert_eq!(desk.count("restore rich"), 2);
+    assert_eq!(desk.count("restore rich"), 1);
     assert_eq!(*desk.clipboard.borrow(), "theirs");
+}
+
+/// How long each pause was, for a copy that takes as many milliseconds.
+fn pauses(delay: u64, takes: u64) -> Vec<u64> {
+    let waited = Cell::new(0);
+    let pauses = RefCell::new(Vec::new());
+    wait_for_copy(
+        Duration::from_millis(delay),
+        &|| waited.get() >= takes,
+        &mut |time| {
+            let time = time.as_millis() as u64;
+            waited.set(waited.get() + time);
+            pauses.borrow_mut().push(time);
+        },
+    );
+    pauses.into_inner()
+}
+
+#[test]
+fn a_late_copy_is_waited_for_but_not_forever() {
+    assert_eq!(pauses(80, 5), [80], "the usual case takes no longer");
+    assert_eq!(pauses(80, 80), [80]);
+    // Then some time for the rest of it.
+    assert_eq!(pauses(80, 95), [80, 10, 10, 50]);
+    let gave_up = pauses(80, u64::MAX);
+    assert_eq!(gave_up.iter().sum::<u64>(), 500);
+    assert_eq!(pauses(900, u64::MAX), [900], "the longer delay is over");
+}
+
+#[test]
+fn a_late_copy_is_read_and_the_clipboard_put_back_after_it() {
+    let desk = desk();
+    desk.copy_takes.set(5);
+    let snapshot = desk.capture(CapturePurpose::Replace).unwrap();
+    assert_eq!(snapshot.selected_text, SOURCE);
+    assert!(desk.copy_on_its_way.borrow().is_none());
+    assert_eq!(*desk.clipboard.borrow(), "mine");
 }
 
 #[test]

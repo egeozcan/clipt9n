@@ -126,6 +126,8 @@ pub struct State {
     pub careless: bool,
     /// Answer nothing at all.
     pub silent: bool,
+    /// How long a copy takes.
+    pub copy_takes: Duration,
 }
 
 pub struct App {
@@ -371,6 +373,7 @@ impl Client {
                 if text.is_empty() {
                     return;
                 }
+                std::thread::sleep(state.copy_takes);
                 state.clipboard = vec![("UTF8_STRING", text.into_bytes())];
                 if let Some(html) = state.html {
                     state.clipboard.push(("text/html", html.into()));

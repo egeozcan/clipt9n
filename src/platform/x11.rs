@@ -423,6 +423,17 @@ fn is_masked(text: &str) -> bool {
 const TARGETS_TIMEOUT: Duration = Duration::from_secs(1);
 const TARGETS_POLL: Duration = Duration::from_millis(1);
 
+/// The window that owns the clipboard. It changes as soon as another app
+/// copies.
+pub(super) fn clipboard_owner() -> Option<u32> {
+    let owner = |conn: &RustConnection| -> Result<u32, ReplyError> {
+        let clipboard = conn.intern_atom(false, b"CLIPBOARD")?.reply()?.atom;
+        Ok(conn.get_selection_owner(clipboard)?.reply()?.owner)
+    };
+    let (conn, _) = connect().ok()?;
+    owner(&conn).ok()
+}
+
 /// `None`: there is no owner, or it doesn't answer.
 fn offer() -> Option<Offer> {
     match offered_targets() {

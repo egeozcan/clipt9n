@@ -322,6 +322,12 @@ pub trait Platform {
         None
     }
 
+    /// Something that changes as soon as an app copies, and can be asked for
+    /// often. Where there is no revision (X11), the clipboard's owner.
+    fn clipboard_mark(&self) -> Option<i64> {
+        self.clipboard_revision()
+    }
+
     /// Whether the clipboard holds nothing a synthetic copy + restore
     /// could degrade: `Some(true)` for a genuinely empty clipboard or a
     /// single plain-text item, `Some(false)` for anything else **or

@@ -660,6 +660,13 @@ fn a_selection_is_replaced_in_place_and_by_pasting() {
         .unwrap();
     assert_eq!(snapshot.selected_text, "Guten Morgen");
     assert_eq!(io.read_clipboard_text().unwrap(), "mine");
+    // A copy that takes a while.
+    host.hang_for(Duration::from_millis(500));
+    let late = io
+        .capture_selection(CapturePurpose::Replace, Duration::from_millis(80))
+        .unwrap();
+    assert_eq!(late, snapshot);
+    assert_eq!(io.read_clipboard_text().unwrap(), "mine");
     let (target, source) = (&snapshot.target, &snapshot.selected_text);
     assert_eq!(
         io.check_selection(target, source, COPY_DELAY),

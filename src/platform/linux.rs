@@ -105,6 +105,13 @@ impl Platform for LinuxPlatform {
         x11::send(chord, expected.and_then(DestinationIdentity::x11))
     }
 
+    fn clipboard_mark(&self) -> Option<i64> {
+        self.has_x11()
+            .then(x11::clipboard_owner)
+            .flatten()
+            .map(i64::from)
+    }
+
     fn clipboard_is_plain(&self) -> Option<bool> {
         self.has_x11().then(x11::clipboard_is_plain).flatten()
     }
