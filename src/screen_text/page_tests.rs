@@ -188,7 +188,8 @@ impl Eyes for Recorder<'_> {
             return Ok(None);
         };
         for line in &lines {
-            self.out.push_str("line\n");
+            self.out
+                .push_str(if line.whole { "whole\n" } else { "line\n" });
             for OcrWord {
                 text,
                 rect: Rect { l, t, r, b },
@@ -313,4 +314,238 @@ fn dragged(page: &str, scale: usize, rgb: &super::Rgb) -> super::Area {
         w: (x1 + margin).min(rgb.w) - x,
         h: (y1 + margin).min(rgb.h) - y,
     }
+}
+
+// ----- temporary: what the recognisers of real computers answer -----
+
+/// Raw answers of the engine since the last look.
+pub(crate) static RAW: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+fn base64(bytes: &[u8]) -> String {
+    const SIGNS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for three in bytes.chunks(3) {
+        let n = three
+            .iter()
+            .chain(&[0, 0])
+            .take(3)
+            .fold(0u32, |n, b| n << 8 | u32::from(*b));
+        for i in 0..4 {
+            out.push(if i <= three.len() {
+                SIGNS[(n >> (18 - 6 * i) & 63) as usize] as char
+            } else {
+                '='
+            });
+        }
+    }
+    out
+}
+
+fn render(browser: &Path, page: &str, scale: usize, folder: &Path) -> Option<super::Rgb> {
+    let html = fixtures().join(format!("pages/{page}.html"));
+    let shot = folder.join(format!("{page}@{scale}.png"));
+    let width = if page == "subs" { 820 } else { 900 };
+    let url = format!("file://{}", html.display()).replace('\\', "/");
+    let mut child = std::process::Command::new(browser)
+        .args([
+            "--headless",
+            "--disable-gpu",
+            "--no-sandbox",
+            "--hide-scrollbars",
+        ])
+        .args([
+            "--no-first-run",
+            "--use-mock-keychain",
+            "--disable-extensions",
+        ])
+        .args([
+            "--disable-background-networking",
+            "--disable-component-update",
+        ])
+        .arg("--default-background-color=FFFFFFFF")
+        .arg(format!(
+            "--user-data-dir={}",
+            folder.join(format!("p-{page}{scale}")).display()
+        ))
+        .arg(format!("--force-device-scale-factor={scale}"))
+        .arg(format!("--window-size={width},640"))
+        .arg(format!("--screenshot={}", shot.display()))
+        .arg(url)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let start = std::time::Instant::now();
+    let picture = loop {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        if let Ok(picture) = image::open(&shot) {
+            break Some(picture.into_rgb8());
+        }
+        if start.elapsed().as_secs() > 40 {
+            break None;
+        }
+    };
+    for _ in 0..20 {
+        if child.try_wait().unwrap().is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    let picture = picture?;
+    Some(super::Rgb {
+        w: picture.width() as usize,
+        h: picture.height() as usize,
+        px: picture.into_raw(),
+    })
+}
+
+#[test]
+#[ignore = "temporary"]
+fn zz_boxes() {
+    use super::picture::crop;
+    use crate::platform::screen::TextEngine;
+    let start = std::time::Instant::now();
+    let browsers = [
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+        "/opt/pw-browsers/chromium",
+    ];
+    let browser = browsers.iter().map(Path::new).find(|b| b.exists());
+    let browser = browser.expect("a browser");
+    let languages = std::thread::spawn(|| {
+        if !cfg!(windows) {
+            return;
+        }
+        for tag in ["en-US", "de-DE", "tr-TR", "ja-JP"] {
+            let since = std::time::Instant::now();
+            let command = format!(
+                "$ProgressPreference='SilentlyContinue'; Add-WindowsCapability -Online -Name \
+                 'Language.OCR~~~{tag}~0.0.1.0' | Out-String; \
+                 (Get-WindowsCapability -Online -Name 'Language.OCR~~~{tag}~0.0.1.0').State"
+            );
+            let out = std::process::Command::new("powershell")
+                .args(["-NoProfile", "-Command", &command])
+                .output()
+                .unwrap();
+            println!(
+                "REC # {tag} after {:?}: {} {} {}",
+                since.elapsed(),
+                out.status,
+                String::from_utf8_lossy(&out.stdout)
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" "),
+                String::from_utf8_lossy(&out.stderr)
+                    .chars()
+                    .take(300)
+                    .collect::<String>()
+            );
+        }
+    });
+    let folder = tempfile::tempdir().unwrap();
+    let only = std::env::var("ZZ_ONLY").unwrap_or_default();
+    let jobs: Vec<(String, usize)> = [2, 1]
+        .iter()
+        .flat_map(|&s| names("pages").into_iter().map(move |p| (p, s)))
+        .filter(|(p, _)| only.is_empty() || *p == only)
+        .collect();
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let shots = std::sync::Mutex::new(std::collections::BTreeMap::new());
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| loop {
+                let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some((page, scale)) = jobs.get(i) else {
+                    return;
+                };
+                let shot = render(browser, page, *scale, folder.path());
+                shots.lock().unwrap().insert(i, shot);
+            });
+        }
+    });
+    println!("REC # rendered after {:?}", start.elapsed());
+    let mut pictures: Vec<(String, usize, super::Grey)> = Vec::new();
+    for page in names("pictures") {
+        let grey = image::open(fixtures().join(format!("pictures/{page}.png")))
+            .unwrap()
+            .into_luma8();
+        let grey = super::Grey {
+            w: grey.width() as usize,
+            h: grey.height() as usize,
+            px: grey.into_raw(),
+        };
+        pictures.push((format!("fix_{page}@1"), 1, grey));
+    }
+    for (i, shot) in shots.into_inner().unwrap() {
+        let (page, scale) = &jobs[i];
+        let Some(shot) = shot else {
+            println!("REC # no picture of {page}@{scale}");
+            continue;
+        };
+        let area = dragged(page, *scale, &shot);
+        pictures.push((
+            format!("{page}@{scale}"),
+            *scale,
+            crop(&shot, area).unwrap(),
+        ));
+    }
+    languages.join().unwrap();
+    let control = super::ReadControl::new(Default::default(), || {});
+    let mut engine = TextEngine::find(&control).unwrap();
+    engine.end_by(std::time::Instant::now() + std::time::Duration::from_secs(600));
+    use super::Engine as _;
+    let installed = engine.installed().unwrap();
+    println!("REC # installed {}", installed.join(" "));
+    for (name, scale, picture) in pictures {
+        if start.elapsed().as_secs() > 520 {
+            println!("REC # out of time before {name}");
+            break;
+        }
+        let abilities = Abilities {
+            installed: installed.clone(),
+            at_once: engine.at_once(),
+            tells_quality: engine.tells_quality(),
+        };
+        let watch = Watch {
+            cancelled: &AtomicBool::new(false),
+            time_over: &|| false,
+        };
+        RAW.lock().unwrap().clear();
+        let since = std::time::Instant::now();
+        let mut recorder = Recorder {
+            eyes: Box::new(super::read::PictureAndEngine::new(
+                &picture,
+                scale as f32,
+                &mut engine,
+            )),
+            out: String::new(),
+        };
+        let read = decide(&mut recorder, &strings(&["en", "de"]), &abilities, &watch);
+        println!(
+            "REC > {name} {} {} {} ms",
+            picture.w,
+            picture.h,
+            since.elapsed().as_millis()
+        );
+        for row in recorder.out.lines() {
+            println!("REC | {row}");
+        }
+        for row in RAW.lock().unwrap().lines() {
+            println!("REC ~ {row}");
+        }
+        for row in written(&read).lines() {
+            println!("REC = {row}");
+        }
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::GrayImage::from_raw(picture.w as u32, picture.h as u32, picture.px.clone())
+            .unwrap()
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        for part in base64(png.get_ref()).as_bytes().chunks(6000) {
+            println!("REC P {}", std::str::from_utf8(part).unwrap());
+        }
+    }
+    println!("REC # done after {:?}", start.elapsed());
 }

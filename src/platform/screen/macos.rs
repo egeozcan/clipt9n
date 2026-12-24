@@ -231,6 +231,8 @@ fn found_in(line: &VNRecognizedTextObservation) -> Option<Found> {
     let best = line.topCandidates(1).firstObject()?;
     // SAFETY: reads a property of an observation that Vision has finished.
     let area = unsafe { line.boundingBox() };
+    #[cfg(test)]
+    record(line, &best);
     Some(Found {
         text: best.string().to_string(),
         confidence: best.confidence(),
@@ -239,6 +241,50 @@ fn found_in(line: &VNRecognizedTextObservation) -> Option<Found> {
         width: area.size.width,
         height: area.size.height,
     })
+}
+
+#[cfg(test)]
+fn record(line: &VNRecognizedTextObservation, best: &objc2_vision::VNRecognizedText) {
+    use objc2_foundation::NSRange;
+    use objc2_vision::VNRectangleObservation;
+    use std::fmt::Write as _;
+    let mut out = crate::screen_text::page_tests::RAW.lock().unwrap();
+    let corners = unsafe {
+        [
+            line.topLeft(),
+            line.topRight(),
+            line.bottomRight(),
+            line.bottomLeft(),
+        ]
+    };
+    write!(out, "raw {}", best.confidence()).unwrap();
+    for at in corners {
+        write!(out, " {:.5} {:.5}", at.x, at.y).unwrap();
+    }
+    writeln!(out).unwrap();
+    let text = best.string().to_string();
+    let mut at = 0;
+    for word in text.split(' ') {
+        let length = word.encode_utf16().count();
+        if length > 0 {
+            let range = NSRange::new(at, length);
+            let area: Result<Retained<VNRectangleObservation>, Retained<NSError>> =
+                unsafe { objc2::msg_send![best, boundingBoxForRange: range, error: _] };
+            match area {
+                Ok(area) => {
+                    let area = unsafe { area.boundingBox() };
+                    writeln!(
+                        out,
+                        "word {:.5} {:.5} {:.5} {:.5} {word}",
+                        area.origin.x, area.origin.y, area.size.width, area.size.height
+                    )
+                    .unwrap();
+                }
+                Err(_) => writeln!(out, "word none {word}").unwrap(),
+            }
+        }
+        at += length + 1;
+    }
 }
 
 #[cfg(test)]
