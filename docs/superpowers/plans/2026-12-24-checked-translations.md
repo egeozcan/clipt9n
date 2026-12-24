@@ -559,7 +559,8 @@ run:   pieces = Custom or own template ? [text] : split(text)
 part:  a = ask(system)
        if a has findings or `again` (unless switched off, below), and the job may still ask again:
             b = ask(system + corrections)
-            keep b only if it is Ok and better: less grave, then fewer findings, then no `again`, then more units
+            keep b only if it is Ok and better: less grave, then fewer findings, then no `again`, then more units;
+            and only if it isn't shorter than a (below)
        refusal still found, several parts, reply under half the part's size → source text, `LeftInSource`
 ask:   provider.stream → post_process → code fence around all of it off → repeated `earlier` turn off → empty? → repair → check
 ```
@@ -580,10 +581,15 @@ than 30 s and is not resent after a broken connection: the first reply is usable
 second attempt per part, whatever the reason. After two that did not help, the job stops asking again. A glossary term is asked
 for again once per job.
 
-*Grave* is, worst first: Refusal, Missing, Short or an unknown end, Not translated, Left in source; everything else is in a text
-that is there. Where text may get shorter (Rewrite, own template, Custom) no check would notice a half, so a second reply under
-two thirds of the first is not taken unless the first was graver. An own template's missing spans are reported but not asked for
-again: a summary has no place for them.
+*Grave* is, worst first: Refusal, Missing or Not translated, Short or an unknown end, Left in source; everything else is in a text
+that is there. An own template's missing spans are reported but not asked for again: a summary has no place for them.
+
+**In doubt the first reply stays**, with its visible warning, because nothing reports a sentence that only the second one lost. For
+every action the second one, besides being better, must be at least 0.9 times as long as the first, with no fewer paragraphs or
+lines (counted as in 3.4) and no fewer sentences (ends as in 3.2). Of a first reply with markers only the answer counts: the first
+piece between them that isn't empty, after its thoughts. The length says nothing, so the order above alone decides, if the first
+reply has Refusal, Not translated or Long, or has Missing or Short and the second has neither. Not seen: a clause gone from within
+a sentence; a sentence in scripts that don't mark its end (Thai), if it is under a tenth of the part.
 
 **Repeated turn.** Some models begin with their last reply once more. If the reply starts with the `earlier` translation and the
 part doesn't start with its source, that is taken off; under 40 characters only if the reply also has too many lines.
@@ -722,7 +728,8 @@ average, which adds another 5 to 8 % to their cost.
 **Translator with a scripted provider** (records requests, returns queued replies)
 - 36 right replies that were once changed or warned about come out as they came in, after one request.
 - Replies that end for an unknown reason → finding, no second request. The second of two replies by the order of 3.6, one row per
-  kind; a repeated `earlier` turn is taken off; a wait that is over is not shown.
+  kind; a repeated `earlier` turn is taken off; a wait that is over is not shown. A right second reply that lacks one or two of
+  seven sentences, in one paragraph and in seven, with every action → first kept with its warning.
 - Short text → exactly one request, system and user identical to today, `earlier` empty. 12,000 characters → 4 requests, the
   second with the earlier turn; own template and Custom → 1 request. Glossary per part; quiet term → no finding, still injected.
 - Damaged part → only that part is asked again, with correction lines; second worse or failed → first kept and flagged;

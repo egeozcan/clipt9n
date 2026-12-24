@@ -704,6 +704,151 @@ async fn a_second_reply_with_less_of_the_text_is_not_taken() {
     }
 }
 
+const TOUR: [&str; 7] = [
+    "We start at the old station at nine.",
+    "The first part of the way goes through the forest.",
+    "After 4,752 steps we reach the lake.",
+    "There we have lunch, so bring something to eat.",
+    "In the afternoon we follow the river back to the town.",
+    "Those who are tired can take the bus.",
+    "Please tell Anna if you want to come.",
+];
+const TOUR_DE: [&str; 7] = [
+    "Wir starten um neun am alten Bahnhof.",
+    "Der erste Teil des Weges führt durch den Wald.",
+    "Nach 4.752 Schritten erreichen wir den See.",
+    "Dort essen wir zu Mittag, also bringt etwas zu essen mit.",
+    "Am Nachmittag folgen wir dem Fluss zurück in die Stadt.",
+    "Wer müde ist, kann den Bus nehmen.",
+    "Bitte sagt Anna Bescheid, wenn ihr mitkommen wollt.",
+];
+
+/// With a wrong number.
+fn misread(text: &str) -> String {
+    text.replace("4,752", "7,452").replace("4.752", "7.452")
+}
+
+/// None of the checks sees that a sentence is gone from a paragraph.
+#[tokio::test]
+async fn a_second_reply_that_lacks_a_sentence_is_not_taken() {
+    let setup = Setup::default();
+    for (action, reply) in [
+        (translate(), TOUR_DE),
+        (Action::FixGrammar, TOUR),
+        (Action::Rewrite, TOUR),
+    ] {
+        for (between, sentences) in [(" ", 6), (" ", 5), ("\n\n", 6), ("\n\n", 5)] {
+            let wrong = misread(&reply.join(between));
+            let provider = Scripted::new([
+                Text(wrong.clone()),
+                Text(reply[..sentences].join(between)),
+                Text(wrong.clone()),
+                Text(reply.join(between)),
+            ]);
+            let source = TOUR.join(between);
+            let run = || async {
+                let parts = JobParts::default();
+                let result = setup.run_with(&provider, &action, &source, &parts);
+                result.await.unwrap()
+            };
+            let result = run().await;
+            assert_eq!(result.text, wrong, "{action:?} {between:?} {sentences}");
+            assert_eq!(
+                issues(&result),
+                [Issue::Number("4,752".into())],
+                "{action:?} {between:?} {sentences}"
+            );
+            // With all sentences it is.
+            assert_eq!(run().await, reply.join(between).into());
+        }
+    }
+}
+
+/// However little of the text it is.
+#[tokio::test]
+async fn a_short_sentence_or_item_counts_as_well() {
+    let list = "- tent\n- sleeping bag\n- warm clothes\n- something to eat\n- 4,752 coins\n- hat";
+    let tour = format!("{} Thanks!", TOUR.join(" "));
+    for (source, less) in [
+        (tour.as_str(), tour.trim_end_matches(" Thanks!")),
+        (list, &list.replace("\n- hat", "")),
+    ] {
+        assert!(10 * less.len() > 9 * source.len());
+        let provider = Scripted::new([Text(misread(source)), Text(less.into())]);
+        let parts = JobParts::default();
+        let setup = Setup::default();
+        let result = setup.run_with(&provider, &Action::Rewrite, source, &parts);
+        assert_eq!(result.await.unwrap().text, misread(source));
+        assert_eq!(provider.sent().len(), 2);
+    }
+}
+
+/// Nor one that is far too short, whatever else was wrong with the first.
+#[tokio::test]
+async fn a_second_reply_is_compared_with_the_answer_in_the_first() {
+    let setup = Setup::default();
+    let source = TOUR.join(" ");
+    let wrong = misread(&source);
+    let number = || Issue::Number("4,752".into());
+    let marker = |marker: &str| Issue::Marker(marker.into());
+    for (first, sure, found) in [
+        (wrong.clone(), false, vec![number(), Issue::UnknownEnd]),
+        (
+            format!("<|im_start|>{source}"),
+            true,
+            vec![marker("<|im_start|>")],
+        ),
+        (
+            format!("<|im_start|>assistant\n{wrong}<|im_end|>"),
+            true,
+            vec![number(), marker("<|im_start|>"), marker("<|im_end|>")],
+        ),
+    ] {
+        let reply = |text: String| if sure { Text(text) } else { Doubtful(text) };
+        for second in [
+            "No.",
+            "We start at the old station at",
+            &TOUR[..6].join(" "),
+        ] {
+            let provider = Scripted::new([reply(first.clone()), Text(second.into())]);
+            let parts = JobParts::default();
+            let result = setup.run_with(&provider, &Action::Rewrite, &source, &parts);
+            let result = result.await.unwrap();
+            assert_eq!(result.text, first, "{second}");
+            assert_eq!(issues(&result), found);
+        }
+        let provider = Scripted::new([reply(first), Text(source.clone())]);
+        let parts = JobParts::default();
+        let result = setup.run_with(&provider, &Action::Rewrite, &source, &parts);
+        assert_eq!(result.await.unwrap(), source.clone().into());
+    }
+}
+
+/// Then its length says nothing about how long a good one is.
+#[tokio::test]
+async fn a_first_reply_without_an_answer_gives_way_to_a_shorter_one() {
+    let source = TOUR.join("\n\n");
+    let most = TOUR_DE[..6].join("\n\n");
+    let thoughts = "<think>They want this in German. ".repeat(20);
+    for (first, second, found) in [
+        // The text itself, in the original language.
+        (source.clone(), most.clone(), vec![Issue::Missing]),
+        (thoughts, TOUR_DE.join("\n\n"), vec![]),
+        // Both have a gap, and the second one's is larger.
+        (misread(&most), most.clone(), vec![Issue::Missing]),
+    ] {
+        let provider = Scripted::new([Text(first), Text(second.clone())]);
+        let result = Setup::default().run(&provider, &source).await.unwrap();
+        assert_eq!(result.text, second);
+        assert_eq!(issues(&result), found);
+    }
+    let first = misread(&most);
+    let less = Text(TOUR_DE[2..5].join("\n\n"));
+    let provider = Scripted::new([Text(first.clone()), less]);
+    let result = Setup::default().run(&provider, &source).await.unwrap();
+    assert_eq!(result.text, first);
+}
+
 #[tokio::test]
 async fn a_reply_with_an_unknown_end_is_shown_with_a_warning() {
     let custom = Action::Custom {

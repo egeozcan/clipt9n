@@ -16,7 +16,7 @@ use crate::llm::templates::render;
 use crate::llm::{ChatReply, ChatRequest, MaxWait, StreamEvent, MAX_REPLY_CHARS};
 use crate::scan::{is_cjk, is_unspaced};
 use crate::spans;
-use crate::split::{last_sentence, split, weight};
+use crate::split::{last_sentence, sentences, split, weight};
 
 /// After this many second requests that brought nothing better a job
 /// makes no more.
@@ -395,25 +395,64 @@ impl Asker<'_> {
 }
 
 impl Attempt {
-    /// Whether to take this second attempt instead of the first.
+    /// Whether to take this second attempt instead of the first. In doubt
+    /// the first one stays, whose damage the user is told about: nothing
+    /// reports a sentence that only the second one has lost.
     fn improves(&self, first: &Self, piece: &Piece<'_>) -> bool {
-        let level = piece.scope.level;
-        // Nothing else notices that half of such a text is gone.
-        let may_shorten = matches!(level, Level::Rewrite | Level::OwnTemplate | Level::Custom);
-        let shorter = 3.0 * checks::size(&self.text) < 2.0 * checks::size(first.up_to_marker());
-        if may_shorten && shorter && self.worst() == first.worst() {
-            return false;
-        }
         self.rank(piece) < first.rank(piece)
+            && (first.has_little_to_lose(self) || self.holds_as_much_as(first, piece))
     }
 
-    /// The text without what a model wrote after its own end mark.
-    fn up_to_marker(&self) -> &str {
+    /// Whether the length of this attempt says nothing about how long the
+    /// other one should be.
+    fn has_little_to_lose(&self, other: &Self) -> bool {
+        let has = |attempt: &Self, issues: &[Issue]| {
+            let mut findings = attempt.checked.findings.iter();
+            findings.any(|finding| issues.contains(&finding.issue))
+        };
+        let gaps = [Issue::Missing, Issue::Short];
+        has(self, &[Issue::Refusal, Issue::NotTranslated, Issue::Long])
+            || has(self, &gaps) && !has(other, &gaps)
+    }
+
+    fn holds_as_much_as(&self, first: &Self, piece: &Piece<'_>) -> bool {
+        let first = first.without_markers();
+        let units = |text| checks::units_like(piece.source, text).len();
+        checks::size(&self.text) >= 0.9 * checks::size(first)
+            && units(&self.text) >= units(first)
+            && sentences(&self.text) >= sentences(first)
+    }
+
+    /// The answer in a text with pieces of the model's chat format: what
+    /// comes after its thoughts and before its own end mark. Empty if the
+    /// thoughts have no end.
+    fn without_markers(&self) -> &str {
+        const THOUGHTS: [&str; 2] = ["<think>", "</think>"];
         let markers = self.checked.findings.iter().filter_map(|f| match &f.issue {
-            Issue::Marker(marker) => self.text.find(marker.as_str()),
+            Issue::Marker(marker) => Some(marker.as_str()),
             _ => None,
         });
-        &self.text[..markers.min().unwrap_or(self.text.len())]
+        let markers: Vec<&str> = markers.collect();
+        let mut rest = self.text.as_str();
+        if markers.iter().any(|marker| THOUGHTS.contains(marker)) {
+            rest = rest.rsplit_once(THOUGHTS[1]).map_or("", |(_, rest)| rest);
+        }
+        loop {
+            let places = markers
+                .iter()
+                .filter_map(|m| Some((rest.find(m)?, m.len())));
+            let Some((at, length)) = places.min() else {
+                return rest.trim();
+            };
+            if !rest[..at].trim().is_empty() {
+                return rest[..at].trim();
+            }
+            rest = &rest[at + length..];
+            // `<|im_start|>assistant`
+            for role in ["assistant", "model"] {
+                rest = rest.strip_prefix(role).unwrap_or(rest);
+            }
+        }
     }
 
     fn worst(&self) -> u8 {
@@ -439,9 +478,8 @@ impl Attempt {
 fn severity(issue: &Issue) -> u8 {
     match issue {
         Issue::Refusal => 5,
-        Issue::Missing => 4,
+        Issue::Missing | Issue::NotTranslated => 4,
         Issue::Short | Issue::UnknownEnd => 3,
-        Issue::NotTranslated => 2,
         Issue::LeftInSource => 1,
         Issue::Long
         | Issue::Number(_)

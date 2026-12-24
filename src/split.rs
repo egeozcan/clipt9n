@@ -185,6 +185,26 @@ pub(crate) fn last_sentence(text: &str) -> &str {
     &text[start.map_or(0, |place| place.gap.end)..]
 }
 
+/// How many sentences a text has, wherever its lines end. Only good for
+/// comparing two texts in the same language.
+pub(crate) fn sentences(text: &str) -> usize {
+    let place = |word: &str| word.as_ptr() as usize - text.as_ptr() as usize;
+    let mut count = 0;
+    let mut before = None;
+    for word in text.split_whitespace() {
+        let start = place(word);
+        let ended = |end: &usize| ends_sentence(&text[..*end], &text[start..]);
+        count += usize::from(before.as_ref().is_none_or(ended));
+        let marks = word.char_indices().zip(word.chars().skip(1));
+        let inside = marks.filter(|((_, a), b)| {
+            FULL_STOPS.contains(a) && !FULL_STOPS.contains(b) && !CLOSING.contains(*b)
+        });
+        count += inside.count();
+        before = Some(start + word.len());
+    }
+    count
+}
+
 /// Ends of a sentence that need no white space after them.
 const FULL_STOPS: [char; 3] = ['。', '！', '？'];
 /// Marks that may follow the end of a sentence.
@@ -221,7 +241,7 @@ fn ends_sentence(before: &str, after: &str) -> bool {
     let sentence = before.trim_end_matches(|c| CLOSING.contains(c));
     let mut last = sentence.chars().rev();
     let ended = match last.next() {
-        Some('!' | '?' | '…') => true,
+        Some('!' | '?' | '…' | '؟' | '۔' | '।') => true,
         Some(c) if FULL_STOPS.contains(&c) => true,
         Some('.') => match last.next() {
             Some(c) if digit(c).is_some() => false,
@@ -362,6 +382,8 @@ mod tests {
             ("(See below.)", "Next"),
             ("以上です。", "次"),
             ("Ende.", "«Neu»"),
+            ("यह अंत है।", "अगला"),
+            ("هل هذا كل شيء؟", "نعم"),
         ] {
             assert!(ends_sentence(before, after), "{before} | {after}");
         }
@@ -468,6 +490,23 @@ mod tests {
             ("", ""),
         ] {
             assert_eq!(last_sentence(text), last);
+        }
+    }
+
+    #[test]
+    fn sentences_are_counted_wherever_the_lines_end() {
+        for (text, count) in [
+            ("", 0),
+            ("No full stop", 1),
+            ("One. Two is here.\nThree?\n", 3),
+            ("“One.” “Two!” Three", 3),
+            ("Wir kommen z. B. am 24. Dezember.", 1),
+            ("One is broken\nin the middle. Two\nas well.", 2),
+            ("一。二！？三。四。", 4),
+            ("一。\n二。", 2),
+            ("यह पहला है। यह दूसरा है।", 2),
+        ] {
+            assert_eq!(sentences(text), count, "{text}");
         }
     }
 
