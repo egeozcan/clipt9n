@@ -348,6 +348,19 @@ pub fn key_rejected_banner(origin: &str, storage: KeyStorage, env_var: &str) -> 
     }
 }
 
+/// Repair banner for a connection that has no key yet, by storage.
+pub fn key_missing_banner(origin: &str, storage: KeyStorage, env_var: &str) -> String {
+    match storage {
+        KeyStorage::Env => format!(
+            "There is no API key for {origin} yet: ${env_var} isn't set. Set it and relaunch \
+             clipt9n, or store a key in the Keychain instead."
+        ),
+        KeyStorage::Keychain | KeyStorage::File => {
+            format!("There is no API key for {origin} yet. Enter one and Save, then retry.")
+        }
+    }
+}
+
 /// Banner when Settings is opened from a failure whose connection is no
 /// longer the running one (the provider or base URL changed since): the
 /// failure is history, and no key is asked for on its behalf.

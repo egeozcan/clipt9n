@@ -8,8 +8,12 @@
 //! Discard, or quitting after the one-time confirmation). `held` is
 //! in-memory only — consistent with "History stores only copied results".
 
+use std::sync::Arc;
+
 use egui::ViewportCommand;
 
+use crate::actions::{Actions, Prepared};
+use crate::config::Config;
 use crate::desktop_io::ClipboardPrint;
 use crate::error::TranslateError;
 use crate::platform::Platform;
@@ -60,6 +64,66 @@ pub(super) struct Job {
     /// Set when this job retries a held Problem: its outcome takes the
     /// Problem's place instead of becoming a new item.
     pub(super) held_id: Option<u64>,
+    /// The action this ran ([`crate::actions::Entry::id`]): a retry uses
+    /// the connection that action has by then.
+    pub(super) action_id: String,
+    /// The config the request runs with: the action's connection, model
+    /// and glossary choice. Never holds a key.
+    pub(super) cfg: Arc<Config>,
+    /// Whether sending makes this the last used action.
+    pub(super) remember: bool,
+}
+
+/// What a job sends, and what the windows call it.
+#[derive(Debug, Clone)]
+pub(super) struct Request {
+    pub(super) action: Action,
+    pub(super) action_label: String,
+    pub(super) overlay_label: String,
+}
+
+/// The provider origin `cfg` sends to (full: scheme, host, port), for
+/// display and for telling a retry's origin change.
+pub(super) fn origin_of(cfg: &Config) -> String {
+    cfg.provider_endpoint()
+        .map(|endpoint| endpoint.origin_full())
+        .unwrap_or_else(|_| cfg.provider.base_url.clone())
+}
+
+impl Job {
+    pub(super) fn new(
+        run: &Prepared,
+        request: Request,
+        source_text: String,
+        clipboard_mark: ClipboardMark,
+    ) -> Self {
+        Self {
+            detected_source_lang: crate::glossary::detect_source_lang(&source_text)
+                .as_deref()
+                .and_then(crate::glossary::iso3_to_iso2)
+                .map(String::from),
+            source_text,
+            action: request.action,
+            action_label: request.action_label,
+            overlay_label: request.overlay_label,
+            slot: run.slot,
+            review: false,
+            clipboard_mark,
+            origin: origin_of(&run.cfg),
+            connection: run.cfg.connection_id(),
+            held_id: None,
+            action_id: run.id.clone(),
+            cfg: Arc::clone(&run.cfg),
+            remember: true,
+        }
+    }
+
+    /// Send over `cfg`'s connection from now on.
+    fn route_over(&mut self, cfg: Arc<Config>) {
+        self.origin = origin_of(&cfg);
+        self.connection = cfg.connection_id();
+        self.cfg = cfg;
+    }
 }
 
 /// Why a request failed, reduced to what the user can do about it.
@@ -67,6 +131,8 @@ pub(super) struct Job {
 pub(super) enum ProblemCause {
     /// 401/403 — the provider rejected the key.
     KeyRejected,
+    /// The connection has no key yet; nothing was sent.
+    KeyMissing,
     /// 404 — wrong model or endpoint.
     NotFound,
     /// 429 — rate limited or out of credits.
@@ -84,8 +150,8 @@ impl ProblemCause {
         match error {
             TranslateError::Provider {
                 status: 401 | 403, ..
-            }
-            | TranslateError::MissingApiKey { .. } => Self::KeyRejected,
+            } => Self::KeyRejected,
+            TranslateError::MissingApiKey { .. } => Self::KeyMissing,
             TranslateError::Provider { status: 404, .. } => Self::NotFound,
             TranslateError::Provider { status: 429, .. } | TranslateError::RateLimited => {
                 Self::RateLimited
@@ -103,6 +169,10 @@ impl ProblemCause {
     pub(super) fn describe(&self, origin: &str) -> String {
         match self {
             Self::KeyRejected => format!("{origin} rejected the API key"),
+            Self::KeyMissing => format!(
+                "No API key for {} yet",
+                origin.trim_start_matches("https://")
+            ),
             Self::NotFound => "Model or endpoint not found".into(),
             Self::RateLimited => "Rate limited or out of credits".into(),
             Self::Unreachable => format!("Couldn't reach {origin}"),
@@ -115,6 +185,7 @@ impl ProblemCause {
     pub(super) fn notification_category(&self) -> String {
         match self {
             Self::KeyRejected => "the provider rejected the API key".into(),
+            Self::KeyMissing => "no API key is set".into(),
             Self::NotFound => "the model or endpoint was not found".into(),
             Self::RateLimited => "rate limited or out of credits".into(),
             Self::Unreachable => "the provider couldn't be reached".into(),
@@ -126,6 +197,7 @@ impl ProblemCause {
     pub(super) fn status(&self) -> &'static str {
         match self {
             Self::KeyRejected => "Key rejected",
+            Self::KeyMissing => "No API key",
             Self::NotFound => "Model not found",
             Self::RateLimited => "Rate limited",
             Self::Unreachable | Self::Other { .. } => "Request failed",
@@ -134,13 +206,13 @@ impl ProblemCause {
 
     pub(super) fn primary(&self) -> ProblemPrimary {
         match self {
-            Self::KeyRejected | Self::NotFound => ProblemPrimary::OpenSettings,
+            Self::KeyRejected | Self::KeyMissing | Self::NotFound => ProblemPrimary::OpenSettings,
             Self::RateLimited | Self::Unreachable | Self::Other { .. } => ProblemPrimary::Retry,
         }
     }
 
     pub(super) fn needs_settings(&self) -> bool {
-        matches!(self, Self::KeyRejected | Self::NotFound)
+        matches!(self, Self::KeyRejected | Self::KeyMissing | Self::NotFound)
     }
 }
 
@@ -297,37 +369,41 @@ impl super::ClipApp {
         }
     }
 
-    /// The provider origin requests go to right now (full: scheme, host,
-    /// port), for display and for telling a retry's origin change.
+    /// The origin of the main connection.
     pub(super) fn current_origin(&self) -> String {
-        self.cfg
-            .provider_endpoint()
-            .map(|endpoint| endpoint.origin_full())
-            .unwrap_or_else(|_| self.cfg.provider.base_url.clone())
+        origin_of(&self.cfg)
+    }
+
+    /// The standard action of `slot` (1–8) as config.toml alone defines
+    /// it: over the main connection, whatever the list says about it.
+    pub(super) fn standard_run(&self, slot: u8) -> Option<Prepared> {
+        Actions::standard()
+            .prepare_row(usize::from(slot).checked_sub(1)?, &self.cfg)?
+            .ok()
     }
 
     /// Build a job for the picker's current source.
     pub(super) fn job_for_current_source(
         &self,
-        slot: u8,
-        action: Action,
-        action_label: String,
-        overlay_label: String,
+        run: &Prepared,
+        request: Request,
         review: bool,
     ) -> Job {
         Job {
-            source_text: self.prompt_model.clipboard_text.clone(),
-            action,
-            action_label,
-            overlay_label,
-            slot,
-            detected_source_lang: self.prompt_model.detected_lang.clone(),
             review,
-            clipboard_mark: self.source_mark.clone(),
-            origin: self.current_origin(),
-            connection: self.cfg.connection_id(),
-            held_id: None,
+            ..Job::new(
+                run,
+                request,
+                self.prompt_model.clipboard_text.clone(),
+                self.source_mark.clone(),
+            )
         }
+    }
+
+    /// Where a retry of `job` goes now, or why it can't.
+    fn retry_config(&self, job: &Job) -> Result<Arc<Config>, String> {
+        self.actions
+            .config_for_retry(&job.action_id, &job.action_label, &job.cfg, &self.cfg)
     }
 
     fn next_held_id(&mut self) -> u64 {
@@ -636,7 +712,6 @@ impl super::ClipApp {
     }
 
     pub(super) fn held_list_model(&self, expanded: bool) -> HeldListModel {
-        let destination = format!("sends to {}", self.current_origin());
         HeldListModel {
             items: self
                 .held
@@ -657,7 +732,10 @@ impl super::ClipApp {
                         is_problem,
                         can_retry: item.can_retry(),
                         can_open_settings,
-                        destination: destination.clone(),
+                        destination: match self.retry_config(&item.job) {
+                            Ok(cfg) => format!("sends to {}", origin_of(&cfg)),
+                            Err(_) => "can't be sent right now".into(),
+                        },
                     }
                 })
                 .collect(),
@@ -826,23 +904,31 @@ impl super::ClipApp {
         let HeldKind::Problem { cause, .. } = &item.kind else {
             return ProblemModel::default();
         };
-        let origin_now = self.current_origin();
         // The full routing identity, not just the origin: two tenants on
         // one gateway share it (`retry_origin_change`, which Retry uses).
-        let mut now_job = item.job.clone();
-        now_job.origin = origin_now.clone();
-        now_job.connection = self.cfg.connection_id();
-        let origin_change =
-            super::prompt::retry_origin_change(&now_job, Some(item)).map(|(was, now)| {
-                format!("This request originally went to {was}; a retry sends it to {now}.")
-            });
+        let (retry_line, origin_change) = match self.retry_config(&item.job) {
+            Ok(cfg) => {
+                let mut now_job = item.job.clone();
+                now_job.route_over(cfg);
+                let change =
+                    super::prompt::retry_origin_change(&now_job, Some(item)).map(|(was, now)| {
+                        format!("This request originally went to {was}; a retry sends it to {now}.")
+                    });
+                let line = format!(
+                    "Retry {} — sends to {}",
+                    item.job.action_label, now_job.origin
+                );
+                (line, change)
+            }
+            Err(why) => (why, None),
+        };
         ProblemModel {
             action_label: item.job.action_label.clone(),
             snippet: snippet(&item.job.source_text),
             cause: cause.describe(&item.job.origin),
             primary: Some(cause.primary()),
             can_retry: item.can_retry(),
-            retry_line: format!("Retry {} — sends to {origin_now}", item.job.action_label),
+            retry_line,
             origin_change,
             status,
             item_id: item.id,
@@ -927,8 +1013,18 @@ impl super::ClipApp {
         }
         let mut job = item.job.clone();
         job.held_id = Some(item.id);
-        job.origin = self.current_origin();
-        job.connection = self.cfg.connection_id();
+        match self.retry_config(&item.job) {
+            Ok(cfg) => job.route_over(cfg),
+            Err(why) => {
+                // Never sent somewhere the user didn't choose: the text
+                // stays, with the reason.
+                self.app_state = AppState::ShowingProblem {
+                    item,
+                    status: Some(why),
+                };
+                return;
+            }
+        }
         self.submit_job(ctx, job, None, Some(Box::new(item)));
     }
 
@@ -1006,6 +1102,17 @@ impl super::ClipApp {
             ProblemCause::KeyRejected => {
                 let storage = model.key_storage;
                 model.repair_banner = crate::ui::settings::key_rejected_banner(
+                    origin,
+                    storage,
+                    &model.cfg.provider.api_key.env_var,
+                );
+                let env = storage == crate::ui::settings::KeyStorage::Env;
+                model.offer_keychain_switch = env;
+                model.focus_key_field = !env;
+            }
+            ProblemCause::KeyMissing => {
+                let storage = model.key_storage;
+                model.repair_banner = crate::ui::settings::key_missing_banner(
                     origin,
                     storage,
                     &model.cfg.provider.api_key.env_var,

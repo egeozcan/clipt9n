@@ -1,7 +1,9 @@
 //! Pure helpers — testable in isolation, no `egui::Context` or `ClipApp`
 //! dependency. Extracted from `app/mod.rs` Step 1 of the improvement plan.
 
-pub(super) use crate::actions::{decide_intent, Intent};
+#[cfg(test)]
+pub(super) use crate::actions::decide_intent;
+pub(super) use crate::actions::Intent;
 use crate::config::Config;
 use crate::translator::Action;
 
@@ -86,10 +88,10 @@ pub(super) fn action_kind_str(action: &Action) -> &'static str {
 
 /// Target language for the history row. `None` for fix_grammar /
 /// rewrite / custom (which stay in source language); `Some(code)` for
-/// translate.
+/// translate, unless the user gave no code.
 pub(super) fn target_lang_for(action: &Action) -> Option<String> {
     match action {
-        Action::Translate { code, .. } => Some(code.clone()),
+        Action::Translate { code, .. } => (!code.is_empty()).then(|| code.clone()),
         _ => None,
     }
 }

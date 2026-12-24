@@ -337,6 +337,8 @@ pub(super) fn test_app(glossary_path: PathBuf) -> super::ClipApp {
         state_path,
         state: crate::state::State::default(),
         provider: Some(Arc::new(NoopProvider)),
+        actions: crate::actions::Actions::standard(),
+        providers: Default::default(),
         templates: Arc::new(crate::llm::templates::Templates::built_in()),
         job_abort: None,
         glossary: Arc::new(RwLock::new(crate::glossary::Glossary::empty())),

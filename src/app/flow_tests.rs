@@ -40,7 +40,20 @@ pub(super) fn job(source: &str, review: bool) -> Job {
         origin: default_origin(),
         connection: crate::config::Config::default().connection_id(),
         held_id: None,
+        action_id: "slot_1".into(),
+        cfg: Arc::default(),
+        remember: true,
     }
+}
+
+/// What Send in the Custom editor builds.
+fn custom_job(app: &ClipApp, action: Action) -> Job {
+    let request = super::held::Request {
+        action,
+        action_label: "Custom prompt".into(),
+        overlay_label: "…".into(),
+    };
+    app.job_for_current_source(&app.standard_run(8).unwrap(), request, false)
 }
 
 /// Where the default config sends requests (the job fixture's origin).
@@ -180,7 +193,7 @@ fn a_custom_send_never_becomes_the_inline_target() {
     let custom = Action::Custom {
         instruction: "shout".into(),
     };
-    let job = app.job_for_current_source(8, custom, "Custom prompt".into(), "…".into(), false);
+    let job = custom_job(&app, custom);
     app.submit_job(&ctx(), job, None, None);
     assert!(matches!(app.app_state, AppState::Translating { .. }));
     assert_eq!(app.state.last_slot, Some(2));
@@ -340,7 +353,7 @@ fn cancel_on_a_size_confirm_from_custom_returns_to_the_draft() {
     let action = Action::Custom {
         instruction: "be brief".into(),
     };
-    let job = app.job_for_current_source(8, action, "Custom prompt".into(), "…".into(), false);
+    let job = custom_job(&app, action);
     app.submit_job(&ctx(), job, Some(draft), None);
     assert!(matches!(
         app.app_state,
@@ -1060,6 +1073,7 @@ fn after_an_inline_401_the_next_hotkey_works() {
     app.app_state = AppState::TranslatingInline {
         gen: GEN,
         action_label: "Translate to English".into(),
+        provider_model: String::new(),
         started_at: std::time::Instant::now(),
         target: target.clone(),
         visible: false,
@@ -1100,6 +1114,7 @@ fn inline_success_writes_and_pastes() {
     app.app_state = AppState::TranslatingInline {
         gen: GEN,
         action_label: "Translate to English".into(),
+        provider_model: String::new(),
         started_at: std::time::Instant::now(),
         target: target.clone(),
         visible: false,

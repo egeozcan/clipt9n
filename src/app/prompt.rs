@@ -9,7 +9,7 @@ use egui::{Key, ViewportCommand};
 use crate::translator::Action;
 use crate::ui::{custom_prompt as prompt_custom, prompt, result, size_confirm, translating};
 
-use super::held::{HeldWork, Job};
+use super::held::{HeldWork, Job, Request};
 use super::pure;
 use super::AppState;
 
@@ -113,25 +113,27 @@ impl super::ClipApp {
         match self.desktop_io.capture_selection(copy_delay) {
             Ok(snapshot) => {
                 let slot = pure::inline_slot(self.state.last_slot, &self.cfg);
-                match pure::decide_intent(slot, &self.cfg) {
-                    Some(pure::Intent::Translate {
-                        action,
-                        action_label,
-                        ..
-                    }) => {
+                let run = self.standard_run(slot);
+                match run.as_ref().map(|run| (run, run.intent.clone())) {
+                    Some((
+                        run,
+                        pure::Intent::Translate {
+                            action,
+                            action_label,
+                            ..
+                        },
+                    )) => {
                         // The capture restored the previous clipboard:
                         // mark *that*, so a copy made while the request
                         // runs is never overwritten (or pasted over).
                         let mark = self.capture_clipboard_mark();
-                        self.start_translation_inline(
-                            mark,
-                            snapshot.selected_text,
-                            snapshot.target,
+                        let request = Request {
                             action,
+                            overlay_label: action_label.clone(),
                             action_label,
-                            slot,
-                            ctx,
-                        );
+                        };
+                        let job = Job::new(run, request, snapshot.selected_text, mark);
+                        self.start_translation_inline(ctx, job, snapshot.target);
                     }
                     _ => {
                         tracing::warn!(
@@ -383,10 +385,23 @@ impl super::ClipApp {
         if submit && prompt_custom::submit_enabled(&model.instruction) {
             let instruction = model.instruction.trim().to_string();
             let action = Action::Custom { instruction };
-            let action_label = pure::action_label_for(&action, &self.cfg);
-            let overlay_label = pure::overlay_label_for(&action);
-            let review = model.review;
-            let job = self.job_for_current_source(8, action, action_label, overlay_label, review);
+            let run = match &model.run {
+                Some(run) => run.as_ref().clone(),
+                None => self.standard_run(8).expect("Custom is a standard action"),
+            };
+            let request = Request {
+                action_label: run
+                    .name
+                    .clone()
+                    .unwrap_or_else(|| pure::action_label_for(&action, &run.cfg)),
+                overlay_label: run
+                    .name
+                    .as_deref()
+                    .map(crate::actions::overlay_label)
+                    .unwrap_or_else(|| pure::overlay_label_for(&action)),
+                action,
+            };
+            let job = self.job_for_current_source(&run, request, model.review);
             // The draft rides along: Cancel on a size-confirm returns here.
             self.submit_job(ctx, job, Some(model), None);
             return;
@@ -498,11 +513,7 @@ impl super::ClipApp {
 
         let model = translating::TranslatingModel {
             overlay_label: job.overlay_label.clone(),
-            provider_model: format!(
-                "{} · {}",
-                translating::provider_display(&self.cfg.provider.kind),
-                self.cfg.provider.model
-            ),
+            provider_model: provider_model(&job.cfg),
             elapsed: started_at.elapsed(),
             reduced_motion: self.reduced_motion,
         };
@@ -525,11 +536,13 @@ impl super::ClipApp {
 
     /// A running inline replacement, summoned into view: progress and
     /// Cancel. Nothing here touches its paste target.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn update_translating_inline(
         &mut self,
         ui: &mut egui::Ui,
         gen: u64,
         action_label: String,
+        provider_model: String,
         started_at: std::time::Instant,
         target: crate::desktop_io::DesktopTarget,
         visible: bool,
@@ -538,11 +551,7 @@ impl super::ClipApp {
         ctx.request_repaint_after(translating_repaint_interval(self.reduced_motion));
         let model = translating::TranslatingModel {
             overlay_label: action_label.clone(),
-            provider_model: format!(
-                "{} · {}",
-                translating::provider_display(&self.cfg.provider.kind),
-                self.cfg.provider.model
-            ),
+            provider_model: provider_model.clone(),
             elapsed: started_at.elapsed(),
             reduced_motion: self.reduced_motion,
         };
@@ -551,6 +560,7 @@ impl super::ClipApp {
         self.app_state = AppState::TranslatingInline {
             gen,
             action_label,
+            provider_model,
             started_at,
             target,
             visible,
@@ -709,6 +719,15 @@ impl super::ClipApp {
         // the instruction field, not over a focused button or checkbox.
         crate::ui::widgets::take_command_enter(ctx).then_some(super::CustomKey::Submit)
     }
+}
+
+/// "OpenAI · gpt-5": what a progress window says a request runs on.
+pub(super) fn provider_model(cfg: &crate::config::Config) -> String {
+    format!(
+        "{} · {}",
+        translating::provider_display(&cfg.provider.kind),
+        cfg.provider.model
+    )
 }
 
 /// `(previous, now)` when `job` retries a held Problem whose routing

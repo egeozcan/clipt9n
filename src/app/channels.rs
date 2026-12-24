@@ -333,6 +333,7 @@ mod tests {
         let (_dir, mut app) = app_translating(AppState::TranslatingInline {
             gen: 3,
             action_label: "Replace".into(),
+            provider_model: String::new(),
             started_at: std::time::Instant::now(),
             target: crate::desktop_io::DesktopTarget::for_test(42, 1),
             visible: false,

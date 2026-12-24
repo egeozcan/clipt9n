@@ -267,7 +267,8 @@ with it.
   model, timeout)`, built on first use **in the worker** (`spawn_blocking`), because reading a keychain can block or
   prompt. Nothing else reads an extra key. The cache is emptied on Save, an entry after a 401.
 - **Missing key:** `ProblemCause::KeyMissing`, `No API key for api.openai.com yet` (today it reads as "rejected"). The
-  text is held; **Open settings** goes to that connection's key field in Settings › Actions; Retry then works.
+  text is held, also after a shortcut that replaces (nothing was sent yet; Retry then copies the result); **Open
+  settings** goes to that connection's key field in Settings › Actions; Retry then works.
 - **Retry** sends the text and the action as captured, over the connection the action has *now*. If the action was
   deleted, the captured connection is used only if it is still the main one or in the list, unchanged; otherwise the
   text stays held and the reason says why. The existing question "went to X; a retry sends it to Y" applies.
@@ -529,7 +530,8 @@ reads one key.
 - **Tests that change on purpose:** in `tests/kittest_settings.rs`, `clicking_a_tab_switches_the_visible_body` and
   `undo_never_recalls_a_discarded_sessions_text` open the page `Actions` and the first row before looking for the label
   field; `the_replace_card_states_where_the_selection_goes` expects the new sentence, still with the address. They check
-  the same things. Mechanical: new fields in `Job`, `Cli`, `ClipApp` literals.
+  the same things. Mechanical: new fields in `Job`, `Cli`, `ClipApp`, `AppState::TranslatingInline` literals, and the
+  arguments of `job_for_current_source`.
 
 ## 8. Rejected alternatives
 

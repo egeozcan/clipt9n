@@ -459,6 +459,15 @@ pub struct Unusable {
     pub why: String,
 }
 
+impl Unusable {
+    fn broken(raw: &toml::Value, why: &str) -> Self {
+        Self {
+            name: broken_name(raw),
+            why: lowercase_first(why),
+        }
+    }
+}
+
 impl std::fmt::Display for Unusable {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
@@ -616,20 +625,71 @@ impl Actions {
         })
     }
 
+    /// The action at `row` (0-based), ready to run; `None` past the end.
+    pub fn prepare_row(&self, row: usize, cfg: &Config) -> Option<Result<Prepared, Unusable>> {
+        Some(match self.rows.get(row)? {
+            Item::Ok(entry) => self.prepare_entry(entry, cfg),
+            Item::Broken { raw, why } => Err(Unusable::broken(raw, why)),
+        })
+    }
+
     /// Everything needed to run action `id` over `cfg`. An action that
     /// can't run is never redirected to the main connection.
     pub fn prepare(&self, id: &str, cfg: &Config) -> Result<Prepared, Unusable> {
-        let Some(entry) = self.entry(id) else {
-            let broken = self.rows.iter().find_map(|row| match row {
-                Item::Broken { raw, why } if raw_text(raw, "id") == Some(id) => {
-                    Some((broken_name(raw), lowercase_first(why)))
-                }
-                _ => None,
-            });
-            let (name, why) =
-                broken.unwrap_or_else(|| (id.to_string(), "it isn't in the list any more".into()));
-            return Err(Unusable { name, why });
-        };
+        if let Some(entry) = self.entry(id) {
+            return self.prepare_entry(entry, cfg);
+        }
+        let broken = self.rows.iter().find_map(|row| match row {
+            Item::Broken { raw, why } if raw_text(raw, "id") == Some(id) => {
+                Some(Unusable::broken(raw, why))
+            }
+            _ => None,
+        });
+        Err(broken.unwrap_or_else(|| Unusable {
+            name: id.to_string(),
+            why: "it isn't in the list any more".into(),
+        }))
+    }
+
+    /// The config a request made for action `id` over `captured` is sent
+    /// with when it is tried again: the action's connection now. If the
+    /// action was deleted, the captured connection, as long as it is still
+    /// the main one or in the list.
+    pub fn config_for_retry(
+        &self,
+        id: &str,
+        label: &str,
+        captured: &Config,
+        cfg: &Config,
+    ) -> Result<Arc<Config>, String> {
+        if self.rows.iter().any(|row| item_id(row) == Some(id)) {
+            return self
+                .prepare(id, cfg)
+                .map(|run| run.cfg)
+                .map_err(|e| e.to_string());
+        }
+        let (was, main) = (captured.connection_id(), cfg.connection_id());
+        let still_there = was == main
+            || (!uses_main_key(&was, &main)
+                && self
+                    .connections
+                    .iter()
+                    .filter_map(Item::ok)
+                    .any(|c| ConnectionId::new(c, &c.api_key.source) == was));
+        if !still_there {
+            return Err(format!(
+                "{label} was deleted, and its connection to {} isn't set up any more. You can \
+                 still copy the original text.",
+                origin_label(&captured.provider)
+            ));
+        }
+        let mut effective = cfg.clone();
+        effective.provider = captured.provider.clone();
+        effective.glossary.enabled &= captured.glossary.enabled;
+        Ok(Arc::new(effective))
+    }
+
+    fn prepare_entry(&self, entry: &Entry, cfg: &Config) -> Result<Prepared, Unusable> {
         let unusable = |why: String| Unusable {
             name: entry.display_name(cfg),
             why,
@@ -672,13 +732,7 @@ impl Actions {
                 return PickerRow {
                     id: raw_text(raw, "id").unwrap_or_default().to_string(),
                     translate: raw_text(raw, "does") == Some("translate"),
-                    blocked: Some(
-                        Unusable {
-                            name: name.clone(),
-                            why: lowercase_first(why),
-                        }
-                        .to_string(),
-                    ),
+                    blocked: Some(Unusable::broken(raw, why).to_string()),
                     name,
                     ..PickerRow::default()
                 };
@@ -692,7 +746,7 @@ impl Actions {
             (Does::Ask, ..) => "type instruction",
             _ => "",
         };
-        let prepared = self.prepare(&entry.id, cfg);
+        let prepared = self.prepare_entry(entry, cfg);
         PickerRow {
             id: entry.id.clone(),
             name: entry.display_name(cfg),
@@ -1998,6 +2052,62 @@ glossary = false
         assert!(one("provider = \"openai\"", broken)
             .prepare("x", &main_on("openai"))
             .is_err());
+    }
+
+    #[test]
+    fn a_retry_goes_where_the_action_goes_now() {
+        let connection = |base: &str| {
+            format!("[[connection]]\ntype = \"openai\"\nbase_url = \"{base}\"\nmodel = \"m\"\n")
+        };
+        const A: &str = "https://a.example.com/v1";
+        const B: &str = "https://b.example.com/v1";
+        let cfg = main_on("anthropic");
+        let captured = one("provider = \"openai\"", &connection(A))
+            .prepare("x", &cfg)
+            .unwrap()
+            .cfg;
+        let retry = |now: &Actions, cfg: &Config| {
+            now.config_for_retry("x", "X", &captured, cfg)
+                .map(|cfg| cfg.provider.base_url.clone())
+        };
+        let moved = one("provider = \"openai\"", &connection(B));
+        assert_eq!(retry(&moved, &cfg).unwrap(), B);
+        assert_eq!(
+            retry(&one("provider = \"openai\"", ""), &cfg).unwrap_err(),
+            "X can't run: OpenAI isn't set up. Open Settings, Actions."
+        );
+        // Deleted, with its connection still in the list, then without.
+        let mut deleted = one("provider = \"openai\"", &connection(A));
+        deleted.rows = Actions::standard().rows;
+        assert_eq!(retry(&deleted, &cfg).unwrap(), A);
+        let mut elsewhere = moved.clone();
+        elsewhere.rows = Actions::standard().rows;
+        for gone in [&elsewhere, &Actions::standard()] {
+            assert_eq!(
+                retry(gone, &cfg).unwrap_err(),
+                "X was deleted, and its connection to https://a.example.com isn't set up any \
+                 more. You can still copy the original text."
+            );
+        }
+        // Deleted, and it used the main connection.
+        let over_main = one("", "").prepare("x", &cfg).unwrap().cfg;
+        let standard = Actions::standard();
+        assert!(standard
+            .config_for_retry("x", "X", &over_main, &cfg)
+            .is_ok());
+        assert!(standard
+            .config_for_retry("x", "X", &over_main, &main_on("openai"))
+            .is_err());
+    }
+
+    #[test]
+    fn a_repeated_id_never_runs_the_first_one_in_its_place() {
+        let actions =
+            parse("[[action]]\nid = \"rewrite\"\n[[action]]\nid = \"rewrite\"\nname = \"Again\"\n");
+        let cfg = Config::default();
+        assert!(actions.prepare_row(0, &cfg).unwrap().is_ok());
+        assert!(actions.prepare_row(1, &cfg).unwrap().is_err());
+        assert!(actions.prepare_row(2, &cfg).is_none());
     }
 
     #[test]

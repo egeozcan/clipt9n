@@ -3,6 +3,8 @@
 //! prompt-window state machine. All UI is paint-only (`src/ui/prompt.rs`);
 //! input handling lives in the sub-modules.
 
+#[cfg(test)]
+mod action_tests;
 pub(crate) mod atomic;
 mod channels;
 #[cfg(test)]
@@ -14,6 +16,7 @@ mod held;
 mod history;
 mod keys;
 mod prompt;
+mod providers;
 mod pure;
 mod settings;
 mod setup;
@@ -103,6 +106,8 @@ enum AppState {
     TranslatingInline {
         gen: u64,
         action_label: String,
+        /// What it runs on, for the progress window ("OpenAI · gpt-5").
+        provider_model: String,
         started_at: std::time::Instant,
         target: DesktopTarget,
         visible: bool,
@@ -234,6 +239,12 @@ pub struct ClipApp {
     /// `ID_TRANSLATE` path gate on `AppState::Idle`. Translation
     /// dispatch sites `.as_ref().expect(...)` rely on this invariant.
     provider: Option<std::sync::Arc<dyn LlmProvider>>,
+
+    /// The picker's list and how each action runs. The Replace shortcut
+    /// doesn't read it (`standard_run`).
+    actions: crate::actions::Actions,
+    /// Providers of actions with a connection or model of their own.
+    providers: std::sync::Arc<providers::ProviderCache>,
 
     /// Compiled templates (built-in + user overrides). Swappable, so the
     /// template editor's Save and the tray's "Reload prompt templates"
@@ -540,6 +551,8 @@ impl ClipApp {
             state_path,
             state,
             provider: Some(provider),
+            actions: crate::actions::Actions::standard(),
+            providers: Default::default(),
             templates,
             job_abort: None,
             glossary,
@@ -673,24 +686,40 @@ impl ClipApp {
         self.desktop_io.read_clipboard_text().unwrap_or_default()
     }
 
-    /// Route a slot-pick to the correct intent. Pure logic (slot→action
-    /// mapping) lives in `pure::decide_intent`; this method handles the
-    /// state-machine transition and persistence side-effects.
-    fn dispatch(&mut self, ctx: &egui::Context, slot: u8) {
-        let Some(intent) = pure::decide_intent(slot, &self.cfg) else {
-            tracing::info!(slot, "invalid slot ignored");
-            return;
+    /// Run the action at `position` (1-based) of the list on the picker's
+    /// source. The mapping lives in `actions::Actions::prepare_row`; this
+    /// method handles the state-machine transition.
+    fn dispatch(&mut self, ctx: &egui::Context, position: u8) {
+        let run = usize::from(position)
+            .checked_sub(1)
+            .and_then(|row| self.actions.prepare_row(row, &self.cfg));
+        let run = match run {
+            Some(Ok(run)) => run,
+            Some(Err(unusable)) => {
+                tracing::info!(position, "the action can't run");
+                self.prompt_model.notice = Some(unusable.to_string());
+                return;
+            }
+            None => {
+                tracing::info!(position, "invalid slot ignored");
+                return;
+            }
         };
-        // `last_slot` is recorded in `start_translation`, i.e. only when a
-        // send is actually dispatched (B19): a size-confirm the user
-        // cancels must not become the next default.
-        match intent {
+        // What was used last is recorded in `start_translation`, i.e. only
+        // when a send is actually dispatched (B19): a size-confirm the
+        // user cancels must not become the next default.
+        match run.intent.clone() {
             pure::Intent::Translate {
                 action,
                 action_label,
                 overlay_label,
             } => {
-                self.dispatch_translate(ctx, slot, action, action_label, overlay_label);
+                let request = held::Request {
+                    action,
+                    action_label,
+                    overlay_label,
+                };
+                self.dispatch_translate(ctx, &run, request);
             }
             pure::Intent::EnterCustom => {
                 self.app_state = AppState::EnteringCustom {
@@ -698,16 +727,17 @@ impl ClipApp {
                         clipboard_text: self.prompt_model.clipboard_text.clone(),
                         instruction: String::new(),
                         focus_textarea_next_frame: true,
-                        // Checkbox value, or on when Shift was held on 8.
+                        // Checkbox value, or on when Shift was held.
                         review: std::mem::take(&mut self.pending_preview),
-                        destination: self.current_origin(),
+                        destination: held::origin_of(&run.cfg),
                         notice: None,
                         // A new entry: nothing from an earlier one is
                         // recalled, not even through Undo.
                         session: Default::default(),
+                        run: Some(Box::new(run)),
                     },
                 };
-                tracing::info!(slot, "entering custom prompt mode");
+                tracing::info!(position, "entering custom prompt mode");
             }
         }
     }
@@ -995,10 +1025,19 @@ impl ClipApp {
             AppState::TranslatingInline {
                 gen,
                 action_label,
+                provider_model,
                 started_at,
                 target,
                 visible,
-            } => self.update_translating_inline(ui, gen, action_label, started_at, target, visible),
+            } => self.update_translating_inline(
+                ui,
+                gen,
+                action_label,
+                provider_model,
+                started_at,
+                target,
+                visible,
+            ),
             AppState::Showing => self.update_showing(ui),
             AppState::EnteringCustom { model } => self.update_entering_custom(ui, model),
             AppState::ConfirmingSize {
