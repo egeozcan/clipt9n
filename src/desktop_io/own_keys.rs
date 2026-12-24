@@ -7,6 +7,8 @@
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use global_hotkey::hotkey::{Code, HotKey, Modifiers};
+
 /// How long after a keystroke its event may still come. On X11 it is only
 /// looked for every 50 ms. On Windows and macOS it waits until the thread
 /// that sent the keystroke gets back to its events; see [`count_from_the_end`].
@@ -86,11 +88,30 @@ pub(super) fn count_from_the_end<T>(work: impl FnOnce() -> T) -> T {
     OWN_KEYS.count_from_the_end(work)
 }
 
-/// Whether a shortcut that is reported now may come from a keystroke of
-/// clipt9n's own. To be asked when the event arrives, not when it is
-/// handled: the app may be busy in between.
-pub fn may_be_own_keystroke() -> bool {
-    OWN_KEYS.may_cause_an_event(Instant::now())
+/// Whether `shortcut` (its id), which is reported now, may come from a
+/// keystroke of clipt9n's own. To be asked when the event arrives, not when
+/// it is handled: the app may be busy in between.
+pub fn may_be_own_keystroke(shortcut: u32) -> bool {
+    is_on_our_keys(shortcut) && OWN_KEYS.may_cause_an_event(Instant::now())
+}
+
+/// Whether a shortcut is on one of the keys that clipt9n presses, with
+/// whatever modifiers: the user may press some at the last moment. All
+/// others are the user's, however soon they come.
+fn is_on_our_keys(shortcut: u32) -> bool {
+    const MODIFIERS: [Modifiers; 4] = [
+        Modifiers::SHIFT,
+        Modifiers::CONTROL,
+        Modifiers::ALT,
+        Modifiers::META,
+    ];
+    (0..1 << MODIFIERS.len()).any(|set| {
+        let chosen = (0..).zip(MODIFIERS).filter(|(bit, _)| set >> bit & 1 == 1);
+        let modifiers = chosen.fold(Modifiers::empty(), |all, (_, modifier)| all | modifier);
+        [Code::KeyC, Code::KeyV]
+            .into_iter()
+            .any(|key| HotKey::new(Some(modifiers), key).id() == shortcut)
+    })
 }
 
 #[cfg(test)]
@@ -134,6 +155,23 @@ mod tests {
         keys.set(Keys::Quiet);
         keys.count_from_the_end(|| ());
         assert!(!keys.may_cause_an_event(Instant::now()));
+    }
+
+    #[test]
+    fn only_shortcuts_on_the_copy_and_paste_keys_can_be_ours() {
+        let on = |modifiers, key| is_on_our_keys(HotKey::new(Some(modifiers), key).id());
+        for modifiers in [
+            Modifiers::CONTROL,
+            Modifiers::META,
+            Modifiers::CONTROL | Modifiers::ALT | Modifiers::SHIFT | Modifiers::META,
+            Modifiers::empty(),
+        ] {
+            assert!(on(modifiers, Code::KeyC), "{modifiers:?}");
+            assert!(on(modifiers, Code::KeyV), "{modifiers:?}");
+            for key in [Code::KeyE, Code::KeyX, Code::Digit1, Code::F12] {
+                assert!(!on(modifiers, key), "{modifiers:?} {key:?}");
+            }
+        }
     }
 
     #[test]

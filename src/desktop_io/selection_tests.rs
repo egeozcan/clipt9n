@@ -42,6 +42,8 @@ struct DeskState {
     /// How long the OS needs for that, on the clock of the paste.
     read_takes: Cell<Duration>,
     now: Cell<Instant>,
+    /// The keys that are held are stuck.
+    keys_stuck: Cell<bool>,
     gestures: Cell<Gestures>,
     /// What a copy puts on the clipboard; `None`: it does nothing.
     copied: RefCell<Option<(String, CopiedHtml)>>,
@@ -86,6 +88,7 @@ fn desk() -> Desk {
         read_patiently: RefCell::new(None),
         read_takes: Cell::new(Duration::ZERO),
         now: Cell::new(Instant::now()),
+        keys_stuck: Cell::new(false),
         gestures: Cell::new(Gestures::CopyAndPaste),
         copied: RefCell::new(Some((SOURCE.into(), CopiedHtml::None))),
         copy_takes: Cell::new(0),
@@ -296,6 +299,13 @@ impl Platform for Desk {
         true
     }
 
+    fn held_keys_are_stuck(&self) -> bool {
+        if self.keys_stuck.get() {
+            self.keys_held_for.set(0);
+        }
+        self.keys_stuck.get()
+    }
+
     fn copy_selection_to_clipboard(&self) -> Result<(), TranslateError> {
         self.note("ctrl+c");
         let copied = self.copied.borrow().clone();
@@ -443,11 +453,14 @@ fn keys_held_for_the_whole_wait_give_an_actionable_error_without_a_keystroke() {
     assert!(matches!(error, TranslateError::KeysHeld));
     assert_eq!(
         error.to_string(),
-        "the shortcut keys are still pressed; release them and try again"
+        "a key is still pressed; release all keys and try again"
     );
     assert_eq!(desk.count("ctrl+c"), 0);
     assert_eq!(*desk.clipboard.borrow(), "mine");
     assert_eq!(desk.revision.get(), 1, "the clipboard was not touched");
+
+    desk.keys_stuck.set(true);
+    assert!(desk.capture(CapturePurpose::Replace).is_ok());
 }
 
 #[test]
@@ -742,14 +755,14 @@ fn a_line_that_the_app_did_not_announce_may_be_that_of_the_caret() {
             nothing.clone(),
             SOURCE,
             CopiedHtml::None,
-            never(NoWrite::Unsafe),
+            never(NoWrite::NotAnnounced),
         ),
         // Selected earlier.
         (
             announced("Guten"),
             SOURCE,
             CopiedHtml::None,
-            never(NoWrite::Unsafe),
+            never(NoWrite::NotAnnounced),
         ),
         // No editor copies its line like this.
         (nothing.clone(), SOURCE, html, Recheck::Copy),
@@ -1006,7 +1019,7 @@ fn a_whole_line_copy_may_come_from_nothing_selected() {
     // Highlighted earlier: the same words, but not this line.
     assert_eq!(
         recheck("let a = 1;\n", Some(highlighted("let a = 1;"))),
-        never(NoWrite::Unsafe)
+        never(NoWrite::NotAnnounced)
     );
 }
 

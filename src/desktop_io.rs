@@ -430,6 +430,11 @@ impl DesktopClipboard for ArboardDesktopClipboard {
         match self.inner.get().html() {
             Ok(html) => CopiedHtml::Html(html),
             Err(arboard::Error::ContentNotAvailable) => CopiedHtml::None,
+            // Asked for what it hasn't offered, Qt says yes and then gives
+            // nothing.
+            Err(_) if crate::platform::current().clipboard_is_plain() == Some(true) => {
+                CopiedHtml::None
+            }
             Err(_) => CopiedHtml::Unreadable,
         }
     }
@@ -561,6 +566,11 @@ fn wait_for_keys(mut keys_released: impl FnMut() -> bool, mut sleep: impl FnMut(
     false
 }
 
+/// [`wait_for_keys`], unless they are stuck.
+fn keys_come_up<P: Platform + ?Sized>(platform: &P) -> bool {
+    wait_for_keys(|| platform.keys_released(), std::thread::sleep) || platform.held_keys_are_stuck()
+}
+
 /// Every keystroke goes through here, so that a shortcut it may set off is
 /// not taken for the user's.
 fn send_chord<P: Platform + ?Sized>(
@@ -626,7 +636,7 @@ pub(crate) fn capture_with<C: DesktopClipboard, P: Platform + ?Sized>(
     platform.ensure_selection_access()?;
     // The app that is judged below is the one that gets the keystroke: the
     // wait comes first, and the copy goes to nobody else.
-    let released = wait_for_keys(|| platform.keys_released(), std::thread::sleep);
+    let released = keys_come_up(platform);
     let from = platform.active_destination_identity();
     let read = match mode {
         SelectionMode::Auto => platform.read_selection(),
@@ -822,6 +832,10 @@ fn capture_by_copy<P: Platform + ?Sized>(
             }
             let recheck = match gestures {
                 Gestures::CopyOnly(why) => Recheck::Never(why),
+                // Selecting the text makes the app announce it.
+                _ if may_be_caret_line && hint != Hint::None => {
+                    Recheck::Never(NoWrite::NotAnnounced)
+                }
                 _ if may_be_caret_line => Recheck::Never(NoWrite::Unsafe),
                 _ => Recheck::Copy,
             };
@@ -909,7 +923,7 @@ fn compare_selection<C: DesktopClipboard, P: Platform + ?Sized>(
         return SelectionCheck::No(NoWrite::Unsafe);
     };
     let revision = platform.clipboard_revision();
-    if !wait_for_keys(|| platform.keys_released(), std::thread::sleep) {
+    if !keys_come_up(platform) {
         return SelectionCheck::Different;
     }
     match platform.active_destination_identity() {
@@ -1001,8 +1015,7 @@ pub(crate) fn write_selection_with<P: Platform + ?Sized>(
     else {
         return NativeWrite::NotWritten;
     };
-    if !wait_for_keys(|| platform.keys_released(), std::thread::sleep)
-        || platform.active_destination_identity().as_ref() != Some(identity)
+    if !keys_come_up(platform) || platform.active_destination_identity().as_ref() != Some(identity)
     {
         return NativeWrite::NotWritten;
     }
@@ -1142,7 +1155,7 @@ fn copy_selection<C: DesktopClipboard, P: Platform + ?Sized>(
     copy_delay: Duration,
     request: CopyRequest<'_>,
 ) -> Result<Copied, TranslateError> {
-    if !wait_for_keys(|| platform.keys_released(), std::thread::sleep) {
+    if !keys_come_up(platform) {
         return Err(TranslateError::KeysHeld);
     }
     if request.unchanged_since.is_some() && platform.clipboard_revision() != request.unchanged_since
