@@ -28,6 +28,13 @@ pub trait Secrets: Send + Sync {
     fn keychain_available(&self) -> bool;
 }
 
+/// The key in a text field, or `None` if there is none. A key pasted with its
+/// line break has a space at the end, which no provider accepts.
+pub fn entered_key(field: &str) -> Option<Zeroizing<String>> {
+    let key = field.trim();
+    (!key.is_empty()).then(|| Zeroizing::new(key.to_string()))
+}
+
 /// Reads an API key from a configured environment variable.
 pub struct EnvSecrets {
     env_var: String,
@@ -643,6 +650,17 @@ mod tests {
     use super::*;
 
     // Process-global env state — each test uses a unique var name.
+
+    #[test]
+    fn a_pasted_key_loses_the_space_around_it() {
+        let key = |field| entered_key(field).map(|key| key.to_string());
+        // A text field of one line makes a space of a line break.
+        for field in ["sk-abc", "sk-abc ", " sk-abc\n"] {
+            assert_eq!(key(field).as_deref(), Some("sk-abc"), "{field:?}");
+        }
+        assert_eq!(key(""), None);
+        assert_eq!(key("  "), None);
+    }
 
     #[test]
     fn env_returns_value_when_set() {

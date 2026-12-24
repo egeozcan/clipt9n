@@ -355,7 +355,6 @@ impl super::ClipApp {
 
         self.cfg = committed.config;
         self.provider = Some(new_provider);
-        self.connections_changed();
         if let Some(templates) = new_templates {
             self.templates = templates;
         }
@@ -429,15 +428,8 @@ fn verification_key(
     model: &SetupWizardModel,
 ) -> Result<zeroize::Zeroizing<String>, TranslateError> {
     match model.storage {
-        Storage::Keychain => {
-            if model.key.is_empty() {
-                Err(TranslateError::Config(
-                    "enter an API key before Verify".into(),
-                ))
-            } else {
-                Ok(model.key.clone())
-            }
-        }
+        Storage::Keychain => crate::secrets::entered_key(&model.key)
+            .ok_or_else(|| TranslateError::Config("enter an API key before Verify".into())),
         Storage::Env => {
             let var = model.env_var();
             std::env::var(&var)

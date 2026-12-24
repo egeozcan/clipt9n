@@ -6,8 +6,8 @@ Copy some text, press `Cmd+Option+T`, choose what you want, and clipt9n replaces
 
 You can also work from a selection in another app:
 
-- `Cmd+Option+Y` (`Ctrl+Alt+Y` on Windows and Linux) opens the picker with the selected text as the source. The result goes to your clipboard; pasting it is up to you.
-- `Cmd+Option+U` (`Super+Alt+U` on Windows and Linux) sends the selection straight to the standard action you last used in the picker and replaces it in place. Where clipt9n can't replace it safely, it copies the result and a notification says why. See [Selected Text](#selected-text).
+- `Cmd+Option+Y` (`Super+Alt+Y` on Windows and Linux) opens the picker with the selected text as the source. The result goes to your clipboard; pasting it is up to you.
+- `Cmd+Option+U` (`Super+Alt+U` on Windows and Linux) sends the selection straight to your last-used action and replaces it in place. Where clipt9n can't replace it safely, it copies the result and a notification says why. See [Selected Text](#selected-text).
 
 <p>
   <img src="docs/images/prompt.png" width="520" alt="clipt9n picker, dark theme">
@@ -20,7 +20,6 @@ You can also work from a selection in another app:
 - Fix grammar without changing the meaning.
 - Rewrite text for clarity.
 - Run a custom instruction, such as "make this more formal" or "summarize in one sentence".
-- Add your own actions: another language or style, or an instruction you use often, each with its own shortcut and provider if you like.
 - Keep terminology consistent with a local glossary.
 - Reopen previous results from encrypted local history.
 - Use the menu bar when you do not want to use the keyboard shortcut.
@@ -28,12 +27,12 @@ You can also work from a selection in another app:
 ## How It Works
 
 1. Copy text from any app.
-2. Press `Cmd+Option+T` (`Ctrl+Alt+T` on Windows and Linux).
+2. Press `Cmd+Option+T`.
 3. Pick one of the numbered actions: press its number, or move with the arrow keys and press Enter.
 4. The result is copied back to your clipboard.
 5. Paste it wherever you need it.
 
-clipt9n comes with eight actions, and you can [change the list](#your-own-actions). By default, `1`–`5` translate (English, Deutsch, Deutsch formal, Türkçe, Türkçe formal), `6` fixes grammar, `7` rewrites for clarity, and `8` opens an editor for a custom instruction. The picker also shows where your text will be sent (for example `Sends to api.anthropic.com`) before you choose.
+All eight actions are always visible. By default, slots `1`–`5` translate (English, Deutsch, Deutsch formal, Türkçe, Türkçe formal), slot `6` fixes grammar, slot `7` rewrites for clarity, and slot `8` opens an editor for a custom instruction. The picker also shows where your text will be sent (for example `Sends to api.anthropic.com`) before you choose.
 
 Tick **Review before copying**, or hold `Shift` while you pick, to see the result before it reaches your clipboard. The review window offers **Copy**, **Later** and **Discard**.
 
@@ -47,65 +46,9 @@ While clipt9n is working, it shows an in-progress view with a cancel button. Can
 
 When the request finishes, clipt9n shows a metadata-only completion notification and copies the result to your clipboard.
 
-## Your Own Actions
-
-**Settings › Actions** holds the list the picker shows, in its order. The first nine actions run with one digit.
-
-- **Add action** makes a translation into any language ("German, informal" works too), an instruction of your own, or one of five ready-made ones such as **Shorten** or **Reply politely**.
-- Move an action with its buttons or `Alt+↑/↓`, duplicate it or delete it. **Undo** brings deleted ones back until you save, and **Restore standard actions** adds the missing ones of the eight.
-- With more than nine actions the picker gets a search field: type a few letters and press Enter. A digit runs the match with that number. If you type before the window is ready, letters can get lost; Enter then only selects a row, the footer says **Enter again to run**, and the next Enter runs it.
-
-**Result.** Each action copies its result, opens it in Review, or replaces the selection. Replacing needs a shortcut, because only then is the selection still where it was; from the picker such an action copies.
-
-**Shortcut.** An action's own shortcut runs it on the selected text without the picker, right after you save. If the text is long, clipt9n asks first. If nothing is selected, nothing is sent: the clipboard is not used instead. Some editors copy the line of the cursor in that case. If a text may be such a line, the picker opens with it, labeled **Maybe nothing is selected**, and you decide; clipt9n [can't always tell](#selected-text), above all on Windows and with `--selection=copy`. Selections are read and replaced as described under [Selected Text](#selected-text). If another app already has the keys, Settings says so and the action still works in the picker.
-
-**Another provider or model.** An action can use another model, or another provider with a connection and a key of its own. The picker marks such actions with the address they send to. An action that can't reach its provider never falls back to your main one: it says what is missing. The `Cmd+Option+U` shortcut always uses your main provider and model.
-
-### The file
-
-Your list is in `actions.toml`, next to `config.toml`. clipt9n creates it when you change the list for the first time. You can also edit it by hand; it is read again the next time you open the picker or use a shortcut.
-
-```toml
-# The whole list, in order. A standard action that isn't here isn't in the picker.
-[[action]]
-id = "slot_2"             # language and code are in config.toml, [languages.slot_2]
-
-[[action]]
-id = "fix_grammar"        # also: rewrite, custom
-provider = "openai"
-model = "gpt-6-luna"
-
-[[action]]
-id = "kundenmail-de"
-name = "Kundenmail DE"
-does = "translate"        # translate, fix_grammar, rewrite, instruction or ask
-language = "German, friendly, formal address"
-code = "de"               # for the glossary and history
-output = "replace"        # copy, review or replace (not with ask)
-hotkey = { modifier = "cmd", option = true, shift = true, key = "K" }
-
-[[action]]
-id = "bullet-points"
-name = "Bullet points"
-does = "instruction"
-instruction = "Summarize the text in at most five bullet points, in its language."
-glossary = true           # add matching glossary terms
-
-[[connection]]            # for actions with provider = "openai"
-type = "openai"
-[connection.api_key]
-source = "keychain"       # keychain, file, or env with env_var
-```
-
-Keys are never in this file. An action with a mistake is switched off and keeps its place, so the digits of the others stay the same. If the whole file can't be read, clipt9n uses the last version that worked and says so in the picker.
-
-Saving in Settings rewrites the file. If that would drop comments, the old one is kept as `actions.toml.bak`; the same goes for `config.toml`.
-
-**Going back to 0.2.0** is safe: it ignores `actions.toml` and shows its eight actions with the languages in `config.toml`. Your list is there again after the next update.
-
 ## Selected Text
 
-The two selection shortcuts and those of your own actions work on macOS, on Windows, and on Linux in an X11 session.
+The two selection shortcuts work on macOS, on Windows, and on Linux in an X11 session.
 
 Where an app makes its text available, for example TextEdit or Notepad, clipt9n reads and replaces the selection without touching your clipboard. In browsers, Slack and most other apps, and in every app on Linux, it copies the selection and puts your clipboard back, including formatted text and web content. To replace the selection there it pastes the result, which then stays on your clipboard.
 
@@ -115,7 +58,7 @@ Undo in the app normally brings the old text back. **Copy last replaced text** i
 
 The most common cases in which clipt9n copies the result instead of replacing the selection:
 
-- in terminals (on Linux the picker opens instead, see [Install On Linux](#install-on-linux)), remote desktops and virtual machines
+- in terminals, remote desktops and virtual machines
 - on Windows and Linux, in editors with a built-in terminal, such as VS Code and the JetBrains editors
 - if the selection contains pictures or tables
 - if the selection is longer than 2,000 characters (`[ui] confirm_size_threshold`). clipt9n then asks before it sends anything.
@@ -125,7 +68,7 @@ Good to know:
 - The result is inserted as plain text. Bold words, links and lists inside the selection lose their formatting.
 - Password fields are not read.
 - If the clipboard holds something clipt9n can't put back, such as files or an entry from a password manager, clipt9n leaves it alone and tells you. In apps where the selection has to be copied, copy the text yourself then and press `Cmd+Option+T`.
-- Some editors (Obsidian, Overleaf, VS Code) copy the whole line when nothing is selected. On Windows, with `--selection=copy`, and in macOS apps that don't say what is selected, clipt9n can't tell, so the shortcut sends that line. In web editors a replacement is then inserted at the caret; one undo removes it. On Linux, `Super+Alt+U` sends such a line too, but only copies the result.
+- On Windows, some web editors (Obsidian, Overleaf) copy the whole line when nothing is selected, and clipt9n can't tell. The result is then inserted at the caret; one undo removes it.
 - On Windows, apps that run as administrator can't be read.
 - clipt9n doesn't recognize a terminal inside a web page, a remote desktop or a virtual machine. A copy there can interrupt the running command, so don't use the selection shortcuts in one, and don't switch to one while a replacement is running.
 
@@ -230,10 +173,6 @@ custom — are good defaults, but you can replace any of them if you want
 different rules, a different tone, or extra instructions for your own
 work.
 
-A template is the text around every action of its kind; an
-[action](#your-own-actions) says which language or which instruction. Your
-own instructions use the custom template.
-
 ### Editing in the app
 
 Choose **Edit prompt templates…** from the menu bar, or launch
@@ -272,7 +211,7 @@ variables:
 | `{{ glossary_block }}` | all | Matching glossary terms, or empty |
 | `{{ source_language }}` | all | Detected source language in English (`German`), or `unknown` for short or mixed text |
 | `{{ target_language }}` | translate | The language you picked |
-| `{{ user_instruction }}` | custom | What you typed after choosing **Custom…**, or the instruction of your own action |
+| `{{ user_instruction }}` | custom | What you typed in slot 8 |
 
 A file that is missing means "use the built-in", so you only need the
 templates you actually changed.
@@ -330,17 +269,17 @@ The tray icon appears on desktops that show StatusNotifierItem icons, such as
 KDE Plasma, Xfce and Cinnamon. GNOME needs the
 [AppIndicator extension](https://extensions.gnome.org/extension/615/appindicator-support/).
 Without a tray icon, `clipt9n --settings` opens Settings, and History has its
-own shortcut (`Ctrl+Alt+H`).
+own shortcut (`Super+Alt+H`).
 
 Reading and replacing selected text needs an X11 session. On Wayland, the
 selection shortcuts tell you so and leave your clipboard alone; translating the
 clipboard still works.
 
-In terminals clipt9n never presses `Ctrl+C`. There the selection shortcuts, those
-of your own actions too, open the picker with the text you highlighted last,
-labeled **Last highlighted text**, and nothing is sent before you pick an action.
-`Ctrl+Alt+Y` does the same in other apps while the clipboard holds something
-clipt9n can't put back, such as files or LibreOffice content.
+In terminals clipt9n never presses `Ctrl+C`. There both selection shortcuts open
+the picker with the text you highlighted last, labeled **Last highlighted
+text**, and nothing is sent before you pick an action. `Super+Alt+Y` does the
+same in other apps while the clipboard holds something clipt9n can't put back,
+such as files or LibreOffice content.
 
 A picture on the clipboard is put back as a picture. Of a copy from Chrome or
 Firefox, the text and its HTML are put back, but not the extra data the browser
@@ -349,10 +288,6 @@ adds; a list item or table cell copied in Firefox can lose its list or table.
 If your keyboard layouts are set only in `xorg.conf.d`, run `setxkbmap` with the
 same layouts at login. Otherwise reading or replacing a selection can switch you
 back to the first one.
-
-On Wayland the shortcuts of your own actions don't work either. Add one in your
-desktop's keyboard settings that runs `clipt9n --action <name>`; it works on the
-clipboard.
 
 ## Command Line Use
 
@@ -363,21 +298,18 @@ clipt9n --translate-to=de
 clipt9n --fix-grammar
 clipt9n --rewrite
 clipt9n --custom "make this more diplomatic"
-clipt9n --action "Kundenmail DE"
 ```
-
-`--action` runs one of [your actions](#your-own-actions) by name or id, with its own provider and key. The result is always copied. The other options always use your main provider, whatever is in your list.
 
 ## Configuration
 
 Pick **Settings…** from the menu bar to edit the configuration in a window:
-provider and model, the API key and where it is stored, your actions and
-their languages, all four hotkeys, and the prompt/glossary/history behavior.
+provider and model, the API key and where it is stored, the five language
+slots, all four hotkeys, and the prompt/glossary/history behavior.
 
 Saving applies immediately — the provider is rebuilt in place, so a new
 key or model takes effect on the next translation. Two changes need a
-relaunch and say so in the window: edits on the Hotkeys page (registered
-once at startup) and turning history on. Shortcuts of actions work at once. Turning history off stops recording at once.
+relaunch and say so in the window: hotkey edits (registered once at
+startup) and turning history on. Turning history off stops recording at once.
 
 **Appearance.** clipt9n follows your system's light or dark appearance by
 default; choose **Settings › Appearance › Theme** (`[ui] theme = "system" |
@@ -388,7 +320,7 @@ windows you can move, resize and close (macOS and Windows; on Linux they keep
 the borderless style with a Close button). Closing a window with unsaved
 changes asks first.
 
-If `config.toml`, `actions.toml`, the glossary or a template file is changed on disk while
+If `config.toml`, the glossary or a template file is changed on disk while
 its editor is open, clipt9n will not overwrite it silently: it shows the
 conflict and lets you reload, overwrite or copy your version.
 
@@ -513,4 +445,4 @@ To remove local data as well, delete the config folder:
 rm -rf "$HOME/Library/Application Support/clipboard-translator"
 ```
 
-This removes settings, your actions, glossary files, history, and locally stored keys.
+This removes settings, glossary files, history, and locally stored keys.

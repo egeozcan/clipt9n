@@ -109,29 +109,17 @@ pub enum CapturePurpose {
     Picker,
     /// It is sent at once and replaced.
     Replace,
-    /// The shortcut of an action. Unless the text may be the line of a
-    /// caret, it is sent at once.
-    Action { replaces: bool },
-}
-
-impl CapturePurpose {
-    fn replaces(self) -> bool {
-        matches!(self, Self::Replace | Self::Action { replaces: true })
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SelectionSnapshot {
     pub selected_text: String,
-    /// The HTML that came with the copy of a text that is to be replaced.
+    /// The HTML that came with a copy for [`CapturePurpose::Replace`].
     pub html: Option<String>,
     pub target: DesktopTarget,
     /// The last highlighted text (X11's `PRIMARY`), not known to be
     /// selected now. The user must see it before it goes anywhere.
     pub last_highlighted: bool,
-    /// This may be the line of the caret, which some editors copy when
-    /// nothing is selected. Never set for [`CapturePurpose::Picker`].
-    pub maybe_unselected: bool,
 }
 
 /// Whether the captured text is still what a replacement would hit.
@@ -594,31 +582,6 @@ fn keys_come_up<P: Platform + ?Sized>(platform: &P) -> bool {
     wait_for_keys(|| platform.keys_released(), std::thread::sleep) || platform.held_keys_are_stuck()
 }
 
-/// [`keys_come_up`] for reading the selection, and the destination then. It
-/// waits three times as long: whoever still holds the shortcut is still
-/// waiting for it. But by then the user may have gone somewhere else, where
-/// nobody asked for anything, so the destination must be that of the
-/// shortcut.
-fn destination_after_shortcut<P: Platform + ?Sized>(
-    platform: &P,
-) -> Result<(bool, Option<DestinationIdentity>), TranslateError> {
-    if platform.keys_released() {
-        return Ok((true, platform.active_destination_identity()));
-    }
-    let at_shortcut = platform.active_destination_identity();
-    let wait = || wait_for_keys(|| platform.keys_released(), std::thread::sleep);
-    if wait() {
-        return Ok((true, platform.active_destination_identity()));
-    }
-    let released = wait() || wait() || platform.held_keys_are_stuck();
-    let now = platform.active_destination_identity();
-    if now != at_shortcut {
-        tracing::info!("another window has the focus since the shortcut");
-        return Err(TranslateError::NoSelectedText);
-    }
-    Ok((released, now))
-}
-
 /// Every keystroke goes through here, so that a shortcut it may set off is
 /// not taken for the user's.
 fn send_chord<P: Platform + ?Sized>(
@@ -684,7 +647,8 @@ pub(crate) fn capture_with<C: DesktopClipboard, P: Platform + ?Sized>(
     platform.ensure_selection_access()?;
     // The app that is judged below is the one that gets the keystroke: the
     // wait comes first, and the copy goes to nobody else.
-    let (released, from) = destination_after_shortcut(platform)?;
+    let released = keys_come_up(platform);
+    let from = platform.active_destination_identity();
     let read = match mode {
         SelectionMode::Auto => platform.read_selection(),
         SelectionMode::Copy => SelectionRead::Unavailable,
@@ -748,7 +712,9 @@ fn capture_live<P: Platform + ?Sized>(
     from: Option<DestinationIdentity>,
     live: NativeSelection,
 ) -> Captured {
-    if live.may_be_cut && (!purpose.replaces() || platform.gestures() != Gestures::CopyAndPaste) {
+    if live.may_be_cut
+        && (purpose == CapturePurpose::Picker || platform.gestures() != Gestures::CopyAndPaste)
+    {
         return capture_by_copy(copy, platform, purpose, Hint::None);
     }
     if live.text.trim().is_empty() && !live.may_be_cut {
@@ -765,10 +731,9 @@ fn capture_live<P: Platform + ?Sized>(
             html,
             target,
             last_highlighted: false,
-            maybe_unselected: false,
         })
     };
-    if !purpose.replaces() {
+    if purpose == CapturePurpose::Picker {
         // Nothing will be written, so nothing has to be found again.
         let recheck = Recheck::Never(NoWrite::Unsafe);
         return ("native", snapshot(live.text, None, None, recheck));
@@ -851,7 +816,6 @@ fn capture_by_copy<P: Platform + ?Sized>(
                 has_paragraphs: false,
             },
             last_highlighted: true,
-            maybe_unselected: false,
         })
     };
     let gestures = platform.gestures();
@@ -865,32 +829,29 @@ fn capture_by_copy<P: Platform + ?Sized>(
         Hint::Highlighted(text) => Some(text.as_str()),
         _ => None,
     };
-    let sent_unseen = purpose != CapturePurpose::Picker;
-    // Whether HTML comes with it also tells a selection from a caret's line.
-    let with_html = purpose.replaces() || (sent_unseen && hint != Hint::None);
-    let copied = match (copy(with_html, expected), hint) {
+    let copied = match (copy(purpose == CapturePurpose::Replace, expected), hint) {
         (Err(TranslateError::ClipboardNotPlain), Hint::Highlighted(text))
-            if !purpose.replaces() =>
+            if purpose == CapturePurpose::Picker =>
         {
             return ("highlighted", use_highlighted(text));
         }
         (Err(error), _) => return ("copy", Err(error)),
         (Ok(copied), hint) => {
-            let may_be_caret_line =
-                sent_unseen && hint.allows_caret_line(&copied.text, &copied.html);
-            if may_be_caret_line && hint == Hint::Empty && purpose == CapturePurpose::Replace {
+            let may_be_caret_line = purpose == CapturePurpose::Replace
+                && hint.allows_caret_line(&copied.text, &copied.html);
+            if may_be_caret_line && hint == Hint::Empty {
                 return ("copy", Err(TranslateError::AppReportsNoSelection));
             }
-            let maybe_unselected = may_be_caret_line && hint != Hint::None;
             let recheck = match gestures {
                 Gestures::CopyOnly(why) => Recheck::Never(why),
                 // Selecting the text makes the app announce it.
-                _ if maybe_unselected => Recheck::Never(NoWrite::NotAnnounced),
+                _ if may_be_caret_line && hint != Hint::None => {
+                    Recheck::Never(NoWrite::NotAnnounced)
+                }
                 _ if may_be_caret_line => Recheck::Never(NoWrite::Unsafe),
                 _ => Recheck::Copy,
             };
             let (html, recheck) = without_objects(&copied.text, copied.html, recheck);
-            let html = html.filter(|_| purpose.replaces());
             SelectionSnapshot {
                 selected_text: copied.text,
                 target: DesktopTarget {
@@ -900,7 +861,6 @@ fn capture_by_copy<P: Platform + ?Sized>(
                 },
                 html,
                 last_highlighted: false,
-                maybe_unselected,
             }
         }
     };
@@ -1188,7 +1148,6 @@ pub(crate) fn capture_selection_with<C: DesktopClipboard, P: Platform + ?Sized>(
             has_paragraphs: false,
         },
         last_highlighted: false,
-        maybe_unselected: false,
     })
 }
 
@@ -1503,7 +1462,7 @@ fn finish_attributed_capture<C: DesktopClipboard, P: Platform + ?Sized>(
 /// held. The selection was checked a moment ago, so nothing is waited for
 /// but the clipboard: an app that can't open it drops the paste without a
 /// word.
-pub(crate) fn paste_if_target_current_with<P: Platform + ?Sized>(
+fn paste_if_target_current_with<P: Platform + ?Sized>(
     platform: &P,
     target: &DesktopTarget,
     written: Option<i64>,

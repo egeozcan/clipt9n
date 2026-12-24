@@ -315,12 +315,6 @@ pub trait Platform {
         true
     }
 
-    /// How long the system's event that is being handled has waited for this
-    /// thread. Zero where that isn't known.
-    fn event_waited(&self) -> std::time::Duration {
-        std::time::Duration::ZERO
-    }
-
     /// Look at the keys now: one that is up isn't stuck. Called between the
     /// waits for them, because a key that is down in two waits and wasn't
     /// seen to come up in between counts as stuck.
@@ -526,16 +520,9 @@ pub trait Platform {
     /// it picks the display there (monitor rectangles don't overlap) and
     /// converts its physical work area with the *window's* scale, not the
     /// display's (`monitors::work_area_containing`).
-    /// `None` where the system names none (Linux); callers then take the
-    /// whole display. macOS reports one global point space for every screen.
+    /// `None` where unsupported (Linux); callers then leave placement
+    /// unchanged. macOS reports one global point space for every screen.
     fn work_area_at(&self, _point: egui::Pos2, _window_scale: f32) -> Option<egui::Rect> {
-        None
-    }
-
-    /// The part of the desktop that panels leave free, in physical pixels
-    /// (`[left, top, right, bottom]`): one for all displays together, as X11
-    /// window managers name it. `None` elsewhere.
-    fn desktop_work_area(&self) -> Option<[i32; 4]> {
         None
     }
 
@@ -589,7 +576,8 @@ pub use linux::LinuxPlatform as ActivePlatform;
 #[cfg(target_os = "linux")]
 mod x11;
 
-pub(crate) mod monitors;
+#[cfg(any(target_os = "windows", test))]
+mod monitors;
 #[cfg(any(target_os = "windows", test))]
 mod windows;
 #[cfg(target_os = "windows")]
@@ -850,6 +838,15 @@ pub fn install_sighup_reload(
     _tx: crossbeam_channel::Sender<()>,
     _wake: impl Fn() + Send + 'static,
 ) {
+}
+
+/// The clipboard that clipt9n's own text fields use. Without a feature of
+/// eframe it is one that no other app knows of.
+#[cfg(test)]
+#[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
+fn text_field_clipboard() -> egui_winit::clipboard::Clipboard {
+    // SAFETY: there is no display handle that would have to stay valid.
+    unsafe { egui_winit::clipboard::Clipboard::new(None) }
 }
 
 #[cfg(test)]
