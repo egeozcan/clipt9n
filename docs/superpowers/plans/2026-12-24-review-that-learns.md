@@ -128,7 +128,7 @@ Copy and Enter work only while everything in the body fits (`copy_enabled`, `ui/
   tools row, memory line. A notice (`Couldn't change the text: …`) becomes one line, with the whole text under the pointer
   and for screen readers, if Copy would go off otherwise. The buttons that send are there only together with the address,
   which can move to the Source row; without room for either, `S` and `F` do nothing. What remains is today's layout,
-  where the Source row can go, too; then the tools get its place if they fit. It is shown with the text instead of Changes, as
+  where the Source row can go, too. Where only the tools or the closed Source row fit, the tools get the place. It is shown with the text instead of Changes, as
   nothing could switch back. By font widths the tools row fits one line at 520 pt, also with `Your edits  B` (about 480 of
   488 pt), but only with borderless buttons and the letters as plain text, not key caps. Narrower, it wraps; its measured height counts.
 
