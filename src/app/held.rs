@@ -72,9 +72,6 @@ pub(super) struct Job {
     pub(super) cfg: Arc<Config>,
     /// Whether sending makes this the last used action.
     pub(super) remember: bool,
-    /// It was to replace the selection: said when it is asked about, since
-    /// the result is copied then.
-    pub(super) replaces: bool,
 }
 
 /// What a job sends, and what the windows call it.
@@ -119,7 +116,6 @@ impl Job {
             cfg: Arc::clone(&run.cfg),
             // An action that asks is never a repeatable default.
             remember: !matches!(run.intent, Intent::EnterCustom),
-            replaces: false,
         }
     }
 
@@ -144,6 +140,8 @@ pub(super) enum ProblemCause {
     RateLimited,
     /// Network, timeout, 5xx.
     Unreachable,
+    /// The provider took the request and stayed silent.
+    NoReply { seconds: u64 },
     /// Anything else (template, internal, …). `message` is display-safe
     /// for the in-app Problem view; `category` is the fixed, content-free
     /// text used for anything that leaves the window (OS notifications).
@@ -163,6 +161,7 @@ impl ProblemCause {
             }
             TranslateError::Provider { status, .. } if *status >= 500 => Self::Unreachable,
             TranslateError::Network(_) | TranslateError::Timeout => Self::Unreachable,
+            TranslateError::NoReply { seconds } => Self::NoReply { seconds: *seconds },
             other => Self::Other {
                 message: other.to_string(),
                 category: other.category(),
@@ -181,6 +180,10 @@ impl ProblemCause {
             Self::NotFound => "Model or endpoint not found".into(),
             Self::RateLimited => "Rate limited or out of credits".into(),
             Self::Unreachable => format!("Couldn't reach {origin}"),
+            Self::NoReply { seconds } => format!(
+                "{} sent nothing for {seconds} s. If this model needs longer, raise Timeout in Settings.",
+                origin.trim_start_matches("https://")
+            ),
             Self::Other { message, .. } => format!("The request failed: {message}"),
         }
     }
@@ -194,6 +197,7 @@ impl ProblemCause {
             Self::NotFound => "the model or endpoint was not found".into(),
             Self::RateLimited => "rate limited or out of credits".into(),
             Self::Unreachable => "the provider couldn't be reached".into(),
+            Self::NoReply { seconds } => format!("the provider sent nothing for {seconds} s"),
             Self::Other { category, .. } => category.clone(),
         }
     }
@@ -205,6 +209,7 @@ impl ProblemCause {
             Self::KeyMissing => "No API key",
             Self::NotFound => "Model not found",
             Self::RateLimited => "Rate limited",
+            Self::NoReply { .. } => "No reply",
             Self::Unreachable | Self::Other { .. } => "Request failed",
         }
     }
@@ -212,7 +217,9 @@ impl ProblemCause {
     pub(super) fn primary(&self) -> ProblemPrimary {
         match self {
             Self::KeyRejected | Self::KeyMissing | Self::NotFound => ProblemPrimary::OpenSettings,
-            Self::RateLimited | Self::Unreachable | Self::Other { .. } => ProblemPrimary::Retry,
+            Self::RateLimited | Self::Unreachable | Self::NoReply { .. } | Self::Other { .. } => {
+                ProblemPrimary::Retry
+            }
         }
     }
 
@@ -932,13 +939,12 @@ impl super::ClipApp {
         };
         match self.desktop_io.write_clipboard(text) {
             Ok(()) => {
-                let job = &item.job;
                 let notified = if matches!(item.kind, HeldKind::Original) {
-                    crate::notify::original_copied(&job.action_label)
+                    crate::notify::original_copied(&item.job.action_label)
                 } else {
                     // History only after a successful copy.
-                    self.schedule_history_insert(job, text);
-                    crate::notify::result_copied(&job.action, &job.action_label, text)
+                    self.schedule_history_insert(&item.job, text);
+                    crate::notify::translation_copied(&item.job.action_label, text)
                 };
                 if let Err(e) = notified {
                     tracing::warn!(error = %e, "notification failed");
@@ -1027,7 +1033,7 @@ impl super::ClipApp {
                 self.later(ctx);
             }
             ProblemOutcome::Discard => {
-                tracing::info!("problem discarded");
+                tracing::info!(action = %item.job.action_label, "problem discarded");
                 self.dismiss_to_idle(ctx);
             }
             ProblemOutcome::Retry if item.can_retry() => self.retry(ctx, item),
@@ -1074,8 +1080,6 @@ impl super::ClipApp {
         }
         let mut job = item.job.clone();
         job.held_id = Some(item.id);
-        // Another copy of the app may have saved another address.
-        self.refresh_actions();
         match self.retry_config(&item.job) {
             Ok(cfg) => job.route_over(cfg),
             Err(why) => {
@@ -1265,5 +1269,23 @@ mod tests {
             ProblemPrimary::OpenSettings
         );
         assert_eq!(ProblemCause::Unreachable.primary(), ProblemPrimary::Retry);
+    }
+
+    /// The provider can be reached, so "couldn't reach" would send the
+    /// user looking in the wrong place.
+    #[test]
+    fn silence_is_its_own_cause() {
+        let cause = ProblemCause::from_error(&TranslateError::NoReply { seconds: 30 });
+        assert_eq!(
+            cause.describe("https://api.openai.com"),
+            "api.openai.com sent nothing for 30 s. If this model needs longer, raise Timeout in Settings."
+        );
+        assert_eq!(
+            cause.notification_category(),
+            "the provider sent nothing for 30 s"
+        );
+        assert_eq!(cause.status(), "No reply");
+        assert_eq!(cause.primary(), ProblemPrimary::Retry);
+        assert!(!cause.needs_settings());
     }
 }

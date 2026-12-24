@@ -286,19 +286,6 @@ fn after_rollback(error: TranslateError, rollback: Result<(), TranslateError>) -
     }
 }
 
-/// What goes wrong in this test when an action's key is stored.
-#[cfg(test)]
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) enum Fault {
-    Refuse,
-    Die,
-}
-
-#[cfg(test)]
-thread_local! {
-    pub(crate) static FAULT: std::cell::Cell<Option<Fault>> = const { std::cell::Cell::new(None) };
-}
-
 /// The key changes one save makes for the connections of actions
 /// (`actions::credential_place`), so that they can be taken back when a
 /// file can't be written.
@@ -336,13 +323,7 @@ impl ActionKeys {
             provider: connection.clone(),
             ..Config::default()
         };
-        #[cfg(test)]
-        if FAULT.get() == Some(Fault::Refuse) {
-            return Err(TranslateError::Internal("refused".into()));
-        }
         let rollback = self.store.store(&mut candidate, Credential::Store(key))?;
-        #[cfg(test)]
-        assert_ne!(FAULT.get(), Some(Fault::Die), "killed after storing a key");
         self.done.push(rollback);
         *connection = candidate.provider;
         Ok(())

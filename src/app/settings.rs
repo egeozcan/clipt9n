@@ -321,22 +321,8 @@ impl super::ClipApp {
             model.baseline = disk;
             model.overwrite_config = true;
         }
-        let shortcuts = model.actions.list_changed() || model.cfg.hotkey != model.original.hotkey;
         match self.apply_settings(&mut model) {
-            Ok(()) => {
-                let refused = self.action_hotkeys.refused().first();
-                match refused.filter(|_| shortcuts).map(|(id, _)| id.clone()) {
-                    None => self.dismiss_settings_to_idle(ctx),
-                    // Everything is saved, but the shortcut that was just
-                    // chosen doesn't work: said while it can be changed.
-                    Some(id) => {
-                        let mut model = Box::new(self.build_settings_model());
-                        model.tab = crate::ui::settings::SettingsTab::Actions;
-                        model.actions.open_refused(&id);
-                        self.app_state = super::AppState::Settings { model };
-                    }
-                }
-            }
+            Ok(()) => self.dismiss_settings_to_idle(ctx),
             Err(TranslateError::FileConflict(path))
                 if path == self.actions_path().display().to_string() =>
             {
@@ -369,12 +355,7 @@ impl super::ClipApp {
     fn apply_settings(&mut self, model: &mut SettingsModel) -> Result<(), TranslateError> {
         if !model.actions.dirty() {
             let prepared = self.prepare_config(model)?;
-            let hotkeys = self.cfg.hotkey.clone();
-            self.commit_config(model, prepared)?;
-            if self.cfg.hotkey != hotkeys {
-                self.sync_action_hotkeys();
-            }
-            return Ok(());
+            return self.commit_config(model, prepared);
         }
         let mut list = self.checked_actions(model)?;
         let mut config = None;
@@ -389,11 +370,33 @@ impl super::ClipApp {
             }
             config = Some(self.prepare_config(model)?);
         }
-        let saved = self.save_actions(model, &mut list)?;
-        if let Some(prepared) = config {
-            if let Err(e) = self.commit_config(model, prepared) {
-                return Err(with_undo(e, saved.undo()));
-            }
+        let keys = self.store_action_keys(model, &mut list)?;
+        // Storing a key can change where it is kept.
+        let changed = model.actions.list_changed() || list != *model.actions.list();
+        let written = (|| {
+            let saved_over = if changed {
+                Some(list.save(&self.config_dir()?, &model.actions.baseline)?.1)
+            } else {
+                None
+            };
+            let Some(prepared) = config else {
+                return Ok(());
+            };
+            self.commit_config(model, prepared)
+                .map_err(|e| match saved_over {
+                    Some(saved_over) => with_undo(e, saved_over.undo()),
+                    None => e,
+                })
+        })();
+        if let Err(e) = written {
+            return Err(match e {
+                // Named by its path: `save_settings` shows the banner.
+                TranslateError::FileConflict(path) => match keys.undo() {
+                    Ok(()) => TranslateError::FileConflict(path),
+                    undone => with_undo(TranslateError::FileConflict(path), undone),
+                },
+                e => with_undo(e, keys.undo()),
+            });
         }
         self.publish_actions(model);
         Ok(())

@@ -8,11 +8,9 @@ use std::sync::{mpsc, Arc, Mutex, RwLock};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use global_hotkey::{GlobalHotKeyEvent, HotKeyState};
 
 use super::AppState;
 use crate::desktop_io::SelectionCheck;
-use crate::hotkeys::HotkeyEvent;
 use crate::platform::{Gestures, NativeWrite, SelectionRead};
 
 struct NoopProvider;
@@ -78,11 +76,6 @@ pub(super) struct FakeDesktop {
     /// The clipboard *before* the copy holds delayed-rendered text: the
     /// first read of it renders it and advances the revision once.
     pub(super) initial_delayed_render: bool,
-    /// How often the app pressed the copy keys.
-    pub(super) captures: usize,
-    /// The shortcut the system sees when the app next presses its copy or
-    /// paste keys, while the user still holds modifiers.
-    pub(super) fires: Option<(crossbeam_channel::Sender<HotkeyEvent>, u32)>,
     /// What the OS says is selected.
     pub(super) native: SelectionRead,
     pub(super) gestures: Gestures,
@@ -122,8 +115,6 @@ impl Default for FakeDesktop {
             torn_read: false,
             delayed_render: false,
             initial_delayed_render: false,
-            captures: 0,
-            fires: None,
             native: SelectionRead::Unavailable,
             gestures: Gestures::CopyAndPaste,
             native_write: NativeWrite::NotWritten,
@@ -141,20 +132,6 @@ impl FakeDesktop {
     pub(super) fn external_copy(&mut self, text: &str) {
         self.text = Some(text.to_string());
         self.revision = self.revision.map(|r| r + 1);
-    }
-
-    /// The app pressed keys itself. What that sets off is reported to the
-    /// handler in `main.rs`, which passes on only what the user pressed.
-    fn own_keys(&mut self) {
-        if let Some((system, id)) = self.fires.take() {
-            if crate::desktop_io::may_be_own_keystroke(id) {
-                return;
-            }
-            for state in [HotKeyState::Pressed, HotKeyState::Released] {
-                let event = GlobalHotKeyEvent { id, state };
-                system.send(HotkeyEvent::now(event)).unwrap();
-            }
-        }
     }
 
     /// A late copy by the copied-from app lands now.
@@ -235,8 +212,6 @@ impl crate::platform::Platform for FakeCapture {
 
     fn copy_selection_to_clipboard(&self) -> Result<(), crate::error::TranslateError> {
         let mut d = self.0.lock().unwrap();
-        d.captures += 1;
-        d.own_keys();
         if d.late_selection {
             d.pending_selection = d.selection.clone();
         } else if let Some(selection) = d.selection.clone() {
@@ -253,13 +228,6 @@ impl crate::platform::Platform for FakeCapture {
                 }
             }
         }
-        Ok(())
-    }
-
-    fn paste_from_clipboard(&self) -> Result<(), crate::error::TranslateError> {
-        let mut d = self.0.lock().unwrap();
-        d.pastes += 1;
-        d.own_keys();
         Ok(())
     }
 
@@ -414,15 +382,10 @@ impl crate::desktop_io::DesktopIo for FakeDesktopIo {
         use crate::desktop_io::PasteDisposition::{Confirmed, NotAccepted, Pasted};
         let mut d = self.0.lock().unwrap();
         d.calls.push("paste");
-        let disposition = d.disposition;
-        drop(d);
-        if matches!(disposition, Pasted | Confirmed | NotAccepted) {
-            // Sent as in production.
-            let platform = FakeCapture(Arc::clone(&self.0));
-            let here = crate::desktop_io::DesktopTarget::for_test(41, 7);
-            crate::desktop_io::paste_if_target_current_with(&platform, &here)?;
+        if matches!(d.disposition, Pasted | Confirmed | NotAccepted) {
+            d.pastes += 1;
         }
-        Ok(disposition)
+        Ok(d.disposition)
     }
 }
 
@@ -467,7 +430,6 @@ pub(super) fn test_app(glossary_path: PathBuf) -> super::ClipApp {
         glossary_malformed: std::sync::atomic::AtomicBool::new(true),
         runtime,
         hotkey_rx,
-        hotkey_backlog: Default::default(),
         result_tx,
         result_rx,
         // Never the real clipboard in tests.
@@ -476,7 +438,6 @@ pub(super) fn test_app(glossary_path: PathBuf) -> super::ClipApp {
         history: None,
         history_disabled: Arc::new(std::sync::atomic::AtomicBool::new(true)),
         startup_hotkeys: crate::config::HotkeyConfig::default(),
-        action_hotkeys: Default::default(),
         history_warned: std::sync::atomic::AtomicBool::new(false),
         secrets: Box::new(crate::secrets::EnvSecrets::new("CLIPT9N_TEST_KEY")),
         tray: None,
@@ -499,6 +460,7 @@ pub(super) fn test_app(glossary_path: PathBuf) -> super::ClipApp {
         dispatch_gen: 0,
         last_translation_at: None,
         size_confirm_seq: 0,
+        replace_confirm: None,
         reduced_motion: false,
         pending_preview: false,
         previous_app_pid: None,
@@ -507,9 +469,6 @@ pub(super) fn test_app(glossary_path: PathBuf) -> super::ClipApp {
         last_sent_visible: None,
         last_sent_on_top: Some(true),
         last_sent_size: None,
-        displays: Vec::new(),
-        desktop_work_area: None,
-        settling: None,
         last_chrome: None,
         frame_insets: None,
         fullscreen_exit_at: None,

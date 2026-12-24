@@ -130,10 +130,6 @@ pub enum Does {
     Ask,
 }
 
-/// First character of the id of a new action until it is saved: such an id
-/// is never shown.
-pub const PROVISIONAL: char = '+';
-
 /// Where the result goes.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -170,30 +166,22 @@ impl ActionHotkey {
 
     /// Why this combination can't be used as an action's shortcut.
     pub fn problem(&self) -> Option<String> {
-        if self.key.is_empty() {
-            return Some("The shortcut needs a letter, A–Z.".into());
-        }
         if !crate::config::hotkey_key_is_supported(&self.key) {
             return Some(format!(
                 "The shortcut key \"{}\" is not a single letter A–Z.",
                 self.key
             ));
         }
-        // One modifier and a letter belong to the app that has the focus.
-        match crate::config::Modifier::parse(&self.modifier) {
-            None => Some(format!(
+        if crate::config::Modifier::parse(&self.modifier).is_none() {
+            return Some(format!(
                 "The shortcut modifier \"{}\" is not one of cmd, ctrl, alt or super.",
                 self.modifier
-            )),
-            Some(crate::config::Modifier::Alt) if !self.shift => {
-                Some("The shortcut needs Shift as well.".into())
-            }
-            Some(_) if !self.option && !self.shift => {
-                let option = crate::config::option_key_name();
-                Some(format!("The shortcut needs {option} or Shift as well."))
-            }
-            Some(_) => None,
+            ));
         }
+        if !self.option && !self.shift {
+            return Some("The shortcut needs Option (Alt) or Shift as well.".into());
+        }
+        None
     }
 
     /// The keys this registers as on this system.
@@ -285,7 +273,6 @@ impl Entry {
             Does::FixGrammar => "Fix grammar".into(),
             Does::Rewrite => "Rewrite".into(),
             Does::Ask => "Custom…".into(),
-            Does::Instruction if self.id.starts_with(PROVISIONAL) => "New action".into(),
             Does::Instruction => self.id.clone(),
         }
     }
@@ -320,22 +307,6 @@ impl Entry {
     /// The shortcut, if it is one that can be registered.
     pub fn usable_hotkey(&self) -> Option<&ActionHotkey> {
         self.hotkey.as_ref().filter(|h| h.problem().is_none())
-    }
-
-    /// The usable shortcut, for comparing it with others.
-    pub fn binding(&self, cfg: &Config) -> Option<crate::config::NamedBinding> {
-        let hotkey = self.usable_hotkey()?;
-        Some(crate::config::NamedBinding {
-            name: self.display_name(cfg),
-            display: hotkey.display(),
-            native: hotkey.native(),
-        })
-    }
-
-    /// Set or remove the shortcut, also one in the file that can't be read.
-    pub fn set_hotkey(&mut self, hotkey: Option<ActionHotkey>) {
-        self.extra.remove("hotkey");
-        self.hotkey = hotkey;
     }
 
     /// The same action as one of the user's own, without an id and without
@@ -402,30 +373,9 @@ impl Entry {
         }
     }
 
-    /// Whether its result can replace the selection. The window that asks
-    /// for an instruction takes the focus from it.
-    pub fn can_replace(&self) -> bool {
-        self.kind() != Does::Ask
-    }
-
-    /// Where the result goes, whatever the file says.
-    pub fn result(&self) -> Output {
-        match self.output {
-            Output::Replace if !self.can_replace() => Output::Copy,
-            output => output,
-        }
-    }
-
     /// What the file says that has no effect on this action.
     pub fn notes(&self) -> Vec<String> {
         let mut notes = Vec::new();
-        if self.result() != self.output {
-            notes.push(
-                "Its result is copied. Only an action with a saved instruction can replace the \
-                 selection."
-                    .into(),
-            );
-        }
         let unread_hotkey = self.extra.contains_key("hotkey");
         let unknown: Vec<&str> = self
             .extra
@@ -595,21 +545,14 @@ fn address(provider: &ProviderConfig) -> String {
 /// variable can be shared, unless the main account or key file was given
 /// the name of an action's ([`credential_place`]).
 pub fn uses_main_key(entry: &ConnectionId, main: &ConnectionId) -> bool {
-    uses_main_key_on(entry, main, cfg!(target_os = "windows"))
-}
-
-/// Windows doesn't tell `Openai_Key` from `OPENAI_KEY`.
-fn uses_main_key_on(entry: &ConnectionId, main: &ConnectionId, windows: bool) -> bool {
     // "prompt" is read from the variable too.
     let place = |c: &ConnectionId| match c.storage.as_str() {
         "prompt" => "env".to_string(),
         storage => storage.to_string(),
     };
-    let same_credential = entry.credential == main.credential
-        || (windows
-            && place(entry) == "env"
-            && entry.credential.eq_ignore_ascii_case(&main.credential));
-    place(entry) == place(main) && same_credential && entry.base_url != main.base_url
+    place(entry) == place(main)
+        && entry.credential == main.credential
+        && entry.base_url != main.base_url
 }
 
 /// What to do about [`uses_main_key`].
@@ -779,75 +722,6 @@ impl Actions {
         }))
     }
 
-    /// The action a user calls `called`, by name or id, as the command line
-    /// runs it. The error says what to type instead.
-    pub fn prepare_called(&self, called: &str, cfg: &Config) -> Result<Prepared, String> {
-        let found = self.rows_called(called, cfg);
-        let name = |row: usize| self.name_of(row, cfg);
-        let row = match found.as_slice() {
-            [row] => *row,
-            [] => {
-                let names: Vec<_> = (0..self.rows.len()).map(name).collect();
-                return Err(format!(
-                    "No action \"{called}\". Available: {}",
-                    names.join(", ")
-                ));
-            }
-            _ => {
-                let count = match found.len() {
-                    2 => "Two".to_string(),
-                    n => n.to_string(),
-                };
-                // An id that is another action's name leads to that one.
-                let mut only_ids = true;
-                let spelled = found.iter().map(|row| match item_id(&self.rows[*row]) {
-                    Some(id) if self.rows_called(id, cfg) == [*row] => id.to_string(),
-                    _ => {
-                        only_ids = false;
-                        name(*row)
-                    }
-                });
-                let spelled = spelled.collect::<Vec<_>>().join(", ");
-                let what = if only_ids { "Use the id" } else { "Use one of" };
-                return Err(format!(
-                    "{count} actions are called \"{called}\". {what}: {spelled}"
-                ));
-            }
-        };
-        let run = self.prepare_row(row, cfg).expect("a row of this list");
-        run.map_err(|unusable| unusable.to_string())
-    }
-
-    fn name_of(&self, row: usize, cfg: &Config) -> String {
-        match &self.rows[row] {
-            Item::Ok(entry) => entry.display_name(cfg),
-            Item::Broken { raw, .. } => broken_name(raw, cfg),
-        }
-    }
-
-    /// The rows a user may mean by `called`. Exactly as written, one name
-    /// settles it: an id nobody sees may be an earlier name of another
-    /// action. Then an id does, and only then the spelling doesn't matter.
-    fn rows_called(&self, called: &str, cfg: &Config) -> Vec<usize> {
-        let called = called.trim();
-        let all = || 0..self.rows.len();
-        let id = |row: &usize| item_id(&self.rows[*row]);
-        let named: Vec<_> = all()
-            .filter(|row| self.name_of(*row, cfg) == called)
-            .collect();
-        if named.len() == 1 {
-            return named;
-        }
-        if let Some(row) = all().find(|row| id(row) == Some(called)) {
-            return vec![row];
-        }
-        let folded = called.to_lowercase();
-        let is_called = |text: &str| text.to_lowercase() == folded;
-        all()
-            .filter(|row| is_called(&self.name_of(*row, cfg)) || id(row).is_some_and(is_called))
-            .collect()
-    }
-
     /// The config a request made for action `id` over `captured` is sent
     /// with when it is tried again: the action's connection now. If the
     /// action was deleted, the captured connection, as long as it is still
@@ -906,7 +780,7 @@ impl Actions {
             } else {
                 given(&entry.name).map(String::from)
             },
-            output: entry.result(),
+            output: entry.output,
             cfg: Arc::new(effective),
         })
     }
@@ -950,7 +824,7 @@ impl Actions {
             tag: tag.to_string(),
             translate: kind == Does::Translate,
             asks: kind == Does::Ask,
-            review: entry.result() == Output::Review,
+            review: entry.output == Output::Review,
             destination: prepared
                 .as_ref()
                 .ok()
@@ -1102,24 +976,9 @@ pub struct Loaded {
 pub fn file_path(dir: &Path) -> PathBuf {
     let path = dir.join(FILE);
     match std::fs::symlink_metadata(&path) {
-        Ok(meta) if meta.file_type().is_symlink() => {
-            std::fs::canonicalize(&path).unwrap_or_else(|_| link_target(path))
-        }
+        Ok(meta) if meta.file_type().is_symlink() => std::fs::canonicalize(&path).unwrap_or(path),
         _ => path,
     }
-}
-
-/// Where a link leads whose file isn't there (yet).
-fn link_target(mut path: PathBuf) -> PathBuf {
-    // As many as Linux follows; a circle ends there too.
-    for _ in 0..40 {
-        let Ok(target) = std::fs::read_link(&path) else {
-            break;
-        };
-        // An absolute target replaces the folder.
-        path = path.parent().unwrap_or(Path::new("")).join(target);
-    }
-    path
 }
 
 /// Cheap identity of the file on disk (size and time), to notice a hand
@@ -1162,17 +1021,6 @@ impl Actions {
             }
             Err(why) => Self::fallback(dir, cfg, baseline, why),
         }
-    }
-
-    /// Read the list as the file has it now, and write nothing. No file is
-    /// the standard list; one that can't be used is an error.
-    pub fn read(dir: &Path, cfg: &Config) -> Result<Self, String> {
-        let parsed = match std::fs::read(file_path(dir)) {
-            Ok(bytes) => Self::parse_bytes(&bytes, dir, cfg),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Self::standard()),
-            Err(e) => Err(e.to_string()),
-        };
-        parsed.map_err(|why| format!("{FILE} has an error: {why}"))
     }
 
     fn fallback(dir: &Path, cfg: &Config, baseline: FileBaseline, why: String) -> Loaded {
@@ -1254,7 +1102,7 @@ impl Actions {
     /// be used again.
     pub fn remove_connection(&mut self, index: usize, dir: &Path, cfg: &Config) {
         let removed = self.connections.remove(index);
-        let Some((kind, _)) = key_home(&removed) else {
+        let Some((kind, _)) = item_address(&removed) else {
             return;
         };
         let raw: Vec<toml::Value> = self
@@ -1466,7 +1314,7 @@ fn parse_entry(raw: &toml::Value) -> Result<Entry, String> {
     };
     for (key, known) in KNOWN_VALUES {
         if let Some(value) = raw_text(raw, key).filter(|v| !known.contains(v)) {
-            return Err(format!("\"{key}\" can't be \"{value}\" in this version."));
+            return Err(format!("\"{value}\" isn't known as \"{key}\"."));
         }
     }
     let mut table = table.clone();
@@ -1478,12 +1326,6 @@ fn parse_entry(raw: &toml::Value) -> Result<Entry, String> {
     let mut entry: Entry = table
         .try_into()
         .map_err(|e: toml::de::Error| sentence(e.message()))?;
-    // Reading them into an entry turns dates into text.
-    for (key, value) in &mut entry.extra {
-        if let Some(raw) = raw.get(key) {
-            *value = raw.clone();
-        }
-    }
     if readable.is_none() {
         if let Some(value) = hotkey {
             entry.extra.insert("hotkey".into(), value);
@@ -1630,17 +1472,15 @@ fn connection_value(connection: &ProviderConfig) -> toml::Value {
 /// The provider types whose stored key must be deleted before `new` is
 /// saved over `old`. A key belongs to one address: it stays when the
 /// entries of that type don't change, or when all of them, old and new,
-/// have the same address and the same storage. While the storage is
-/// another one, nobody keeps track of the address a stored key is for. It
-/// goes with the last entry of its type.
+/// have the same address. It goes with the last entry of its type.
 pub fn stale_keys(old: &Actions, new: &Actions) -> Vec<String> {
     fn of_kind<'a>(
         actions: &'a Actions,
         kind: &'a str,
-    ) -> impl Iterator<Item = (&'a Item<ProviderConfig>, KeyHome)> {
+    ) -> impl Iterator<Item = (&'a Item<ProviderConfig>, String)> {
         actions.connections.iter().filter_map(move |item| {
-            let (own, home) = key_home(item)?;
-            (own == kind).then_some((item, home))
+            let (own, address) = item_address(item)?;
+            (own == kind).then_some((item, address))
         })
     }
     let mut kinds: Vec<String> = Vec::new();
@@ -1648,33 +1488,29 @@ pub fn stale_keys(old: &Actions, new: &Actions) -> Vec<String> {
     let left = old
         .connections
         .iter()
-        .filter_map(key_home)
+        .filter_map(item_address)
         .filter(|(kind, _)| gone(kind));
-    for (kind, home) in new.connections.iter().filter_map(key_home).chain(left) {
+    for (kind, address) in new.connections.iter().filter_map(item_address).chain(left) {
         if crate::llm::profiles::provider_profile(&kind).is_err() {
             continue;
         }
         let unchanged = of_kind(old, &kind)
             .map(|(item, _)| item)
             .eq(of_kind(new, &kind).map(|(item, _)| item));
-        let same_home = !gone(&kind)
+        let same_address = !gone(&kind)
             && of_kind(old, &kind).next().is_some()
             && of_kind(old, &kind)
                 .chain(of_kind(new, &kind))
-                .all(|(_, other)| other == home);
-        if !unchanged && !same_home && !kinds.contains(&kind) {
+                .all(|(_, a)| a == address);
+        if !unchanged && !same_address && !kinds.contains(&kind) {
             kinds.push(kind);
         }
     }
     kinds
 }
 
-/// What a stored key was saved for: an address and a storage.
-type KeyHome = (String, String);
-
-/// Provider type of a connection, also of a broken one, and what its key
-/// is for.
-fn key_home(item: &Item<ProviderConfig>) -> Option<(String, KeyHome)> {
+/// Provider type and address of a connection, also of a broken one.
+fn item_address(item: &Item<ProviderConfig>) -> Option<(String, String)> {
     let provider = match item {
         Item::Ok(connection) => connection.clone(),
         Item::Broken { raw, .. } => {
@@ -1682,19 +1518,14 @@ fn key_home(item: &Item<ProviderConfig>) -> Option<(String, KeyHome)> {
             let default = crate::llm::profiles::provider_profile(&kind)
                 .map(|p| p.default_base_url)
                 .unwrap_or_default();
-            let mut provider = ProviderConfig {
+            ProviderConfig {
                 base_url: raw_text(raw, "base_url").unwrap_or(default).to_string(),
                 kind,
                 ..ProviderConfig::default()
-            };
-            if let Some(source) = raw.get("api_key").and_then(|key| raw_text(key, "source")) {
-                provider.api_key.source = source.to_string();
             }
-            provider
         }
     };
-    let home = (address(&provider), provider.api_key.source.clone());
-    Some((provider.kind, home))
+    Some((provider.kind.clone(), address(&provider)))
 }
 
 // ===================================================================
@@ -1837,21 +1668,9 @@ fn rank(row: &PickerRow, query: &str) -> Option<u8> {
 // The instruction's cost
 // ===================================================================
 
-/// Rough size of a text in quarter tokens: Latin letters weigh one, other
-/// alphabets two, Chinese, Japanese and Korean characters four.
-fn weight(text: &str) -> usize {
-    text.chars()
-        .map(|c| match u32::from(c) {
-            0..=0x36f => 1,
-            0x370..=0x2e7f => 2,
-            _ => 4,
-        })
-        .sum()
-}
-
 /// About how many tokens an instruction adds to every request.
 pub fn instruction_tokens(instruction: &str) -> usize {
-    weight(instruction.trim()).div_ceil(4)
+    crate::split::weight(instruction.trim()).div_ceil(4)
 }
 
 /// Instructions offered under **Add action**.
@@ -2033,10 +1852,7 @@ id = "x"
         }
         assert!(!text.contains("/config"), "no path is written:\n{text}");
         assert!(!text.contains("openai-actions"), "no account:\n{text}");
-        assert_eq!(
-            why(&first, 2),
-            "\"does\" can't be \"summarize\" in this version."
-        );
+        assert_eq!(why(&first, 2), "\"summarize\" isn't known as \"does\".");
         assert!(matches!(
             &first.connections[1],
             Item::Broken { why, .. } if why.contains("HTTPS")
@@ -2049,42 +1865,6 @@ id = "x"
                 "Not used here: name. The language in config.toml counts."
             ]
         );
-    }
-
-    #[test]
-    fn values_of_a_later_version_are_written_back_as_they_were() {
-        let text = "[[action]]\nid = \"slot_1\"\nsince = 2026-01-01\n\
-                    at = [07:32:00, {on = 1979-05-27T07:32:00Z}]\nweight = 2.5\n";
-        let written = parse(text).to_toml().unwrap();
-        let raw = |text: &str| text.parse::<toml::Table>().unwrap();
-        assert_eq!(raw(&written), raw(text), "{written}");
-    }
-
-    /// `mail` was renamed, and its first name given to another action.
-    #[test]
-    fn a_name_as_it_is_written_wins_over_an_old_id() {
-        let own = |id: &str, name: &str| {
-            format!(
-                "[[action]]\nid = \"{id}\"\nname = \"{name}\"\ndoes = \"instruction\"\n\
-                 instruction = \"x\"\n"
-            )
-        };
-        let cfg = Config::default();
-        let list = parse(&(own("mail", "Old") + &own("mail-2", "mail")));
-        let id = |called: &str| list.prepare_called(called, &cfg).map(|run| run.id);
-        assert_eq!(id("mail").unwrap(), "mail-2");
-        assert_eq!(id("old").unwrap(), "mail");
-        assert_eq!(id("mail-2").unwrap(), "mail-2");
-        assert_eq!(
-            id("MAIL").unwrap_err(),
-            "Two actions are called \"MAIL\". Use one of: Old, mail-2"
-        );
-        // Equal names: each has its id.
-        let list = parse(&(own("mail", "Mail") + &own("mail-2", "Mail")));
-        let id = |called: &str| list.prepare_called(called, &cfg).map(|run| run.id);
-        assert!(id("Mail").is_err());
-        assert_eq!(id("mail").unwrap(), "mail");
-        assert_eq!(id("mail-2").unwrap(), "mail-2");
     }
 
     #[test]
@@ -2105,9 +1885,7 @@ id = "x"
         }
         assert_eq!(
             rows[3].blocked.as_deref(),
-            Some(
-                "A4 can't run: \"does\" can't be \"fly\" in this version. Open Settings, Actions."
-            )
+            Some("A4 can't run: \"fly\" isn't known as \"does\". Open Settings, Actions.")
         );
     }
 
@@ -2141,7 +1919,7 @@ id = "x"
             ),
             (
                 "id = \"a\"\ndoes = \"ask\"\noutput = \"append\"".into(),
-                "\"output\" can't be \"append\" in this version.",
+                "\"append\" isn't known as \"output\".",
             ),
         ] {
             assert_eq!(why(&parse(&format!("[[action]]\n{entry}")), 0), reason);
@@ -2149,30 +1927,6 @@ id = "x"
         let twice = parse("[[action]]\nid = \"rewrite\"\n[[action]]\nid = \"rewrite\"\n");
         assert!(twice.rows[0].ok().is_some(), "the first one works");
         assert_eq!(why(&twice, 1), "The id \"rewrite\" is used twice.");
-    }
-
-    #[test]
-    fn an_action_that_asks_copies_instead_of_replacing() {
-        let cfg = Config::default();
-        for toml in [
-            "[[action]]\nid = \"custom\"\noutput = \"replace\"\n",
-            "[[action]]\nid = \"mine\"\nname = \"Mine\"\ndoes = \"ask\"\noutput = \"replace\"\n",
-        ] {
-            let actions = parse(toml);
-            let entry = actions.rows[0].ok().unwrap();
-            assert_eq!(
-                entry.notes(),
-                [
-                    "Its result is copied. Only an action with a saved instruction can replace \
-                      the selection."
-                ]
-            );
-            let prepared = actions.prepare(&entry.id, &cfg).unwrap();
-            assert_eq!(prepared.output, Output::Copy);
-            assert!(actions.to_toml().unwrap().contains("\"replace\""), "kept");
-        }
-        let actions = parse("[[action]]\nid = \"rewrite\"\noutput = \"replace\"\n");
-        assert_eq!(actions.rows[0].ok().unwrap().result(), Output::Replace);
     }
 
     #[test]
@@ -2186,10 +1940,6 @@ id = "x"
         );
         assert!(actions.to_toml().unwrap().contains("cmd+k"), "kept");
 
-        let mut entry = entry.clone();
-        entry.set_hotkey(None);
-        assert!(entry.extra.is_empty(), "nothing is left of it");
-
         let key = |modifier: &str, option, shift, key: &str| ActionHotkey {
             modifier: modifier.into(),
             option,
@@ -2202,9 +1952,6 @@ id = "x"
             key("cmd", false, false, "K"),
             key("cmd", true, true, "F5"),
             key("hyper", true, true, "K"),
-            // Option is Alt, so this is one modifier.
-            key("alt", true, false, "K"),
-            key("cmd", true, true, ""),
         ] {
             assert!(bad.problem().is_some(), "{bad:?}");
         }
@@ -2579,12 +2326,6 @@ glossary = false
             &id("env", "OTHER", "https://b.example.com"),
             &main
         ));
-        let small = id("env", "key", "https://b.example.com");
-        assert!(uses_main_key_on(&small, &main, true), "one variable there");
-        assert!(!uses_main_key_on(&small, &main, false));
-        let account = |name: &str, at: &str| id("keychain", name, at);
-        let (a, b) = (account("s/A", "https://a.x"), account("s/a", "https://b.x"));
-        assert!(!uses_main_key_on(&a, &b, true));
     }
 
     // --- which keys a save deletes ---
@@ -2613,12 +2354,6 @@ glossary = false
         assert!(!deleted(&[A, A], &[A]), "one of two equal ones removed");
         assert!(deleted(&[A, B], &[A]), "it may belong to either");
         assert!(!deleted(&[A, B], &[A, B]), "nothing changed here");
-
-        // Another storage and back: it may be of an earlier address.
-        let mut variable = openai_at(&[A]);
-        variable.connections[0].ok_mut().unwrap().api_key.source = "env".into();
-        assert_eq!(stale_keys(&openai_at(&[A]), &variable), ["openai"]);
-        assert_eq!(stale_keys(&variable, &openai_at(&[A])), ["openai"]);
 
         // Another model keeps the key; so does a broken entry left alone.
         let mut other_model = openai_at(&[A]);
@@ -2775,37 +2510,6 @@ glossary = false
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
     }
 
-    /// The link is there before its file, for example in a new checkout of
-    /// someone's settings.
-    #[test]
-    fn a_save_through_a_link_keeps_the_link() {
-        use crate::platform::create_file_symlink_for_test as link;
-        for exists in [true, false] {
-            let dir = tempfile::tempdir().unwrap();
-            let away = tempfile::tempdir().unwrap();
-            let real = away.path().join("mine.toml");
-            link(Path::new("second.toml"), &dir.path().join(FILE)).unwrap();
-            link(&real, &dir.path().join("second.toml")).unwrap();
-            if exists {
-                std::fs::write(&real, ONE).unwrap();
-            }
-            let loaded = Actions::load(dir.path(), &Config::default());
-            let list = Actions::standard();
-            list.save(dir.path(), &loaded.baseline).unwrap();
-            let meta = std::fs::symlink_metadata(dir.path().join(FILE)).unwrap();
-            assert!(meta.file_type().is_symlink(), "exists: {exists}");
-            assert_eq!(
-                std::fs::read_to_string(&real).unwrap(),
-                list.to_toml().unwrap()
-            );
-        }
-        // A circle ends, and is refused.
-        let dir = tempfile::tempdir().unwrap();
-        link(Path::new(FILE), &dir.path().join(FILE)).unwrap();
-        let loaded = Actions::load(dir.path(), &Config::default());
-        assert!(matches!(loaded.problem, Some(Problem::Unreadable { .. })));
-    }
-
     #[test]
     fn a_save_refuses_a_file_changed_meanwhile() {
         let dir = tempfile::tempdir().unwrap();
@@ -2895,28 +2599,5 @@ glossary = false
         assert_eq!(instruction_tokens(""), 0);
         assert_eq!(instruction_tokens("要約してください"), 8);
         assert!(instruction_tokens("Сократи текст") > instruction_tokens("Shorten text"));
-    }
-
-    /// The example in the README is what people start from.
-    #[test]
-    fn the_example_in_the_readme_works() {
-        // A checkout on Windows has CRLF.
-        let readme = include_str!("../README.md").replace("\r\n", "\n");
-        let section = readme.split("## Your Own Actions").nth(1).unwrap();
-        let example = section.split("```toml\n").nth(1).unwrap();
-        let example = example.split("```").next().unwrap();
-        let cfg = Config::default();
-        let list = Actions::parse(example, Path::new("/x"), &cfg).unwrap();
-        assert!(list.extra.is_empty());
-        assert_eq!(list.rows.len(), 4);
-        for (row, item) in list.rows.iter().enumerate() {
-            let entry = item.ok().expect("a valid entry");
-            assert!(entry.extra.is_empty(), "{}", entry.id);
-            assert!(entry.notes().is_empty(), "{:?}", entry.notes());
-            list.prepare_row(row, &cfg).unwrap().unwrap();
-        }
-        let mail = list.entry("kundenmail-de").unwrap();
-        assert_eq!(mail.output, Output::Replace);
-        assert!(mail.usable_hotkey().is_some());
     }
 }
