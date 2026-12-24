@@ -292,13 +292,23 @@ pub(crate) fn is_terminal(app: &str) -> bool {
     lower.contains("terminal") || lower.ends_with("term") || is_listed(app, TERMINALS)
 }
 
+/// How the bundle ids of other terminals start: iTerm2, Panic's Prompt,
+/// Termius, Warp.
+const MAC_TERMINALS: &[&str] = &[
+    "com.googlecode.iterm2",
+    "com.panic.prompt",
+    "com.termius",
+    "dev.warp.",
+];
+
 /// A macOS app by its bundle id, or by its name if it runs without a
 /// bundle. Pasting there would type the result into the shell.
 pub(crate) fn is_mac_terminal(bundle_id: Option<&str>, name: Option<&str>) -> bool {
     let Some(id) = bundle_id else {
         return name.is_some_and(is_terminal);
     };
-    is_terminal(id) || id.starts_with("com.googlecode.iterm2") || id.starts_with("dev.warp.")
+    let lower = id.to_ascii_lowercase();
+    is_terminal(id) || MAC_TERMINALS.iter().any(|start| lower.starts_with(start))
 }
 
 pub(crate) fn is_editor_with_terminal(app: &str) -> bool {
@@ -337,6 +347,11 @@ mod tests {
             "dev.warp.Warp-Stable",
             "co.zeit.hyper",
             "org.tabby",
+            "com.termius-dmg.mac",
+            "com.termius.mac",
+            "com.vandyke.SecureCRT",
+            "com.panic.prompt.3",
+            "com.panic.Prompt",
         ] {
             assert!(is_mac_terminal(Some(id), None), "{id}");
         }
@@ -348,6 +363,7 @@ mod tests {
             "com.tinyspeck.slackmacgap",
             "com.microsoft.VSCode",
             "com.microsoft.Word",
+            "com.panic.Nova",
         ] {
             // The name can be anything if there is an id.
             assert!(!is_mac_terminal(Some(id), Some("kitty")), "{id}");
