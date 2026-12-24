@@ -153,25 +153,26 @@ const QUOTE_PAIRS: &[(char, char)] = &[
     ('\u{201E}', '\u{201C}'),
 ];
 
+/// Every mark a text can start or end with when the quotes are its own.
+const QUOTE_MARKS: &str = "\"“”„«»‹›'‘’「」『』《》";
+
+/// Remove quotes the model put around the whole reply. They are the
+/// text's own if the source starts or ends with a quotation mark of any
+/// kind (the model may write another one), or if the same mark also occurs
+/// inside: a text that begins and ends with speech isn't one quotation.
 fn strip_wrapping_quotes_if_safe(text: &str, source: &str) -> String {
-    let chars: Vec<char> = text.chars().collect();
-    if chars.len() < 2 {
+    let source = source.trim();
+    let mut inner = text.chars();
+    let (Some(first), Some(last)) = (inner.next(), inner.next_back()) else {
+        return text.to_string();
+    };
+    let inner = inner.as_str();
+    let quoted_source = source.starts_with(|c| QUOTE_MARKS.contains(c))
+        || source.ends_with(|c| QUOTE_MARKS.contains(c));
+    if !QUOTE_PAIRS.contains(&(first, last)) || quoted_source || inner.contains([first, last]) {
         return text.to_string();
     }
-    let first = chars[0];
-    let last = chars[chars.len() - 1];
-
-    if !QUOTE_PAIRS.iter().any(|(o, c)| first == *o && last == *c) {
-        return text.to_string();
-    }
-
-    if let Some(src_first) = source.trim().chars().next() {
-        if src_first == first {
-            return text.to_string();
-        }
-    }
-
-    chars[1..chars.len() - 1].iter().collect()
+    inner.trim().to_string()
 }
 
 fn strip_preamble(text: &str) -> std::borrow::Cow<'_, str> {
@@ -279,6 +280,52 @@ mod tests {
             post_process("\u{201C}Hallo\u{201D}", "\u{201C}Hello\u{201D}"),
             "\u{201C}Hallo\u{201D}"
         );
+    }
+
+    #[test]
+    fn a_text_that_begins_and_ends_with_speech_keeps_every_quote() {
+        let speech = "\"Ich komme\", sagte sie. \"Auf Wiedersehen.\"";
+        for source in [
+            "“I will come,” she said. “Goodbye.”",
+            "„Ik kom,” zei ze. „Tot ziens.”",
+            "«Je viens», dit-elle. «Au revoir.»",
+            "'I will come,' she said. 'Goodbye.'",
+            "「行くよ」と彼女は言った。「さようなら」",
+            // The source has no mark at all: the reply's are still speech.
+            "She said she would come and said goodbye.",
+        ] {
+            assert_eq!(post_process(speech, source), speech, "{source}");
+        }
+    }
+
+    #[test]
+    fn a_quoted_source_keeps_its_quotes_whatever_mark_the_model_writes() {
+        for source in [
+            "„Ich komme.“",
+            "“Ich komme.”",
+            "«Ich komme.»",
+            "'Ich komme.'",
+            "「行きます。」",
+            // Only the end is quoted.
+            "Sie sagte: „Ich komme.“",
+        ] {
+            assert_eq!(
+                post_process("\"I will come.\"", source),
+                "\"I will come.\"",
+                "{source}"
+            );
+        }
+        assert_eq!(
+            post_process("\"I will come.\"", "Ich komme."),
+            "I will come."
+        );
+    }
+
+    #[test]
+    fn a_reply_of_quotes_only_does_not_panic() {
+        assert_eq!(post_process("\"", "x"), "\"");
+        assert_eq!(post_process("\"\"", "x"), "");
+        assert_eq!(post_process("", "x"), "");
     }
 
     #[test]
