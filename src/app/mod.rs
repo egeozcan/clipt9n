@@ -15,6 +15,7 @@ mod action_shortcut_tests;
 mod action_tests;
 pub(crate) mod atomic;
 mod channels;
+mod draft;
 #[cfg(test)]
 mod flow_tests;
 mod glossary;
@@ -26,10 +27,19 @@ mod keys;
 mod late_focus;
 #[cfg(test)]
 mod long_text_tests;
+mod memory;
+#[cfg(test)]
+mod memory_tests;
 mod prompt;
 mod providers;
 mod pure;
+mod recheck;
+#[cfg(test)]
+mod refine_tests;
 mod replace;
+mod review;
+#[cfg(test)]
+mod review_tests;
 mod screen;
 #[cfg(test)]
 mod screen_tests;
@@ -40,6 +50,7 @@ mod templates;
 mod test_support;
 mod translation;
 mod tray;
+mod typing;
 mod window;
 
 use std::path::PathBuf;
@@ -103,8 +114,9 @@ enum AppState {
         /// How many parts will be sent, and how many the text has, if it is
         /// cut into several.
         parts: Option<(usize, usize)>,
-        /// Set when the send retries a held Problem: Cancel / blur put the
-        /// Problem back into held work.
+        /// Set when the send retries a held Problem (Cancel / blur put it
+        /// back into held work) or changes a result (Cancel goes back to
+        /// Review, blur holds it).
         retry_of: Option<Box<held::HeldWork>>,
     },
     /// Translation in flight. `visible` is false after a blur hid the
@@ -114,7 +126,8 @@ enum AppState {
         job: held::Job,
         started_at: std::time::Instant,
         visible: bool,
-        /// The held Problem this job retries; restored on Cancel.
+        /// The held Problem this job retries, or the result whose text it
+        /// changes; restored on Cancel.
         retry_of: Option<Box<held::HeldWork>>,
     },
     /// Background translation for inline replacement. Runs hidden; a
@@ -169,6 +182,11 @@ enum AppState {
     ShowingHistory {
         model: crate::ui::history::HistoryModel,
     },
+    /// The Translation memory window is open. What it shows is the app's;
+    /// the model holds the search and the selection.
+    ShowingMemory {
+        model: crate::ui::memory::MemoryModel,
+    },
     /// Structured glossary editor is open. The model holds a working
     /// copy of the entries; nothing reaches `self.glossary` or disk
     /// until Save validates and writes.
@@ -218,6 +236,7 @@ impl AppState {
             AppState::Settings { model } => model.has_modal(),
             AppState::SetupWizard { model } => model.has_modal(),
             AppState::ShowingHistory { model } => model.has_modal(),
+            AppState::ShowingMemory { model } => model.has_modal(),
             AppState::ConfirmingQuit { .. } | AppState::ConfirmingTrayHide { .. } => true,
             _ => false,
         }
@@ -233,6 +252,7 @@ impl AppState {
             AppState::TranslatingInline { .. } => "translating_inline",
             AppState::ShowingResult { .. } => "showing_result",
             AppState::ShowingHistory { .. } => "showing_history",
+            AppState::ShowingMemory { .. } => "showing_memory",
             AppState::ShowingGlossary { .. } => "showing_glossary",
             AppState::ShowingTemplates { .. } => "showing_templates",
             AppState::SetupWizard { .. } => "setup_wizard",
@@ -455,6 +475,8 @@ pub struct ClipApp {
     last_translation_at: Option<std::time::Instant>,
     /// Bumped per size confirmation; salts its preview scroll state.
     size_confirm_seq: u64,
+    /// The open Review window, for its height.
+    review_window: Option<review::ReviewWindow>,
 
     /// Whether the user has reduced motion enabled at OS level. Queried
     /// once at construction; the translating overlay reads this to decide
@@ -573,6 +595,8 @@ pub struct ClipApp {
     /// A History delete the store refused while the viewer was open, with
     /// the error: the viewer puts the row back and shows the reason.
     history_failed_delete: Option<(history::PendingDelete, String)>,
+    /// The translation memory. Off, it is no more than the word "off".
+    memory: memory::AppMemory,
     /// Reading text from the screen (`app/screen.rs`).
     screen: screen::ScreenState,
     /// The hotkeys registered at startup — what is live until relaunch,
@@ -628,6 +652,8 @@ impl ClipApp {
         let config_dir = cfg_path.parent().map(PathBuf::from).unwrap_or_default();
         let actions_stamp = crate::actions::stamp(&config_dir);
         let loaded = crate::actions::Actions::load(&config_dir, &cfg);
+        let keychain = std::sync::Arc::new(crate::memory::Keychain);
+        let memory = memory::AppMemory::new(&cfg_path, keychain, &cc.egui_ctx);
 
         Self {
             prompt_model: crate::ui::prompt::PromptModel::default(),
@@ -683,6 +709,7 @@ impl ClipApp {
             dispatch_gen: 0,
             last_translation_at: None,
             size_confirm_seq: 0,
+            review_window: None,
             reduced_motion,
             pending_preview: false,
             previous_app_pid: None,
@@ -713,6 +740,7 @@ impl ClipApp {
             applied_theme,
             history_pending_delete: None,
             history_failed_delete: None,
+            memory,
             screen: screen::ScreenState::new(std::sync::Arc::new(
                 crate::screen_text::SystemScreenReader::new(
                     crate::platform::front::all_keys_are_up,
@@ -1010,6 +1038,7 @@ fn owns_previous_app(state: &AppState) -> bool {
         state,
         AppState::TranslatingInline { .. }
             | AppState::ShowingHistory { .. }
+            | AppState::ShowingMemory { .. }
             | AppState::ShowingGlossary { .. }
             | AppState::ShowingTemplates { .. }
             | AppState::SetupWizard { .. }
@@ -1056,6 +1085,7 @@ impl eframe::App for ClipApp {
         // Blur first: a completion drained below must already see a
         // hidden job's `previous_app_pid` cleared (plan §5).
         self.handle_focus_change(ctx);
+        self.drain_memory();
         self.drain_channels(ctx);
         self.drain_tray_events(ctx);
         self.register_some_hotkeys(ctx);
@@ -1110,7 +1140,7 @@ impl ClipApp {
         {
             ui.ctx()
                 .input_mut(|i| i.events.retain(|e| !keys::is_view_input(e)));
-            let _ = self.execute(ui.ctx());
+            let _ = self.key_arming.spend_keys(ui.ctx().cumulative_pass_nr());
         }
         self.render_state(ui);
         // History closed (or was replaced) this pass: its pending delete
@@ -1136,8 +1166,11 @@ impl ClipApp {
         );
         let control_focused = focused.is_some() && !ui.ctx().text_edit_focused();
         self.key_arming.set_control_focused(control_focused);
+        let in_field = ui.ctx().text_edit_focused();
+        self.key_arming.typing.set_in_field(in_field);
         self.last_focus = match &self.app_state {
             AppState::ShowingHistory { model } => keys::FocusKind::History(model.focus),
+            AppState::ShowingMemory { model } => keys::FocusKind::History(model.focus),
             AppState::Showing
                 if crate::ui::prompt::searchable(&self.prompt_model)
                     && self.prompt_model.is_armed() =>
@@ -1216,6 +1249,7 @@ impl ClipApp {
                 self.update_translating(ui, gen, job, started_at, visible, retry_of);
             }
             AppState::ShowingHistory { model } => self.update_showing_history(ui, model),
+            AppState::ShowingMemory { model } => self.update_showing_memory(ui, model),
             AppState::ShowingGlossary { model } => self.update_showing_glossary(ui, model),
             AppState::ShowingTemplates { model } => self.update_showing_templates(ui, model),
             AppState::SetupWizard { model } => self.update_setup_wizard(ui, model),
@@ -1268,7 +1302,10 @@ mod focus_dismiss_tests {
         let history = AppState::ShowingHistory {
             model: crate::ui::history::HistoryModel::default(),
         };
-        for state in [&setup, &settings, &glossary, &templates, &history] {
+        let memory = AppState::ShowingMemory {
+            model: crate::ui::memory::MemoryModel::default(),
+        };
+        for state in [&setup, &settings, &glossary, &templates, &history, &memory] {
             let action = blur_action(state, SourceKind::Clipboard);
             assert_eq!(action, BlurAction::Stay, "{}", state.label());
         }

@@ -18,6 +18,8 @@ use crate::checks::{self, check, Checked, Finding, Issue, Level, Scope};
 use crate::error::TranslateError;
 use crate::llm::templates::render;
 use crate::llm::{ChatReply, ChatRequest, MaxWait, Repeats, StreamEvent, MAX_REPLY_CHARS};
+use crate::memory::suspect::is_suspicious;
+use crate::memory::{Example, ExampleSource};
 use crate::scan::{is_cjk, is_unspaced};
 use crate::spans;
 use crate::split::{last_sentence, sentences, split, weight};
@@ -268,12 +270,35 @@ impl Translator<'_> {
             translator: self,
             piece,
             earlier: &earlier,
+            examples: self.examples,
+            shown_examples: Vec::new(),
             patient: several,
             shown,
             repeats,
             resent: false,
         };
-        let mut best = match asker.ask(&piece.system, memory).await {
+        let first = asker.ask(&piece.system, memory).await;
+        // They can mislead, so no second request has any.
+        asker.examples = None;
+        if let Ok(attempt) = &first {
+            if is_suspicious(piece.source, &attempt.text, &asker.shown_examples) {
+                tracing::info!("the reply may be a copy of an example");
+                // It is asked for even if no repeats are left: this reply is
+                // never delivered, and few parts have examples.
+                repeats.take();
+                shown.again();
+                return match asker.ask(&piece.system, memory).await {
+                    Ok(second) => Ok(Outcome::Done(finish(piece, second, several))),
+                    Err(
+                        error @ (TranslateError::Declined
+                        | TranslateError::EmptyReply
+                        | TranslateError::IncompleteReply),
+                    ) if several => Ok(Outcome::Failed(error)),
+                    Err(error) => Err(error),
+                };
+            }
+        }
+        let mut best = match first {
             Ok(first) => first,
             Err(error @ TranslateError::Declined) if several => {
                 return Ok(Outcome::Failed(error));
@@ -334,6 +359,9 @@ struct Asker<'a> {
     translator: &'a Translator<'a>,
     piece: &'a Piece<'a>,
     earlier: &'a [(&'a str, &'a str)],
+    examples: Option<&'a dyn ExampleSource>,
+    /// Those that went along with the last request.
+    shown_examples: Vec<Example>,
     /// Whether to sit out a rate limit and to send again after a broken
     /// connection. Not worth it if there is a usable reply already.
     patient: bool,
@@ -347,6 +375,10 @@ impl Asker<'_> {
     async fn ask(&mut self, system: &str, memory: &mut Memory) -> Result<Attempt, TranslateError> {
         let pauses = self.translator.pauses;
         loop {
+            self.shown_examples = self.examples.map_or_else(Vec::new, |examples| {
+                let context = self.earlier.iter().map(|(a, b)| weight(a) + weight(b));
+                examples.for_part(self.piece.source, context.sum())
+            });
             let waiting = Mutex::new(None);
             let reply = self.send(system, memory.works, &waiting).await;
             let waiting: Option<Instant> = waiting.into_inner().unwrap_or(None);
@@ -400,7 +432,11 @@ impl Asker<'_> {
             }
         };
         let mut request = ChatRequest::new(system, self.piece.source);
-        request.earlier = self.earlier;
+        let examples = self.shown_examples.iter();
+        let mut earlier: Vec<_> = examples.map(|e| (&e.source[..], &e.target[..])).collect();
+        // Last, so that the text goes on from it.
+        earlier.extend(self.earlier);
+        request.earlier = &earlier;
         request.max_reply_chars = match self.piece.scope.level {
             Level::OwnTemplate | Level::Custom => MAX_REPLY_CHARS,
             // Unmarked thoughts count until their end shows what they are.

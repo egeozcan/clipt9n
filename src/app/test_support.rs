@@ -550,6 +550,11 @@ pub(super) fn test_app(glossary_path: PathBuf) -> super::ClipApp {
     let (_reload_tx, glossary_reload_rx) = crossbeam_channel::unbounded();
     let (setup_check_tx, setup_check_rx) = mpsc::channel();
     let state_path = glossary_path.with_file_name("state.toml");
+    let memory = super::memory::AppMemory::new(
+        &glossary_path,
+        Arc::new(crate::memory::Keychain),
+        &egui::Context::default(),
+    );
 
     super::ClipApp {
         cfg: crate::config::Config::default(),
@@ -607,6 +612,7 @@ pub(super) fn test_app(glossary_path: PathBuf) -> super::ClipApp {
         dispatch_gen: 0,
         last_translation_at: None,
         size_confirm_seq: 0,
+        review_window: None,
         reduced_motion: false,
         pending_preview: false,
         previous_app_pid: None,
@@ -636,5 +642,6 @@ pub(super) fn test_app(glossary_path: PathBuf) -> super::ClipApp {
         applied_theme: "system".into(),
         history_pending_delete: None,
         history_failed_delete: None,
+        memory,
     }
 }

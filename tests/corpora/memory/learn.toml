@@ -1,0 +1,770 @@
+# What a user did to a translation, and which sentences are learned from it.
+# All texts are made up.
+
+# The wording was corrected. `learned` names the corrected sentences by
+# their number in the copied text; one that is the whole text isn't repeated.
+
+[[corrected]]
+language = "en"
+source = "Der Vorgang wurde an die Fachabteilung übergeben."
+offered = "The process was handed over to the specialist department."
+copied = "The case was handed over to the specialist department."
+learned = []
+
+[[corrected]]
+language = "en"
+source = "Guten Tag Frau Keller,\n\nIhre Bestellung 48213 wurde am 14. März versandt. Bitte prüfen Sie den Inhalt sofort nach Erhalt.\n\nMit freundlichen Grüßen\nJana Hofmann"
+offered = "Dear Ms. Keller,\n\nYour order 48213 was dispatched on 14 March. Please check the contents immediately after receipt.\n\nKind regards\nJana Hofmann"
+copied = "Dear Ms. Keller,\n\nYour order 48213 was shipped on 14 March. Please check the contents as soon as it arrives.\n\nKind regards\nJana Hofmann"
+learned = ["Your order 48213 was shipped on 14 March.", "Please check the contents as soon as it arrives."]
+
+[[corrected]]
+language = "de"
+source = "We moved your contract to the new plan. The price stays the same."
+offered = "Wir haben Ihren Kontrakt auf den neuen Plan umgestellt. Der Preis bleibt gleich."
+copied = "Wir haben Ihren Vertrag auf den neuen Tarif umgestellt. Der Preis bleibt gleich."
+learned = ["Wir haben Ihren Vertrag auf den neuen Tarif umgestellt."]
+
+[[corrected]]
+language = "tr"
+source = "Your request was forwarded to our support team. We will answer within 2 days."
+offered = "İsteğiniz destek ekibimize iletildi. 2 gün içinde cevap vereceğiz."
+copied = "Talebiniz destek ekibimize iletildi. 2 gün içinde cevap vereceğiz."
+learned = ["Talebiniz destek ekibimize iletildi."]
+
+[[corrected]]
+language = "fr"
+source = "Hi Paul,\n\nCould you send me the quote before Friday? The client is waiting for it.\n\nThanks!"
+offered = "Salut Paul,\n\nPourrais-tu m'envoyer la citation avant vendredi ? Le client l'attend.\n\nMerci !"
+copied = "Salut Paul,\n\nPourrais-tu m'envoyer le devis avant vendredi ? Le client l'attend.\n\nMerci !"
+learned = ["Pourrais-tu m'envoyer le devis avant vendredi ?"]
+
+[[corrected]]
+language = "en"
+source = "请查收附件中的资料。如有问题，请随时联系我们。"
+offered = "Please check the materials in the attachment. If you have any questions, please contact us at any time."
+copied = "Please find the documents attached. If you have any questions, please contact us at any time."
+learned = ["Please find the documents attached."]
+
+[[corrected]]
+language = "de"
+source = "会議は木曜日の14時に変更されました。資料は明日お送りします。"
+offered = "Das Meeting wurde auf Donnerstag um 14 Uhr verschoben. Die Unterlagen sende ich Ihnen morgen."
+copied = "Die Besprechung wurde auf Donnerstag um 14 Uhr verschoben. Die Unterlagen sende ich Ihnen morgen."
+learned = ["Die Besprechung wurde auf Donnerstag um 14 Uhr verschoben."]
+
+[[corrected]]
+language = "en"
+source = "Der Ausflug fällt ins Wasser."
+offered = "The trip falls into the water."
+copied = "The trip has been rained off."
+learned = []
+
+[[corrected]]
+language = "en"
+source = "Bitte räumen Sie den Keller bis Freitag aus."
+offered = "Please evacuate the basement by Friday."
+copied = "Please clear out the cellar by Friday."
+learned = []
+
+[[corrected]]
+language = "en"
+source = "Wir haben Ihr Fahrrad repariert."
+offered = "We have repaired your wheel."
+copied = "We have repaired your bicycle."
+learned = []
+
+[[corrected]]
+language = "en"
+source = "Das Boot liegt im Hafen."
+offered = "The boat lies in the port."
+copied = "The boat is moored in the harbour."
+learned = []
+
+[[corrected]]
+language = "en"
+source = "Die Wohnung hat zwei Zimmer."
+offered = "The apartment has 2 rooms."
+copied = "The flat has two rooms."
+learned = []
+
+[[corrected]]
+language = "en"
+source = "Bitte nehmen Sie im Wartezimmer Platz."
+offered = "Please take place in the waiting room."
+copied = "Please take a seat in the waiting room."
+learned = []
+
+[[corrected]]
+language = "en"
+source = "Der Kuchen schmeckt lecker."
+offered = "The cake tastes delicious."
+copied = "The cake is delicious."
+learned = []
+
+[[corrected]]
+language = "en"
+source = "Wir bitten um Ihr Verständnis."
+offered = "We ask for your understanding."
+copied = "Thank you for your understanding."
+learned = []
+
+[[corrected]]
+language = "en"
+source = "Der Termin wurde verlegt."
+offered = "The date was mislaid."
+copied = "The appointment has been moved."
+learned = []
+
+[[corrected]]
+language = "en"
+source = "Kommst du heute Abend mit?"
+offered = "Are you coming with tonight?"
+copied = "Are you coming along tonight?"
+learned = []
+
+[[corrected]]
+language = "en"
+source = "Lütfen kapıyı kapatın."
+offered = "Please turn off the door."
+copied = "Please close the door."
+learned = []
+
+[[corrected]]
+language = "en"
+source = "Votre colis est en route."
+offered = "Your colis is on the road."
+copied = "Your parcel is on its way."
+learned = []
+
+[[corrected]]
+language = "de"
+source = "The boat leaves at noon."
+offered = "Das Boot verlässt mittags."
+copied = "Das Boot legt mittags ab."
+learned = []
+
+[[corrected]]
+language = "de"
+source = "Please water the plants."
+offered = "Bitte wässern Sie die Pflanzen."
+copied = "Bitte gießen Sie die Pflanzen."
+learned = []
+
+[[corrected]]
+language = "de"
+source = "I will be there in a minute."
+offered = "Ich werde in einer Minute da sein."
+copied = "Ich bin gleich da."
+learned = []
+
+[[corrected]]
+language = "de"
+source = "Take a seat, please."
+offered = "Nehmen Sie einen Sitz, bitte."
+copied = "Bitte setzen Sie sich."
+learned = []
+
+[[corrected]]
+language = "de"
+source = "The kitchen is well equipped."
+offered = "Die Küche ist gut ausgerüstet."
+copied = "Die Küche ist gut ausgestattet."
+learned = []
+
+[[corrected]]
+language = "de"
+source = "This jacket suits you."
+offered = "Diese Jacke passt Ihnen."
+copied = "Diese Jacke steht Ihnen gut."
+learned = []
+
+[[corrected]]
+language = "de"
+source = "We appreciate your help with the move."
+offered = "Wir schätzen Ihre Hilfe mit dem Umzug."
+copied = "Vielen Dank für Ihre Hilfe beim Umzug."
+learned = []
+
+[[corrected]]
+language = "de"
+source = "The museum is free on Sundays."
+offered = "Das Museum ist sonntags frei."
+copied = "Der Eintritt ins Museum ist sonntags kostenlos."
+learned = []
+
+[[corrected]]
+language = "fr"
+source = "The meeting is at two o'clock."
+offered = "Le meeting est à deux heures."
+copied = "La réunion est à deux heures."
+learned = []
+
+[[corrected]]
+language = "fr"
+source = "Please fill in the form."
+offered = "Veuillez remplir la forme."
+copied = "Veuillez remplir le formulaire."
+learned = []
+
+[[corrected]]
+language = "fr"
+source = "The library is closed today."
+offered = "La librairie est fermée aujourd'hui."
+copied = "La bibliothèque est fermée aujourd'hui."
+learned = []
+
+[[corrected]]
+language = "fr"
+source = "Your tent is ready."
+offered = "Votre tente est prête."
+copied = "Ta tente est prête."
+learned = []
+
+[[corrected]]
+language = "tr"
+source = "Please take off your shoes."
+offered = "Lütfen ayakkabılarınızı kaldırın."
+copied = "Lütfen ayakkabılarınızı çıkarın."
+learned = []
+
+[[corrected]]
+language = "tr"
+source = "The soup is getting cold."
+offered = "Çorba soğuk oluyor."
+copied = "Çorba soğuyor."
+learned = []
+
+[[corrected]]
+language = "tr"
+source = "We miss you."
+offered = "Sizi kaçırıyoruz."
+copied = "Sizi özledik."
+learned = []
+
+[[corrected]]
+language = "zh"
+source = "The cake is delicious."
+offered = "这个蛋糕是美味的。"
+copied = "这个蛋糕很好吃。"
+learned = []
+
+[[corrected]]
+language = "zh"
+source = "The bridge is under construction."
+offered = "桥正在建设下。"
+copied = "这座桥正在施工。"
+learned = []
+
+[[corrected]]
+language = "ja"
+source = "Please take off your shoes."
+offered = "あなたの靴を脱いでください。"
+copied = "靴をお脱ぎください。"
+learned = []
+
+[[corrected]]
+language = "ja"
+source = "I'm looking forward to the trip."
+offered = "私は旅行を楽しみにしています。"
+copied = "旅行が楽しみです。"
+learned = []
+
+[[corrected]]
+language = "ja"
+source = "The bridge is closed."
+offered = "橋は閉じられています。"
+copied = "橋は通行止めです。"
+learned = []
+
+# The number and the day of the source were wrong in the result.
+[[corrected]]
+language = "de"
+source = "The meeting has been moved to Thursday at 14:00. Please bring your notes."
+offered = "Die Besprechung wurde auf Dienstag um 15:00 Uhr verschoben. Bitte bringen Sie Ihre Notizen mit."
+copied = "Die Besprechung wurde auf Donnerstag um 14:00 Uhr verschoben. Bitte bringen Sie Ihre Notizen mit."
+learned = ["Die Besprechung wurde auf Donnerstag um 14:00 Uhr verschoben."]
+
+# Only the changed line of a list.
+[[corrected]]
+language = "de"
+source = "Settings\nTurn on automatic updates\nSend anonymous reports"
+offered = "Einstellungen\nAutomatische Updates einschalten\nSende anonyme Berichte"
+copied = "Einstellungen\nAutomatische Updates einschalten\nAnonyme Berichte senden"
+learned = ["Anonyme Berichte senden"]
+
+# A name that the service got wrong.
+[[corrected]]
+language = "de"
+source = "Please ask Mr. Baker about the delivery. He knows the driver."
+offered = "Bitte fragen Sie Herrn Bäcker nach der Lieferung. Er kennt den Fahrer."
+copied = "Bitte fragen Sie Herrn Baker nach der Lieferung. Er kennt den Fahrer."
+learned = ["Bitte fragen Sie Herrn Baker nach der Lieferung."]
+
+# The user made one sentence of two, so the line stays whole.
+[[corrected]]
+language = "de"
+source = "Hello,\nThe card has expired. Please use another one."
+offered = "Hallo,\nDie Karte ist abgelaufen, bitte nehmen Sie eine andere."
+copied = "Hallo,\nDie Karte ist abgelaufen, bitte verwenden Sie eine andere."
+learned = ["Die Karte ist abgelaufen, bitte verwenden Sie eine andere."]
+
+[[corrected]]
+language = "de"
+source = "Room 12 is booked. Room 14 is still free."
+offered = "Zimmer 12 ist gebucht. Zimmer 14 ist noch frei."
+copied = "Raum 12 ist belegt. Raum 14 ist noch frei."
+learned = ["Raum 12 ist belegt.", "Raum 14 ist noch frei."]
+
+# Something else was written into the translation. The text is kept for the
+# same source, but nothing is learned for others.
+
+[[content]]
+why = "another number"
+language = "de"
+source = "Your refund of 149 euros will arrive in 5 days."
+offered = "Ihre Erstattung von 149 Euro kommt in 5 Tagen an."
+copied = "Ihre Erstattung von 129 Euro kommt in 5 Tagen an."
+
+[[content]]
+why = "another day"
+language = "de"
+source = "Dear Anna,\nThe meeting takes place on Thursday in the large room."
+offered = "Liebe Anna,\ndie Besprechung findet am Donnerstag im großen Raum statt."
+copied = "Liebe Anna,\ndie Besprechung findet am Freitag im großen Raum statt."
+
+[[content]]
+why = "another month"
+language = "tr"
+source = "Der Vertrag endet im September."
+offered = "Sözleşme eylül ayında sona eriyor."
+copied = "Sözleşme ekim ayında sona eriyor."
+
+[[content]]
+why = "another name"
+language = "de"
+source = "Dear Tom, thank you for your patience with us."
+offered = "Lieber Tom, vielen Dank für Ihre Geduld mit uns."
+copied = "Liebe Maria, vielen Dank für Ihre Geduld mit uns."
+
+[[content]]
+why = "another name"
+language = "en"
+source = "Bitte geben Sie die Unterlagen direkt an Frau Lehmann weiter."
+offered = "Please pass the documents directly to Ms. Lehmann."
+copied = "Please pass the documents directly to Ms. Osman."
+
+[[content]]
+why = "another name"
+language = "en"
+source = "请把合同发给Kevin，他会处理。"
+offered = "Please send the contract to Kevin, he will handle it."
+copied = "Please send the contract to Laura, she will handle it."
+
+[[content]]
+why = "another name at the beginning"
+language = "fr"
+source = "Robert will show you the new warehouse tomorrow."
+offered = "Robert vous montrera le nouvel entrepôt demain."
+copied = "Nadia vous montrera le nouvel entrepôt demain."
+
+[[content]]
+why = "a sentence was added"
+language = "fr"
+source = "The invoice was paid yesterday."
+offered = "La facture a été payée hier."
+copied = "La facture a été payée hier. Merci pour votre aide."
+
+[[content]]
+why = "a sentence was removed"
+language = "de"
+source = "The invoice was paid yesterday. Please check your account. We are closed next week."
+offered = "Die Rechnung wurde gestern bezahlt. Bitte prüfen Sie Ihr Konto. Wir haben nächste Woche geschlossen."
+copied = "Die Rechnung wurde gestern bezahlt. Bitte prüfen Sie Ihr Konto."
+
+[[content]]
+why = "most of it is new"
+language = "de"
+source = "The office is closed on public holidays."
+offered = "Das Büro ist an Feiertagen geschlossen."
+copied = "Das Büro ist an Feiertagen geschlossen, aber der Notdienst ist unter der bekannten Nummer rund um die Uhr zu erreichen"
+
+[[content]]
+why = "sentences were swapped"
+language = "de"
+source = "The heating will be repaired today. Please leave the windows closed."
+offered = "Die Heizung wird heute repariert. Bitte lassen Sie die Fenster geschlossen."
+copied = "Bitte lassen Sie die Fenster geschlossen. Die Heizung wird heute repariert."
+
+[[content]]
+why = "lines were swapped"
+language = "de"
+source = "Send anonymous reports\nTurn on automatic updates"
+offered = "Anonyme Berichte senden\nAutomatische Updates einschalten"
+copied = "Automatische Updates einschalten\nAnonyme Berichte senden"
+
+[[content]]
+why = "it was replaced by the source"
+language = "de"
+source = "Hello,\nThe quick brown fox jumps over the lazy dog."
+offered = "Hallo,\nDer schnelle braune Fuchs springt über den faulen Hund."
+copied = "Hallo,\nThe quick brown fox jumps over the lazy dog."
+
+[[content]]
+why = "opposite or other fact"
+language = "en"
+source = "Die Ausstellung ist montags geöffnet."
+offered = "The exhibition is open on Mondays."
+copied = "The exhibition isn't open on Mondays."
+
+[[content]]
+why = "opposite or other fact"
+language = "en"
+source = "Bitte schalten Sie die Pumpe ein."
+offered = "Please switch on the pump."
+copied = "Please switch off the pump."
+
+[[content]]
+why = "opposite or other fact"
+language = "en"
+source = "Der Verkäufer trägt die Kosten der Prüfung."
+offered = "The seller bears the cost of the inspection."
+copied = "The buyer bears the cost of the inspection."
+
+[[content]]
+why = "opposite or other fact"
+language = "en"
+source = "Ich hole dich am Hafen ab."
+offered = "I'll pick you up at the harbour."
+copied = "You'll pick me up at the harbour."
+
+[[content]]
+why = "opposite or other fact"
+language = "en"
+source = "Der Kurs dauert vier Wochen."
+offered = "The course takes four weeks."
+copied = "The course takes six weeks."
+
+[[content]]
+why = "opposite or other fact"
+language = "en"
+source = "Die Garantie gilt ein Jahr."
+offered = "The warranty is valid for a year."
+copied = "The warranty is valid for a month."
+
+[[content]]
+why = "opposite or other fact"
+language = "en"
+source = "Der Kuchen ist noch warm."
+offered = "The cake is still warm."
+copied = "See you at the lake house on Sunday then."
+
+[[content]]
+why = "opposite or other fact"
+language = "en"
+source = "Bitte antworten Sie bis morgen."
+offered = "Please reply by tomorrow."
+copied = "Please reply by today."
+
+[[content]]
+why = "opposite or other fact"
+language = "en"
+source = "Die Heizung wurde letzte Woche geprüft."
+offered = "The heating was checked last week."
+copied = "The heating is checked next week."
+
+[[content]]
+why = "opposite or other fact"
+language = "de"
+source = "The lift is out of service."
+offered = "Der Aufzug ist außer Betrieb."
+copied = "Der Aufzug ist in Betrieb."
+
+[[content]]
+why = "opposite or other fact"
+language = "de"
+source = "The deposit will be returned to you."
+offered = "Die Kaution wird Ihnen zurückgezahlt."
+copied = "Die Kaution wird einbehalten."
+
+[[content]]
+why = "opposite or other fact"
+language = "de"
+source = "Water the plants twice a week."
+offered = "Gießen Sie die Pflanzen zweimal pro Woche."
+copied = "Gießen Sie die Pflanzen zweimal pro Monat."
+
+[[content]]
+why = "opposite or other fact"
+language = "de"
+source = "We need two more chairs for the garden."
+offered = "Wir brauchen noch zwei Stühle für den Garten."
+copied = "Wir brauchen noch drei Stühle für den Garten."
+
+[[content]]
+why = "opposite or other fact"
+language = "de"
+source = "You will receive the key from us."
+offered = "Sie erhalten den Schlüssel von uns."
+copied = "Wir erhalten den Schlüssel von Ihnen."
+
+[[content]]
+why = "opposite or other fact"
+language = "de"
+source = "The landlord pays for the paint."
+offered = "Der Vermieter zahlt die Farbe."
+copied = "Der Mieter zahlt die Farbe."
+
+[[content]]
+why = "opposite or other fact"
+language = "de"
+source = "Our garden party starts at noon."
+offered = "Unser Gartenfest beginnt mittags."
+copied = "Bringt bitte alle warme Jacken mit."
+
+[[content]]
+why = "opposite or other fact"
+language = "fr"
+source = "The pool is open in winter."
+offered = "La piscine est ouverte en hiver."
+copied = "La piscine est fermée en hiver."
+
+[[content]]
+why = "opposite or other fact"
+language = "fr"
+source = "Take the first street on the left."
+offered = "Prenez la première rue à gauche."
+copied = "Prenez la première rue à droite."
+
+[[content]]
+why = "opposite or other fact"
+language = "fr"
+source = "We lend you the tent for three days."
+offered = "Nous vous prêtons la tente pour trois jours."
+copied = "Nous vous prêtons la tente pour cinq jours."
+
+[[content]]
+why = "opposite or other fact"
+language = "fr"
+source = "I will bring the salad."
+offered = "J'apporterai la salade."
+copied = "Tu apporteras la salade."
+
+[[content]]
+why = "opposite or other fact"
+language = "fr"
+source = "The show was a success."
+offered = "Le spectacle a été un succès."
+copied = "Le spectacle a été un échec."
+
+[[content]]
+why = "opposite or other fact"
+language = "tr"
+source = "The bridge is open again."
+offered = "Köprü yeniden açıldı."
+copied = "Köprü yeniden kapatıldı."
+
+[[content]]
+why = "opposite or other fact"
+language = "tr"
+source = "You can pay by card."
+offered = "Kartla ödeyebilirsiniz."
+copied = "Kartla ödeyemezsiniz."
+
+[[content]]
+why = "opposite or other fact"
+language = "tr"
+source = "The trip takes three days."
+offered = "Gezi üç gün sürüyor."
+copied = "Gezi iki gün sürüyor."
+
+[[content]]
+why = "opposite or other fact"
+language = "tr"
+source = "We will visit you next week."
+offered = "Gelecek hafta sizi ziyaret edeceğiz."
+copied = "Gelecek ay sizi ziyaret edeceğiz."
+
+[[content]]
+why = "opposite or other fact"
+language = "zh"
+source = "The library is open on holidays."
+offered = "图书馆节假日开放。"
+copied = "图书馆节假日不开放。"
+
+[[content]]
+why = "opposite or other fact"
+language = "zh"
+source = "The trip takes three days."
+offered = "行程需要三天。"
+copied = "行程需要五天。"
+
+[[content]]
+why = "opposite or other fact"
+language = "zh"
+source = "Please turn on the light in the cellar."
+offered = "请打开地下室的灯。"
+copied = "请关闭地下室的灯。"
+
+[[content]]
+why = "opposite or other fact"
+language = "ja"
+source = "The library is open on holidays."
+offered = "図書館は祝日も開館しています。"
+copied = "図書館は祝日は休館しています。"
+
+[[content]]
+why = "opposite or other fact"
+language = "ja"
+source = "You can swim in this lake."
+offered = "この湖では泳げます。"
+copied = "この湖では泳げません。"
+
+[[content]]
+why = "opposite or other fact"
+language = "ja"
+source = "The trip takes two weeks."
+offered = "旅行は二週間かかります。"
+copied = "旅行は二か月かかります。"
+
+[[content]]
+why = "another number in words"
+language = "de"
+source = "She lives on the third floor."
+offered = "Sie wohnt im dritten Stock."
+copied = "Sie wohnt im vierten Stock."
+
+[[content]]
+why = "another thing"
+language = "de"
+source = "The printer is out of paper."
+offered = "Der Drucker hat kein Papier mehr."
+copied = "Der Drucker ist kaputt."
+
+[[content]]
+why = "the opposite"
+language = "de"
+source = "The spare parts are included in the price."
+offered = "Die Ersatzteile sind im Preis enthalten."
+copied = "Die Ersatzteile sind nicht im Preis enthalten."
+
+[[content]]
+why = "another number in words"
+language = "en"
+source = "Bitte bestellen Sie sieben Lampen für die Halle."
+offered = "Please order seven lamps for the hall."
+copied = "Please order nine lamps for the hall."
+
+# Something else was written, and is learned all the same: no rule sees it.
+
+[[unseen]]
+why = "another thing"
+language = "de"
+source = "Please bring the blue folder to the meeting."
+offered = "Bitte bringen Sie den blauen Ordner zur Besprechung mit."
+copied = "Bitte bringen Sie den roten Ordner zur Besprechung mit."
+
+[[unseen]]
+why = "a name in place of a word"
+language = "de"
+source = "Our support team will call you back today."
+offered = "Unser Support-Team ruft Sie heute zurück."
+copied = "Herr Weber ruft Sie heute zurück."
+
+[[unseen]]
+why = "another town, which has another name in the source"
+language = "en"
+source = "Das Schiff legt morgen in Venedig an."
+offered = "The ship will dock in Venice tomorrow."
+copied = "The ship will dock in Genoa tomorrow."
+
+[[unseen]]
+why = "the opposite in a language without a table"
+language = "es"
+source = "The bridge is open again."
+offered = "El puente está abierto otra vez."
+copied = "El puente no está abierto otra vez."
+
+[[unseen]]
+why = "another unit"
+language = "en"
+source = "Bitte bringen Sie 5 Liter Farbe mit."
+offered = "Please bring 5 litres of paint."
+copied = "Please bring 5 gallons of paint."
+
+# A real correction that isn't learned: a word with a capital looks like a
+# name.
+
+[[lost]]
+why = "a label that was left in English"
+language = "de"
+source = "Click Settings to change the language of the app."
+offered = "Klicken Sie auf Settings, um die Sprache der App zu ändern."
+copied = "Klicken Sie auf Einstellungen, um die Sprache der App zu ändern."
+
+# So much changed that it could be another sentence.
+
+[[lost]]
+why = "a free translation"
+language = "en"
+source = "Ich drücke dir die Daumen."
+offered = "I press you the thumbs."
+copied = "I'll keep my fingers crossed for you."
+
+[[lost]]
+why = "a free translation"
+language = "en"
+source = "雨のため試合は中止です。"
+offered = "The game is stopped because of rain."
+copied = "The match has been called off due to rain."
+
+[[lost]]
+why = "a free translation"
+language = "de"
+source = "Fresh eggs every day."
+offered = "Frische Eier jeden Tag."
+copied = "Täglich frische Eier."
+
+[[lost]]
+why = "a free translation"
+language = "fr"
+source = "I am excited about the trip."
+offered = "Je suis excité par le voyage."
+copied = "J'ai hâte de partir en voyage."
+
+[[lost]]
+why = "a free translation"
+language = "tr"
+source = "Have a nice trip."
+offered = "Güzel bir geziye sahip olun."
+copied = "İyi yolculuklar."
+
+[[lost]]
+why = "a free translation"
+language = "zh"
+source = "Please take a seat."
+offered = "请拿一个座位。"
+copied = "请坐。"
+
+[[lost]]
+why = "two free translations"
+language = "en"
+source = "お世話になっております。見積書をお送りいたします。ご確認ください。"
+offered = "Thank you for your help. I am sending the estimate. Please check it."
+copied = "I hope you are well. Please find the quotation attached. Please check it."
+
+# The denial moved into another word.
+
+[[lost]]
+why = "a denial in another word"
+language = "en"
+source = "Der Gast ist mit dem Zimmer nicht zufrieden."
+offered = "The guest is not satisfied with the room."
+copied = "The guest is unhappy with the room."
+
+[[lost]]
+why = "a day in another word"
+language = "de"
+source = "Good morning, the boat is ready."
+offered = "Guten Morgen, das Boot ist bereit."
+copied = "Hallo, das Boot ist bereit."

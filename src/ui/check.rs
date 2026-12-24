@@ -14,6 +14,7 @@ const SHOWN: usize = 3;
 const NAMED: usize = 12;
 
 const TITLE: &str = "Check this before you use it:";
+const SOLVED: &str = "Solved";
 /// Above the button in the row of the title.
 const PAD_TOP: f32 = 4.0;
 
@@ -32,11 +33,15 @@ struct Line {
 
 impl CheckView {
     /// `None` without findings: nothing is said about a result that has
-    /// none, because a wrong word would stand under it too.
-    pub fn new(findings: &[Finding]) -> Option<Self> {
+    /// none, because a wrong word would stand under it too. `edited`: the
+    /// user has changed the text.
+    pub fn new(findings: &[Finding], edited: bool) -> Option<Self> {
         let mut findings: Vec<&Finding> = findings.iter().collect();
         findings.sort_by_key(|finding| order(&finding.issue));
-        let lines: Vec<Line> = findings.iter().map(|finding| line(finding)).collect();
+        let lines: Vec<Line> = findings
+            .iter()
+            .map(|finding| line(finding, edited))
+            .collect();
         (!lines.is_empty()).then_some(Self { lines })
     }
 
@@ -70,6 +75,15 @@ impl CheckView {
         let fewer = (2..=shown).rev().map(|shown| self.cut(ctx, shown, width));
         let mut fewer = fewer.filter(fits);
         fewer.next().unwrap_or_else(|| self.cut(ctx, 1, width))
+    }
+
+    /// All of it if the list for `item` is open, else what fits `height`.
+    fn shown(&self, ctx: &Context, item: u64, width: f32, height: f32) -> String {
+        if is_open(ctx, item) {
+            self.whole(usize::MAX)
+        } else {
+            self.text_for(ctx, width, height)
+        }
     }
 
     fn leaves_out(&self, text: &str) -> bool {
@@ -106,7 +120,7 @@ pub fn is_open(ctx: &Context, item: u64) -> bool {
 }
 
 /// The height that [`banner`] takes at least, open or not.
-fn least_height(ctx: &Context) -> f32 {
+pub fn least_height(ctx: &Context) -> f32 {
     height_of(ctx, f32::INFINITY, "x", true)
 }
 
@@ -115,6 +129,20 @@ fn least_height(ctx: &Context) -> f32 {
 pub fn wanted_height(ctx: &Context, item: u64) -> f32 {
     let rows = if is_open(ctx, item) { 1.5 } else { 0.0 };
     least_height(ctx) + rows * widgets::banner_text_height(ctx, f32::INFINITY, "x")
+}
+
+/// The height with as many findings as are shown without the button.
+pub fn usual_height(ctx: &Context, view: &CheckView, width: f32) -> f32 {
+    let shown = view.whole(SHOWN);
+    height_of(ctx, width, &shown, view.leaves_out(&shown))
+}
+
+/// The height that [`banner`] needs of at most `height`.
+pub fn height(ctx: &Context, view: &CheckView, item: u64, width: f32, height: f32) -> f32 {
+    let most = height.max(least_height(ctx));
+    let shown = view.shown(ctx, item, width, most);
+    let button = is_open(ctx, item) || view.leaves_out(&shown);
+    height_of(ctx, width, &shown, button).min(most)
 }
 
 /// The height with `text` under the title.
@@ -132,17 +160,13 @@ fn title_bottom(ctx: &Context, button: bool) -> f32 {
     }
 }
 
-/// Draw it in at most `height`, or in [`least_height`] if that is more.
+/// Draw it `height` high, which is at least what [`height`] gives. What it
+/// doesn't need is left empty below the lines.
 pub fn banner(ui: &mut egui::Ui, view: &CheckView, item: u64, height: f32) {
     let ctx = &ui.ctx().clone();
     let width = ui.available_width();
-    let most = height.max(least_height(ctx));
     let open = is_open(ctx, item);
-    let shown = if open {
-        view.whole(usize::MAX)
-    } else {
-        view.text_for(ctx, width, most)
-    };
+    let shown = view.shown(ctx, item, width, height);
     let button = open || view.leaves_out(&shown);
     let needed = height_of(ctx, width, &shown, button);
     let row = title_bottom(ctx, button);
@@ -160,7 +184,7 @@ pub fn banner(ui: &mut egui::Ui, view: &CheckView, item: u64, height: f32) {
     let card = widgets::banner_card(
         ui,
         Tone::Warn,
-        needed.min(most),
+        height,
         title_y + title.size().y / 2.0,
         &view.spoken(),
     );
@@ -182,7 +206,7 @@ pub fn banner(ui: &mut egui::Ui, view: &CheckView, item: u64, height: f32) {
         toggle(ui, &view.open_label(&shown), item, place)
     });
     if open {
-        list(ui, view, item, rows, &shown, needed > most);
+        list(ui, view, item, rows, &shown, needed > height + 0.5);
         // The list lies over the lower edge of the ring.
         if let Some(toggle) = toggle {
             widgets::focus_ring(ui, &toggle);
@@ -191,6 +215,27 @@ pub fn banner(ui: &mut egui::Ui, view: &CheckView, item: u64, height: f32) {
         let shown = layout(ui, &shown, widgets::banner_text_width(width));
         ui.painter().galley(rows.min.round(), shown, ink);
     }
+}
+
+/// In the place of [`banner`] once everything in it was solved, as long as
+/// the text is still being edited.
+pub fn solved(ui: &mut egui::Ui, height: f32) {
+    let p = theme::palette(ui);
+    let font = FontId::proportional(size::BODY);
+    let text = ui.painter().layout_no_wrap(SOLVED.into(), font, p.ink_3);
+    let (rect, place) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
+    let at = rect.min + vec2(widgets::BANNER_TEXT_X, widgets::BANNER_PAD_Y);
+    let icon = pos2(
+        rect.left() + space::M + widgets::ICON_SIZE / 2.0,
+        at.y + text.size().y / 2.0,
+    );
+    let icon = Rect::from_center_size(icon, egui::Vec2::splat(widgets::ICON_SIZE));
+    widgets::paint_icon(ui.painter(), Icon::Check, icon, p.ink_3);
+    ui.painter().galley(at.round(), text, p.ink_3);
+    place.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Status, true, SOLVED));
+    ui.ctx().accesskit_node_builder(place.id, |node| {
+        node.set_live(egui::accesskit::Live::Polite)
+    });
 }
 
 fn toggle(ui: &mut egui::Ui, open_label: &str, item: u64, place: Rect) -> egui::Response {
@@ -276,11 +321,16 @@ fn scrolled_by_keys(ctx: &Context, id: Id, height: f32) -> f32 {
     })
 }
 
-fn line(finding: &Finding) -> Line {
+fn line(finding: &Finding, edited: bool) -> Line {
     let near = finding.near.as_ref();
     let near = near.map_or(String::new(), |near| format!(", near “{near}”"));
+    // The user may have solved it, and only they can know.
+    let when = match edited && !finding.issue.is_seen_when_solved() {
+        true => "before your changes: ",
+        false => "",
+    };
     // The first word stays beside the dot.
-    let line = |text: String| format!("•\u{a0}{text}{near}");
+    let line = |text: String| format!("•\u{a0}{when}{text}{near}");
     Line {
         whole: line(finding.issue.line()),
         cut: line(finding.issue.cut_line()),
@@ -334,7 +384,7 @@ mod tests {
 
     #[test]
     fn a_result_without_findings_has_no_warning() {
-        assert_eq!(CheckView::new(&[]), None);
+        assert_eq!(CheckView::new(&[], false), None);
     }
 
     #[test]
@@ -344,7 +394,7 @@ mod tests {
             near: None,
         };
         let findings = [number("1"), number("2"), number("3"), number("4"), missing];
-        let view = CheckView::new(&findings).unwrap();
+        let view = CheckView::new(&findings, false).unwrap();
         assert_eq!(
             view.whole(SHOWN),
             "•\u{a0}a paragraph or line may be missing\n\
@@ -352,10 +402,26 @@ mod tests {
              •\u{a0}the number 2 is missing or changed, near “The laptop costs…”"
         );
         assert_eq!(view.open_label(&view.whole(SHOWN)), "Show all 5");
-        let many = CheckView::new(&vec![number("1"); 15]).unwrap();
+        let many = CheckView::new(&vec![number("1"); 15], false).unwrap();
         let spoken = many.spoken();
         assert!(spoken.starts_with("Check this before you use it:\n•\u{a0}the number 1 is"));
         assert!(spoken.ends_with("\nand 3 more"), "{spoken}");
+    }
+
+    /// What nobody but the user can see in an edited text is told as what it
+    /// was.
+    #[test]
+    fn an_edited_text_has_the_warnings_from_before() {
+        let missing = Finding {
+            issue: Issue::Missing,
+            near: None,
+        };
+        let view = CheckView::new(&[missing, number("1")], true).unwrap();
+        assert_eq!(
+            view.whole(SHOWN),
+            "•\u{a0}before your changes: a paragraph or line may be missing\n\
+             •\u{a0}the number 1 is missing or changed, near “The laptop costs…”"
+        );
     }
 
     /// Less room: shorter lines, then fewer. Each says what is wrong, also
@@ -369,8 +435,8 @@ mod tests {
             )),
             near: Some(near.into()),
         });
-        let view = CheckView::new(&findings).unwrap();
-        let three = CheckView::new(&findings[..3]).unwrap();
+        let view = CheckView::new(&findings, false).unwrap();
+        let three = CheckView::new(&findings[..3], false).unwrap();
         let ctx = Context::default();
         crate::ui::theme::install(&ctx);
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
@@ -433,7 +499,7 @@ mod tests {
                     issue: Issue::Number(number.into()),
                     near: Some(near.into()),
                 };
-                let line = fitted(ui.ctx(), &line(&finding), 330.0);
+                let line = fitted(ui.ctx(), &line(&finding, false), 330.0);
                 assert!(line.starts_with(begins), "{line}");
             }
         });

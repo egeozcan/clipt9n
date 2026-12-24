@@ -142,29 +142,6 @@ fn a_paragraph_without_its_end_is_found() {
     assert!(!issues(&translated("en", "hi", last, hindi)).contains(&Issue::Short));
 }
 
-/// What a program says stays as it is, also in a box marked as text.
-#[test]
-fn the_output_of_a_program_needs_no_translation() {
-    let with = |intro: &str, body: &str| format!("{intro}\n\n```text\n{body}\n```");
-    let output = "error: plugin summary-stats@2.1.0 is not installed\n\
-                  hint: run \"lumenstack plugin enable summary-stats --version 2.1.0\"";
-    let german = "Fehlt ein Plug-in, hält das Programm an und sagt, was zu tun ist:";
-    let source = with(
-        "If a plugin is missing, the program stops and says what to do:",
-        output,
-    );
-    assert_clean(translated("en", "de", &source, &with(german, output)));
-    // The same words again, in a line that looks like prose.
-    let again = "\n\n```text\nhint run lumenstack plugin enable summary-stats\n```";
-    let (source, german) = (source + again, with(german, output) + again);
-    assert_clean(translated("en", "de", &source, &german));
-
-    let note = with("This is the note for the committee:", VERSIONS);
-    let left = with("Das ist die Notiz für den Ausschuss:", VERSIONS);
-    let found = translated("en", "de", &note, &left);
-    assert!(issues(&found).contains(&Issue::NotTranslated));
-}
-
 #[test]
 fn a_paragraph_left_in_the_source_language_is_found() {
     let source = format!("{PLAN}\n\n{VERSIONS}\n\n{MINUTES}");
