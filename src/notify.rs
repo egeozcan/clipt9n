@@ -479,6 +479,13 @@ mod tests {
                     "Fix grammar — You copied something else meanwhile — result held",
                 )),
             ),
+            (
+                Replacement::Flagged { action: action() },
+                Some((
+                    "Result not pasted",
+                    "Fix grammar — check it before you use it",
+                )),
+            ),
         ];
         for (outcome, expected) in table {
             let shown = outcome.notification();

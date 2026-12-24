@@ -623,7 +623,7 @@ impl super::ClipApp {
 
 /// What the notification about `item` says besides its title. It names the
 /// action, never the text.
-fn notification_body(item: &HeldWork, banner: Option<&str>) -> String {
+pub(super) fn notification_body(item: &HeldWork, banner: Option<&str>) -> String {
     let label = &item.job.action_label;
     match &item.kind {
         HeldKind::Result { findings, .. } if !findings.is_empty() => {

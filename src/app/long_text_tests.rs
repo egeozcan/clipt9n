@@ -13,6 +13,7 @@ use super::flow_tests::{blur, frame, key_event};
 use super::golden_tests::settle;
 use super::held::{HeldKind, ProblemCause};
 use super::providers::ProviderCache;
+use super::translation::notification_body;
 use super::{AppState, ClipApp};
 use crate::checks::{Finding, Issue};
 use crate::error::TranslateError;
@@ -409,6 +410,46 @@ fn a_hidden_job_that_is_cancelled_is_held() {
     t.app().dispatch_cancel_job(&ctx());
     assert_eq!(t.label(), "idle");
     assert_eq!(t.f.app.held[0].status(), "Stopped");
+
+    // The question whether to quit goes with the job.
+    t.then([Good, Silence]);
+    t.send(2, &chapters(&FIVE));
+    t.until_sent(4);
+    blur(t.app());
+    t.app().request_quit(&ctx());
+    t.app().dispatch_cancel_job(&ctx());
+    assert_eq!(t.label(), "idle");
+    assert_eq!(t.f.app.last_sent_visible, Some(false));
+    assert_eq!(t.f.app.held.len(), 2);
+}
+
+/// Nobody sees the window, so the notification says what is left.
+#[test]
+fn the_notification_about_a_hidden_job_names_the_kept_parts() {
+    let body = |t: &Long| notification_body(&t.f.app.held[0], None);
+    let mut t = long([Good, Good, Fails(400)]);
+    t.send(2, &chapters(&FIVE));
+    blur(t.app());
+    t.settle();
+    let failed = body(&t);
+    assert!(
+        failed.starts_with("Translate to Deutsch (formell) failed — "),
+        "{failed}"
+    );
+    assert!(
+        failed.ends_with(". 2 of 5 parts are kept in Held work."),
+        "{failed}"
+    );
+
+    let mut t = long([Good, Silence]);
+    t.send(2, &chapters(&FIVE));
+    t.until_sent(2);
+    blur(t.app());
+    t.app().dispatch_cancel_job(&ctx());
+    assert_eq!(
+        body(&t),
+        "Translate to Deutsch (formell) — 1 of 5 parts are kept in Held work"
+    );
 }
 
 #[test]
