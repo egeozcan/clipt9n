@@ -22,11 +22,14 @@ use std::time::{Duration, Instant};
 
 use app::{until, App, Symbols};
 use clipt9n::desktop_io::{
-    CapturePurpose, DesktopIo, PasteDisposition, SelectionCheck, SelectionSnapshot, SystemDesktopIo,
+    may_be_own_keystroke, CapturePurpose, DesktopIo, PasteDisposition, SelectionCheck,
+    SelectionSnapshot, SystemDesktopIo,
 };
 use clipt9n::error::TranslateError;
 use clipt9n::platform::{Chord, ChordResult, NoWrite, Platform, SelectionRead};
 use clipt9n::state::SelectionMode;
+use global_hotkey::hotkey::{Code, HotKey, Modifiers};
+use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 use x11rb::connection::{Connection, RequestConnection};
 use x11rb::protocol::xinput::{self, ConnectionExt as _};
 use x11rb::protocol::xkb::{self, ConnectionExt as _};
@@ -34,6 +37,7 @@ use x11rb::protocol::xproto::{
     ConnectionExt as _, GrabMode, InputFocus, ModMask, KEY_PRESS_EVENT, KEY_RELEASE_EVENT,
 };
 use x11rb::protocol::xtest::ConnectionExt as _;
+use x11rb::protocol::Event;
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
 use x11rb::{CURRENT_TIME, NONE};
@@ -49,6 +53,7 @@ const ALT: u8 = 64;
 const KEY_C: u8 = 54;
 const KEY_V: u8 = 55;
 const KEY_Y: u8 = 29;
+const KEY_K: u8 = 45;
 
 static DESKTOP: Mutex<()> = Mutex::new(());
 
@@ -750,6 +755,141 @@ fn a_shortcut_that_is_still_held_is_waited_for() {
     assert_eq!(snapshot.selected_text, "Guten Morgen");
     app.settle();
     assert_eq!(app.meanings(), ["ctrl+c"]);
+}
+
+/// The user has a shortcut on K, and others on C and V with some of the same
+/// modifiers. As long as one of those is down, a synthetic `Ctrl+C` would
+/// set off another shortcut, and its action would send the text elsewhere.
+#[test]
+fn a_held_shortcut_never_sets_off_another_one() {
+    let Some(_desktop) = desktop("a_held_shortcut_never_sets_off_another_one") else {
+        return;
+    };
+    let shortcuts = connect();
+    let root = shortcuts.setup().roots[0].root;
+    let (control, alt, shift) = (ModMask::CONTROL, ModMask::M1, ModMask::SHIFT);
+    for mods in [
+        control | alt | shift,
+        control | alt,
+        control | shift,
+        alt | shift,
+        alt,
+        shift,
+    ] {
+        for code in [KEY_K, KEY_C, KEY_V] {
+            let (now, all) = (GrabMode::ASYNC, false);
+            let grab = shortcuts.grab_key(all, root, mods, code, now, now);
+            grab.unwrap().check().unwrap();
+        }
+    }
+    let set_off = || {
+        let _ = shortcuts.get_input_focus().unwrap().reply();
+        let mut others = Vec::new();
+        while let Some(event) = shortcuts.poll_for_event().unwrap() {
+            match event {
+                Event::KeyPress(key) if key.detail != KEY_K => others.push(key.detail),
+                _ => {}
+            }
+        }
+        others
+    };
+
+    let app = App::start("test-app");
+    let keyboard = connect();
+    let hold = |release: [u8; 4], time: u64| {
+        for code in [CTRL, ALT, SHIFT, KEY_K] {
+            key(&keyboard, KEY_PRESS_EVENT, code);
+        }
+        let keyboard = &keyboard;
+        move || {
+            std::thread::sleep(Duration::from_millis(time));
+            for code in release {
+                key(keyboard, KEY_RELEASE_EVENT, code);
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+    };
+    for release in [
+        [KEY_K, SHIFT, ALT, CTRL],
+        [CTRL, ALT, SHIFT, KEY_K],
+        [SHIFT, CTRL, KEY_K, ALT],
+        [ALT, KEY_K, CTRL, SHIFT],
+    ] {
+        for time in [50, 200, 1_000] {
+            let what = format!("released {release:?} after {time} ms");
+            let mut io = system();
+            app.own_clipboard(text("mine"));
+            let captured = std::thread::scope(|scope| {
+                scope.spawn(hold(release, time));
+                capture(&mut io, CapturePurpose::Replace)
+            });
+            app.settle();
+            assert_eq!(set_off(), [0; 0], "copying, {what}");
+            let copies = match captured {
+                Ok(_) => 1,
+                Err(TranslateError::KeysHeld) => 0,
+                Err(error) => panic!("{error}, {what}"),
+            };
+            assert_eq!(app.meanings(), vec!["ctrl+c"; copies], "{what}");
+            assert_eq!(clipboard_text().as_deref(), Some("mine"), "{what}");
+            assert!(time < 1_000 || copies == 0, "it gives up: {what}");
+
+            // The next one is pressed just before the result is pasted.
+            let snapshot = capture(&mut io, CapturePurpose::Replace).unwrap();
+            app.settle();
+            let copies = app.meanings().len();
+            let (target, source) = (&snapshot.target, &snapshot.selected_text);
+            let pasted = std::thread::scope(|scope| {
+                scope.spawn(hold(release, time));
+                io.paste_if_target_current(target, source).unwrap()
+            });
+            app.settle();
+            assert_eq!(set_off(), [0; 0], "pasting, {what}");
+            assert_eq!(pasted, PasteDisposition::TargetChanged, "{what}");
+            assert_eq!(app.meanings().len(), copies, "nothing was sent, {what}");
+            app.state().pressed.clear();
+        }
+    }
+}
+
+/// Whatever the user has a shortcut on, the app's own `Ctrl+C` is not one of
+/// their key presses.
+#[test]
+fn a_shortcut_on_the_copy_keys_is_known_as_our_own() {
+    let Some(_desktop) = desktop("a_shortcut_on_the_copy_keys_is_known_as_our_own") else {
+        return;
+    };
+    let app = App::start("test-app");
+    app.own_clipboard(text("mine"));
+    let copy = HotKey::new(Some(Modifiers::CONTROL), Code::KeyC);
+    let manager = GlobalHotKeyManager::new().unwrap();
+    manager.register(copy).unwrap();
+    let (events, reported) = std::sync::mpsc::channel();
+    GlobalHotKeyEvent::set_event_handler(Some(move |event: GlobalHotKeyEvent| {
+        if event.state == HotKeyState::Pressed {
+            let _ = events.send((event.id, may_be_own_keystroke()));
+        }
+    }));
+    let next = || reported.recv_timeout(Duration::from_secs(10)).unwrap();
+
+    // The shortcut takes the keystroke, so the app doesn't get it.
+    assert!(capture(&mut system(), CapturePurpose::Replace).is_err());
+    assert_eq!(next(), (copy.id(), true));
+    assert_eq!(app.meanings(), [""; 0]);
+
+    // The same keys, pressed by the user.
+    std::thread::sleep(Duration::from_millis(600));
+    let keyboard = connect();
+    for (event, code) in [
+        (KEY_PRESS_EVENT, CTRL),
+        (KEY_PRESS_EVENT, KEY_C),
+        (KEY_RELEASE_EVENT, KEY_C),
+        (KEY_RELEASE_EVENT, CTRL),
+    ] {
+        key(&keyboard, event, code);
+    }
+    assert_eq!(next(), (copy.id(), false));
+    manager.unregister(copy).unwrap();
 }
 
 #[test]

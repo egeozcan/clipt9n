@@ -292,6 +292,10 @@ trait DesktopIo {
   on X11 its owner), the copy route looks every 10 ms, up to 500 ms after the keystroke, and gives a late copy 50 ms to finish. A copy that
   arrived after the clipboard was put back would take its place for good. If nothing was copied, the clipboard isn't
   written at all (macOS, Windows; on X11 the probe has to go).
+- **No keystroke of ours sets off a shortcut.** Before `Ctrl+C` and `Ctrl+V` all keys must be up, the shortcut's own letter too; after
+  500 ms nothing is sent. Otherwise `Ctrl+Alt+Shift+C`, a shortcut of another action, would run it and send the text to its provider.
+  For a shortcut on the bare keys, or a modifier pressed in the last moment (Windows), `own_keys.rs` marks the time from the
+  keystroke to 300 ms after it; the hotkey handler in `main.rs` drops what is reported then.
 - `capture_with(open_clipboard, platform, purpose, mode, delay)` is the tree in §5.4. It waits for the keys, then takes the
   identity, and only then asks what the app is and what is selected. The keystroke goes to that identity or to nobody, so an app that gets the
   focus during the wait is never sent a `Ctrl+C` that was meant for another one. Without a focused window (X11, Windows)

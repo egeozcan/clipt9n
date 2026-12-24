@@ -440,6 +440,10 @@ fn install_hotkey_handler(
 ) {
     let ctx = ctx.clone();
     GlobalHotKeyEvent::set_event_handler(Some(move |ev: GlobalHotKeyEvent| {
+        if clipt9n::desktop_io::may_be_own_keystroke() {
+            tracing::debug!("ignoring a shortcut set off by a keystroke of our own");
+            return;
+        }
         if tx.send(ev).is_ok() {
             ctx.request_repaint();
         }

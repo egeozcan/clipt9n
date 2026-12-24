@@ -18,8 +18,11 @@ use crate::platform::{
 };
 use crate::state::SelectionMode;
 
+mod own_keys;
 #[cfg(test)]
 mod selection_tests;
+
+pub use own_keys::may_be_own_keystroke;
 
 /// Where a selection was captured, and how to make sure it is still there.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -523,6 +526,23 @@ fn wait_for_keys(mut keys_released: impl FnMut() -> bool, mut sleep: impl FnMut(
         }
     }
     false
+}
+
+/// Every keystroke goes through here, so that a shortcut it may set off is
+/// not taken for the user's.
+fn send_chord<P: Platform + ?Sized>(
+    platform: &P,
+    chord: Chord,
+    expected: Option<&DestinationIdentity>,
+) -> Result<ChordResult, TranslateError> {
+    own_keys::during(
+        || platform.send_chord(chord, expected),
+        |result| match result {
+            Ok(ChordResult::KeysHeld | ChordResult::FocusChanged) => None,
+            // After an error, some of it may have been sent.
+            Ok(ChordResult::Sent) | Err(_) => Some(Instant::now()),
+        },
+    )
 }
 
 /// How long an app may take to act on a synthetic copy, if that takes
@@ -1150,7 +1170,7 @@ fn copy_selection<C: DesktopClipboard, P: Platform + ?Sized>(
     };
 
     let mark = platform.clipboard_mark();
-    let sent = match platform.send_chord(Chord::Copy, from.as_ref()) {
+    let sent = match send_chord(platform, Chord::Copy, from.as_ref()) {
         Ok(ChordResult::Sent) => Ok(()),
         Ok(ChordResult::KeysHeld) => Err(TranslateError::KeysHeld),
         Ok(ChordResult::FocusChanged) => Err(TranslateError::NoSelectedText),
@@ -1351,7 +1371,7 @@ fn paste_if_target_current_with<P: Platform + ?Sized>(
     else {
         return Ok(PasteDisposition::Unsupported);
     };
-    Ok(match platform.send_chord(Chord::Paste, Some(identity))? {
+    Ok(match send_chord(platform, Chord::Paste, Some(identity))? {
         ChordResult::Sent => PasteDisposition::Pasted,
         // With Alt down, for example, a window switch is under way.
         ChordResult::KeysHeld | ChordResult::FocusChanged => PasteDisposition::TargetChanged,
