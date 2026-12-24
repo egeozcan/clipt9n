@@ -341,8 +341,14 @@ fn base64(bytes: &[u8]) -> String {
     out
 }
 
-fn render(browser: &Path, page: &str, scale: usize, folder: &Path) -> Option<super::Rgb> {
-    let html = fixtures().join(format!("pages/{page}.html"));
+fn render(
+    browser: &Path,
+    from: &str,
+    page: &str,
+    scale: usize,
+    folder: &Path,
+) -> Option<super::Rgb> {
+    let html = fixtures().join(format!("{from}/{page}.html"));
     let shot = folder.join(format!("{page}@{scale}.png"));
     let width = if page == "subs" { 820 } else { 900 };
     let url = format!("file://{}", html.display()).replace('\\', "/");
@@ -404,6 +410,18 @@ fn render(browser: &Path, page: &str, scale: usize, folder: &Path) -> Option<sup
 #[test]
 #[ignore = "temporary"]
 fn zz_boxes() {
+    boxes("pages");
+}
+
+#[test]
+#[ignore = "temporary"]
+fn zz_try() {
+    if Path::new("/Applications").exists() {
+        boxes("pages_try");
+    }
+}
+
+fn boxes(from: &str) {
     use super::picture::crop;
     use crate::platform::screen::TextEngine;
     let start = std::time::Instant::now();
@@ -418,7 +436,7 @@ fn zz_boxes() {
     let only = std::env::var("ZZ_ONLY").unwrap_or_default();
     let jobs: Vec<(String, usize)> = [2, 1]
         .iter()
-        .flat_map(|&s| names("pages").into_iter().map(move |p| (p, s)))
+        .flat_map(|&s| names(from).into_iter().map(move |p| (p, s)))
         .filter(|(p, _)| only.is_empty() || only.split(' ').any(|o| o == p))
         .collect();
     let next = std::sync::atomic::AtomicUsize::new(0);
@@ -430,14 +448,14 @@ fn zz_boxes() {
                 let Some((page, scale)) = jobs.get(i) else {
                     return;
                 };
-                let shot = render(browser, page, *scale, folder.path());
+                let shot = render(browser, from, page, *scale, folder.path());
                 shots.lock().unwrap().insert(i, shot);
             });
         }
     });
     println!("REC # rendered after {:?}", start.elapsed());
     let mut pictures: Vec<(String, usize, super::Grey)> = Vec::new();
-    for page in names("pictures") {
+    for page in names("pictures").into_iter().filter(|_| from == "pages") {
         let grey = image::open(fixtures().join(format!("pictures/{page}.png")))
             .unwrap()
             .into_luma8();
