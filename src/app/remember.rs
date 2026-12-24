@@ -5,6 +5,7 @@
 //! screen, and nothing after they deleted something meanwhile.
 
 use std::sync::Arc;
+use std::time::Instant;
 
 use super::atomic::fnv1a;
 use super::draft::{Draft, Ticked};
@@ -277,13 +278,14 @@ pub(super) enum Asking {
     TurningOn,
 }
 
-/// What Review says about a translation. `suggested`: a term in it for the
-/// glossary. `may_ask`: the memory is off, and the user was never asked.
+/// What Review says about a translation. `can_undo`: what the user deleted here
+/// can come back. `suggested`: a term in it for the glossary. `may_ask`: the memory is off, and the user was never asked.
 fn memory_row(
     translation: &Translation<'_>,
     draft: &Draft,
     verdict: Verdict,
     status: &Status,
+    can_undo: bool,
     suggested: Option<Suggestion>,
     may_ask: bool,
 ) -> MemoryRow {
@@ -293,7 +295,7 @@ fn memory_row(
             let stored = ago_label(saved.created, None);
             (Some(Says::Saved { stored, is_on }), None)
         }
-        By::Saved(_) => (None, Some(Says::Forgotten)),
+        By::Saved(_) => (None, Some(Says::Forgotten { can_undo })),
         By::Service(_) => (None, None),
     };
     let kept_out = match verdict {
@@ -305,8 +307,8 @@ fn memory_row(
     let says = saved
         .or(kept_out.filter(|_| is_on))
         .or((draft.asking == Some(Asking::TurningOn)).then_some(Says::TurningOn))
-        .or(suggested.map(Says::Often))
         .or(gone.filter(|_| !translation.is_edited()))
+        .or(suggested.map(Says::Often))
         .or(asks.then_some(Says::Ask));
     MemoryRow {
         says,
@@ -318,18 +320,20 @@ fn memory_row(
 /// What the user can see of the memory line once a pass is over.
 pub(super) struct Saw {
     item: u64,
+    has_tick: bool,
     ticked: Option<Ticked>,
     asked: bool,
     suggested: Option<Suggestion>,
 }
 
 impl HeldWork {
-    pub(super) fn saw_memory(&mut self, saw: Saw) {
+    /// What a pass drew at `now`.
+    pub(super) fn saw_memory(&mut self, saw: Saw, now: Instant) {
         if self.id != saw.item {
             return;
         }
         if let HeldKind::Result { draft, .. } = &mut self.kind {
-            draft.saw_tick(saw.ticked);
+            draft.saw_tick(saw.has_tick, saw.ticked, now);
             draft.asked |= saw.asked;
             if let Some(one) = &saw.suggested {
                 draft.saw_suggestion(one);
@@ -387,8 +391,22 @@ impl super::ClipApp {
                 verdict
             }
         };
-        let suggested = self.suggestion_for(item.id, &translation, draft.suggested);
-        memory_row(&translation, draft, verdict, &status, suggested, may_ask)
+        let forgotten = self.memory.forgotten.as_ref();
+        let can_undo = forgotten.is_some_and(|forgotten| forgotten.item == item.id);
+        // A warning comes first.
+        let suggested = match translation.warned {
+            true => None,
+            false => self.suggestion_for(item.id, &translation, draft.suggested),
+        };
+        memory_row(
+            &translation,
+            draft,
+            verdict,
+            &status,
+            can_undo,
+            suggested,
+            may_ask,
+        )
     }
 
     /// What of `row` was drawn with the text of `item` in this pass.
@@ -403,10 +421,12 @@ impl super::ClipApp {
         };
         let seen = result::memory_seen(ctx);
         let since = self.memory.since();
-        let since = since.filter(|_| seen.tick && row.tick == Some(true));
-        let says = row.says.as_ref().filter(|_| seen.line);
+        let has_tick = seen.tick && row.tick.is_some();
+        let since = since.filter(|_| has_tick && row.tick == Some(true));
+        let says = row.says.as_ref().filter(|_| seen.says);
         Some(Saw {
             item: item.id,
+            has_tick,
             ticked: since.map(|since| draft.tick(text, since)),
             asked: matches!(says, Some(Says::Ask)),
             suggested: match says {
@@ -428,11 +448,35 @@ impl super::ClipApp {
     /// text stays there, and its tick is off: nothing may bring back what was
     /// just deleted unless the user says so.
     pub(super) fn forget_saved(&mut self, ctx: &egui::Context) {
-        if let AppState::ShowingResult { item, .. } = &self.app_state {
-            if let Some(saved) = &item.job.saved {
-                self.memory.forget(saved.id);
-                self.change_draft(ctx, |draft, _| draft.unticked = true);
-            }
+        let AppState::ShowingResult { item, .. } = &self.app_state else {
+            return;
+        };
+        if let (Some(saved), HeldKind::Result { draft, .. }) = (&item.job.saved, &item.kind) {
+            self.memory.forget(saved.id, item.id, draft.unticked);
+            self.change_draft(ctx, |draft, _| draft.unticked = true);
+        }
+    }
+
+    /// The user wants it back after all.
+    pub(super) fn undo_forget(&mut self, ctx: &egui::Context) {
+        let AppState::ShowingResult { item, .. } = &self.app_state else {
+            return;
+        };
+        if let Some(was_unticked) = self.memory.undo_forget(item.id) {
+            self.change_draft(ctx, |draft, _| draft.unticked = was_unticked);
+        }
+    }
+
+    /// What was deleted in Review is gone for good when it shows something
+    /// else.
+    pub(super) fn let_go_of_forgotten(&mut self) {
+        let shown = match &self.app_state {
+            AppState::ShowingResult { item, .. } => Some(item.id),
+            _ => None,
+        };
+        let forgotten = &mut self.memory.forgotten;
+        if forgotten.as_ref().map(|forgotten| forgotten.item) != shown {
+            *forgotten = None;
         }
     }
 

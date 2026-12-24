@@ -245,6 +245,7 @@ fn going_back_from_a_refinement_brings_the_tick_back() {
     assert!(!has(&mut review, TICK));
     review.letter('b');
     assert!(has(&mut review, TICK));
+    review.pause(500);
     review.press(Key::Enter, "");
     assert_eq!(texts(&mut review.app), [(OFFERED.to_string(), false)]);
 }
@@ -375,6 +376,7 @@ fn a_solved_warning_is_no_reason_to_forget_the_correction() {
     let mut solved = open();
     replace(&mut solved, "on May", "on 14 May");
     assert!(has(&mut solved, TICK));
+    solved.pause(500);
     solved.command_enter();
     assert_eq!(solved.copied(), [right]);
     let whole = &stored(&mut solved.app)[0];
@@ -526,21 +528,60 @@ fn unticked_at_the_last_moment_it_is_not_remembered() {
     assert!(stored(&mut review.app).is_empty());
 }
 
+#[test]
+fn ticked_at_the_last_moment_it_is_remembered() {
+    let mut review = review();
+    review.click(TICK);
+    review.pause(500);
+    review.click(TICK);
+    blur(&mut review.app);
+    copy_held(&mut review);
+    assert_eq!(texts(&mut review.app), [(OFFERED.to_string(), false)]);
+}
+
 /// Nobody has seen the tick when they press Enter in the very frame that
-/// brings it: when the text appears, and when the memory opens.
+/// brings it: when the text appears, when the memory opens, and when the
+/// text comes back. Nor right after that.
 #[test]
 fn enter_that_comes_with_the_tick_only_copies() {
-    let mut new = review();
-    translating(&mut new.app, made(LETTER), true);
-    finish(&mut new.app, Ok(OFFERED.into()));
-    let mut off = off(OFFERED);
-    off.pause(500);
-    turn_on(&mut off.app);
-    for mut review in [new, off] {
-        review.app.key_arming.let_pass(Duration::from_millis(1000));
-        review.press(Key::Enter, "");
+    for (wait, is_stored) in [(None, false), (Some(100), false), (Some(400), true)] {
+        let mut new = review();
+        translating(&mut new.app, made(LETTER), true);
+        finish(&mut new.app, Ok(OFFERED.into()));
+        let mut off = off(OFFERED);
+        off.pause(500);
+        turn_on(&mut off.app);
+        let mut back = review();
+        back.pause(500);
+        blur(&mut back.app);
+        let item = back.app.held.pop().expect("it waits");
+        back.app.show_item(item, None);
+        for (case, mut review) in [("new", new), ("off", off), ("back", back)] {
+            review.app.key_arming.let_pass(Duration::from_millis(1000));
+            if let Some(wait) = wait {
+                review.pause(wait);
+            }
+            review.press(Key::Enter, "");
+            assert_eq!(review.copied(), [OFFERED], "{case}, {wait:?}");
+            let is_there = !stored(&mut review.app).is_empty();
+            assert_eq!(is_there, is_stored, "{case}, {wait:?}");
+        }
+    }
+}
+
+/// Also without a key: the window asks for a frame when the time is over.
+#[test]
+fn a_tick_that_was_there_long_enough_counts_when_the_window_is_gone() {
+    for (wait, is_stored) in [(200, false), (300, true)] {
+        let mut review = review();
+        translating(&mut review.app, made(LETTER), true);
+        finish(&mut review.app, Ok(OFFERED.into()));
+        review.pause(wait);
+        review.frame(vec![]);
+        blur(&mut review.app);
+        copy_held(&mut review);
         assert_eq!(review.copied(), [OFFERED]);
-        assert!(stored(&mut review.app).is_empty());
+        assert_eq!(!stored(&mut review.app).is_empty(), is_stored, "{wait}");
     }
 }
 
@@ -1247,6 +1288,66 @@ fn a_saved_translation_can_be_forgotten_in_review() {
         }
         assert_eq!(review.copied().len(), 1);
         assert!(stored(&mut review.app).is_empty(), "the tick is off");
+    }
+}
+
+/// As it was, with its number, its dates and who made it, and as long as
+/// Review shows the text.
+#[test]
+fn what_was_forgotten_can_be_brought_back() {
+    let entries = |app: &ClipApp| memory(app).entries();
+    for is_unticked in [false, true] {
+        let mut review = review_of_saved();
+        let before = entries(&review.app);
+        assert_eq!(before.len(), 1);
+        let ctx = review.ctx.clone();
+        let tick = ResultOutcome::Remember(!is_unticked);
+        review.app.apply_result_outcome(&ctx, tick);
+        review.click("Forget");
+        assert!(stored(&mut review.app).is_empty());
+        review.click("Undo");
+        assert!(has(&mut review, "Forget") && !has(&mut review, "Undo"));
+        assert!(!has(&mut review, FORGOTTEN));
+        assert_eq!(stored(&mut review.app).len(), 1, "in the file, too");
+        let after = entries(&review.app);
+        assert_eq!(after[0].0, before[0].0);
+        assert!(Arc::ptr_eq(&after[0].1, &before[0].1));
+        correct(&mut review);
+        assert!(has(&mut review, TICK));
+        review.command_enter();
+        let ticked = stored(&mut review.app).iter().any(|entry| entry.corrected);
+        assert_eq!(ticked, !is_unticked, "the tick is as it was");
+    }
+}
+
+#[test]
+fn what_was_forgotten_is_gone_when_review_closes() {
+    type Leave = fn(&mut Review, &egui::Context);
+    let ways: [Leave; 4] = [
+        |review, ctx| review.app.later(ctx),
+        |review, _| review.press(Key::Enter, ""),
+        |review, _| review.app.memory.delete_all(),
+        |review, _| review.app.memory.turn_off(),
+    ];
+    for leave in ways {
+        let mut review = review_of_saved();
+        review.click("Forget");
+        assert!(review.app.memory.forgotten.is_some());
+        let ctx = review.ctx.clone();
+        leave(&mut review, &ctx);
+        review.app.drain_memory();
+        assert!(review.app.memory.forgotten.is_none());
+        if let Some(item) = review.app.held.pop() {
+            review.app.show_item(item, None);
+        }
+        if matches!(review.app.app_state, AppState::ShowingResult { .. }) {
+            review.pause(500);
+            assert!(!has(&mut review, "Undo"));
+        }
+        review.app.undo_forget(&ctx);
+        if review.app.memory.get().is_some() {
+            assert!(stored(&mut review.app).is_empty());
+        }
     }
 }
 

@@ -180,7 +180,8 @@ To store something, translate a short text with Review, change one word and copy
 | macOS, Windows, Linux | Turn the memory off and restart | No question from the system. The window says how many entries are still stored | [ ] |
 | macOS, Windows, Linux | Start a second clipt9n with the same config folder | One of the two says `Paused: another clipt9n is using it.` After the other one has quit, **Try again** works | [ ] |
 | macOS, Windows, Linux | Correct a text with a password or a phone number in it | There is no tick, and the window says why. Nothing new is in the list | [ ] |
-| macOS, Windows, Linux | Change the same word in the same way in three different texts | It is suggested in Review with the next such text and in the window. **Add to glossary…** opens the editor on it; Cancel leads back and leaves the glossary as it was | [ ] |
+| macOS, Windows, Linux | Open a `Saved` row with Shift, press **Forget**, then **Undo** | The line says that the translation was deleted, and `Undo` is not where `Forget` was. After `Undo` the entry is in the window again as it was. If you leave the text first, it stays deleted | [ ] |
+| macOS, Windows, Linux | Change the same word in the same way in three different texts | It is suggested in Review with the next such text and in the window. **Add to glossary…** opens the editor on it, which asks for the basic form; Cancel leads back and leaves the glossary as it was | [ ] |
 | macOS (VoiceOver), Windows (NVDA), Linux (Orca) | Go through the review window, the question and **Translation memory…** with Tab and the arrow keys | The tick has its state, `Forget` and `Translate again` say what they do, the question reads its text, and each entry is read with its kind and age | [ ] |
 | Any | Start with a log as under [Selected text](#selected-text-matrix), do all of the above and search the log for your texts | None of them is in it | [ ] |
 

@@ -154,8 +154,9 @@ pub(super) fn keep_height(ctx: &Context, model: &ResultModel, rows: Rows) {
 ///
 /// While the text is edited, the line about the memory takes what everything
 /// above the text leaves: it can come and go with each key, and nothing may
-/// move then. A tick alone does so, too, because there is a place for it
-/// beside the source.
+/// move then. Always so do a tick alone, because there is a place for it beside
+/// the source, and a suggestion, which can wait
+/// ([`MemoryRow::comes_last`]).
 ///
 /// Without room for the warnings and the result, Copy would be off, so in
 /// the end the notice has one line only.
@@ -175,7 +176,7 @@ pub(super) fn divide(ctx: &Context, model: &ResultModel, width: f32, height: f32
     left -= if short_notice { line } else { notice };
 
     let editing = model.tools.as_ref().is_some_and(|t| t.editing.is_some());
-    let is_last = editing || model.memory.has_long_tick();
+    let is_last = editing || model.memory.comes_last();
     let fits = |left: f32, height: f32| left - height >= check + CARD_MIN;
     let wants_open = source_open(ctx);
     let source_row = fixed
@@ -239,7 +240,7 @@ pub(super) fn divide(ctx: &Context, model: &ResultModel, width: f32, height: f32
     }
     // Without the place beside the source, it is needed more.
     let least = match source_row {
-        None if !editing => CARD_MIN,
+        None if !editing && !model.memory.line(false).is_suggestion() => CARD_MIN,
         _ => CARD_EDITED + source_wanted,
     };
     if fixed.memory > 0.0 && is_last && left - fixed.memory >= least {
@@ -687,6 +688,66 @@ mod tests {
         }
     }
 
+    /// A suggestion can wait for the next time, and what the tick says is as
+    /// important when the text isn't remembered. With a suggestion, the
+    /// buttons, the warning, the source and the tick are where they are
+    /// without it.
+    #[test]
+    fn what_can_wait_takes_no_place_from_anything_else() {
+        let [tick, .., suggested] = memory_rows();
+        let secret = MemoryRow {
+            says: Some(Says::Secret),
+            ..MemoryRow::default()
+        };
+        let (mut lines, mut none, mut beside) = (0, 0, 0);
+        for width in [416.0, 464.0, 480.0, 520.0] {
+            for (found, height) in [0, 2]
+                .into_iter()
+                .flat_map(|found| (240..=520).step_by(10).map(move |height| (found, height)))
+            {
+                let size = vec2(width, height as f32);
+                let without = ResultModel {
+                    check: CheckView::new(&findings(found), false),
+                    ..model(None)
+                };
+                let mut view = view(without, size);
+                let mut with = |memory: &MemoryRow| {
+                    view.state_mut().memory = memory.clone();
+                    view.run();
+                    let not_remembered = "Not remembered: may contain a password or key";
+                    let says = view.query_by_label(not_remembered).is_some();
+                    let add = view.query_by_label("Add to glossary…").is_some();
+                    (rows(&view, size), memory_seen(&view.ctx), says, add)
+                };
+                let (nothing, ..) = with(&MemoryRow::default());
+                let (ticked, tick_seen, ..) = with(&tick);
+                let (now, seen, _, add) = with(&suggested);
+                let (kept_out, _, says, _) = with(&secret);
+                let case = format!("{size}, {found} findings");
+                for rows in [ticked, now, kept_out] {
+                    assert_eq!(rows.tools, nothing.tools, "{case}");
+                    assert_eq!(rows.source_row, nothing.source_row, "{case}");
+                    assert_eq!(rows.check, nothing.check, "{case}");
+                }
+                assert_eq!(seen.tick, tick_seen.tick, "{case}");
+                assert_eq!(add, seen.says, "{case}");
+                assert!(!add || now.card >= CARD_EDITED, "{case}: {}", now.card);
+                if nothing.source_row {
+                    let least = nothing.card.min(CARD_EDITED);
+                    assert!(kept_out.card >= least, "{case}: {}", kept_out.card);
+                    assert!(says, "{case}");
+                    beside += usize::from(!kept_out.memory);
+                }
+                lines += usize::from(add);
+                none += usize::from(!add);
+            }
+        }
+        assert!(
+            lines > 50 && none > 50 && beside > 20,
+            "{lines}, {none}, {beside}"
+        );
+    }
+
     /// It comes and goes with each key while the user writes: a password can
     /// be on its way.
     #[test]
@@ -1092,6 +1153,41 @@ mod tests {
             }
         }
         assert!(short > 0);
+    }
+
+    /// The tick beside them gives up its label first, but not its place.
+    #[test]
+    fn a_lost_formatting_is_told_beside_the_tick() {
+        let (mut boxes, mut labels) = (0, 0);
+        let sizes = (416..=560).step_by(8).map(|width| (width, 420));
+        for (width, height) in sizes.chain([(464, 308), (480, 300)]) {
+            for memory in memory_rows() {
+                let mut model = model(None);
+                let tools = model.tools.as_mut().unwrap();
+                tools.is_plain = true;
+                (tools.previous, tools.next, tools.changes) = (None, None, None);
+                model.memory = memory.clone();
+                let size = vec2(width as f32, height as f32);
+                let view = view(model, size);
+                let case = format!("{size}, {memory:?}");
+                if !rows(&view, size).source_row {
+                    continue;
+                }
+                let told = ["Copies without formatting", "No formatting"]
+                    .map(|label| view.query_by_label(label).is_some());
+                assert!(told[0] != told[1], "{case}: {told:?}");
+                assert!(view.query_by_label("Sends to api.anthropic.com").is_some());
+                assert!(copy_enabled(&view.ctx), "{case}");
+                let tick = view.query_by_label("Remember this translation");
+                assert_eq!(tick.is_some(), memory.tick.is_some(), "{case}");
+                if let Some(tick) = tick.filter(|_| memory_seen(&view.ctx).says) {
+                    let is_box = tick.rect().width() < 20.0;
+                    boxes += usize::from(is_box);
+                    labels += usize::from(!is_box);
+                }
+            }
+        }
+        assert!(boxes > 0 && labels > 0, "{boxes}, {labels}");
     }
 
     /// Nothing is sent without the user seeing where: the buttons that send

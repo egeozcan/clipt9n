@@ -158,15 +158,18 @@ One line, first match wins:
 | Text has a credential word or value | `Not remembered: may contain a password or key` |
 | Only numbers or addresses of a person keep it out | `Not remembered: may contain an email address, phone or account number` (narrow: `Not remembered: may contain personal data`) |
 | The user just said yes to the question of 3.2 | `Turning it on…`; if that fails, the reason as a notice above the text |
-| A glossary suggestion fits this source | `You often change “contract” to “agreement”.` · `Add to glossary…` · `Dismiss` (narrow: `“contract” → “agreement”`) |
-| Its saved translation was deleted meanwhile, and the text is as it was | `Deleted from the translation memory` |
+| Its saved translation was deleted meanwhile, and the text is as it was | `Deleted from the translation memory` · `Undo` if it was deleted here |
+| A glossary suggestion fits this source | `You often write “agreement” for “Vertrag”.` · `Add to glossary…` · `Dismiss` (narrow: `Vertrag → agreement`). It is what goes into the glossary, which can have another word than the text. Never with a warning, and only where the buttons, the tick and the result keep their place |
 | Memory on, this copy would be remembered | `☑ Remember this translation` (unticking counts for this result only) |
 | Memory off, text was edited, question still open | `Remember the texts you copy here?` · `How it works…` |
 
 **Nothing is stored without a visible tick.** When another line has the place and this copy would be remembered, a short
 `☑ Remember` stands in the Source row, also when a small screen hides the line. It never stands beside
-`Not remembered: …`. The tick belongs to the very text that it was shown with: each new version (an edit, a refinement,
-`Translate again`, `B`) starts without one until it was on screen, and Enter in the frame that first draws the tick only copies.
+`Not remembered: …`. On a small screen that text gives way like the tick, and `Not remembered` stands in the Source row. If
+the row is too narrow, the tick loses its label before `No formatting` goes, which says that something is lost. The tick belongs to the very text that it was shown with: each new version (an edit, a refinement,
+`Translate again`, `B`) starts without one until it was on screen. And a tick counts only once there has been one for 300 ms
+since the window came up or since there was none: Enter in the moment it appears only copies. What the user sets counts at once,
+also if the window is gone before the next frame.
 So a copy from the held list is stored only if this text had its tick in Review, and only if the user has not deleted anything or
 turned the memory off since: nothing that was deleted comes back that way.
 
@@ -178,11 +181,15 @@ another version of the same text (`B` goes back to the saved one), and copying i
 the user edits keeps the connection, key mark and template of the entry: that service made the wording.
 
 `Forget` deletes the entry, as in the window, also for work that still waits (3.3). The text stays in Review, and its tick is off
-from then on, also when it is edited: what was just deleted comes back only if the user says so.
+from then on, also when it is edited: what was just deleted comes back only if the user says so. `Undo` is not where `Forget`
+was, and puts back exactly what was deleted, as long as Review shows this text. Until then it is kept in the app, not in the
+file. After `Delete all` or turning the memory off there is none.
 
 `Add to glossary…` opens the glossary editor on a new entry with the term, its translation and the pair (`de->en`); nothing
 is written before the user saves it. The result waits in Held work and comes back when the editor closes. If the glossary
-can't be read, the editor says so and there is no new entry: saved, it would replace the whole file. One suggestion for each
+can't be read, the editor says so and there is no new entry: saved, it would replace the whole file. If the file has the term
+by then, its row opens and there is no second one. The new entry has the words as they stood in the texts; the editor asks for
+the basic form, because the glossary finds a term only as it is written. One suggestion for each
 result: after `Dismiss` no other one takes its place under the pointer.
 
 ### 3.2 The question
@@ -579,7 +586,7 @@ pub struct Draft { pub newer: Vec<Version>, pub shown: usize, left: Option<usize
                    session: EditorSession }
 // `newer` only grows, except that an edit that was taken back leaves no version; 0 = the first result. Part B adds
 // `unticked: bool`, `ticked: Option<Ticked>` (the version and the text that was on screen with its tick on, and when: `Since` is another
-// one after deleting, turning off or opening the memory), `asked: bool` and `asking: Option<Asking>` for the question, `suggested: Option<u64>` (which one was on screen, without its text); `Version` gains `translated: Option<Maker>`
+// one after deleting, turning off or opening the memory), `tick_shown` (from when until when there was a tick), `asked: bool` and `asking: Option<Asking>` for the question, `suggested: Option<u64>` (which one was on screen, without its text); `Version` gains `translated: Option<Maker>`
 pub struct Version { pub text: String, pub made_from: usize, pub refined: Option<String>, findings: Option<Vec<Finding>> }
 // findings: None = those of `made_from`. No html: only the first result can have it, and `HeldWork::html()` gives it out only while its text is on screen
 // src/app/recheck.rs: when a changed text is looked at again. src/checks/solved.rs: which findings are still true then;
@@ -590,7 +597,7 @@ pub struct Version { pub text: String, pub made_from: usize, pub refined: Option
 // src/ui/result.rs
 pub enum ResultOutcome { Copy, Later, Discard, Changes(bool), Edit(bool), Show(usize), Refine(Refinement),
     // Part B
-    Remember(bool), TranslateAgain, Forget, AddToGlossary, DismissSuggestion,
+    Remember(bool), TranslateAgain, Forget, UndoForget, AddToGlossary, DismissSuggestion,
     AskAboutMemory, TurnMemoryOn(bool), CloseQuestion }
 // Typing changes `model.result_text`, so text and a click or Ctrl+Enter of the same frame both count.
 pub fn draw(ui: &mut Ui, model: &mut ResultModel) -> Option<ResultOutcome>;

@@ -6,11 +6,13 @@ use std::time::{Duration, Instant};
 use egui::Key;
 
 use super::flow_tests::{finish, held_kinds, translating};
-use super::held::Job;
+use super::held::{HeldKind, Job};
 use super::memory::MemoryState;
+use super::remember::Saved;
 use super::remember_tests::{give_memory, has, made, memory, put, stored, turn_on};
 use super::review_tests::Review;
 use super::{AppState, ClipApp};
+use crate::checks::{Finding, Issue};
 use crate::glossary::{Glossary, GlossaryEntry};
 use crate::memory::examples::corrected;
 use crate::memory::store_tests::LONG;
@@ -21,8 +23,8 @@ use crate::ui::result::ResultOutcome;
 const LETTER: &str = "Der Vertrag und die Rechnung liegen bei.";
 const RESULT: &str = "The contract and the bill are enclosed.";
 const TICK: &str = "Remember this translation";
-const CONTRACT: &str = "You often change “contract” to “agreement”.";
-const BILL: &str = "You often change “bill” to “invoice”.";
+const CONTRACT: &str = "You often write “agreement” for “Vertrag”.";
+const BILL: &str = "You often write “invoice” for “Rechnung”.";
 const ADD: &str = "Add to glossary…";
 const DISMISS: &str = "Dismiss";
 
@@ -174,6 +176,10 @@ fn a_suggested_term_is_added_and_the_result_comes_back() {
     );
     assert!(model.dirty() && in_file(&review.app).is_empty());
     let mut model = model.clone();
+    assert!(has(
+        &mut review,
+        "Enter the basic form, for example the singular."
+    ));
     let source = model.field_id(0, "Source");
     review.frame(vec![]);
     assert_eq!(ctx.memory(|m| m.focused()), Some(source));
@@ -197,6 +203,48 @@ fn a_suggested_term_is_added_and_the_result_comes_back() {
     assert_eq!(stored(&mut review.app).len(), 7, "it is still unticked");
 }
 
+/// Whoever has to look at a warning doesn't get anything else to look at.
+#[test]
+fn nothing_is_suggested_beside_a_warning() {
+    let mut review = review();
+    assert!(has(&mut review, CONTRACT));
+    for is_open in [true, false] {
+        let AppState::ShowingResult { item, .. } = &mut review.app.app_state else {
+            panic!("Review is gone");
+        };
+        let HeldKind::Result { findings, .. } = &mut item.kind else {
+            panic!("no result");
+        };
+        findings.clear();
+        findings.extend(is_open.then(|| Finding {
+            issue: Issue::Number("14".into()),
+            near: None,
+        }));
+        review.pause(500);
+        assert_eq!(has(&mut review, CONTRACT), !is_open);
+    }
+}
+
+/// A slow second click on "Forget" would dismiss a term for good.
+#[test]
+fn nothing_is_suggested_for_what_was_just_deleted() {
+    let mut review = review();
+    let first = stored(&mut review.app)[0].clone();
+    let id = memory(&review.app).entries()[0].0;
+    let AppState::ShowingResult { item, .. } = &mut review.app.app_state else {
+        panic!("Review is gone");
+    };
+    item.job.saved = Some(Saved::new(id, &first));
+    review.pause(500);
+    assert!(!has(&mut review, CONTRACT));
+    let place = review.place("Forget");
+    review.click("Forget");
+    assert!(!has(&mut review, CONTRACT) && !has(&mut review, DISMISS));
+    assert!(!review.place("Undo").contains(place.center()));
+    review.click("Undo");
+    assert!(!has(&mut review, CONTRACT) && has(&mut review, "Forget"));
+}
+
 #[test]
 fn what_is_not_saved_is_suggested_again() {
     let mut review = review();
@@ -211,6 +259,39 @@ fn what_is_not_saved_is_suggested_again() {
 }
 
 /// Whoever opens the glossary later stays there.
+/// The file can have the term by now without the app having read it again.
+#[test]
+fn a_term_that_the_file_has_by_now_is_opened_and_not_added() {
+    let is_known = [
+        ("Vertrag", "contract", true),
+        ("Mietvertrag", "lease", false),
+    ];
+    for (source, target, is_known) in is_known {
+        let mut review = review();
+        assert!(has(&mut review, CONTRACT));
+        let entry = |source: &str, target: &str| GlossaryEntry {
+            source: source.into(),
+            target: target.into(),
+            ..vertrag()
+        };
+        let file = [entry("Rechnung", "invoice"), entry(source, target)];
+        let text = Glossary::from_entries(file.to_vec()).unwrap().to_toml();
+        std::fs::write(&review.app.glossary_path, text.unwrap()).unwrap();
+        review.click(ADD);
+        let model = editor(&review.app);
+        if is_known {
+            assert_eq!(model.entries, file);
+            assert_eq!((model.editing, model.dirty()), (Some(1), false));
+            assert!(has(
+                &mut review,
+                "Your glossary already has this term. You often write “agreement” for “Vertrag”."
+            ));
+        } else {
+            assert_eq!(model.entries.len(), 3, "another term");
+        }
+    }
+}
+
 #[test]
 fn the_editor_leads_back_only_to_where_it_was_opened() {
     let mut review = review();
