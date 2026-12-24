@@ -24,6 +24,25 @@ pub(super) fn with_undo(
     }
 }
 
+/// What the part of a save that is about actions changed.
+pub(super) struct SavedActions {
+    deleted: ActionKeys,
+    files: Vec<actions::SavedOver>,
+    stored: ActionKeys,
+}
+
+impl SavedActions {
+    /// Take everything back, the last change first. It stops at the first
+    /// step that fails: a key only goes back to the address it was for.
+    pub(super) fn undo(self) -> Result<(), TranslateError> {
+        self.stored.undo()?;
+        for file in self.files.into_iter().rev() {
+            file.undo()?;
+        }
+        self.deleted.undo()
+    }
+}
+
 impl super::ClipApp {
     /// Where actions.toml is: next to config.toml.
     fn actions_dir(&self) -> PathBuf {
@@ -126,31 +145,59 @@ impl super::ClipApp {
         Ok(model.actions.candidate(&model.cfg))
     }
 
-    /// Delete the stored keys whose address is no longer in `list`, then
-    /// store the typed ones. All or nothing; the caller takes them back if
-    /// a file can't be written.
-    pub(super) fn store_action_keys(
+    /// Delete the stored keys whose address is no longer in `list`, write
+    /// the file, then store the typed keys. All or nothing; the caller
+    /// takes it back if config.toml can't be written.
+    ///
+    /// In this order, whenever the app is killed: an address on disk may
+    /// be without its key, but never has the key of another one.
+    pub(super) fn save_actions(
         &self,
         model: &mut SettingsModel,
         list: &mut Actions,
-    ) -> Result<ActionKeys, TranslateError> {
-        let mut keys = ActionKeys::new(self.config_dir()?);
+    ) -> Result<SavedActions, TranslateError> {
+        let dir = self.config_dir()?;
         let service = model.cfg.provider.api_key.service.clone();
-        let changed = (|| {
+        let mut saved = SavedActions {
+            deleted: ActionKeys::new(dir.clone()),
+            files: Vec::new(),
+            stored: ActionKeys::new(dir.clone()),
+        };
+        let done = (|| {
             for kind in model.actions.stale_keys() {
-                keys.forget(&service, &kind)?;
+                saved.deleted.forget(&service, &kind)?;
             }
+            let mut baseline = model.actions.baseline;
+            let mut write = |list: &Actions| {
+                let (now, over) = list.save(&dir, &baseline)?;
+                baseline = now;
+                saved.files.push(over);
+                Ok::<_, TranslateError>(())
+            };
+            if model.actions.list_changed() {
+                write(list)?;
+            }
+            let written = list.clone();
             for (kind, key) in model.actions.typed_keys() {
                 let mut connections = list.connections.iter_mut().filter_map(Item::ok_mut);
                 if let Some(connection) = connections.find(|c| c.kind == kind) {
-                    keys.store(connection, key)?;
+                    saved.stored.store(connection, key).map_err(|e| {
+                        TranslateError::Config(format!(
+                            "nothing was saved: storing the key for {} failed ({e})",
+                            actions::provider_name(&kind)
+                        ))
+                    })?;
                 }
+            }
+            // The keychain didn't keep the key, so it is in a file.
+            if *list != written {
+                write(list)?;
             }
             Ok(())
         })();
-        match changed {
-            Ok(()) => Ok(keys),
-            Err(e) => Err(with_undo(e, keys.undo())),
+        match done {
+            Ok(()) => Ok(saved),
+            Err(e) => Err(with_undo(e, saved.undo())),
         }
     }
 

@@ -412,17 +412,22 @@ code is in config.toml. Only edits to the list have to settle a broken actions.t
 1. Compare every file to be written with its baseline, before anything is stored. If one changed on disk, the existing
    conflict banner names it and nothing has been written.
 2. Validate everything, including `uses_main_key`. A connection edited on this page needs its key.
-3. Store typed keys through `SystemCredentialStore`, with its rollback. A typed key stays bound to the connection it was
-   typed for (`sync_key_draft`).
+3. Delete the keys whose address or storage changes.
 4. Commit actions.toml through `atomic::commit`, which checks the baseline once more.
-5. Commit config.toml.
-6. If 5 fails: put the old actions.toml and keys back. The form keeps the edits.
-7. Publish: list, provider cache, shortcuts.
+5. Store typed keys through `SystemCredentialStore`, with its rollback. A typed key stays bound to the connection it was
+   typed for (`sync_key_draft`). If the keychain didn't keep one, it is in a key file, and actions.toml is written once
+   more to say so.
+6. Commit config.toml.
+7. If 5 or 6 fails: take back the new keys, then actions.toml, then the deleted keys, and stop at the first step that
+   fails, so that a key only goes back to its own address. The form keeps the edits; for 5 it says `nothing was saved:
+   storing the key for OpenAI failed (…)`.
+8. Publish: list, provider cache, shortcuts.
 
-If the app dies between 4 and 5, both files are valid on their own.
+If the app dies in between, both files are valid on their own, and an address on disk may be without its key but never
+has another one's.
 
 Everything of config.toml that can fail without writing (validation, key, provider, glossary, templates) is done in
-step 2, so step 6 is rare. A new action gets its id at Save, from the name it has then; until that the form uses a
+step 2, so step 7 is rare. A new action gets its id at Save, from the name it has then; until that the form uses a
 provisional one. Bringing the last list back and keeping the standard one write at once and leave the other edits alone.
 
 **Backup before losing anything.** Serializing drops comments; Settings already does that to config.toml, without a

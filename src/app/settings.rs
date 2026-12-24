@@ -389,33 +389,11 @@ impl super::ClipApp {
             }
             config = Some(self.prepare_config(model)?);
         }
-        let keys = self.store_action_keys(model, &mut list)?;
-        // Storing a key can change where it is kept.
-        let changed = model.actions.list_changed() || list != *model.actions.list();
-        let written = (|| {
-            let saved_over = if changed {
-                Some(list.save(&self.config_dir()?, &model.actions.baseline)?.1)
-            } else {
-                None
-            };
-            let Some(prepared) = config else {
-                return Ok(());
-            };
-            self.commit_config(model, prepared)
-                .map_err(|e| match saved_over {
-                    Some(saved_over) => with_undo(e, saved_over.undo()),
-                    None => e,
-                })
-        })();
-        if let Err(e) = written {
-            return Err(match e {
-                // Named by its path: `save_settings` shows the banner.
-                TranslateError::FileConflict(path) => match keys.undo() {
-                    Ok(()) => TranslateError::FileConflict(path),
-                    undone => with_undo(TranslateError::FileConflict(path), undone),
-                },
-                e => with_undo(e, keys.undo()),
-            });
+        let saved = self.save_actions(model, &mut list)?;
+        if let Some(prepared) = config {
+            if let Err(e) = self.commit_config(model, prepared) {
+                return Err(with_undo(e, saved.undo()));
+            }
         }
         self.publish_actions(model);
         Ok(())

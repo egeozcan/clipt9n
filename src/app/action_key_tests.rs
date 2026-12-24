@@ -7,6 +7,7 @@ use super::action_tests::{app_on_file, ctx, Fixture};
 use super::golden_tests::settle;
 use super::AppState;
 use crate::actions::{Actions, FILE, LAST_GOOD_FILE};
+use crate::config_commit::{Fault, FAULT};
 use crate::secrets::{KeychainSecrets, Secrets};
 use crate::ui::conflict::ConflictAction;
 use crate::ui::held::ProblemOutcome;
@@ -530,4 +531,48 @@ fn a_leftover_key_is_not_taken_for_another_address() {
     f.edit(&mut model, &list(GATEWAY, "env"));
     f.save(model);
     assert_eq!(stored(service, "openai-actions"), None);
+}
+
+/// A move to another address, with its key typed.
+fn moving(f: &Fixture) -> Box<SettingsModel> {
+    let mut model = f.settings();
+    f.edit(&mut model, &list(GATEWAY, "keychain"));
+    model.actions.type_key("openai", "sk-gateway");
+    model
+}
+
+/// Killed in the middle of a save, the app never leaves an address with
+/// the key of another one.
+#[test]
+fn a_save_that_is_cut_short_leaves_no_key_at_the_wrong_address() {
+    let service = "clipt9n-cut-short";
+    store(service, "openai-actions", "sk-openai");
+    let mut f = app(service, &list(OPENAI, "keychain"));
+    let model = moving(&f);
+    FAULT.set(Some(Fault::Die));
+    let killed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f.save(model)));
+    FAULT.set(None);
+    assert!(killed.is_err());
+    assert_eq!(stored(service, "openai-actions").unwrap(), "sk-gateway");
+    f.app.app_state = AppState::Idle;
+    f.app.reload_actions();
+    assert_eq!(f.run(1), (GATEWAY.into(), "sk-gateway".into()));
+}
+
+#[test]
+fn a_key_that_cannot_be_stored_saves_nothing() {
+    let service = "clipt9n-refused";
+    store(service, "openai-actions", "sk-openai");
+    let mut f = app(service, &list(OPENAI, "keychain"));
+    let before = f.file(FILE);
+    let model = moving(&f);
+    FAULT.set(Some(Fault::Refuse));
+    let why = f.refused(model);
+    FAULT.set(None);
+    assert!(
+        why.contains("nothing was saved: storing the key for OpenAI failed"),
+        "{why}"
+    );
+    assert_eq!(f.file(FILE), before);
+    assert_eq!(f.run(1), (OPENAI.into(), "sk-openai".into()));
 }
