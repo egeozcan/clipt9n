@@ -112,7 +112,9 @@ nothing for 30 s`. Held list: `No reply`.
 `numbers.rs`) and returns `Translated`. No new dependency: `Response::chunk()`, `read_timeout` and `connect_timeout` exist in
 reqwest 0.13.5 without extra features, and the scanners are written by hand, as in `glossary.rs`.
 
-### 3.1 Provider (`llm/mod.rs`, `client.rs`, `sse.rs`, `anthropic.rs`, `openai.rs`)
+### 3.1 Provider (`llm/mod.rs`, `client.rs`, `exchange.rs`, `sse.rs`, `anthropic.rs`, `openai.rs`)
+
+`exchange.rs` holds what both APIs have in common: send, retry, read the reply. The two providers only say what their events mean.
 
 ```rust
 pub struct ChatRequest<'a> {
@@ -144,7 +146,8 @@ Both real providers send `"stream": true` from `stream`; their `complete` calls 
 - **Reading the reply.** Decide by the body, not the content type: first non-blank byte `{` → today's JSON decoding, unchanged
   messages; `data:` / `event:` / `:` / `id:` / `retry:` → SSE; anything else → today's "parsing response" error. A server that
   ignores `stream` and every existing mock keep working.
-- **`sse.rs`**: `SseDecoder::push(&[u8]) -> Vec<String>` returns complete `data` payloads. Buffers bytes and decodes UTF-8 per
+- **`sse.rs`**: `SseDecoder::push(&[u8]) -> Result<Vec<String>, LineTooLong>` returns complete `data` payloads; a line over the
+  limit is an error, not lost text, and `finish()` gives a last event without its blank line. Buffers bytes and decodes UTF-8 per
   line, handles CRLF and comments, 1 MiB line limit.
 - **End of reply.** Read on to `[DONE]`, `message_stop` or the end of the stream. Once a stop reason was seen the reply is
   complete: a server that then neither ends nor sends `[DONE]` is dropped after 2 s, without an error. Stop reasons map exactly
@@ -152,19 +155,22 @@ Both real providers send `"stream": true` from `stream`; their `complete` calls 
   reason is `Network("connection closed before the reply was complete")`; a partial reply is never a result.
 - **Token usage** is logged if the provider sends it. `stream_options` is not requested; some servers reject it.
 - **Errors inside a stream** (HTTP 200, then an error event): `overloaded_error` / `api_error` → `Retry`; `rate_limit_error` →
-  `RateLimited`; others → `Provider`. All inside the `with_retry` attempt, so the existing back-off applies.
+  `RateLimited`; others → `Provider`, with the HTTP status of that error type or the one a gateway sends as `code`. All inside the `with_retry` attempt, so the existing back-off applies.
 - **`stream` refused.** On 400 or 422 whose body mentions `stream`: send once more without it, and remember that in `Learned` for
-  this provider instance (instances live until Settings are saved, `ProviderCache::clear`).
+  this provider instance if it helped (instances live until Settings are saved, `ProviderCache::clear`).
 - **Waiting.** `with_retry` keeps its signature and behaviour (tests pin both) and becomes a thin call to
   `with_retry_notify(backoffs, on_wait, op)`, which calls `on_wait(until)` before a `RetryAfter` sleep. `Capped(30 s)`, for one
   request: as today, a longer `Retry-After` is cut to 30 s. `Full(120 s)`, once a part of a split job is done: waited in full; a
   longer one is reported through `Waiting` but not waited, and the call returns `RateLimited` at once.
-- **Silence.** `.connect_timeout(min(timeout, 15 s))` and `.read_timeout(timeout)` replace `.timeout(timeout)`. The latter covers
+- **Silence.** `.connect_timeout(min(0.9 × timeout, 15 s))` (reqwest looks at the read timer first, so connecting must give up
+  earlier to be told apart) and `.read_timeout(timeout)` replace `.timeout(timeout)`. The latter covers
   waiting for headers and restarts on every received chunk. Failing to connect stays `Timeout` / `Network` → "Couldn't reach …",
   which an existing test pins. Everything later is the new `TranslateError::NoReply { seconds }` → `ProblemCause::NoReply`,
   primary Retry. Since keep-alive pings restart the read timeout, the loop also ends with `NoReply` after `max(5 min, timeout)`
   without content or reasoning.
-- **Runaway reply** past `max_reply_chars` → `IncompleteReply`, connection dropped: total time is no longer limited.
+- **Runaway reply** past `max_reply_chars` → `IncompleteReply`, connection dropped: total time is no longer limited. The same
+  after 400,000 characters of reasoning. A reply that is one document may have 32 MiB.
+- "Parsing response" errors no longer quote the parser's message, which could hold a piece of the reply.
 
 ### 3.2 Splitting (`split.rs`)
 

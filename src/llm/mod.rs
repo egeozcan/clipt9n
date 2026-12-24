@@ -2,11 +2,16 @@
 
 pub mod anthropic;
 pub mod client;
+mod exchange;
 pub mod factory;
 pub mod openai;
 pub mod profiles;
 pub mod prompts;
+mod sse;
 pub mod templates;
+
+use std::sync::atomic::{AtomicBool, AtomicU8};
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 
@@ -17,9 +22,81 @@ pub const VERIFY_SYSTEM: &str = "You are checking that an API connection works."
 /// User prompt of the setup wizard's one test request.
 pub const VERIFY_PROMPT: &str = "Reply with: OK";
 
+/// One request for a text.
+pub struct ChatRequest<'a> {
+    pub system: &'a str,
+    /// Earlier turns: what was sent, what came back.
+    pub earlier: &'a [(&'a str, &'a str)],
+    pub user: &'a str,
+    /// A longer reply is taken for a model that repeats itself.
+    pub max_reply_chars: usize,
+    pub max_wait: MaxWait,
+}
+
+impl<'a> ChatRequest<'a> {
+    /// A request on its own, with the limits for any length of text.
+    pub fn new(system: &'a str, user: &'a str) -> Self {
+        Self {
+            system,
+            earlier: &[],
+            user,
+            max_reply_chars: MAX_REPLY_CHARS,
+            max_wait: MaxWait::Capped(client::MAX_RETRY_AFTER),
+        }
+    }
+}
+
+/// The longest reply to a request of which nothing is known.
+pub const MAX_REPLY_CHARS: usize = 200_000;
+
+/// What to do if the server asks to wait (429 with `Retry-After`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MaxWait {
+    /// Wait, but no longer than this.
+    Capped(Duration),
+    /// Wait as long as it asks, or not at all if that is longer than this.
+    Full(Duration),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StreamEvent {
+    /// The reply has this many characters so far. Starts again at a low
+    /// number after a server error.
+    Text(usize),
+    /// The server asked to wait until then. If that is too long the
+    /// request fails at once.
+    Waiting { until: Instant },
+}
+
+pub type OnEvent<'a> = &'a (dyn Fn(StreamEvent) + Send + Sync);
+
+/// What a provider instance has found out about its server and model.
+#[derive(Debug, Default)]
+pub struct Learned {
+    /// The server refuses streamed replies.
+    no_stream: AtomicBool,
+    /// How many times in a row the model joined lines although it was
+    /// asked to keep them.
+    pub lines_in_vain: AtomicU8,
+}
+
 #[async_trait]
 pub trait LlmProvider: Send + Sync {
     async fn complete(&self, system: &str, user: &str) -> Result<String, TranslateError>;
+
+    /// Like [`Self::complete`], with earlier turns, limits and news of its
+    /// progress. The default is for test doubles.
+    async fn stream(
+        &self,
+        request: &ChatRequest<'_>,
+        _on: OnEvent<'_>,
+    ) -> Result<String, TranslateError> {
+        self.complete(request.system, request.user).await
+    }
+
+    fn learned(&self) -> Option<&Learned> {
+        None
+    }
 
     /// The setup wizard's single test request (plan §4.7): fixed built-in
     /// prompt ([`VERIFY_PROMPT`]), no user templates or glossary, **no

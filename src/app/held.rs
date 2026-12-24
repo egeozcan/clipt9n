@@ -140,6 +140,8 @@ pub(super) enum ProblemCause {
     RateLimited,
     /// Network, timeout, 5xx.
     Unreachable,
+    /// The provider took the request and stayed silent.
+    NoReply { seconds: u64 },
     /// Anything else (template, internal, …). `message` is display-safe
     /// for the in-app Problem view; `category` is the fixed, content-free
     /// text used for anything that leaves the window (OS notifications).
@@ -159,6 +161,7 @@ impl ProblemCause {
             }
             TranslateError::Provider { status, .. } if *status >= 500 => Self::Unreachable,
             TranslateError::Network(_) | TranslateError::Timeout => Self::Unreachable,
+            TranslateError::NoReply { seconds } => Self::NoReply { seconds: *seconds },
             other => Self::Other {
                 message: other.to_string(),
                 category: other.category(),
@@ -177,6 +180,10 @@ impl ProblemCause {
             Self::NotFound => "Model or endpoint not found".into(),
             Self::RateLimited => "Rate limited or out of credits".into(),
             Self::Unreachable => format!("Couldn't reach {origin}"),
+            Self::NoReply { seconds } => format!(
+                "{} sent nothing for {seconds} s. If this model needs longer, raise Timeout in Settings.",
+                origin.trim_start_matches("https://")
+            ),
             Self::Other { message, .. } => format!("The request failed: {message}"),
         }
     }
@@ -190,6 +197,7 @@ impl ProblemCause {
             Self::NotFound => "the model or endpoint was not found".into(),
             Self::RateLimited => "rate limited or out of credits".into(),
             Self::Unreachable => "the provider couldn't be reached".into(),
+            Self::NoReply { seconds } => format!("the provider sent nothing for {seconds} s"),
             Self::Other { category, .. } => category.clone(),
         }
     }
@@ -201,6 +209,7 @@ impl ProblemCause {
             Self::KeyMissing => "No API key",
             Self::NotFound => "Model not found",
             Self::RateLimited => "Rate limited",
+            Self::NoReply { .. } => "No reply",
             Self::Unreachable | Self::Other { .. } => "Request failed",
         }
     }
@@ -208,7 +217,9 @@ impl ProblemCause {
     pub(super) fn primary(&self) -> ProblemPrimary {
         match self {
             Self::KeyRejected | Self::KeyMissing | Self::NotFound => ProblemPrimary::OpenSettings,
-            Self::RateLimited | Self::Unreachable | Self::Other { .. } => ProblemPrimary::Retry,
+            Self::RateLimited | Self::Unreachable | Self::NoReply { .. } | Self::Other { .. } => {
+                ProblemPrimary::Retry
+            }
         }
     }
 
@@ -1234,5 +1245,23 @@ mod tests {
             ProblemPrimary::OpenSettings
         );
         assert_eq!(ProblemCause::Unreachable.primary(), ProblemPrimary::Retry);
+    }
+
+    /// The provider can be reached, so "couldn't reach" would send the
+    /// user looking in the wrong place.
+    #[test]
+    fn silence_is_its_own_cause() {
+        let cause = ProblemCause::from_error(&TranslateError::NoReply { seconds: 30 });
+        assert_eq!(
+            cause.describe("https://api.openai.com"),
+            "api.openai.com sent nothing for 30 s. If this model needs longer, raise Timeout in Settings."
+        );
+        assert_eq!(
+            cause.notification_category(),
+            "the provider sent nothing for 30 s"
+        );
+        assert_eq!(cause.status(), "No reply");
+        assert_eq!(cause.primary(), ProblemPrimary::Retry);
+        assert!(!cause.needs_settings());
     }
 }
