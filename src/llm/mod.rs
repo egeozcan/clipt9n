@@ -10,7 +10,7 @@ pub mod prompts;
 mod sse;
 pub mod templates;
 
-use std::sync::atomic::{AtomicBool, AtomicU8};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
@@ -77,7 +77,24 @@ pub struct Learned {
     no_stream: AtomicBool,
     /// How many times in a row the model joined lines although it was
     /// asked to keep them.
-    pub lines_in_vain: AtomicU8,
+    lines_in_vain: AtomicU8,
+}
+
+impl Learned {
+    /// Whether it is worth asking this model to keep every line. Some
+    /// never do, and would cost a second request every time.
+    pub fn keeps_lines(&self) -> bool {
+        self.lines_in_vain.load(Ordering::Relaxed) < 2
+    }
+
+    /// It was asked to: whether it did.
+    pub fn note_lines(&self, kept: bool) {
+        if kept {
+            self.lines_in_vain.store(0, Ordering::Relaxed);
+        } else {
+            self.lines_in_vain.fetch_add(1, Ordering::Relaxed);
+        }
+    }
 }
 
 #[async_trait]

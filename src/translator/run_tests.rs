@@ -1,0 +1,864 @@
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use async_trait::async_trait;
+
+use super::*;
+use crate::checks::{Finding, Issue};
+use crate::glossary::GlossaryEntry;
+use crate::llm::templates::render;
+use crate::llm::{ChatRequest, Learned, MaxWait, OnEvent, StreamEvent};
+
+/// What was sent.
+#[derive(Debug, Clone, PartialEq)]
+struct Sent {
+    system: String,
+    earlier: Vec<(String, String)>,
+    user: String,
+    max_reply_chars: usize,
+    max_wait: MaxWait,
+}
+
+/// What comes back.
+enum Reply {
+    /// The text in another "language", with nothing missing.
+    Good,
+    Text(String),
+    Fails(TranslateError),
+    /// `RateLimited` after the server asked to wait this long.
+    Wait(Duration),
+}
+use Reply::{Fails, Good, Text, Wait};
+
+/// Answers from a script, and with a good reply once that is used up.
+#[derive(Default)]
+struct Scripted {
+    replies: Mutex<VecDeque<Reply>>,
+    sent: Mutex<Vec<Sent>>,
+    learned: Learned,
+    /// The job whose progress is recorded with every event.
+    watched: Mutex<Option<Arc<JobParts>>>,
+    seen: Mutex<Vec<Progress>>,
+}
+
+impl Scripted {
+    fn new(replies: impl IntoIterator<Item = Reply>) -> Self {
+        Self {
+            replies: Mutex::new(replies.into_iter().collect()),
+            ..Self::default()
+        }
+    }
+
+    fn then(&self, replies: impl IntoIterator<Item = Reply>) {
+        self.replies.lock().unwrap().extend(replies);
+    }
+
+    /// Everything sent since the last call.
+    fn sent(&self) -> Vec<Sent> {
+        std::mem::take(&mut self.sent.lock().unwrap())
+    }
+
+    fn look(&self) {
+        if let Some(parts) = &*self.watched.lock().unwrap() {
+            self.seen.lock().unwrap().push(parts.progress());
+        }
+    }
+}
+
+#[async_trait]
+impl LlmProvider for Scripted {
+    async fn complete(&self, _: &str, _: &str) -> Result<String, TranslateError> {
+        panic!("a job streams its replies");
+    }
+
+    async fn stream(
+        &self,
+        request: &ChatRequest<'_>,
+        on: OnEvent<'_>,
+    ) -> Result<String, TranslateError> {
+        let earlier = request.earlier.iter();
+        self.sent.lock().unwrap().push(Sent {
+            system: request.system.into(),
+            earlier: earlier
+                .map(|(a, b)| (a.to_string(), b.to_string()))
+                .collect(),
+            user: request.user.into(),
+            max_reply_chars: request.max_reply_chars,
+            max_wait: request.max_wait,
+        });
+        self.look();
+        let reply = self.replies.lock().unwrap().pop_front();
+        match reply.unwrap_or(Good) {
+            Good => {
+                let reply = foreign(request.user);
+                for part in 1..=4 {
+                    on(StreamEvent::Text(reply.chars().count() * part / 4));
+                    self.look();
+                }
+                Ok(reply)
+            }
+            Text(text) => Ok(text),
+            Fails(error) => Err(error),
+            Wait(time) => {
+                let until = Instant::now() + time;
+                on(StreamEvent::Waiting { until });
+                self.look();
+                Err(TranslateError::RateLimited)
+            }
+        }
+    }
+
+    fn learned(&self) -> Option<&Learned> {
+        Some(&self.learned)
+    }
+}
+
+/// Another word for every word, with the same length.
+fn foreign(text: &str) -> String {
+    let turned = |c: char, a: u8| char::from((c as u8 - a + 13) % 26 + a);
+    text.chars()
+        .map(|c| match c {
+            'a'..='z' => turned(c, b'a'),
+            'A'..='Z' => turned(c, b'A'),
+            c => c,
+        })
+        .collect()
+}
+
+/// About 3,000 letters each, so that every one becomes a part.
+fn chapter(name: &str) -> String {
+    let sentence = format!("The {name} chapter tells how the two of them walked along the river. ");
+    let paragraph = sentence.repeat(6).trim_end().to_string();
+    vec![paragraph; 7].join("\n")
+}
+
+fn chapters(names: &[&str]) -> String {
+    let chapters: Vec<String> = names.iter().map(|name| chapter(name)).collect();
+    chapters.join("\n\n")
+}
+
+const FIVE: [&str; 5] = ["first", "second", "third", "fourth", "fifth"];
+
+fn translate() -> Action {
+    Action::Translate {
+        code: "de".into(),
+        label: None,
+    }
+}
+
+fn entry(source: &str, target: &str) -> GlossaryEntry {
+    GlossaryEntry {
+        source: source.into(),
+        target: target.into(),
+        languages: vec!["*".into()],
+        note: None,
+    }
+}
+
+/// Everything a run needs besides the provider.
+struct Setup {
+    config: Config,
+    templates: Templates,
+    glossary: Glossary,
+    quiet: QuietTerms,
+}
+
+impl Default for Setup {
+    fn default() -> Self {
+        Self {
+            config: Config::default(),
+            templates: Templates::built_in(),
+            glossary: Glossary::empty(),
+            quiet: QuietTerms::new(),
+        }
+    }
+}
+
+impl Setup {
+    fn with_terms(entries: &[(&str, &str)]) -> Self {
+        let entries = entries.iter().map(|(a, b)| entry(a, b)).collect();
+        Self {
+            glossary: Glossary::from_entries(entries).unwrap(),
+            ..Self::default()
+        }
+    }
+
+    fn with_template(kind: TemplateKind, source: &str) -> Self {
+        let path = std::path::Path::new("own.j2");
+        let templates = Templates::built_in().with_source(kind, source, path);
+        Self {
+            templates: templates.unwrap(),
+            ..Self::default()
+        }
+    }
+
+    async fn run_with(
+        &self,
+        provider: &Scripted,
+        action: &Action,
+        text: &str,
+        parts: &JobParts,
+    ) -> Result<Translated, TranslateError> {
+        Translator::new(&self.config, provider, &self.templates, &self.glossary)
+            .with_quiet_terms(self.quiet.clone())
+            .with_pauses(Duration::from_millis(1))
+            .run(action, text, parts)
+            .await
+    }
+
+    async fn run(&self, provider: &Scripted, text: &str) -> Result<Translated, TranslateError> {
+        self.run_with(provider, &translate(), text, &JobParts::default())
+            .await
+    }
+}
+
+fn issues(result: &Translated) -> Vec<Issue> {
+    result.findings.iter().map(|f| f.issue.clone()).collect()
+}
+
+fn left(near: &str) -> Finding {
+    Finding {
+        issue: Issue::LeftInSource,
+        near: Some(near.into()),
+    }
+}
+
+// ===================================================================
+// One request
+// ===================================================================
+
+#[tokio::test]
+async fn a_short_text_is_one_request_with_the_plain_prompt() {
+    let setup = Setup::with_terms(&[("river", "Fluss")]);
+    let provider = Scripted::new([Text("Sie gingen am Fluss entlang.".into())]);
+    let text = "  They walked along the river, and nobody said a word.\n";
+    let result = setup.run(&provider, text).await.unwrap();
+    assert_eq!(result, "Sie gingen am Fluss entlang.".into());
+
+    let block = crate::glossary::format_block(&[&entry("river", "Fluss")]);
+    let context = TemplateContext::for_translate("Deutsch", &block);
+    let context = context.with_source_language(Some("English"));
+    let system = render(&setup.templates, TemplateKind::Translate, &context).unwrap();
+    assert_eq!(
+        provider.sent(),
+        [Sent {
+            system,
+            earlier: vec![],
+            user: text.into(),
+            max_reply_chars: 2_000,
+            max_wait: MaxWait::Capped(Duration::from_secs(30)),
+        }]
+    );
+}
+
+#[tokio::test]
+async fn an_empty_or_declined_reply_is_an_error() {
+    let setup = Setup::default();
+    for (reply, empty) in [
+        (Text(" \n".into()), true),
+        (Text("<think>Hm.</think>\n".into()), true),
+        (Fails(TranslateError::Declined), false),
+    ] {
+        let provider = Scripted::new([reply]);
+        let error = setup.run(&provider, "Hello there.").await.unwrap_err();
+        assert_eq!(matches!(error, TranslateError::EmptyReply), empty);
+        assert_eq!(matches!(error, TranslateError::Declined), !empty);
+        assert_eq!(provider.sent().len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn a_box_around_the_reply_is_removed_unless_it_may_be_wanted() {
+    let setup = Setup::default();
+    let boxed = "```text\nHallo zusammen.\n```";
+    let custom = Action::Custom {
+        instruction: "Put it into a code block".into(),
+    };
+    for (action, reply, expected) in [
+        (translate(), boxed.to_string(), "Hallo zusammen."),
+        (
+            translate(),
+            format!("<think>Hm.</think>\n{boxed}"),
+            "Hallo zusammen.",
+        ),
+        (
+            translate(),
+            format!("Here is the translation:\n\n{boxed}"),
+            "Hallo zusammen.",
+        ),
+        (custom, boxed.to_string(), boxed),
+    ] {
+        let provider = Scripted::new([Text(reply)]);
+        let parts = JobParts::default();
+        let result = setup.run_with(&provider, &action, "Hello everyone.", &parts);
+        assert_eq!(result.await.unwrap(), expected.into());
+    }
+}
+
+#[tokio::test]
+async fn damaged_pieces_are_put_back_before_anyone_asks_again() {
+    let provider = Scripted::new([Text("Hallo {Vorname}, bis bald.".into())]);
+    let text = "Hello {name}, see you.";
+    let result = Setup::default().run(&provider, text).await.unwrap();
+    assert_eq!(result, "Hallo {name}, bis bald.".into());
+    assert_eq!(provider.sent().len(), 1);
+}
+
+// ===================================================================
+// A second request
+// ===================================================================
+
+const ORDER: &str = "Hello,\nwe ordered 1,254 bricks.\nBest, Anna";
+const ORDER_DE: &str = "Hallo,\nwir haben 1.254 Ziegel bestellt.\nViele Grüße, Anna";
+const ORDER_WRONG: &str = "Hallo,\nwir haben 1.524 Ziegel bestellt.\nViele Grüße, Anna";
+
+#[tokio::test]
+async fn a_damaged_reply_is_asked_for_again_with_what_was_wrong() {
+    let provider = Scripted::new([Text(ORDER_WRONG.into()), Text(ORDER_DE.into())]);
+    let result = Setup::default().run(&provider, ORDER).await.unwrap();
+    assert_eq!(result, ORDER_DE.into());
+    let sent = provider.sent();
+    assert_eq!(sent.len(), 2);
+    let correction =
+        "\n\nA previous attempt had these problems. Avoid them:\n- Keep this number: 1,254";
+    assert_eq!(
+        sent[1].system,
+        format!("{}{correction}", sent[0].system.trim_end())
+    );
+    assert_eq!(sent[1].user, ORDER);
+}
+
+/// After an edit in Review the same comparison runs without a job.
+#[tokio::test]
+async fn a_result_can_be_compared_again_later() {
+    let setup = Setup::with_terms(&[("bricks", "Ziegelstein")]);
+    let action = translate();
+    let provider = Scripted::new([Text(ORDER_WRONG.into()), Text(ORDER_WRONG.into())]);
+    let result = setup.run(&provider, ORDER).await.unwrap();
+    assert_eq!(result.findings.len(), 2);
+
+    let config = &setup.config.glossary;
+    let terms = setup
+        .glossary
+        .matching_entries(ORDER, Some("en"), Some("de"), config);
+    let scope = crate::checks::Scope::of(&action, &setup.templates, Some("en"), terms);
+    let checked = crate::checks::check(ORDER, &result.text, &scope);
+    assert_eq!(checked.findings, result.findings);
+    let better = crate::checks::check(ORDER, ORDER_DE, &scope);
+    assert_eq!(better.findings.len(), 1);
+}
+
+#[tokio::test]
+async fn the_first_reply_stays_with_its_warning_if_the_second_is_no_better() {
+    let number = Finding {
+        issue: Issue::Number("1,254".into()),
+        near: Some("we ordered 1,254 bricks.".into()),
+    };
+    for second in [
+        Text(ORDER_WRONG.replace("Hallo", "Moin")),
+        Text("Hallo, wir haben Ziegel bestellt.".into()),
+        Text(String::new()),
+        Fails(TranslateError::RateLimited),
+        Fails(TranslateError::NoReply { seconds: 30 }),
+        Fails(TranslateError::Network("closed".into())),
+        Wait(Duration::from_secs(600)),
+    ] {
+        let provider = Scripted::new([Text(ORDER_WRONG.into()), second]);
+        let result = Setup::default().run(&provider, ORDER).await.unwrap();
+        assert_eq!(result.text, ORDER_WRONG);
+        assert_eq!(result.findings, std::slice::from_ref(&number));
+        assert_eq!(provider.sent().len(), 2);
+    }
+}
+
+#[tokio::test]
+async fn a_reply_that_reads_like_a_refusal_is_shown_with_its_warning() {
+    let refusal = || Text("I'm sorry, but I can't assist with that.".into());
+    let provider = Scripted::new([refusal(), refusal()]);
+    let text = "Kill all child processes before you restart.";
+    let result = Setup::default().run(&provider, text).await.unwrap();
+    assert_eq!(result.text, "I'm sorry, but I can't assist with that.");
+    assert_eq!(issues(&result), [Issue::Refusal]);
+    assert_eq!(result.findings[0].near, None);
+    assert_eq!(provider.sent().len(), 2);
+}
+
+const LETTER: &str = "Hello,\n\nthe meeting is on Monday.\nPlease bring the plans.\n\nBest\nAnna";
+const LETTER_DE: &str =
+    "Hallo,\n\ndas Treffen ist am Montag.\nBitte bring die Pläne mit.\n\nGrüße\nAnna";
+
+fn joined_letter() -> Reply {
+    Text("Hallo,\n\ndas Treffen ist am Montag. Bitte bring die Pläne mit.\n\nGrüße\nAnna".into())
+}
+
+#[tokio::test]
+async fn joined_lines_cost_a_second_request_but_no_warning() {
+    let setup = Setup::default();
+    let provider = Scripted::new([joined_letter(), Text(LETTER_DE.into())]);
+    let result = setup.run(&provider, LETTER).await.unwrap();
+    assert_eq!(result, LETTER_DE.into());
+    let sent = provider.sent();
+    assert!(sent[1]
+        .system
+        .ends_with("\n- Keep all 5 lines, one for one."));
+
+    for second in [joined_letter(), Fails(TranslateError::RateLimited)] {
+        let provider = Scripted::new([joined_letter(), second]);
+        let result = setup.run(&provider, LETTER).await.unwrap();
+        assert_eq!(result.findings, []);
+        assert!(result.text.contains("Montag. Bitte"));
+        assert_eq!(provider.sent().len(), 2);
+    }
+}
+
+#[tokio::test]
+async fn a_model_that_always_joins_lines_is_not_asked_any_more() {
+    let setup = Setup::default();
+    let provider = Scripted::default();
+    let requests = |replies: Vec<Reply>| {
+        provider.then(replies);
+        async {
+            let result = setup.run(&provider, LETTER).await.unwrap();
+            assert_eq!(result.findings, []);
+            provider.sent().len()
+        }
+    };
+    let better = || Text(LETTER_DE.into());
+    let fails = || Fails(TranslateError::RateLimited);
+    // One that helps starts the count again, a failure doesn't count.
+    assert_eq!(requests(vec![joined_letter(), joined_letter()]).await, 2);
+    assert_eq!(requests(vec![joined_letter(), better()]).await, 2);
+    assert_eq!(requests(vec![joined_letter(), joined_letter()]).await, 2);
+    assert_eq!(requests(vec![joined_letter(), fails()]).await, 2);
+    assert_eq!(requests(vec![joined_letter(), joined_letter()]).await, 2);
+    assert_eq!(requests(vec![joined_letter()]).await, 1);
+
+    // Real damage is still worth a request.
+    provider.then([Text("Hallo,\n\nGrüße\nAnna".into()), better()]);
+    let result = setup.run(&provider, LETTER).await.unwrap();
+    assert_eq!(result, LETTER_DE.into());
+    assert_eq!(provider.sent().len(), 2);
+}
+
+// ===================================================================
+// Several parts
+// ===================================================================
+
+#[tokio::test]
+async fn a_long_text_goes_out_in_parts_with_what_came_before() {
+    let text = chapters(&FIVE);
+    let provider = Scripted::default();
+    let result = Setup::default().run(&provider, &text).await.unwrap();
+    assert_eq!(result, foreign(&text).into());
+    let sent = provider.sent();
+    let users: Vec<&str> = sent.iter().map(|sent| sent.user.as_str()).collect();
+    let expected: Vec<String> = FIVE.iter().map(|name| chapter(name)).collect();
+    assert_eq!(users, expected);
+    assert_eq!(sent[0].earlier, []);
+    assert_eq!(sent[0].max_wait, MaxWait::Capped(Duration::from_secs(30)));
+    for (i, sent) in sent.iter().enumerate().skip(1) {
+        // The last paragraph; two are too much.
+        let last = expected[i - 1].lines().last().unwrap();
+        assert_eq!(sent.earlier, [(last.to_string(), foreign(last))]);
+        assert_eq!(sent.max_wait, MaxWait::Full(Duration::from_secs(120)));
+        assert!(sent.max_reply_chars > 10_000);
+    }
+}
+
+#[tokio::test]
+async fn own_templates_and_instructions_get_the_text_in_one_piece() {
+    let text = chapters(&FIVE);
+    let own = "Into {{ target_language }}, briefly.{{ glossary_block }}";
+    let setup = Setup::with_template(TemplateKind::Translate, own);
+    let custom = Action::Custom {
+        instruction: "Summarize in one sentence".into(),
+    };
+    for action in [translate(), custom] {
+        let provider = Scripted::new([Text("Two people walk.".into())]);
+        let parts = JobParts::default();
+        let result = setup.run_with(&provider, &action, &text, &parts).await;
+        assert_eq!(result.unwrap(), "Two people walk.".into());
+        let sent = provider.sent();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].user, text);
+        assert_eq!(sent[0].max_reply_chars, 200_000);
+    }
+}
+
+#[tokio::test]
+async fn only_the_damaged_part_is_asked_for_again() {
+    let text = chapters(&FIVE[..3]);
+    let half = |name| {
+        let whole = foreign(&chapter(name));
+        Text(whole.lines().take(4).collect::<Vec<_>>().join("\n"))
+    };
+    let provider = Scripted::new([Good, half("second"), Good, Good]);
+    let result = Setup::default().run(&provider, &text).await.unwrap();
+    assert_eq!(result, foreign(&text).into());
+    let sent = provider.sent();
+    let second = chapter("second");
+    let users: Vec<bool> = sent.iter().map(|sent| sent.user == second).collect();
+    assert_eq!(users, [false, true, true, false]);
+    let correction = "\n- Keep every paragraph and line. Leave nothing out.";
+    assert!(sent[2].system.ends_with(correction));
+    assert_eq!(sent[2].earlier, sent[1].earlier);
+
+    // After two requests that brought nothing there are no more.
+    let text = chapters(&FIVE[..4]);
+    let halves = ["first", "first", "second", "second", "third", "fourth"].map(half);
+    let provider = Scripted::new(halves);
+    let result = Setup::default().run(&provider, &text).await.unwrap();
+    assert_eq!(provider.sent().len(), 6);
+    assert_eq!(issues(&result), vec![Issue::Missing; 4]);
+    // Which part it is, since the paragraph isn't known.
+    let near = result.findings[2].near.as_deref();
+    assert_eq!(near, Some("The third chapter tells how the two of…"));
+}
+
+#[tokio::test]
+async fn glossary_entries_go_to_the_parts_that_need_them() {
+    let text = chapters(&FIVE[..4]);
+    let setup = Setup::with_terms(&[("second", "Zweites"), ("fourth", "Viertes")]);
+    // The fake translation never uses them.
+    let provider = Scripted::default();
+    let result = setup.run(&provider, &text).await.unwrap();
+    let term = |source: &str, target: &str| Issue::Term {
+        source: source.into(),
+        target: target.into(),
+    };
+    let expected = [term("second", "Zweites"), term("fourth", "Viertes")];
+    assert_eq!(issues(&result), expected);
+    let with = |sent: &[Sent], term| -> Vec<bool> {
+        sent.iter().map(|sent| sent.system.contains(term)).collect()
+    };
+    let sent = provider.sent();
+    // First, second, second again, third, fourth, fourth again.
+    let zweites = [false, true, true, false, false, false];
+    assert_eq!(with(&sent, "Zweites"), zweites);
+    assert_eq!(
+        with(&sent, "Viertes"),
+        [false, false, false, false, true, true]
+    );
+
+    // Overruled by the user: no warning, but the model is still told.
+    let quiet = Setup {
+        quiet: [("second".into(), "Zweites".into())].into(),
+        ..setup
+    };
+    let result = quiet.run(&provider, &text).await.unwrap();
+    assert_eq!(issues(&result), [term("fourth", "Viertes")]);
+    let sent = provider.sent();
+    assert_eq!(with(&sent, "Zweites"), [false, true, false, false, false]);
+}
+
+#[tokio::test]
+async fn a_term_is_asked_for_again_once_per_job() {
+    let text = chapters(&FIVE[..3]);
+    let setup = Setup::with_terms(&[("chapter", "Kapitel")]);
+    let provider = Scripted::default();
+    let result = setup.run(&provider, &text).await.unwrap();
+    assert_eq!(provider.sent().len(), 4);
+    assert_eq!(result.findings.len(), 3);
+}
+
+#[tokio::test]
+async fn a_part_that_fails_stays_in_the_original_language() {
+    let text = chapters(&FIVE[..3]);
+    let expected = [
+        foreign(&chapter("first")),
+        chapter("second"),
+        foreign(&chapter("third")),
+    ]
+    .join("\n\n");
+    let refusal = || Text("I'm sorry, but I can't assist with that.".into());
+    let cut = || Fails(TranslateError::IncompleteReply);
+    for (replies, requests) in [
+        (vec![Good, Fails(TranslateError::Declined)], 3),
+        (vec![Good, refusal(), refusal()], 4),
+        (vec![Good, cut(), cut()], 4),
+        (vec![Good, Text(String::new()), cut()], 4),
+        (vec![Good, cut(), Fails(TranslateError::Declined)], 4),
+    ] {
+        let provider = Scripted::new(replies);
+        let result = Setup::default().run(&provider, &text).await.unwrap();
+        assert_eq!(result.text, expected);
+        let near = "The second chapter tells how the two of…";
+        assert_eq!(result.findings, [left(near)]);
+        let sent = provider.sent();
+        assert_eq!(sent.len(), requests);
+        // It is no example for the next one.
+        assert_eq!(sent.last().unwrap().earlier, []);
+    }
+    // The second try can also bring it.
+    for first in [cut(), Text(String::new())] {
+        let provider = Scripted::new([Good, first]);
+        let result = Setup::default().run(&provider, &text).await.unwrap();
+        assert_eq!(result, foreign(&text).into());
+        let sent = provider.sent();
+        assert_eq!(sent.len(), 4);
+        assert_eq!(sent[1], sent[2]);
+    }
+}
+
+#[tokio::test]
+async fn a_long_reply_that_reads_like_a_refusal_is_kept() {
+    let text = chapters(&FIVE[..2]);
+    let reply = format!("I can't help with this. {}", foreign(&chapter("first")));
+    let provider = Scripted::new([Text(reply.clone()), Text(reply.clone())]);
+    let result = Setup::default().run(&provider, &text).await.unwrap();
+    assert!(result.text.starts_with(&reply));
+    assert_eq!(issues(&result), [Issue::Refusal]);
+}
+
+#[tokio::test]
+async fn two_failed_parts_in_a_row_end_the_job() {
+    let text = chapters(&FIVE);
+    let declined = || Fails(TranslateError::Declined);
+    let provider = Scripted::new([declined(), declined()]);
+    let error = Setup::default().run(&provider, &text).await.unwrap_err();
+    assert!(matches!(error, TranslateError::Declined));
+    assert_eq!(provider.sent().len(), 2);
+
+    let provider = Scripted::new([declined(), Good, declined()]);
+    let result = Setup::default().run(&provider, &text).await.unwrap();
+    assert_eq!(result.findings.len(), 2);
+}
+
+// ===================================================================
+// Rate limits, silence, broken connections
+// ===================================================================
+
+#[tokio::test]
+async fn a_rate_limit_is_waited_for_once_a_part_is_done() {
+    let text = chapters(&FIVE);
+    let limited = || Fails(TranslateError::RateLimited);
+    let setup = Setup::default();
+    // Before that it can mean that there is no credit.
+    let provider = Scripted::new([limited()]);
+    let error = setup.run(&provider, &text).await.unwrap_err();
+    assert!(matches!(error, TranslateError::RateLimited));
+    assert_eq!(provider.sent().len(), 1);
+
+    let provider = Scripted::new([Good, Good, limited(), Good, limited()]);
+    let result = setup.run(&provider, &text).await.unwrap();
+    assert_eq!(result, foreign(&text).into());
+    assert_eq!(provider.sent().len(), 7);
+
+    // Two pauses per job.
+    let provider = Scripted::new([Good, limited(), limited(), Good, limited()]);
+    let error = setup.run(&provider, &text).await.unwrap_err();
+    assert!(matches!(error, TranslateError::RateLimited));
+    assert_eq!(provider.sent().len(), 5);
+
+    // Longer than anyone waits, or waited for in vain.
+    let provider = Scripted::new([Good, Wait(Duration::from_secs(600))]);
+    setup.run(&provider, &text).await.unwrap_err();
+    assert_eq!(provider.sent().len(), 2);
+    let provider = Scripted::new([Good, Wait(Duration::ZERO)]);
+    setup.run(&provider, &text).await.unwrap();
+    assert_eq!(provider.sent().len(), 6);
+}
+
+/// The damaged part is usable, so the job doesn't stop for a better one.
+#[tokio::test]
+async fn nothing_waits_for_a_second_request() {
+    let text = chapters(&FIVE[..3]);
+    let half: Vec<String> = foreign(&chapter("second"))
+        .lines()
+        .take(4)
+        .map(String::from)
+        .collect();
+    for error in [
+        TranslateError::RateLimited,
+        TranslateError::Network("closed".into()),
+    ] {
+        let provider = Scripted::new([Good, Text(half.join("\n")), Fails(error)]);
+        let result = Setup::default().run(&provider, &text).await.unwrap();
+        assert_eq!(issues(&result), [Issue::Missing]);
+        let sent = provider.sent();
+        assert_eq!(sent.len(), 4);
+        assert_eq!(sent[2].max_wait, MaxWait::Capped(Duration::from_secs(30)));
+        assert_eq!(sent[3].user, chapter("third"));
+    }
+}
+
+#[tokio::test]
+async fn a_retry_sends_only_what_is_missing() {
+    let text = chapters(&FIVE);
+    let setup = Setup::with_terms(&[("fourth", "Sbhegu")]);
+    let dropped = || Fails(TranslateError::Network("closed".into()));
+    let provider = Scripted::new([Good, Good, Good, dropped(), dropped()]);
+    let parts = JobParts::default();
+    let run = |setup: &Setup| {
+        let (config, templates) = (setup.config.clone(), setup.templates.clone());
+        let setup = Setup {
+            config,
+            templates,
+            glossary: setup.glossary.clone(),
+            quiet: QuietTerms::new(),
+        };
+        let (provider, parts, text) = (&provider, &parts, &text);
+        async move { setup.run_with(provider, &translate(), text, parts).await }
+    };
+    let error = run(&setup).await.unwrap_err();
+    assert!(matches!(error, TranslateError::Network(_)));
+    assert_eq!(provider.sent().len(), 5);
+    let progress = parts.progress();
+    assert_eq!(
+        (progress.finished, progress.parts, progress.part),
+        (3, 5, 4)
+    );
+
+    // A silent provider may have worked, and billed, all that time.
+    provider.then([Fails(TranslateError::NoReply { seconds: 30 })]);
+    let error = run(&setup).await.unwrap_err();
+    assert!(matches!(error, TranslateError::NoReply { .. }));
+    assert_eq!(provider.sent().len(), 1);
+
+    let result = run(&setup).await.unwrap();
+    assert_eq!(result, foreign(&text).into());
+    let sent = provider.sent();
+    let users: Vec<&str> = sent.iter().map(|sent| sent.user.as_str()).collect();
+    assert_eq!(users, [chapter("fourth"), chapter("fifth")]);
+    // The part before it is known from the last run.
+    assert_eq!(sent[0].earlier.len(), 1);
+    assert_eq!(parts.progress().finished, 5);
+
+    // Another glossary: only the parts it changes.
+    let changed = Setup::with_terms(&[("fourth", "Sbhegu"), ("second", "Frpbaq")]);
+    run(&changed).await.unwrap();
+    let sent = provider.sent();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].user, chapter("second"));
+}
+
+#[tokio::test]
+async fn a_part_left_as_it_was_is_tried_again() {
+    let text = chapters(&FIVE[..3]);
+    let provider = Scripted::new([
+        Good,
+        Fails(TranslateError::Declined),
+        Fails(TranslateError::NoReply { seconds: 30 }),
+    ]);
+    let (setup, parts) = (Setup::default(), JobParts::default());
+    let action = translate();
+    setup
+        .run_with(&provider, &action, &text, &parts)
+        .await
+        .unwrap_err();
+    assert_eq!(parts.progress().finished, 1);
+    provider.sent();
+    let result = setup.run_with(&provider, &action, &text, &parts).await;
+    assert_eq!(result.unwrap(), foreign(&text).into());
+    assert_eq!(provider.sent().len(), 2);
+}
+
+#[tokio::test]
+async fn the_progress_only_grows() {
+    let text = chapters(&FIVE);
+    let short = || Text("Kurz.".into());
+    let provider = Scripted::new([
+        Good,
+        short(),
+        Good,
+        Fails(TranslateError::RateLimited),
+        Good,
+        Fails(TranslateError::NoReply { seconds: 30 }),
+    ]);
+    let parts = Arc::new(JobParts::default());
+    *provider.watched.lock().unwrap() = Some(parts.clone());
+    let setup = Setup::default();
+    let action = translate();
+    let error = setup.run_with(&provider, &action, &text, &parts).await;
+    assert!(matches!(error, Err(TranslateError::NoReply { .. })));
+    let first = std::mem::take(&mut *provider.seen.lock().unwrap());
+    let result = setup.run_with(&provider, &action, &text, &parts).await;
+    result.unwrap();
+    let second = std::mem::take(&mut *provider.seen.lock().unwrap());
+    for seen in [&first, &second] {
+        assert!(seen.is_sorted_by(|a, b| a.fraction <= b.fraction && a.finished <= b.finished));
+        assert!(seen.iter().all(|p| p.parts == 5 && p.fraction <= 1.0));
+    }
+    let phases = |phase: fn(&Phase) -> bool| first.iter().filter(|p| phase(&p.phase)).count();
+    assert!(phases(|phase| *phase == Phase::Again) > 0);
+    assert!(phases(|phase| matches!(phase, Phase::Waiting { .. })) > 0);
+    // A retry goes on where the job stopped.
+    assert_eq!(second[0].part, 4);
+    assert_eq!(second[0].finished, 3);
+    assert!(second[0].fraction > 0.5);
+    assert_eq!(parts.progress().fraction, 1.0);
+}
+
+// ===================================================================
+// Joining
+// ===================================================================
+
+#[tokio::test]
+async fn windows_line_ends_come_back() {
+    let setup = Setup::default();
+    let long = chapters(&FIVE[..3]);
+    let windows = long.replace('\n', "\r\n");
+    // The model answers with its own line ends.
+    let replies = FIVE[..3].iter().map(|name| Text(foreign(&chapter(name))));
+    let provider = Scripted::new(replies);
+    let result = setup.run(&provider, &windows).await.unwrap();
+    assert_eq!(result, foreign(&windows).into());
+
+    let provider = Scripted::new([Text("Hallo\nWelt".into())]);
+    let result = setup.run(&provider, "Hello\r\nworld").await.unwrap();
+    assert_eq!(result.text, "Hallo\r\nWelt");
+    // Mixed or none: as the model writes it.
+    for source in ["Hello\r\nworld\nand all", "Hello world"] {
+        let provider = Scripted::new([Text("Hallo\nWelt\nund alle".into())]);
+        let result = setup.run(&provider, source).await.unwrap();
+        assert_eq!(result.text, "Hallo\nWelt\nund alle");
+    }
+}
+
+/// Chinese has no space between sentences, other languages need one.
+#[tokio::test]
+async fn sentences_are_joined_as_the_language_wants() {
+    let setup = Setup::default();
+    let english = "They walked along the river and talked about the weather. ".repeat(100);
+    let provider = Scripted::new((0..2).map(|_| Text("他们沿着河边散步。".repeat(110))));
+    let action = Action::Translate {
+        code: "zh".into(),
+        label: Some("中文".into()),
+    };
+    let parts = JobParts::default();
+    let result = setup.run_with(&provider, &action, english.trim(), &parts);
+    let result = result.await.unwrap();
+    assert!(!result.text.contains(' '));
+
+    let chinese = "他们沿着河边散步，谈论天气。".repeat(120);
+    let reply = "They walked along the river and talked. ".repeat(60);
+    let provider = Scripted::new((0..2).map(|_| Text(reply.clone())));
+    let action = Action::Translate {
+        code: "en".into(),
+        label: None,
+    };
+    let parts = JobParts::default();
+    let result = setup.run_with(&provider, &action, &chinese, &parts);
+    let result = result.await.unwrap();
+    assert_eq!(provider.sent().len(), 2);
+    assert_eq!(result.text, reply.repeat(2).trim_end());
+}
+
+// ===================================================================
+// Privacy
+// ===================================================================
+
+#[tokio::test]
+async fn debug_output_holds_no_text() {
+    let text = chapters(&FIVE[..2]);
+    let provider = Scripted::default();
+    let parts = JobParts::default();
+    let setup = Setup::default();
+    let action = translate();
+    let result = setup.run_with(&provider, &action, &text, &parts);
+    let shown = format!("{:?} {parts:?}", result.await.unwrap());
+    assert!(shown.contains("done: 2"), "{shown}");
+    assert!(shown.len() < 300, "{shown}");
+    assert!(!shown.contains("river") && !shown.contains(&foreign("river")));
+}

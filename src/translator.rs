@@ -1,6 +1,7 @@
 //! Translator orchestration.
 //!
-//! Selects template → renders with context → calls provider → post-processes.
+//! Cuts a long text → renders a prompt for each part → calls the provider
+//! → post-processes, repairs and checks the reply.
 //!
 //! M1 callers wire one of:
 //!   - `Action::Translate { code: "de" }`
@@ -14,8 +15,15 @@
 use crate::config::Config;
 use crate::error::TranslateError;
 use crate::glossary::Glossary;
-use crate::llm::templates::{render, TemplateContext, TemplateKind, Templates};
+use crate::llm::templates::{TemplateContext, TemplateKind, Templates};
 use crate::llm::LlmProvider;
+
+mod job;
+mod run;
+#[cfg(test)]
+mod run_tests;
+
+pub use job::{JobParts, Phase, Progress, QuietTerms, Translated};
 
 /// What the user wants to do with their clipboard text.
 #[derive(Debug, Clone)]
@@ -42,6 +50,27 @@ pub struct Translator<'a> {
     provider: &'a dyn LlmProvider,
     templates: &'a Templates,
     glossary: &'a Glossary,
+    quiet: QuietTerms,
+    pauses: run::Pauses,
+}
+
+/// What the template of an action is filled with.
+struct TemplateInputs {
+    kind: TemplateKind,
+    target_label: String,
+    target_code: Option<String>,
+    instruction: String,
+}
+
+impl TemplateInputs {
+    fn context<'a>(&'a self, glossary: &'a str) -> TemplateContext<'a> {
+        match self.kind {
+            TemplateKind::Translate => TemplateContext::for_translate(&self.target_label, glossary),
+            TemplateKind::FixGrammar => TemplateContext::for_fix_grammar(glossary),
+            TemplateKind::Rewrite => TemplateContext::for_rewrite(glossary),
+            TemplateKind::Custom => TemplateContext::for_custom(&self.instruction, glossary),
+        }
+    }
 }
 
 impl<'a> Translator<'a> {
@@ -56,83 +85,69 @@ impl<'a> Translator<'a> {
             provider,
             templates,
             glossary,
+            quiet: QuietTerms::new(),
+            pauses: run::Pauses::default(),
         }
     }
 
-    /// Run the requested action against `clipboard_text` and return the
-    /// post-processed result ready to write back to the clipboard.
+    /// Don't warn about these glossary entries. The model is still told to
+    /// use them.
+    pub fn with_quiet_terms(mut self, quiet: QuietTerms) -> Self {
+        self.quiet = quiet;
+        self
+    }
+
+    /// Tests don't wait for rate limits and broken connections.
+    #[doc(hidden)]
+    pub fn with_pauses(mut self, pause: std::time::Duration) -> Self {
+        self.pauses = run::Pauses::all(pause);
+        self
+    }
+
+    /// [`Self::run`] for callers that only take the text.
     pub async fn execute(
         &self,
         action: &Action,
         clipboard_text: &str,
     ) -> Result<String, TranslateError> {
-        let (kind, target_label, instruction, target_iso2) =
-            self.resolve_template_inputs(action)?;
-
-        // Resolve glossary block. Detection is best-effort.
-        let detected_iso3 = crate::glossary::detect_source_lang(clipboard_text);
-        let source_iso2 = detected_iso3
-            .as_deref()
-            .and_then(crate::glossary::iso3_to_iso2);
-        let matched = self.glossary.matching_entries(
-            clipboard_text,
-            source_iso2,
-            target_iso2.as_deref(),
-            &self.config.glossary,
-        );
-        let glossary_block = crate::glossary::format_block(&matched);
-
-        let ctx = match kind {
-            TemplateKind::Translate => TemplateContext::for_translate(
-                target_label.as_deref().unwrap_or(""),
-                &glossary_block,
-            ),
-            TemplateKind::FixGrammar => TemplateContext::for_fix_grammar(&glossary_block),
-            TemplateKind::Rewrite => TemplateContext::for_rewrite(&glossary_block),
-            TemplateKind::Custom => {
-                TemplateContext::for_custom(instruction.as_deref().unwrap_or(""), &glossary_block)
-            }
+        let result = self
+            .run(action, clipboard_text, &JobParts::default())
+            .await?;
+        if !result.findings.is_empty() {
+            let findings = result.findings.len();
+            tracing::warn!(findings, "the result may be damaged");
         }
-        .with_source_language(
-            detected_iso3
-                .as_deref()
-                .and_then(crate::glossary::language_name),
-        );
-        let system = render(self.templates, kind, &ctx)?;
-        let model_output = self.provider.complete(&system, clipboard_text).await?;
-        Ok(post_process(&model_output, clipboard_text))
+        Ok(result.text)
     }
 
-    #[allow(clippy::type_complexity)]
-    fn resolve_template_inputs(
-        &self,
-        action: &Action,
-    ) -> Result<(TemplateKind, Option<String>, Option<String>, Option<String>), TranslateError>
-    {
-        Ok(match action {
+    fn resolve_template_inputs(&self, action: &Action) -> Result<TemplateInputs, TranslateError> {
+        let mut inputs = TemplateInputs {
+            kind: TemplateKind::Translate,
+            target_label: String::new(),
+            target_code: None,
+            instruction: String::new(),
+        };
+        match action {
             Action::Translate { code, label } => {
-                let label = match label {
+                inputs.target_label = match label {
                     Some(label) => label.clone(),
                     None => self.config.label_for_code(code)?.to_string(),
                 };
-                (
-                    TemplateKind::Translate,
-                    Some(label),
-                    None,
-                    Some(code.clone()),
-                )
+                inputs.target_code = Some(code.clone());
             }
-            Action::FixGrammar => (TemplateKind::FixGrammar, None, None, None),
-            Action::Rewrite => (TemplateKind::Rewrite, None, None, None),
+            Action::FixGrammar => inputs.kind = TemplateKind::FixGrammar,
+            Action::Rewrite => inputs.kind = TemplateKind::Rewrite,
             Action::Custom { instruction } => {
                 if instruction.trim().is_empty() {
                     return Err(TranslateError::InvalidClipboard(
                         "custom instruction is empty".into(),
                     ));
                 }
-                (TemplateKind::Custom, None, Some(instruction.clone()), None)
+                inputs.kind = TemplateKind::Custom;
+                inputs.instruction = instruction.clone();
             }
-        })
+        }
+        Ok(inputs)
     }
 }
 

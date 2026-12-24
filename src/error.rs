@@ -34,6 +34,8 @@ pub enum TranslateError {
     IncompleteReply,
     /// The model (or the provider's content filter) declined the request.
     Declined,
+    /// The model answered with nothing.
+    EmptyReply,
     UnsupportedLanguage(String),
     InvalidClipboard(String),
     AccessibilityPermissionDenied,
@@ -74,6 +76,9 @@ impl fmt::Display for TranslateError {
             ),
             Self::IncompleteReply => "the reply was cut off at the model's length limit, so it was not used; try again with a shorter text".to_string(),
             Self::Declined => "the provider declined to process this text".to_string(),
+            Self::EmptyReply => {
+                "the model returned an empty reply, so nothing was copied".to_string()
+            }
             Self::UnsupportedLanguage(code) => format!(
                 "unsupported language code '{code}'; add a slot to [languages] in config.toml"
             ),
@@ -128,6 +133,7 @@ impl TranslateError {
             Self::NoReply { seconds } => format!("the provider sent nothing for {seconds} s"),
             Self::IncompleteReply => "the reply was cut off at the model's length limit".into(),
             Self::Declined => "the provider declined to process the text".into(),
+            Self::EmptyReply => "the model returned an empty reply".into(),
             Self::UnsupportedLanguage(_) => "the language is not configured".into(),
             Self::InvalidClipboard(_) => "the clipboard contents are invalid".into(),
             Self::AccessibilityPermissionDenied => "Accessibility permission is not granted".into(),

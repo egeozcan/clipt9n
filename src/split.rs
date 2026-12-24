@@ -165,6 +165,15 @@ fn places(text: &str) -> Vec<Place> {
     places
 }
 
+/// The last sentence of a text, or all of it if it is one.
+pub(crate) fn last_sentence(text: &str) -> &str {
+    let text = text.trim_end();
+    let places = places(text);
+    let mut ends = places.iter().rev();
+    let start = ends.find(|place| place.kind <= Kind::Sentence);
+    &text[start.map_or(0, |place| place.gap.end)..]
+}
+
 /// Ends of a sentence that need no white space after them.
 const FULL_STOPS: [char; 3] = ['。', '！', '？'];
 /// Marks that may follow the end of a sentence.
@@ -436,5 +445,22 @@ mod tests {
             small += parts.iter().filter(|p| weight(p.text) < 1_000).count();
         }
         assert!(20 * small < all, "{small} of {all} parts are tiny");
+    }
+
+    #[test]
+    fn the_last_sentence_ends_the_text() {
+        for (text, last) in [
+            ("One. Two is here. Three?\n", "Three?"),
+            ("Only one", "Only one"),
+            (
+                "Wir kommen z. B. am 24. Dezember.",
+                "Wir kommen z. B. am 24. Dezember.",
+            ),
+            ("Title\nThe rest", "The rest"),
+            ("一。二。", "二。"),
+            ("", ""),
+        ] {
+            assert_eq!(last_sentence(text), last);
+        }
     }
 }

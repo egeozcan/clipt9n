@@ -338,6 +338,15 @@ impl<'a> Units<'a> {
     }
 }
 
+/// The units of `text` as the checks count them if it came from `source`.
+pub(crate) fn units_like<'a>(source: &str, text: &'a str) -> Vec<&'a str> {
+    if is_hard_wrapped(source) {
+        paragraphs(text)
+    } else {
+        lines(text)
+    }
+}
+
 /// A line of emoji or dashes has nothing to translate.
 fn has_content(text: &str) -> bool {
     text.contains(char::is_alphanumeric)

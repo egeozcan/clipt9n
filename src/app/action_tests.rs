@@ -172,6 +172,8 @@ fn an_action_with_its_own_connection_never_reaches_the_main_one() {
     assert_eq!(job.origin, "https://api.openai.com");
     assert_eq!(super::prompt::provider_model(&job.cfg), "OpenAI · small");
     settle(&mut f.app);
+    // The first result is an address; losing it would count as damage.
+    f.desktop.lock().unwrap().external_copy(TEXT);
     f.pick(2);
     settle(&mut f.app);
     let sent = f.sent();

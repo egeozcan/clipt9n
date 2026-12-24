@@ -207,9 +207,10 @@ no-break spaces only counts as "any character boundary".
 - **Parts run one after another.** Three at a time would take ≈ 30 s instead of ≈ 85 s for 40,000 characters, but lose the context
   between parts, trip rate limits and gain nothing on a local GPU. Cancel also saves everything not yet sent.
 - **Consistency.** From the second part on, the end of the previous part and its translation travel as `earlier`: the last whole
-  paragraphs up to weight 500 if both sides have equally many paragraphs, else the last sentence of each; nothing if that part was
-  left in the original language. This needs no new template variable (which would break the template on 0.2.0), and the model
-  cannot translate the context by mistake. Glossary entries are matched per part. The language is detected once, on the whole text.
+  paragraphs up to weight 500 (their translation up to 1,000) if both sides have equally many paragraphs, else the last sentence
+  of each; nothing if that is heavier too or the part was left in the original language. This needs no new template variable
+  (which would break the template on 0.2.0), and the model cannot translate the context by mistake. Glossary entries are matched
+  per part. The language is detected once, on the whole text.
 
 ### 3.3 Protected spans and repair (`spans.rs`)
 
@@ -403,11 +404,11 @@ result but not in the source. Before checking, `post_process` also strips a lead
 has one. With a built-in template (never Custom, whose instruction may ask for one) `ask` also strips a code fence around the
 whole reply when the source has none.
 
-**Rust against the prototype**, on the data of 3.5: no verdict differs on the 24,074 unseen texts, 16 on the 45,665 tuning texts.
-In 14 of them the prototype takes lost tags for repaired although more is lost than a repair can put back; in 2 a line that holds
-only an ideographic space is a blank line in Rust. Details where Rust says more: a number is named with its scale word, and a sum
-once (`1億2000万`, not `1` and `2000`); Indic vowel signs are no letters for "stops mid-sentence"; the same finding for the same
-paragraph is listed once.
+**Rust against the prototype** in Python that gave the figures of 3.5, on the same data: no verdict differs on the 24,074 unseen
+texts, 16 on the 45,665 tuning texts. In 14 of them the prototype takes lost tags for repaired although more is lost than a repair
+can put back; in 2 a line that holds only an ideographic space is a blank line in Rust. Details where Rust says more: a number is
+named with its scale word, and a sum once (`1億2000万`, not `1` and `2000`); Indic vowel signs are no letters for "stops
+mid-sentence"; the same finding for the same paragraph is listed once.
 
 ### 3.5 Measured
 
@@ -477,14 +478,14 @@ meaning; refusals in another language than English, or into English (also in Fix
 units and currencies (the number *is* different, and the user should look), a log line or citation deliberately left in the source
 language, a glossary term used in another sense ("in order to").
 
-### 3.6 Orchestration (`translator.rs`)
+### 3.6 Orchestration (`translator.rs`, `translator/run.rs`, `translator/job.rs`)
 
 ```rust
 pub struct Translated { pub text: String, pub findings: Vec<Finding> } // From<&str>, From<String>
 // native-selection's last step adds `html` here and a `markup` argument before `parts` below
 /// Shared by the worker and the window; in memory only. Debug prints counts, never text.
 #[derive(Default)] pub struct JobParts { done: Mutex<Vec<DonePart>>, progress: Mutex<Progress> }
-struct DonePart { system: String, source: String, text: String, findings: Vec<Finding> }
+struct DonePart { system: String, source: String, result: Translated }
 #[derive(Clone, Copy, Default)]
 pub struct Progress { pub part: usize, pub parts: usize, pub finished: usize, pub fraction: f32, pub phase: Phase }
 pub enum Phase { Working, Again, Waiting { until: Instant } }
@@ -504,7 +505,7 @@ part:  a = ask(system)
             b = ask(system + corrections)
             keep b only if it is Ok and better: fewer findings, then no `again`, then more units
        refusal still found, several parts, reply under half the part's size → source text, `LeftInSource`
-ask:   provider.stream → post_process → empty? → repair → check
+ask:   provider.stream → post_process → code fence around all of it off → empty? → repair → check
 ```
 
 **Second attempt.** Same request, with this appended to the system prompt (≤ 5 lines, quoted items ≤ 80 characters):
@@ -518,8 +519,10 @@ A previous attempt had these problems. Avoid them:
 ```
 
 The damaged reply is not sent back; that would add its whole length to the input. A second attempt that fails for any reason
-leaves the first one standing, with its warning if it has one; `again` alone never warns. One second attempt per part, whatever
-the reason. After two that did not help, the job stops asking again. A glossary term is asked for again once per job.
+leaves the first one standing, with its warning if it has one; `again` alone never warns. It never waits for a rate limit longer
+than 30 s and is not resent after a broken connection: the first reply is usable, and the job's own waits stay for the parts. One
+second attempt per part, whatever the reason. After two that did not help, the job stops asking again. A glossary term is asked
+for again once per job.
 
 **`KeepLines` switches itself off.** Some models always join lines and would cost a second request every time.
 `Learned.lines_in_vain` counts replies to a `KeepLines` request that still have `again`; one that helps sets it back to 0, a
@@ -543,6 +546,14 @@ only the warning rate of 3.5, not the higher one with a second request.
 | Two parts in a row end "as Declined" | – | Problem with that cause |
 | 5xx, overloaded; 401, 404, other 4xx, no key; worker panic | as today | as today, per part; finished parts are kept |
 
+A refusal in place of a part does not count towards the two in a row: the words can be wrong. A job of one part stores nothing in
+`JobParts`; there is nothing a retry could reuse.
+
+**Joining.** `after` goes between the results, with two exceptions. Chinese and Japanese results drop a lone space; and where the
+source has no white space at a cut because its script has none (`…。…`), a result in another script gets a space.
+
+**`execute`** has no place for findings. It logs their number, and until steps 7 and 9 the app and the CLI don't show them.
+
 A Problem never discards finished parts. Retry clones the `Job`, which shares its `Arc<JobParts>`; parts are reused when system
 prompt and source piece are identical (an edited glossary or template redoes the parts it affects). A changed provider or model
 (`Job::route_over`) still reuses them: they passed the checks, and the retry already states both origins. Parts left in the source
@@ -565,7 +576,8 @@ language are not stored, so a retry tries them again.
 - `deliver_result`: `if job.review || !findings.is_empty()` → `present_or_hold`. `finish_inline`: findings → hold and
   `notify::Replacement::Flagged { action }`, before `deliver_replacement`, so neither selection nor clipboard is touched; on
   failure, finished parts turn it into a held Problem (`repair_only` only for a rejected key with no finished parts, as today).
-- **Quiet terms.** `ClipApp.quiet_terms: HashSet<(String, String)>`, filled when Copy is used on a result whose findings are all
+- **Quiet terms.** `ClipApp.quiet_terms: QuietTerms` (`HashSet<(String, String)>`; a term in it is quiet with every translation,
+  else a second entry for it would bring the same warning again), filled when Copy is used on a result whose findings are all
   `Term`, cleared where the shared glossary is replaced. Never written to disk.
 - `ProblemCause::NoReply { seconds }`. Models: `TranslatingModel.progress: Option<ProgressView>`, `ResultModel.check:
   Option<CheckView>`, `ProblemModel.kept_line: Option<String>`, `SizeConfirmModel.parts: Option<(usize, usize)>`.
@@ -629,7 +641,7 @@ average, which adds another 5 to 8 % to their cost.
   near misses 千米, `2400兆瓦`, `512 Mio`, `05.648`, `in 2015 thousands came`, `at 0430 and 20 files`.
 - `units`: 60/72/80-column text, ragged right, CJK, email signature, poem, address block, list, emoji line; each `\n`, `\r\n`,
   mixed.
-- `checks`, **good corpus**, every row must yield nothing: the 195 own pairs that pass (`pairs.py`, step 4; none from published
+- `checks`, **good corpus**, every row must yield nothing: the 195 own pairs that pass (`src/checks/pairs.rs`; none from published
   test sets) and every passing example of 3.4. The other 11 pairs are listed as accepted false alarms with their finding.
 - `checks`, **damage table**, every row must yield exactly the named finding, with its `near`: dropped middle paragraph (blank
   lines; single line ends); second half of a paragraph gone; paragraph stopping mid-sentence; second paragraph left in English,
@@ -678,18 +690,9 @@ three longest lines, a second banner and Source open → Copy enabled, all reach
    quotes (3.3).
 2. **`spans.rs`**, unused by the app. Tests.
 3. **`split.rs`**; move `weight` out of `actions.rs`. Tests.
-4. **`numbers.rs`, `checks.rs`** with both corpora, `Templates::is_built_in`. The prototype is the reference where 3.4
-   leaves something open. In `/tmp/claude-0/s/780867765784/scratchpad/f1r3/` (temporary; **remove this table before the merge**):
-
-   | File | What it is | For |
-   |---|---|---|
-   | `v6.py` | all rules of 3.3 and 3.4 in one file; entry point `check(source, reply, source_lang, target_lang, level, terms)` | steps 1, 2, 4 |
-   | `cases.py` | 165 examples with their expected results; `python3 -I cases.py` prints what differs (now: nothing) | unit tests, damage table |
-   | `pairs.py` | 206 own pairs with glossary terms, and the 11 accepted false alarms | good corpus |
-   | `whatlang-cli` | whatlang 0.18 as a program, called by `v6.py` | – |
-
-5. **Streaming:** `sse.rs`, `ChatRequest`, `StreamEvent`, `stream`, timeouts, `NoReply` with its Problem text, fallback, runaway
-   limit, `tests/provider_stream.rs`. The app still calls `execute`, so users already get the new timeout.
+4. **`numbers.rs`, `checks.rs`** with both corpora, `Templates::is_built_in`.
+5. **Streaming:** `exchange.rs`, `sse.rs`, `ChatRequest`, `StreamEvent`, `stream`, timeouts, `NoReply` with its Problem text,
+   fallback, runaway limit, `tests/provider_stream.rs`. The app still calls `execute`, so users already get the new timeout.
 6. **`Translator::run`**, `Translated`, `JobParts`, `EmptyReply`, quiet terms, the `KeepLines` switch; `execute` delegates.
    Scripted-provider tests.
 7. **App wiring:** outcome type, `Job.parts`, `deliver_result`, `finish_inline` with `Replacement::Flagged`, held items, retry,

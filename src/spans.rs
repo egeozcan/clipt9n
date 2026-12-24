@@ -47,6 +47,15 @@ fn blank(text: &mut String, range: Range<usize>) {
     text.replace_range(range, &spaces);
 }
 
+/// A reply without the fence around all of it, if the source has none.
+pub(crate) fn without_fence<'a>(reply: &'a str, source: &str) -> &'a str {
+    let whole = reply.trim();
+    match fences(whole).as_slice() {
+        [fence] if fence.range == (0..whole.len()) && fences(source).is_empty() => fence.body,
+        _ => reply,
+    }
+}
+
 // ===================================================================
 // Finding them
 // ===================================================================
@@ -1262,5 +1271,25 @@ mod tests {
             spans(&piece.repeat(20_000));
         }
         spans(&format!("http://a.example/{}", ")".repeat(100_000)));
+    }
+
+    #[test]
+    fn only_a_box_around_everything_is_taken_off() {
+        let boxed = "```text\nHallo\nWelt\n```";
+        assert_eq!(without_fence(boxed, "Hello\nworld"), "Hallo\nWelt");
+        assert_eq!(
+            without_fence(&format!("\n{boxed}\n"), "Hello"),
+            "Hallo\nWelt"
+        );
+        for reply in [
+            "Hallo",
+            "```\na\n```\nHallo",
+            "```\na\n```\n```\nb\n```",
+            "```\nHallo",
+        ] {
+            assert_eq!(without_fence(reply, "Hello"), reply);
+        }
+        // The source has one itself.
+        assert_eq!(without_fence(boxed, "~~~\nHello\n~~~"), boxed);
     }
 }
