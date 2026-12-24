@@ -55,10 +55,11 @@ X11 waits 660 ms before the first repeat.) If Enter and a letter come in one fra
 acts only 500 ms after the last key, and 1.5 s after a letter that did nothing. Keys pressed in the progress window count, and
 so do the moment in which the window gets the focus and every moment in which it shows another text (a result, a refinement,
 held work, another version). `B` once more goes back at once: that changes nothing. What acted doesn't count (`C` and then
-`E` works at once), nor a letter whose button is off, nor the arrow keys, Tab, Page Up and Down, Home and End, nor what is
-typed into a field. If several keys come in one frame, only the first can be a letter that acts. `Enter` waits in the same way
-while a warning is on screen, and only then: nobody has read it yet. If a key was held back, the footer says
-`A–Z after a pause` (and `Enter after a pause`) for that time.
+`E` works at once), nor a letter whose button is off, nor what is typed into a field, nor the few keys with which one reads
+here: `↑`, `↓`, Tab, Page Up and Page Down. Everything else from the keyboard does, also copy, paste, `End` and what an input
+method writes: elsewhere, Enter often follows them. If several keys come in one frame, only the first can be a letter that
+acts. `Enter` waits in the same way while a warning is on screen, and only then: nobody has read it yet. If a key was held
+back, the footer says `A–Z after a pause` (and `Enter after a pause`) for that time.
 
 **Scrolling.** While nothing has the focus, the arrow keys, Page Up and Down, Home and End scroll the text. Changes, text and
 editor share the place in the text. When Changes opens at the start of the text and the first change is out of sight, it

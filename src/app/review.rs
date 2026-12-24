@@ -392,9 +392,18 @@ impl super::ClipApp {
     /// Whether Enter may copy a result with a warning: not in the moment it
     /// appears, and not at the end of a word that somebody types.
     fn reads_first(&mut self, ctx: &egui::Context) -> bool {
-        let first = ctx.input(|i| widgets::first_press(&i.events));
+        let is_first = ctx.input(|i| {
+            let first = widgets::first_written(&i.events);
+            let first = first.and_then(|at| i.events.get(at));
+            matches!(
+                first,
+                Some(Event::Key {
+                    key: Key::Enter,
+                    ..
+                })
+            )
+        });
         let typing = &mut self.key_arming.typing;
-        let is_first = matches!(first, Some((_, Key::Enter)));
         if !is_first {
             typing.hold_back();
         }

@@ -49,27 +49,62 @@ pub fn unowned_enter(ctx: &Context) -> bool {
     ctx.input(|i| i.key_pressed(egui::Key::Enter)) && ctx.memory(|m| m.focused().is_none())
 }
 
-/// A key that only moves the focus, a selection or the text: whoever presses
-/// it looks at this window.
-pub(crate) fn only_moves(key: egui::Key) -> bool {
-    use egui::Key::{ArrowDown, ArrowLeft, ArrowRight, ArrowUp, End, Home, PageDown, PageUp, Tab};
-    matches!(
+/// A key that moves the selection.
+pub(crate) fn moves(key: egui::Key, modifiers: egui::Modifiers) -> bool {
+    use egui::Key;
+    match key {
+        Key::ArrowUp | Key::ArrowDown => !modifiers.any(),
+        Key::Tab => !modifiers.any() || modifiers.shift_only(),
+        _ => false,
+    }
+}
+
+/// A key that goes down, unless it only changes what others do.
+pub(crate) fn is_key_press(event: &egui::Event) -> bool {
+    use egui::Key;
+    let egui::Event::Key {
+        key, pressed: true, ..
+    } = event
+    else {
+        return false;
+    };
+    !matches!(
         key,
-        Tab | ArrowUp | ArrowDown | ArrowLeft | ArrowRight | PageUp | PageDown | Home | End
+        Key::ShiftLeft
+            | Key::ShiftRight
+            | Key::ControlLeft
+            | Key::ControlRight
+            | Key::AltLeft
+            | Key::AltRight
+            | Key::SuperLeft
+            | Key::SuperRight
+            | Key::CapsLock
+            | Key::NumLock
+            | Key::ScrollLock
+            | Key::Fn
     )
 }
 
-/// Where the first key press of a batch is that doesn't only move something.
-/// If the app was busy, a word can come in one batch: what follows the first
-/// letter is no command.
-pub(crate) fn first_press(events: &[egui::Event]) -> Option<(usize, egui::Key)> {
-    let mut events = events.iter().enumerate();
-    events.find_map(|(at, event)| match event {
-        egui::Event::Key {
-            key, pressed: true, ..
-        } if !only_moves(*key) => Some((at, *key)),
-        _ => None,
-    })
+/// Whether somebody who writes a text for another app can have done this:
+/// everything that comes from the keyboard, except the few keys with which
+/// one reads in this window. What a key writes comes behind it, as text.
+pub(crate) fn is_writing(event: &egui::Event) -> bool {
+    use egui::{Event, ImeEvent, Key};
+    match event {
+        Event::Key { key, modifiers, .. } if is_key_press(event) => {
+            let turns_page = matches!(key, Key::PageUp | Key::PageDown) && !modifiers.any();
+            !turns_page && !moves(*key, *modifiers)
+        }
+        Event::Copy | Event::Cut | Event::Paste(_) | Event::PasteImage(_) => true,
+        Event::Ime(ImeEvent::Commit(text) | ImeEvent::Preedit { text, .. }) => !text.is_empty(),
+        _ => false,
+    }
+}
+
+/// Where the first of these is in a batch. If the app was busy, a word can
+/// come in one: what follows its first letter is no command.
+pub(crate) fn first_written(events: &[egui::Event]) -> Option<usize> {
+    events.iter().position(is_writing)
 }
 
 fn focused_control_id() -> Id {
@@ -1288,6 +1323,12 @@ fn tone_colors(p: &Palette, tone: Tone) -> (Color32, Color32) {
         Tone::Bad => (Palette::over(p.bad_soft, p.surface), p.bad),
         Tone::Good => (Palette::over(p.good_soft, p.surface), p.good),
     }
+}
+
+/// Width of a [`pill`].
+pub fn pill_width(ui: &Ui, label: &str) -> f32 {
+    let font = theme::strong_font(ui.ctx(), size::CAPTION);
+    layout(ui, label, font, Color32::PLACEHOLDER).size().x + 2.0 * space::S + 2.0
 }
 
 /// What a [`banner`] is painted on.

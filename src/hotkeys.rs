@@ -1,7 +1,7 @@
 //! Validation and registration for every configurable global hotkey.
 //!
-//! The four of config.toml are registered once, at startup. Those of the
-//! actions follow the list while the app runs ([`reconcile`]).
+//! The four of config.toml are registered once, at startup. Those of
+//! actions.toml follow the file while the app runs ([`reconcile`]).
 
 use std::fmt;
 use std::time::{Duration, Instant};
@@ -189,7 +189,17 @@ impl HotkeyRegistrar for global_hotkey::GlobalHotKeyManager {
     }
 }
 
-/// Why the shortcut of an action does nothing. The action itself works.
+/// What a shortcut of actions.toml runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Runs {
+    /// Translating from the screen.
+    Screen,
+    /// The action with this id.
+    Action(String),
+}
+
+/// Why a shortcut of actions.toml does nothing. What it runs works without
+/// it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Refusal {
     /// Another shortcut of clipt9n has these keys.
@@ -201,30 +211,8 @@ pub enum Refusal {
     System,
 }
 
-impl Refusal {
-    /// What is said at the action whose shortcut is `this`.
-    pub fn message(&self, this: &NamedBinding) -> String {
-        let combo = &this.display;
-        match self {
-            Self::UsedBy(other) => {
-                let conflict = HotkeyConflict {
-                    first: this.clone(),
-                    second: other.clone(),
-                };
-                format!("{conflict}.")
-            }
-            Self::FreeAfterRestart => format!(
-                "{combo} is free after a restart. Until then this action works in the picker only."
-            ),
-            Self::System => {
-                format!("{combo} is used by another app. This action works in the picker only.")
-            }
-        }
-    }
-}
-
-/// The shortcuts of config.toml. They come before those of actions, also
-/// where an older version assigned the same keys.
+/// The shortcuts of config.toml. They come before those of actions.toml,
+/// also where an older version assigned the same keys.
 #[derive(Debug, Clone, Default)]
 pub struct Taken {
     /// Registered at startup, until the app ends.
@@ -233,23 +221,52 @@ pub struct Taken {
     pub saved: Vec<NamedBinding>,
 }
 
-/// A usable shortcut of an action, and why it can't be registered.
+/// A usable shortcut of actions.toml, and why it can't be registered.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Wanted {
-    /// Index of the action in the list.
-    pub row: usize,
+    /// Index of the action in the list. `None` is translating from the
+    /// screen.
+    pub row: Option<usize>,
     pub binding: NamedBinding,
     pub refusal: Option<Refusal>,
 }
 
-/// The usable shortcuts of `list`. Of two actions with the same keys, the
-/// first one has them.
+impl Wanted {
+    /// What is said where this shortcut is set, if `refusal` applies to it.
+    pub fn message(&self, refusal: &Refusal) -> String {
+        let combo = &self.binding.display;
+        match (refusal, self.row) {
+            (Refusal::UsedBy(other), _) => {
+                let conflict = HotkeyConflict {
+                    first: self.binding.clone(),
+                    second: other.clone(),
+                };
+                format!("{conflict}.")
+            }
+            (Refusal::FreeAfterRestart, Some(_)) => format!(
+                "{combo} is free after a restart. Until then this action works in the picker only."
+            ),
+            (Refusal::FreeAfterRestart, None) => {
+                format!("{combo} is free after a restart. Until then use the tray menu.")
+            }
+            (Refusal::System, Some(_)) => {
+                format!("{combo} is used by another app. This action works in the picker only.")
+            }
+            (Refusal::System, None) => {
+                format!("{combo} is used by another app. Choose other keys, or use the tray menu.")
+            }
+        }
+    }
+}
+
+/// The usable shortcuts of `list`, the one for the screen first. Of two with
+/// the same keys, the first one has them.
 pub fn wanted(list: &Actions, cfg: &Config, taken: &Taken) -> Vec<Wanted> {
     let mut all: Vec<Wanted> = Vec::new();
-    for (row, entry) in list.rows.iter().enumerate() {
-        let Some(binding) = entry.ok().and_then(|entry| entry.binding(cfg)) else {
-            continue;
-        };
+    let rows = list.rows.iter().enumerate();
+    let actions = rows.filter_map(|(row, entry)| Some((Some(row), entry.ok()?.binding(cfg)?)));
+    let screen = list.screen_binding().map(|binding| (None, binding));
+    for (row, binding) in screen.into_iter().chain(actions) {
         let same = |other: &&NamedBinding| other.same_keys(&binding);
         let used_by = taken.saved.iter().find(same).or_else(|| {
             let granted = all.iter().filter(|w| w.refusal.is_none());
@@ -274,23 +291,29 @@ pub fn wanted(list: &Actions, cfg: &Config, taken: &Taken) -> Vec<Wanted> {
 pub struct Reconcile {
     /// Unregister these first, so that the keys can move.
     pub drop: Vec<HotKey>,
-    /// Registered already, with the id of the action they run now.
-    pub keep: Vec<(HotKey, String)>,
-    pub add: Vec<(HotKey, String)>,
+    /// Registered already, with what they run now.
+    pub keep: Vec<(HotKey, Runs)>,
+    pub add: Vec<(HotKey, Runs)>,
 }
 
-/// `live`: the shortcuts of actions that are registered now.
+/// `live`: the shortcuts of actions.toml that are registered now.
 pub fn reconcile(
-    live: &[(HotKey, String)],
+    live: &[(HotKey, Runs)],
     list: &Actions,
     cfg: &Config,
     taken: &Taken,
 ) -> Reconcile {
     let mut out = Reconcile::default();
     for wanted in wanted(list, cfg, taken) {
-        let entry = list.rows[wanted.row].ok();
-        let shortcut = entry.and_then(|e| Some((action_hotkey(e.usable_hotkey()?)?, &e.id)));
-        let Some((hotkey, id)) = shortcut.filter(|_| wanted.refusal.is_none()) else {
+        let shortcut = || match wanted.row {
+            None => Some((list.usable_screen_hotkey()?, Runs::Screen)),
+            Some(row) => {
+                let entry = list.rows[row].ok()?;
+                Some((entry.usable_hotkey()?, Runs::Action(entry.id.clone())))
+            }
+        };
+        let shortcut = shortcut().and_then(|(keys, runs)| Some((action_hotkey(keys)?, runs)));
+        let Some((hotkey, runs)) = shortcut.filter(|_| wanted.refusal.is_none()) else {
             continue;
         };
         let registered = live.iter().any(|(k, _)| k.id() == hotkey.id());
@@ -299,7 +322,7 @@ pub fn reconcile(
         } else {
             &mut out.add
         };
-        to.push((hotkey, id.clone()));
+        to.push((hotkey, runs));
     }
     let kept = |hotkey: &HotKey| out.keep.iter().any(|(k, _)| k.id() == hotkey.id());
     out.drop = live
@@ -556,8 +579,12 @@ mod tests {
         Actions::parse(&text, std::path::Path::new("/config"), &Config::default()).unwrap()
     }
 
-    fn keys(pairs: &[(HotKey, String)]) -> Vec<(&str, Code)> {
-        pairs.iter().map(|(k, id)| (id.as_str(), k.key)).collect()
+    fn keys(pairs: &[(HotKey, Runs)]) -> Vec<(&str, Code)> {
+        let name = |runs| match runs {
+            &Runs::Screen => "[screen]",
+            Runs::Action(id) => id.as_str(),
+        };
+        pairs.iter().map(|(k, runs)| (name(runs), k.key)).collect()
     }
 
     /// Shortcuts of config.toml with these letters, on the modifiers that
@@ -580,7 +607,7 @@ mod tests {
     fn refusals(list: &Actions, taken: &Taken) -> Vec<Option<String>> {
         wanted(list, &Config::default(), taken)
             .iter()
-            .map(|w| w.refusal.as_ref().map(|r| r.message(&w.binding)))
+            .map(|w| w.refusal.as_ref().map(|r| w.message(r)))
             .collect()
     }
 
@@ -647,6 +674,72 @@ mod tests {
         // After the restart.
         let after = reconcile(&[], &list, &cfg, &taken("Z", "Z"));
         assert_eq!(after.add.len(), 2);
+    }
+
+    #[test]
+    fn the_shortcut_for_the_screen_comes_before_those_of_actions() {
+        let cfg = Config::default();
+        let combo = |key: &str| crate::config::hotkey_combo_display("cmd", true, true, key);
+        let with_screen = |key: &str, actions: &[(&str, &str)]| {
+            let mut list = list(actions);
+            list.set_screen_hotkey(Some(ActionHotkey {
+                modifier: "cmd".into(),
+                option: true,
+                shift: true,
+                key: key.into(),
+            }));
+            list
+        };
+        // An action can be called like the table.
+        let both = with_screen("K", &[("screen", "K"), ("b", "L")]);
+        assert_eq!(
+            refusals(&both, &Taken::default()),
+            [
+                None,
+                Some(format!(
+                    "screen and Translate from the screen both use {}.",
+                    combo("K")
+                )),
+                None
+            ]
+        );
+        let first = reconcile(&[], &both, &cfg, &Taken::default());
+        assert_eq!(
+            keys(&first.add),
+            [("[screen]", Code::KeyK), ("b", Code::KeyL)]
+        );
+        // The keys move without being registered again.
+        let swapped = with_screen("L", &[("b", "K")]);
+        let next = reconcile(&first.add, &swapped, &cfg, &Taken::default());
+        assert_eq!(
+            keys(&next.keep),
+            [("[screen]", Code::KeyL), ("b", Code::KeyK)]
+        );
+        assert!(next.add.is_empty() && next.drop.is_empty());
+        let off = reconcile(&first.add, &list(&[("b", "L")]), &cfg, &Taken::default());
+        assert_eq!(off.drop, [first.add[0].0]);
+
+        assert_eq!(
+            refusals(&both, &taken("K", "K"))[0],
+            Some(format!(
+                "Translate from the screen and History both use {}.",
+                combo("K")
+            ))
+        );
+        let after_restart = format!(
+            "{} is free after a restart. Until then use the tray menu.",
+            combo("K")
+        );
+        assert_eq!(
+            refusals(&both, &taken("K", "Z"))[..2],
+            [
+                Some(after_restart),
+                Some(format!(
+                    "{} is free after a restart. Until then this action works in the picker only.",
+                    combo("K")
+                ))
+            ]
+        );
     }
 
     /// Conflicts are found on the keys that are registered.

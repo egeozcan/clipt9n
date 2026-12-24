@@ -12,7 +12,7 @@ use eframe::NativeOptions;
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 
 fn main() -> anyhow::Result<()> {
-    init_tracing();
+    clipt9n::init_tracing();
     let cli = Cli::parse();
 
     if cli.is_cli() {
@@ -475,16 +475,6 @@ fn gui_paths(cli: &Cli) -> anyhow::Result<(std::path::PathBuf, std::path::PathBu
         .map(|d| d.config_dir().join("state.toml"))
         .ok_or_else(|| anyhow::anyhow!("could not determine state path"))?;
     Ok((cfg_path, state_path))
-}
-
-fn init_tracing() {
-    use tracing_subscriber::{fmt, EnvFilter};
-    let _ = fmt()
-        .with_env_filter(
-            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
-        )
-        .with_target(false)
-        .try_init();
 }
 
 #[cfg(test)]

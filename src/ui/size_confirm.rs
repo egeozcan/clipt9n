@@ -8,6 +8,7 @@
 use egui::text::{LayoutJob, TextFormat, TextWrapping};
 use egui::{pos2, vec2, Align, FontId, Layout, Rect, Sense, Stroke, StrokeKind, UiBuilder};
 
+use crate::ui::prompt::SourceKind;
 use crate::ui::theme::{self, size, space, text, RADIUS_CARD};
 use crate::ui::widgets::{self, Icon, Kind, Tone};
 
@@ -27,12 +28,12 @@ pub struct SizeConfirmModel {
     pub destination: String,
     /// The result will be reviewed before it's copied.
     pub review: bool,
+    /// Where the text comes from.
+    pub source: SourceKind,
     /// It was to replace the selection, but this window took the focus from
     /// there, so nothing is replaced.
     pub replaces: bool,
-    /// The source is selected text (vs. the clipboard).
-    pub selection: bool,
-    /// It is a result that the action changes, neither of the two.
+    /// It is a result that the action changes, from wherever its source came.
     pub refines: bool,
     /// Over the size threshold (the "Large …" banner). A retry whose
     /// origin changed asks even when it isn't.
@@ -103,10 +104,13 @@ pub fn banner_text(model: &SizeConfirmModel) -> String {
     };
     format!(
         "Large {} — {} characters{parts}",
-        match (model.refines, model.selection) {
-            (true, _) => "text",
-            (false, true) => "selection",
-            (false, false) => "clipboard",
+        match model.source {
+            _ if model.refines => "text",
+            SourceKind::Selection | SourceKind::LastHighlighted | SourceKind::MaybeUnselected => {
+                "selection"
+            }
+            SourceKind::Clipboard => "clipboard",
+            SourceKind::Screen => "screen text",
         },
         thousands(model.char_count)
     )
@@ -405,7 +409,7 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(banner_text(&m), "Large clipboard — 4,560 characters");
-        m.selection = true;
+        m.source = SourceKind::Selection;
         assert_eq!(banner_text(&m), "Large selection — 4,560 characters");
         m.parts = Some((12, 12));
         assert_eq!(
@@ -417,6 +421,9 @@ mod tests {
             banner_text(&m),
             "Large selection — 4,560 characters, 6 of 12 parts left"
         );
+        m.source = SourceKind::Screen;
+        m.parts = None;
+        assert_eq!(banner_text(&m), "Large screen text — 4,560 characters");
         assert_eq!(result_line(false), "Result is copied to your clipboard");
         assert_eq!(
             result_line(true),
@@ -444,8 +451,8 @@ mod tests {
             action_label: "Translate to English".into(),
             destination: "api.anthropic.com".into(),
             review: false,
+            source: SourceKind::Clipboard,
             replaces: false,
-            selection: false,
             refines: false,
             large: true,
             parts: None,

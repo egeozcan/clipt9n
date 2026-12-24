@@ -73,7 +73,7 @@ impl Review {
     /// Nothing is pressed for `ms`, with what the last key did on screen.
     pub(super) fn pause(&mut self, ms: u64) {
         self.frame(vec![]);
-        self.app.key_arming.pass_time(Duration::from_millis(ms));
+        self.app.key_arming.let_pass(Duration::from_millis(ms));
     }
 
     pub(super) fn escape(&mut self) {
@@ -725,7 +725,7 @@ fn letters_wait_when_another_text_appears() {
     translating(&mut app, job("Hallo", true), true);
     let ctx = super::flow_tests::ctx();
     frame(&mut app, &ctx, vec![]);
-    app.key_arming.pass_time(Duration::from_secs(5));
+    app.key_arming.let_pass(Duration::from_secs(5));
     finish(&mut app, Ok("Hello".into()));
     let mut review = Review {
         _dir: dir,

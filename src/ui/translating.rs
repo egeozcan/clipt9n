@@ -113,9 +113,44 @@ pub fn title_for(overlay_label: &str) -> &str {
 
 /// Render the window. Returns `Some(Cancel)` when Cancel was clicked.
 pub fn draw(ui: &mut egui::Ui, model: &TranslatingModel) -> Option<TranslatingOutcome> {
-    let mut clicked = None;
+    let detail = format!(
+        "{} · {}",
+        model.provider_model,
+        format_elapsed(model.elapsed)
+    );
+    let cancelled = draw_progress(
+        ui,
+        &Progress {
+            title: title_for(&model.overlay_label),
+            status: &model.progress.status(),
+            status_name: &model.progress.spoken(),
+            fraction: model.progress.fraction,
+            detail: &detail,
+            reduced_motion: model.reduced_motion,
+        },
+    );
+    cancelled.then_some(TranslatingOutcome::Cancel)
+}
+
+/// A small window that shows that something is going on.
+pub(crate) struct Progress<'a> {
+    pub(crate) title: &'a str,
+    /// Next to the spinner.
+    pub(crate) status: &'a str,
+    /// What screen readers hear for it.
+    pub(crate) status_name: &'a str,
+    /// Share of the work that is done, for the bar. `None`: no bar.
+    pub(crate) fraction: Option<f32>,
+    /// Muted line below.
+    pub(crate) detail: &'a str,
+    pub(crate) reduced_motion: bool,
+}
+
+/// Returns whether Cancel was clicked.
+pub(crate) fn draw_progress(ui: &mut egui::Ui, model: &Progress<'_>) -> bool {
+    let mut cancelled = false;
     widgets::transient_window(ui, |ui| {
-        widgets::header(ui, title_for(&model.overlay_label), None, |_| {});
+        widgets::header(ui, model.title, None, |_| {});
         widgets::with_footer(
             ui,
             &[("Esc", "cancel")],
@@ -129,7 +164,7 @@ pub fn draw(ui: &mut egui::Ui, model: &TranslatingModel) -> Option<TranslatingOu
                             .inner_margin(egui::Margin::symmetric(space::L as i8, space::M as i8))
                             .show(ui, |ui| {
                                 ui.spacing_mut().item_spacing.y = space::XS;
-                                if model.progress.fraction.is_some() {
+                                if model.fraction.is_some() {
                                     // Two rows and the bar fit without scrolling.
                                     ui.spacing_mut().interact_size.y = 20.0;
                                 }
@@ -145,8 +180,7 @@ pub fn draw(ui: &mut egui::Ui, model: &TranslatingModel) -> Option<TranslatingOu
                                         }
                                         ui.add(
                                             egui::Label::new(
-                                                text::body_strong(model.progress.status())
-                                                    .color(p.ink),
+                                                text::body_strong(model.status).color(p.ink),
                                             )
                                             .wrap()
                                             .selectable(false),
@@ -159,41 +193,30 @@ pub fn draw(ui: &mut egui::Ui, model: &TranslatingModel) -> Option<TranslatingOu
                                     egui::WidgetInfo::labeled(
                                         egui::Role::Label,
                                         true,
-                                        model.progress.spoken(),
+                                        model.status_name,
                                     )
                                 });
                                 ui.ctx().accesskit_node_builder(status.id, |node| {
                                     node.set_live(egui::accesskit::Live::Polite);
                                 });
-                                if let Some(fraction) = model.progress.fraction {
+                                if let Some(fraction) = model.fraction {
                                     progress_bar(ui, fraction);
                                 }
                                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                                     ui.add_space(if model.reduced_motion { 0.0 } else { 24.0 });
                                     ui.add(
-                                        egui::Label::new(
-                                            text::small(format!(
-                                                "{} · {}",
-                                                model.provider_model,
-                                                format_elapsed(model.elapsed)
-                                            ))
-                                            .color(p.ink_3),
-                                        )
-                                        .truncate()
-                                        .selectable(false),
+                                        egui::Label::new(text::small(model.detail).color(p.ink_3))
+                                            .truncate()
+                                            .selectable(false),
                                     );
                                 });
                             });
                     });
             },
-            |ui| {
-                if widgets::button(ui, Kind::Secondary, "Cancel", None).clicked() {
-                    clicked = Some(TranslatingOutcome::Cancel);
-                }
-            },
+            |ui| cancelled = widgets::button(ui, Kind::Secondary, "Cancel", None).clicked(),
         );
     });
-    clicked
+    cancelled
 }
 
 fn progress_bar(ui: &mut egui::Ui, fraction: f32) {

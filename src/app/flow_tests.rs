@@ -14,6 +14,7 @@ use crate::desktop_io::ClipboardPrint;
 use crate::error::TranslateError;
 use crate::translator::Action;
 use crate::ui::held::{HeldListOutcome, ProblemOutcome};
+use crate::ui::prompt::SourceKind;
 use crate::ui::result::{ResultOutcome, CLIPBOARD_CHANGED, COPY_FAILED};
 use crate::ui::size_confirm::SizeConfirmOutcome;
 
@@ -275,7 +276,7 @@ fn blur_on_review_result_holds_it_as_later() {
 
 #[test]
 fn blur_state_table() {
-    use super::held::blur_action;
+    let blur_action = |state: &AppState| super::held::blur_action(state, SourceKind::Clipboard);
     let custom = crate::ui::custom_prompt::CustomPromptModel::default();
     let confirm = |custom_draft| AppState::ConfirmingSize {
         job: job("x", false),

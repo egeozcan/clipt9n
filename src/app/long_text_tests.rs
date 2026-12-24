@@ -21,6 +21,7 @@ use crate::glossary::{Glossary, GlossaryEntry};
 use crate::llm::templates::{TemplateKind, Templates};
 use crate::llm::{ChatReply, ChatRequest, OnEvent, StreamEvent};
 use crate::ui::held::{HeldListOutcome, ProblemOutcome};
+use crate::ui::prompt::SourceKind;
 use crate::ui::result::{ResultOutcome, CLIPBOARD_CHANGED};
 use crate::ui::size_confirm::SizeConfirmOutcome;
 use crate::ui::translating::{ProgressView, Step};
@@ -186,6 +187,18 @@ impl Long {
         }
     }
 
+    /// The same with a text that was read from the screen, up to the size
+    /// question.
+    fn pick_for_screen_text(&mut self, position: u8, text: &str) {
+        let app = &mut self.f.app;
+        app.prompt_model.source_kind = SourceKind::Screen;
+        app.prompt_model.clipboard_text = text.into();
+        app.source_mark = app.capture_clipboard_mark();
+        app.last_translation_at = None;
+        app.prepare_picker();
+        app.dispatch(&ctx(), position);
+    }
+
     /// Start an inline replacement of `text`.
     fn replace(&mut self, text: &str) {
         self.f.app.cfg.ui.confirm_size_threshold = usize::MAX;
@@ -307,6 +320,46 @@ fn a_retry_sends_only_the_missing_parts() {
     assert_eq!(t.texts(), ["The third", "The fourth", "The fifth"]);
     assert_eq!(t.writes(), [translated(&text)]);
     assert!(t.f.app.held.is_empty());
+}
+
+/// Recognised text exists nowhere else: a cancelled job leads back to it,
+/// unless parts of the result are finished, which hold it as well.
+#[test]
+fn a_screen_text_goes_in_parts_like_any_other() {
+    let text = chapters(&FIVE);
+    for finished in [0, 1] {
+        let mut t = long(Vec::from_iter((0..finished).map(|_| Good)));
+        t.then([Silence]);
+        t.pick_for_screen_text(2, &text);
+        let AppState::ConfirmingSize { parts, .. } = &t.f.app.app_state else {
+            panic!("{}", t.label());
+        };
+        assert_eq!(*parts, Some((5, 5)));
+        t.confirm();
+        t.until_sent(finished + 1);
+        t.app().cancel_translation(&ctx());
+        if finished == 0 {
+            assert_eq!(t.label(), "showing");
+            assert_eq!(t.f.app.prompt_model.source_kind, SourceKind::Screen);
+            assert_eq!(t.f.app.prompt_model.clipboard_text, text);
+            continue;
+        }
+        let kept = Some("1 of 5 parts is".into());
+        assert_eq!(t.problem(), (ProblemCause::Stopped, kept));
+        t.retry();
+        t.settle();
+        assert!(t.writes() == [translated(&text)], "{}", t.label());
+    }
+}
+
+#[test]
+fn a_result_of_a_screen_text_that_looks_damaged_is_shown() {
+    let mut t = long([Text(WRONG_PRICE), Text(WRONG_PRICE)]);
+    t.pick_for_screen_text(2, PRICE);
+    t.settle();
+    assert_eq!(t.label(), "showing_result");
+    assert!(!t.findings().is_empty());
+    assert!(t.writes().is_empty());
 }
 
 /// Every part, second attempt and retry goes where the action says, also

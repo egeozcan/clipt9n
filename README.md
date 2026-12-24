@@ -9,6 +9,8 @@ You can also work from a selection in another app:
 - `Cmd+Option+Y` (`Ctrl+Alt+Y` on Windows and Linux) opens the picker with the selected text as the source. The result goes to your clipboard; pasting it is up to you.
 - `Cmd+Option+U` (`Super+Alt+U` on Windows and Linux) sends the selection straight to the standard action you last used in the picker and replaces it in place. Where clipt9n can't replace it safely, it copies the result and a notification says why. See [Selected Text](#selected-text).
 
+For text that can't be selected, choose **Translate from screen…** in the menu bar and drag over it. See [Text on the Screen](#text-on-the-screen).
+
 <p>
   <img src="docs/images/prompt.png" width="520" alt="clipt9n picker, dark theme">
   <img src="docs/images/prompt-light.png" width="520" alt="clipt9n picker, light theme">
@@ -17,6 +19,7 @@ You can also work from a selection in another app:
 ## What You Can Do With It
 
 - Translate whatever is on your clipboard into your favorite languages.
+- Translate text in a picture, a video or a dialog by dragging over it.
 - Fix grammar without changing the meaning.
 - Rewrite text for clarity.
 - Run a custom instruction, such as "make this more formal" or "summarize in one sentence".
@@ -104,6 +107,9 @@ glossary = true           # add matching glossary terms
 type = "openai"
 [connection.api_key]
 source = "keychain"       # keychain, file, or env with env_var
+
+[screen]                  # the shortcut for "Translate from screen…"; without it there is none
+hotkey = { modifier = "cmd", option = true, shift = true, key = "T" }
 ```
 
 Keys are never in this file. An action with a mistake is switched off and keeps its place, so the digits of the others stay the same. If the whole file can't be read, clipt9n uses the last version that worked and says so in the picker.
@@ -151,6 +157,36 @@ Good to know:
 - On Windows, apps that run as administrator can't be read.
 - clipt9n doesn't recognize a terminal inside a web page, a remote desktop or a virtual machine. A copy there can interrupt the running command, so don't use the selection shortcuts in one, and don't switch to one while a replacement is running.
 
+## Text on the Screen
+
+Some text can't be selected: in pictures, videos, dialogs and remote desktops, for example. Choose **Translate from screen…** in the menu bar and drag over it. The text in that area is read on your device and the picker opens with it. Nothing is sent before you choose an action.
+
+- **Check the text first.** The picker shows what was read, and says so if words were hard to read or some text may be missing. **Edit text** opens all of it, so you can correct it. If you click elsewhere to compare, the picker stays open; Esc closes it.
+- **Shortcut.** Turn one on in **Settings › Hotkeys**. It is off at first and works right after you save.
+- **If you were typing.** The picker opens by itself, maybe while you type somewhere else. What you type then runs nothing: choose with `↑`/`↓` and Enter, or with the mouse. A digit works if it is the first key you press.
+
+**What happens to the picture.** It never leaves your device, isn't put on the clipboard and isn't kept. Where a system tool has to write it to a file, the file is in a folder only you can read and is deleted before the text is recognized. Drag only over what you want to read: password dots become a few junk characters. Results you copy go to History when it is on, together with the text that was read.
+
+**What it can't do**
+
+- It can miss text without saying so, for example highlighted words inside a paragraph, struck-through prices, very small speech bubbles and single digits in a table, above all the same digit in every row.
+- Boxes side by side are read row by row, so select one of them.
+- Numbers can be misread. On Windows and Linux clipt9n compares them with the picture and notices many mistakes, on macOS none.
+- On Windows it notices fewer misread words, because Windows doesn't tell how sure it is.
+- Japanese and Chinese are only read in lines from left to right.
+
+Compare before you send something important.
+
+**What you need**
+
+| System | For the area | For the text |
+|---|---|---|
+| macOS | nothing, but macOS asks for a [permission](#macos-permissions) | nothing. Which languages it can read depends on the macOS version |
+| Windows | nothing | a language with optical character recognition, in the Windows language settings. The one you use Windows in normally has it |
+| Linux | see [Install On Linux](#install-on-linux) | Tesseract with your languages |
+
+On Windows, reading from the screen has only been tested automatically so far. Please report problems.
+
 ## First Launch
 
 On first launch, clipt9n opens a setup wizard. Choose a provider, choose where the key should be stored (Keychain or an environment variable), paste your API key, and optionally send one short test request to confirm the provider answers. Model and base URL live under **Advanced**; sending your key to a non-default address asks for explicit confirmation.
@@ -171,6 +207,7 @@ On macOS, clipt9n can store API keys in Keychain. If Keychain is not available, 
 clipt9n runs quietly in the menu bar. From the menu, you can:
 
 - Translate the clipboard.
+- Translate text from a part of the screen.
 - Copy the text that was last replaced in another app.
 - Open history.
 - Edit the glossary in a built-in editor.
@@ -320,6 +357,8 @@ If `Cmd+Option+T` does not open clipt9n:
 
 The menu bar actions still work even if the keyboard shortcut is not available.
 
+**Translate from screen…** needs another permission. macOS calls it Screen & System Audio Recording, or Screen Recording on older versions. clipt9n explains it and asks when you use the command for the first time. If the switch is on and it still doesn't work, remove clipt9n from that list with −, add it again with +, then quit clipt9n and open it again. macOS 15 and later ask again from time to time.
+
 ## Install On macOS
 
 Build the app from source:
@@ -373,6 +412,26 @@ If your keyboard layouts are set only in `xorg.conf.d`, run `setxkbmap` with the
 same layouts at login. Otherwise reading or replacing a selection can switch you
 back to the first one.
 
+**Translate from screen…** needs a tool that takes the picture and Tesseract,
+which reads it. Both are optional; if one is missing, clipt9n says what to
+install, and no restart is needed afterwards.
+
+| Session | For the area |
+|---|---|
+| X11 | `maim`, or `spectacle` or `gnome-screenshot` |
+| Wayland: Sway, Hyprland and similar | `slurp` and `grim` |
+| Wayland: KDE Plasma | `spectacle` (`kde-spectacle` on Debian and Ubuntu) |
+| Wayland: GNOME | `gnome-screenshot`; newer versions of GNOME may refuse it |
+
+| | Tesseract | Language, for example German |
+|---|---|---|
+| Debian, Ubuntu | `tesseract-ocr` | `tesseract-ocr-deu` |
+| Fedora | `tesseract` | `tesseract-langpack-deu` |
+| Arch | `tesseract` | `tesseract-data-deu` |
+
+On Wayland it has no shortcut. Start it from the tray icon, or with the button
+in the picker when the clipboard is empty.
+
 On Wayland the shortcuts of your own actions don't work either. Add one in your
 desktop's keyboard settings that runs `clipt9n --action <name>`; it works on the
 clipboard.
@@ -395,12 +454,13 @@ clipt9n --action "Kundenmail DE"
 
 Pick **Settings…** from the menu bar to edit the configuration in a window:
 provider and model, the API key and where it is stored, your actions and
-their languages, all four hotkeys, and the prompt/glossary/history behavior.
+their languages, all hotkeys, and the prompt/glossary/history behavior.
 
 Saving applies immediately — the provider is rebuilt in place, so a new
 key or model takes effect on the next translation. Two changes need a
 relaunch and say so in the window: edits on the Hotkeys page (registered
-once at startup) and turning history on. Shortcuts of actions work at once. Turning history off stops recording at once.
+once at startup) and turning history on. Shortcuts of actions and the one for
+**Translate from the screen** work at once. Turning history off stops recording at once.
 
 **Appearance.** clipt9n follows your system's light or dark appearance by
 default; choose **Settings › Appearance › Theme** (`[ui] theme = "system" |

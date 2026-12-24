@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use egui::{Event, Key};
 
-use crate::ui::widgets::only_moves;
+use crate::ui::widgets::{is_key_press, is_writing};
 
 /// A letter acts only this long after the last key.
 const PAUSE: Duration = Duration::from_millis(500);
@@ -42,16 +42,23 @@ impl Typing {
         self.after_pause = None;
     }
 
-    /// A key press that wasn't dropped, or the text it wrote.
+    /// What the user did, if it wasn't dropped.
     pub(super) fn event(&mut self, event: &Event, now: Instant) {
-        let pause = match event {
-            Event::Key { key, .. } if !only_moves(*key) => PAUSE,
-            Event::Text(text) if text.contains(char::is_alphabetic) => PAUSE_IN_A_WORD,
-            _ => return,
-        };
         if self.in_field {
             return;
         }
+        let pause = match event {
+            Event::Text(text) if text.contains(char::is_alphabetic) => PAUSE_IN_A_WORD,
+            Event::Ime(_) if is_writing(event) => PAUSE_IN_A_WORD,
+            _ if is_writing(event) => PAUSE,
+            // A key to read with, but not yet: in a terminal, the arrow keys
+            // often come right before Enter.
+            _ if is_key_press(event) && self.until.is_some_and(|until| now < until) => {
+                self.until = self.until.max(Some(now + PAUSE));
+                return;
+            }
+            _ => return,
+        };
         if let Event::Key { key, .. } = event {
             self.switched &= *key == SWITCH;
         }
@@ -208,6 +215,59 @@ mod tests {
         keys.typing.new_batch();
         keys.typing.acted();
         assert!(!keys.press(300, Key::S, "s"));
+    }
+
+    /// Only what one reads with here doesn't count. The others are more often
+    /// pressed in a text that somebody writes elsewhere, some of them right
+    /// before Enter.
+    #[test]
+    fn every_other_key_counts_as_writing() {
+        let shift_arrow = Event::Key {
+            key: Key::ArrowDown,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::SHIFT,
+        };
+        let commit = Event::Ime(egui::ImeEvent::Commit("字".into()));
+        for (event, pause) in [
+            (Event::Copy, PAUSE),
+            (Event::Cut, PAUSE),
+            (Event::Paste("text".into()), PAUSE),
+            (shift_arrow, PAUSE),
+            (commit, PAUSE_IN_A_WORD),
+        ] {
+            let mut keys = Keyboard::new();
+            keys.typing.new_batch();
+            keys.typing.event(&event, keys.at(0));
+            let pause = pause.as_millis() as u64;
+            assert!(!keys.press(pause - 1, Key::Enter, ""), "{event:?}");
+            let mut keys = Keyboard::new();
+            keys.typing.event(&event, keys.at(0));
+            assert!(keys.press(pause, Key::Enter, ""), "{event:?}");
+        }
+        for key in [Key::End, Key::Home, Key::ArrowLeft, Key::ArrowRight] {
+            let mut keys = Keyboard::new();
+            keys.press(0, key, "");
+            assert!(!keys.press(499, Key::Enter, ""), "{key:?}");
+        }
+        // Shift alone writes nothing.
+        let mut keys = Keyboard::new();
+        keys.press(0, Key::ShiftLeft, "");
+        assert!(keys.press(30, Key::S, "s"));
+    }
+
+    /// In a terminal, `↑` and Enter are one command.
+    #[test]
+    fn a_key_to_read_with_ends_no_pause() {
+        let mut keys = Keyboard::new();
+        keys.typing.focused(keys.at(0));
+        keys.press(400, Key::ArrowUp, "");
+        assert!(!keys.press(600, Key::Enter, ""));
+        let mut keys = Keyboard::new();
+        keys.typing.focused(keys.at(0));
+        keys.press(600, Key::ArrowUp, "");
+        assert!(keys.press(700, Key::Enter, ""));
     }
 
     #[test]

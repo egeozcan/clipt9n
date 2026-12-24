@@ -393,7 +393,7 @@ env_var = "CLIPT9N_REFINE_KEY"
         }
         f.app.last_translation_at = None;
         frame(&mut f.app, &ctx, vec![]);
-        f.app.key_arming.pass_time(Duration::from_millis(500));
+        f.app.key_arming.let_pass(Duration::from_millis(500));
         let text = &letter.name().to_lowercase();
         frame(&mut f.app, &ctx, down(letter, None, Modifiers::NONE, text));
         assert_eq!(request(&f.app).cfg.provider.model, model);

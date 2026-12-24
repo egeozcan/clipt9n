@@ -37,6 +37,9 @@ mod replace;
 mod review;
 #[cfg(test)]
 mod review_tests;
+mod screen;
+#[cfg(test)]
+mod screen_tests;
 mod settings;
 mod setup;
 mod templates;
@@ -147,6 +150,21 @@ enum AppState {
         /// Feedback line (e.g. "Original text copied.").
         status: Option<String>,
     },
+    /// The user drags over an area of the screen, or its text is being read
+    /// (`app/screen.rs`). `visible`: the progress window, once it takes long.
+    ReadingScreen {
+        gen: u64,
+        phase: screen::ReadPhase,
+        visible: bool,
+        /// The picker it was started from has a text to go back to.
+        back_to_picker: bool,
+        /// Our window had the focus, so it has to be given back.
+        had_focus: bool,
+    },
+    /// The screen text in the picker is being corrected.
+    EditingSource {
+        model: crate::ui::screen_text::SourceEditModel,
+    },
     /// Held work list. `from_picker`: Back returns to the picker session.
     ShowingHeld { expanded: bool, from_picker: bool },
     /// "Quit and discard …?" — asked once when held work or a running job
@@ -232,6 +250,8 @@ impl AppState {
             AppState::ConfirmingTrayHide { .. } => "confirming_tray_hide",
             AppState::ShowingProblem { .. } => "showing_problem",
             AppState::ShowingHeld { .. } => "showing_held",
+            AppState::ReadingScreen { .. } => "reading_screen",
+            AppState::EditingSource { .. } => "editing_source",
             AppState::ConfirmingQuit { .. } => "confirming_quit",
         }
     }
@@ -543,6 +563,9 @@ pub struct ClipApp {
     source_mark: held::ClipboardMark,
     /// One command per key press (`keys::KeyArming`, B14).
     key_arming: keys::KeyArming,
+    /// The window opened by itself, and the user hasn't clicked or asked for
+    /// it since: they may be typing for another one.
+    key_rest: Option<keys::KeyRest>,
     /// Window commands routed out of the raw input, tagged with the view
     /// that accepted them.
     pending_commands: Vec<(keys::ViewId, keys::Command)>,
@@ -562,6 +585,8 @@ pub struct ClipApp {
     /// A History delete the store refused while the viewer was open, with
     /// the error: the viewer puts the row back and shows the reason.
     history_failed_delete: Option<(history::PendingDelete, String)>,
+    /// Reading text from the screen (`app/screen.rs`).
+    screen: screen::ScreenState,
     /// The hotkeys registered at startup — what is live until relaunch,
     /// whatever later Settings saves put in `cfg` (restart notices).
     startup_hotkeys: crate::config::HotkeyConfig,
@@ -694,12 +719,19 @@ impl ClipApp {
             paste_hinted: std::collections::HashSet::new(),
             source_mark: held::ClipboardMark::default(),
             key_arming: keys::KeyArming::default(),
+            key_rest: None,
             pending_commands: Vec::new(),
             input_view: None,
             last_focus: keys::FocusKind::Other,
             applied_theme,
             history_pending_delete: None,
             history_failed_delete: None,
+            screen: screen::ScreenState::new(std::sync::Arc::new(
+                crate::screen_text::SystemScreenReader::new(
+                    crate::platform::front::all_keys_are_up,
+                )
+                .for_window(crate::platform::front::OurWindow::of(cc)),
+            )),
             startup_hotkeys: cfg_hotkeys,
             action_hotkeys: Default::default(),
         }
@@ -716,9 +748,28 @@ impl ClipApp {
 
     /// `raw_input_hook` body: arm/disarm, then route window commands.
     pub(crate) fn preprocess_input(&mut self, raw_input: &mut egui::RawInput) {
+        self.screen.correct_focus(raw_input);
         self.input_view = Some(self.app_state.label());
         self.drain_hotkey_releases();
-        self.key_arming.filter(&mut raw_input.events);
+        let now = self.key_arming.batch_arrives();
+        let picker = matches!(
+            self.app_state,
+            AppState::Showing | AppState::ReadingScreen { .. }
+        );
+        self.key_rest = self.key_rest.take().filter(|_| picker);
+        if let Some(rest) = &mut self.key_rest {
+            let reader = &self.screen.reader;
+            rest.follow(raw_input, self.last_focus, now, &|| reader.keys_released());
+        }
+        // It has to see what goes up in any case.
+        self.key_arming.filter_at(&mut raw_input.events, now);
+        if let Some(rest) = &self.key_rest {
+            raw_input.events.retain(|event| !rest.drops(event));
+        }
+        if raw_input.events.iter().any(keys::is_click) {
+            // The user is in this window now.
+            self.key_rest = None;
+        }
         if self.app_state.has_modal() {
             keys::strip_window_shortcuts(&mut raw_input.events);
         }
@@ -765,9 +816,26 @@ impl ClipApp {
             // Size first, so the window never appears at a stale size.
             self.apply_window_size(ctx);
             self.settle_again();
+        } else {
+            self.screen.wants_focus(true);
         }
         self.last_sent_visible = Some(visible);
         ctx.send_viewport_cmd(ViewportCommand::Visible(visible));
+    }
+
+    /// Show the window and give it the keyboard, at once: the user has asked
+    /// for it. Everything that does this goes through here.
+    pub(super) fn bring_to_front(&mut self, ctx: &egui::Context) {
+        self.key_rest = None;
+        pure::reset_focus_loss_latch(&mut self.has_been_focused);
+        let was_visible = self.last_sent_visible == Some(true);
+        self.set_window_visible(ctx, true);
+        ctx.send_viewport_cmd(ViewportCommand::Focus);
+        if was_visible {
+            // That does nothing if the window counts as focused by mistake,
+            // see `ScreenState::correct_focus`.
+            self.screen.reader.take_focus();
+        }
     }
 
     /// Capture the PID of the currently frontmost application. Called
@@ -968,6 +1036,7 @@ fn wants_window(state: &AppState) -> bool {
         AppState::Idle
             | AppState::TranslatingInline { visible: false, .. }
             | AppState::Translating { visible: false, .. }
+            | AppState::ReadingScreen { visible: false, .. }
     )
 }
 
@@ -988,9 +1057,10 @@ impl eframe::App for ClipApp {
         // woken. Every channel drained below has a producer that calls
         // `request_repaint()` after sending (hotkeys via
         // `install_hotkey_handler`, tray menu via `tray.rs`, translation
-        // outcomes via `translation.rs`, setup checks and SIGHUP reloads
-        // via `repaint_ctx`). Add a wake alongside any new producer rather
-        // than reinstating a poll — see `repaint_ctx`.
+        // outcomes via `translation.rs`, screen texts via `screen.rs`, setup
+        // checks and SIGHUP reloads via `repaint_ctx`). Add a wake alongside
+        // any new producer rather than reinstating a poll — see
+        // `repaint_ctx`.
         self.settle_history_delete(std::time::Instant::now());
         // Every native close is decided here first — this also runs while
         // the window is hidden or occluded, when no UI pass would.
@@ -1016,6 +1086,9 @@ impl eframe::App for ClipApp {
             self.apply_window_size(ctx);
         }
         self.set_window_visible(ctx, want_visible);
+        if let Some(after) = self.key_rest.as_ref().and_then(keys::KeyRest::next_pass) {
+            ctx.request_repaint_after(after);
+        }
     }
 
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
@@ -1060,6 +1133,8 @@ impl ClipApp {
             // A view change is an executed command: a key still held from
             // it must not act on the next view (B14).
             let _ = self.execute(ui.ctx());
+            // Whoever ran an action here is in this window now.
+            self.key_rest = None;
         }
         // Queued commands never outlive the pass for their view.
         self.pending_commands.clear();
@@ -1080,7 +1155,7 @@ impl ClipApp {
             AppState::ShowingHistory { model } => keys::FocusKind::History(model.focus),
             AppState::Showing
                 if crate::ui::prompt::searchable(&self.prompt_model)
-                    && !self.prompt_model.clipboard_text.is_empty() =>
+                    && self.prompt_model.is_armed() =>
             {
                 keys::FocusKind::Picker {
                     searching: self.picker_search.is_active(),
@@ -1170,6 +1245,11 @@ impl ClipApp {
                 expanded,
                 from_picker,
             } => self.update_showing_held(ui, expanded, from_picker),
+            state @ AppState::ReadingScreen { .. } => {
+                self.app_state = state;
+                self.update_reading_screen(ui);
+            }
+            AppState::EditingSource { model } => self.update_editing_source(ui, model),
             AppState::ConfirmingQuit { model, running } => {
                 self.update_confirming_quit(ui, model, running);
             }
@@ -1184,6 +1264,7 @@ impl ClipApp {
 mod focus_dismiss_tests {
     use super::held::{blur_action, BlurAction};
     use super::*;
+    use crate::ui::prompt::SourceKind;
 
     #[test]
     fn forms_survive_focus_changes_but_transient_prompts_dismiss() {
@@ -1203,15 +1284,22 @@ mod focus_dismiss_tests {
             model: crate::ui::history::HistoryModel::default(),
         };
         for state in [&setup, &settings, &glossary, &templates, &history] {
-            assert_eq!(blur_action(state), BlurAction::Stay, "{}", state.label());
+            let action = blur_action(state, SourceKind::Clipboard);
+            assert_eq!(action, BlurAction::Stay, "{}", state.label());
         }
         assert_eq!(
-            blur_action(&AppState::EnteringCustom {
-                model: crate::ui::custom_prompt::CustomPromptModel::default(),
-            }),
+            blur_action(
+                &AppState::EnteringCustom {
+                    model: crate::ui::custom_prompt::CustomPromptModel::default(),
+                },
+                SourceKind::Clipboard
+            ),
             BlurAction::Stay,
             "Custom is an editor: blur must not discard the draft"
         );
-        assert_eq!(blur_action(&AppState::Showing), BlurAction::Dismiss);
+        assert_eq!(
+            blur_action(&AppState::Showing, SourceKind::Clipboard),
+            BlurAction::Dismiss
+        );
     }
 }

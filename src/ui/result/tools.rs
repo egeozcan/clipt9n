@@ -356,7 +356,7 @@ const GAP: f32 = 2.0;
 /// counts, so it is the same letter on every keyboard layout; one without
 /// Latin letters has it where the Latin one is, as for Ctrl+C.
 fn typed_letter(events: &[Event]) -> Option<char> {
-    let (first, _) = widgets::first_press(events)?;
+    let first = widgets::first_written(events)?;
     let [Event::Key {
         key,
         repeat: false,

@@ -2,7 +2,6 @@
 //! dismissal-to-idle for tray-specific modals. Extracted from
 //! `app/mod.rs` Step 6b of the improvement plan.
 
-use super::pure;
 use super::AppState;
 use crate::platform::Platform;
 
@@ -16,9 +15,7 @@ impl super::ClipApp {
         ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(
             crate::ui::tray_modal::TRAY_HIDE_MODAL_SIZE,
         ));
-        pure::reset_focus_loss_latch(&mut self.has_been_focused);
-        self.set_window_visible(ctx, true);
-        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        self.bring_to_front(ctx);
         self.app_state = AppState::ConfirmingTrayHide { model };
     }
 
@@ -181,7 +178,7 @@ impl super::ClipApp {
             | AppState::TranslatingInline { visible: false, .. } => self.reshow_job(ctx),
             AppState::Translating { visible: true, .. }
             | AppState::TranslatingInline { visible: true, .. } => {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                self.bring_to_front(ctx);
                 crate::platform::current().activate_app();
             }
             _ => {}
@@ -207,7 +204,7 @@ impl super::ClipApp {
             return;
         }
         if matches!(self.app_state, AppState::ShowingHeld { .. }) {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            self.bring_to_front(ctx);
             crate::platform::current().activate_app();
             return;
         }
@@ -220,9 +217,7 @@ impl super::ClipApp {
             self.capture_previous_app();
         }
         self.open_held_list(from_picker);
-        super::pure::reset_focus_loss_latch(&mut self.has_been_focused);
-        self.set_window_visible(ctx, true);
-        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        self.bring_to_front(ctx);
         crate::platform::current().activate_app();
     }
 

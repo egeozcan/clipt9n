@@ -22,6 +22,10 @@ pub struct State {
         skip_serializing_if = "SelectionMode::is_auto"
     )]
     pub selection: SelectionMode,
+    /// The picker has said once that translating from the screen can have a
+    /// shortcut.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub screen_hint_shown: bool,
     // A table: scalars have to come before it.
     pub tray: TrayState,
 }
