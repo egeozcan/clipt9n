@@ -15,6 +15,7 @@ mod action_shortcut_tests;
 mod action_tests;
 pub(crate) mod atomic;
 mod channels;
+mod draft;
 #[cfg(test)]
 mod flow_tests;
 mod glossary;
@@ -29,7 +30,13 @@ mod long_text_tests;
 mod prompt;
 mod providers;
 mod pure;
+mod recheck;
+#[cfg(test)]
+mod refine_tests;
 mod replace;
+mod review;
+#[cfg(test)]
+mod review_tests;
 mod screen;
 #[cfg(test)]
 mod screen_tests;
@@ -40,6 +47,7 @@ mod templates;
 mod test_support;
 mod translation;
 mod tray;
+mod typing;
 mod window;
 
 use std::path::PathBuf;
@@ -103,8 +111,9 @@ enum AppState {
         /// How many parts will be sent, and how many the text has, if it is
         /// cut into several.
         parts: Option<(usize, usize)>,
-        /// Set when the send retries a held Problem: Cancel / blur put the
-        /// Problem back into held work.
+        /// Set when the send retries a held Problem (Cancel / blur put it
+        /// back into held work) or changes a result (Cancel goes back to
+        /// Review, blur holds it).
         retry_of: Option<Box<held::HeldWork>>,
     },
     /// Translation in flight. `visible` is false after a blur hid the
@@ -114,7 +123,8 @@ enum AppState {
         job: held::Job,
         started_at: std::time::Instant,
         visible: bool,
-        /// The held Problem this job retries; restored on Cancel.
+        /// The held Problem this job retries, or the result whose text it
+        /// changes; restored on Cancel.
         retry_of: Option<Box<held::HeldWork>>,
     },
     /// Background translation for inline replacement. Runs hidden; a
@@ -455,6 +465,8 @@ pub struct ClipApp {
     last_translation_at: Option<std::time::Instant>,
     /// Bumped per size confirmation; salts its preview scroll state.
     size_confirm_seq: u64,
+    /// The open Review window, for its height.
+    review_window: Option<review::ReviewWindow>,
 
     /// Whether the user has reduced motion enabled at OS level. Queried
     /// once at construction; the translating overlay reads this to decide
@@ -683,6 +695,7 @@ impl ClipApp {
             dispatch_gen: 0,
             last_translation_at: None,
             size_confirm_seq: 0,
+            review_window: None,
             reduced_motion,
             pending_preview: false,
             previous_app_pid: None,
@@ -1118,7 +1131,7 @@ impl ClipApp {
         {
             ui.ctx()
                 .input_mut(|i| i.events.retain(|e| !keys::is_view_input(e)));
-            let _ = self.execute(ui.ctx());
+            let _ = self.key_arming.spend_keys(ui.ctx().cumulative_pass_nr());
         }
         self.render_state(ui);
         // History closed (or was replaced) this pass: its pending delete
@@ -1144,6 +1157,8 @@ impl ClipApp {
         );
         let control_focused = focused.is_some() && !ui.ctx().text_edit_focused();
         self.key_arming.set_control_focused(control_focused);
+        let in_field = ui.ctx().text_edit_focused();
+        self.key_arming.typing.set_in_field(in_field);
         self.last_focus = match &self.app_state {
             AppState::ShowingHistory { model } => keys::FocusKind::History(model.focus),
             AppState::Showing

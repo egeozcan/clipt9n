@@ -102,10 +102,7 @@ impl super::ClipApp {
                 model.notice = notice;
                 self.app_state = super::AppState::EnteringCustom { model };
             } else if let Some(item) = retry_of {
-                self.app_state = super::AppState::ShowingProblem {
-                    item: *item,
-                    status: notice,
-                };
+                self.show_item(*item, notice);
             } else {
                 self.prompt_model.notice = notice;
                 if matches!(self.app_state, super::AppState::Idle) {
@@ -381,8 +378,18 @@ impl super::ClipApp {
         }
         // The job is settled from here on; the retried Problem (if any) is
         // superseded by this outcome, which reuses its id.
-        self.app_state = super::AppState::Idle;
+        let state = std::mem::replace(&mut self.app_state, super::AppState::Idle);
         let TranslationOutcome { result, job, .. } = outcome;
+        if let super::AppState::Translating {
+            retry_of: Some(item),
+            ..
+        } = state
+        {
+            if super::review::refines(Some(&item)) {
+                self.finish_refinement(ctx, *item, job, result, visible);
+                return;
+            }
+        }
         match result {
             Ok(result) => self.deliver_result(ctx, job, result, visible),
             Err(e) => self.deliver_problem(ctx, job, &e, visible),
@@ -400,15 +407,9 @@ impl super::ClipApp {
             // Copy is the user's decision then, and without Review they
             // didn't expect to make one: say what it would replace.
             let newer = !job.review && !self.clipboard_unchanged(&job.clipboard_mark);
-            let kind = HeldKind::result(result, None);
-            let summary = if damaged {
-                "Check the result"
-            } else {
-                "Result ready"
-            };
-            let item = self.held_item(job, kind);
+            let item = self.held_item(job, HeldKind::result(result, None));
             let banner = newer.then_some(CLIPBOARD_CHANGED);
-            self.present_or_hold(ctx, item, banner, visible, summary);
+            self.present_or_hold(ctx, item, banner, visible, result_summary(damaged));
             return;
         }
         match self.write_result_if_unchanged(&job.clipboard_mark, &result.text, &result.html) {
@@ -625,14 +626,21 @@ impl super::ClipApp {
     }
 }
 
+/// The title of the notification about a result that waits.
+pub(super) fn result_summary(damaged: bool) -> &'static str {
+    if damaged {
+        "Check the result"
+    } else {
+        "Result ready"
+    }
+}
+
 /// What the notification about `item` says besides its title. It names the
 /// action, never the text.
 pub(super) fn notification_body(item: &HeldWork, banner: Option<&str>) -> String {
     let label = &item.job.action_label;
     match &item.kind {
-        HeldKind::Result { findings, .. } if !findings.is_empty() => {
-            crate::notify::check_body(label)
-        }
+        HeldKind::Result { .. } if item.is_damaged() => crate::notify::check_body(label),
         HeldKind::Problem { cause, .. } => {
             let kept = item.job.finished_parts();
             let kept = kept.map(|parts| format!("{parts} kept in Held work"));

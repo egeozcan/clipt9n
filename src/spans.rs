@@ -877,18 +877,20 @@ pub enum Often {
     Once,
 }
 
+/// [`spans`], and every `@name`.
+fn with_handles(text: &str) -> Vec<Span> {
+    let mut found = Found {
+        spans: spans(text),
+        fresh: Vec::new(),
+    };
+    handles(text, &mut found);
+    found.settle();
+    found.spans
+}
+
 /// What `output` lacks of `source`. Addresses and code have to be there at
 /// least once, because a translator may merge or repeat a mention.
 pub fn lost(source: &str, output: &str, often: Often) -> Vec<Lost> {
-    let with_handles = |text: &str| {
-        let mut found = Found {
-            spans: spans(text),
-            fresh: Vec::new(),
-        };
-        handles(text, &mut found);
-        found.settle();
-        found.spans
-    };
     let source = unboxed(source);
     let mut wanted = with_handles(&source);
     let mut lost = Vec::new();
@@ -917,6 +919,85 @@ pub fn lost(source: &str, output: &str, often: Often) -> Vec<Lost> {
         }));
     }
     lost
+}
+
+/// What [`lost`] named, to be counted.
+pub(crate) struct Name<'a> {
+    kind: SpanKind,
+    text: &'a str,
+    key: String,
+}
+
+impl<'a> Name<'a> {
+    pub(crate) fn of(name: &'a str) -> Option<Self> {
+        let [span]: [Span; 1] = with_handles(name).try_into().ok()?;
+        let text = &name[span.range.clone()];
+        let key = counted_as((&span, text));
+        let kind = span.kind;
+        Some(Self { kind, text, key })
+    }
+}
+
+/// Equal for two that count as the same.
+fn counted_as((span, text): (&Span, &str)) -> String {
+    match span.kind {
+        SpanKind::Placeholder | SpanKind::Tag => Syntax::of((span, text)).key(),
+        SpanKind::Handle => text.to_lowercase(),
+        kind => key(kind, text),
+    }
+}
+
+/// A text in which names are counted.
+pub(crate) struct Counted<'a> {
+    text: std::borrow::Cow<'a, str>,
+    spans: Vec<Span>,
+}
+
+impl<'a> Counted<'a> {
+    pub(crate) fn source(text: &'a str) -> Self {
+        let mut counted = Self::line(text);
+        let in_code = addresses_in_code(&counted.text);
+        counted.spans.extend(in_code);
+        counted
+    }
+
+    /// A line of the result.
+    pub(crate) fn line(text: &'a str) -> Self {
+        let text = unboxed(text);
+        let spans = with_handles(&text);
+        Self { text, spans }
+    }
+
+    fn all(&self, kind: SpanKind) -> impl Iterator<Item = String> + '_ {
+        of_kind(kind, (&self.text, &self.spans)).map(counted_as)
+    }
+
+    /// How often it has exactly this.
+    pub(crate) fn times(&self, name: &Name<'_>) -> usize {
+        self.all(name.kind).filter(|key| *key == name.key).count()
+    }
+
+    /// How often it has this as a whole, maybe without the marks for code
+    /// or with what German glues to a handle.
+    pub(crate) fn times_kept(&self, name: &Name<'_>) -> usize {
+        match name.kind {
+            SpanKind::Fence => 0,
+            SpanKind::Placeholder | SpanKind::Tag => self.times(name),
+            SpanKind::Handle => {
+                let is_it = |key: &String| {
+                    let rest = key.strip_prefix(&name.key);
+                    rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
+                };
+                self.all(name.kind).filter(is_it).count()
+            }
+            SpanKind::InlineCode | SpanKind::Url | SpanKind::Email => {
+                let core = core(name.kind, name.text);
+                let places = self.text.match_indices(core);
+                let places = places.filter(|(at, _)| is_whole(&self.text, *at..at + core.len()));
+                self.times(name).max(places.count())
+            }
+        }
+    }
 }
 
 /// The addresses in code blocks, also those in a comment or in quotes. Of
@@ -1170,7 +1251,17 @@ struct Syntax<'a> {
     name: Range<usize>,
 }
 
-impl Syntax<'_> {
+impl<'a> Syntax<'a> {
+    fn of((span, text): (&'a Span, &'a str)) -> Self {
+        let name = if span.kind == SpanKind::Tag {
+            let start = 1 + usize::from(text.starts_with("</"));
+            start..start + name_length(&text[start..])
+        } else {
+            0..text.len()
+        };
+        Self { span, text, name }
+    }
+
     fn name(&self) -> &str {
         &self.text[self.name.clone()]
     }
@@ -1206,12 +1297,8 @@ const LONE_TAGS: [&str; 6] = ["br", "hr", "img", "p", "li", "input"];
 /// The placeholders or tags of a text. A bare `<word>` is a tag only with
 /// its closing partner in this text or in the `other`.
 fn syntax<'a>(kind: SpanKind, side: Side<'a>, other: Option<Side<'_>>) -> Vec<Syntax<'a>> {
+    let all = of_kind(kind, side).map(Syntax::of);
     if kind == SpanKind::Placeholder {
-        let all = of_kind(kind, side).map(|(span, text)| Syntax {
-            span,
-            text,
-            name: 0..text.len(),
-        });
         return all.collect();
     }
     let closed = |side: Side<'_>| {
@@ -1221,12 +1308,7 @@ fn syntax<'a>(kind: SpanKind, side: Side<'a>, other: Option<Side<'_>>) -> Vec<Sy
     };
     let mut names = closed(side);
     names.extend(other.map(closed).unwrap_or_default());
-    let tags = of_kind(kind, side).map(|(span, text)| {
-        let start = 1 + usize::from(text.starts_with("</"));
-        let name = start..start + name_length(&text[start..]);
-        Syntax { span, text, name }
-    });
-    tags.filter(|tag| {
+    all.filter(|tag| {
         // `<laugh/>` can be a word, `<0/>` can't.
         let name = tag.name().to_lowercase();
         tag.text.contains('=')
@@ -1406,6 +1488,55 @@ mod tests {
     fn lost_texts(source: &str, output: &str) -> Vec<String> {
         let lost = lost(source, output, Often::AsBefore);
         lost.into_iter().map(|l| l.text).collect()
+    }
+
+    #[test]
+    fn a_span_is_counted_as_a_whole() {
+        for (span, text, times) in [
+            ("https://a.example/1", "Siehe https://a.example/1.", 1),
+            ("https://a.example/1", "Siehe HTTPS://A.example/1/", 1),
+            ("https://a.example/1", "Siehe https://a.example/12", 0),
+            ("anna@a.example", "An hanna@a.example", 0),
+            ("anna@a.example", "An Anna@a.example", 1),
+            ("`npm test`", "mit npm test", 1),
+            ("`test`", "mit `tests`", 0),
+            ("{name}", "{name} und {names}, {name}", 2),
+            ("%1$s", "%s und %d", 1),
+            ("<b>", "<b>fett</b>", 1),
+            ("</b>", "<b>fett", 0),
+            ("@anna_b", "@Anna_B-Konto, @anna_bc", 1),
+            ("@anna_b", "@anna_bc", 0),
+            (
+                "https://a.example/1",
+                "https://a.example/1 (https://a.example/1)",
+                2,
+            ),
+            ("`npm test`", "`npm test` und npm test", 2),
+            ("@anna_b", "@anna_b und @anna_b-Konto", 2),
+        ] {
+            let name = Name::of(span).unwrap();
+            let count = Counted::line(text).times_kept(&name);
+            assert_eq!(count, times, "{span}: {text}");
+        }
+        for (span, text, times) in [
+            (
+                "https://a.example/1",
+                "https://a.example/1, HTTPS://A.example/1",
+                2,
+            ),
+            (
+                "https://a.example/1",
+                "https://a.example/1\n```\nhttps://a.example/1\n```",
+                2,
+            ),
+            ("`cancel`", "`cancel` und cancel", 1),
+            ("@anna_b", "@anna_b, @Anna_B", 2),
+            ("{name}", "{name} und {name}", 2),
+        ] {
+            let name = Name::of(span).unwrap();
+            let count = Counted::source(text).times(&name);
+            assert_eq!(count, times, "{span}: {text}");
+        }
     }
 
     #[test]

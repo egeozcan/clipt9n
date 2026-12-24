@@ -740,7 +740,7 @@ pub struct Translated { pub text: String, pub findings: Vec<Finding>, pub html: 
   removed. If tags were sent and the source has no such piece, it is an `Issue::Marker`: asked again once, then held.
   So is `[/1`, `{/1` or `〈/1`; without the slash it may be a footnote.
 - `Job` gains `markup: Option<Arc<Template>>` and `misses_formatting: bool`, set by Replace and by actions with `output = "replace"`. `source_text`, History and what Review shows stay plain.
-  `HeldKind::Result` gains `html`; Copy in Review and in held work puts both flavours on the clipboard, as does a result that couldn't be pasted.
+  `HeldKind::Result` gains `html`; Copy in Review and in held work puts both flavours on the clipboard, unless the text was changed there, as does a result that couldn't be pasted.
   **Copy last replaced text** copies text only. The picker and its Custom… send and copy plain text.
 - *Lost formatting is told* if `markup` was there and the result has no HTML: `Replaced without formatting` in place of silence, one more sentence
   (`Its formatting could not be kept.`) after a copy, and `… — formatting not kept` when a held or a long result is copied. The same

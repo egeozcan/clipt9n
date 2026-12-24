@@ -11,6 +11,8 @@ use std::ops::Range;
 
 use crate::scan::digit;
 
+pub(crate) mod counting;
+
 /// Digits without zeros at either end, times a power of ten. Zero has no
 /// digits.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -892,9 +894,7 @@ pub(crate) fn missing(
     if !source.chars().any(|c| digit(c).is_some()) {
         return Vec::new();
     }
-    let covered = languages
-        .iter()
-        .all(|code| code.is_some_and(|code| COVERED.contains(&code)));
+    let covered = are_covered(languages);
     let (source, output) = (normalize(source), normalize(output));
     let wanted = numbers(&source, covered);
     let got = numbers(&output, covered);
@@ -983,6 +983,11 @@ pub(crate) fn missing(
     places.dedup();
     let written = |place: &Range<usize>| source[place.clone()].iter().collect();
     places.into_iter().map(written).collect()
+}
+
+fn are_covered(languages: [Option<&str>; 2]) -> bool {
+    let mut languages = languages.iter().flatten();
+    languages.clone().count() == 2 && languages.all(|code| COVERED.contains(code))
 }
 
 /// What the numbers of a text can mean, with the parts of those that the

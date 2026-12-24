@@ -40,7 +40,16 @@ clipt9n comes with eight actions, and you can [change the list](#your-own-action
 
 Tick **Review before copying**, or hold `Shift` while you pick, to see the result before it reaches your clipboard. The review window offers **Copy**, **Later** and **Discard**.
 
-![clipt9n review window](docs/images/review.png)
+![clipt9n review window with marked corrections](docs/images/review.png)
+
+In the review window you can also:
+
+- See what was changed (`C`): after **Fix grammar** and **Rewrite**, removed words are struck through and new ones underlined. After **Shorter** and **More formal** you see what they changed in the text before. A custom result can be compared too if at least half of its words stayed. Copy always takes the result without the marks.
+- Edit the result (`E`). `Esc` closes the editor and keeps your edits, `Cmd+Enter` (`Ctrl+Enter` on Windows and Linux) copies from it. History stores the text you copied.
+- Make it **Shorter** (`S`) or **More formal** (`F`). This is another request: it sends the text you see, never the source, to the address after `Sends to` in the window. Long texts ask first. Texts over about 6,000 characters can't be changed this way; the limit is 3,000 in Cyrillic, Greek, Arabic and similar alphabets, and 1,500 in Chinese, Japanese and Korean.
+- Go back (`B`) to the text you saw before; `B` again returns to the one you left. The arrow button goes back further. Every version stays until you copy or discard the result.
+
+`Enter` copies unless you are in the editor or on another button. The arrow keys, `Page Up` and `Page Down` scroll the text. If you are still typing when the window or another text in it appears, the letters press nothing until you pause. `Enter` copies nothing right behind a key that you typed, nor a text with a warning until you pause.
 
 Nothing you asked for is lost silently. If you switch apps while a translation runs, it keeps going in the background. If you copy something else in the meantime, if writing to the clipboard fails, or if a request fails (for example, a rejected API key or a network error), the result or the failed request is kept as **held work**. The picker then shows a `Held` button that lets you copy, retry, open Settings or discard each item. Held work lives in memory only and is gone when you quit; clipt9n asks before quitting while anything is held or a translation runs.
 
@@ -115,7 +124,7 @@ Saving in Settings rewrites the file. If that would drop comments, the old one i
 
 **The check.** Before clipt9n copies a result, it compares it with your text. It notices most changed numbers above 12, links, @names and placeholders, and most lost paragraphs (not in Rewrite, which may join them); then it asks once more, and if that doesn't help, it warns you instead of copying. It doesn't notice a wrong word, a changed name, a number up to 12, most changed times or a lost short sentence, so a text without a warning can still be wrong.
 
-With a warning, the review window opens and lists what to look at. If you had switched to another app, the result waits as held work, and a notification tells you. Such a result never replaces a selection. If the only warning is about a glossary term and you copy the result anyway, clipt9n doesn't warn about that term again until the glossary changes or you quit.
+With a warning, the review window opens and lists what to look at. If you had switched to another app, the result waits as held work, and a notification tells you. Such a result never replaces a selection. You can put it right in that window: press `E`. When you put a missing number, link or term back into its line, or delete leftover model text, that warning goes. If your text has the number or the link several times, it has to be back each time. Others, such as a missing paragraph, stay until you copy or discard the result, because clipt9n can't tell whether you solved them. A text you make shorter or more formal there keeps the warnings that still apply, and gets none for what it leaves out. If the only warning is about a glossary term and you copy the result anyway, clipt9n doesn't warn about that term again until the glossary changes or you quit.
 
 Two kinds of requests are sent in one piece and hardly compared, because the result may look very different on purpose:
 
@@ -145,6 +154,7 @@ Good to know:
 - If you select one line or a part of it, only what differs within the selection is written. A part of a heading stays in its heading and a part of a link in its link, but if you select all the words of a link, the link is gone afterwards.
 - If the formatting is too complex, the result is pasted as plain text. A notification says so if links or lists are lost with it, or if only some of the words were emphasized or in a heading, but not for colors, fonts and code. The same happens, always with a notification, if the model loses the marks or puts another address into the words of a link. Undo brings the old text back with its formatting.
 - If pieces of the marks are left in the result, it isn't pasted. The review window or held work has it, with a warning.
+- A result in the review window or in held work is copied with its formatting as long as you don't change it. After an edit, **Shorter** or **More formal** it is copied as plain text, and the window says `Copies without formatting`. Going back to the first text brings the formatting back.
 - In Word, Pages, Notes, TextEdit and similar apps, mixed formatting is usually lost: the whole result looks like the start of the selection.
 - Password fields are not read.
 - If the clipboard holds something clipt9n can't put back, such as files or an entry from a password manager, clipt9n leaves it alone and tells you. In apps where the selection has to be copied, copy the text yourself then and press `Cmd+Option+T`.
@@ -158,7 +168,7 @@ Some text can't be selected: in pictures, videos, dialogs and remote desktops, f
 
 - **Check the text first.** The picker shows what was read, and says so if words were hard to read or some text may be missing. **Edit text** opens all of it, so you can correct it. If you click elsewhere to compare, the picker stays open; Esc closes it.
 - **Shortcut.** Turn one on in **Settings › Hotkeys**. It is off at first and works right after you save.
-- **If you were typing.** The picker opens by itself, maybe while you type somewhere else. What you type then runs nothing: choose with `↑`/`↓` and Enter, or with the mouse. A digit works if it is the first key you press.
+- **If you were typing.** The picker opens by itself, maybe while you type somewhere else. What you type then runs nothing: choose with `↑`/`↓` and Enter, or with the mouse. A digit works if it is the first key you press. `Shift+Enter` shows the result before it is copied.
 
 **What happens to the picture.** It never leaves your device, isn't put on the clipboard and isn't kept. Where a system tool has to write it to a file, the file is in a folder only you can read and is deleted before the text is recognized. Drag only over what you want to read: password dots become a few junk characters. Results you copy go to History when it is on, together with the text that was read.
 

@@ -12,13 +12,13 @@ use super::translation::TranslationOutcome;
 use super::{AppState, ClipApp};
 use crate::desktop_io::ClipboardPrint;
 use crate::error::TranslateError;
-use crate::translator::Action;
+use crate::translator::{Action, Translated};
 use crate::ui::held::{HeldListOutcome, ProblemOutcome};
 use crate::ui::prompt::SourceKind;
 use crate::ui::result::{ResultOutcome, CLIPBOARD_CHANGED, COPY_FAILED};
 use crate::ui::size_confirm::SizeConfirmOutcome;
 
-const GEN: u64 = 5;
+pub(super) const GEN: u64 = 5;
 
 /// A picker job for `source`, marked against the fake desktop's default
 /// clipboard (revision 1).
@@ -77,11 +77,11 @@ pub(super) fn new_app() -> (tempfile::TempDir, ClipApp, Arc<Mutex<FakeDesktop>>)
     (dir, app, desktop)
 }
 
-fn ctx() -> egui::Context {
+pub(super) fn ctx() -> egui::Context {
     egui::Context::default()
 }
 
-fn translating(app: &mut ClipApp, job: Job, visible: bool) {
+pub(super) fn translating(app: &mut ClipApp, job: Job, visible: bool) {
     app.dispatch_gen = GEN;
     app.app_state = AppState::Translating {
         gen: GEN,
@@ -92,12 +92,16 @@ fn translating(app: &mut ClipApp, job: Job, visible: bool) {
     };
 }
 
-fn finish(app: &mut ClipApp, result: Result<String, TranslateError>) {
+pub(super) fn finish(app: &mut ClipApp, result: Result<String, TranslateError>) {
+    finish_with(app, result.map(Into::into));
+}
+
+pub(super) fn finish_with(app: &mut ClipApp, result: Result<Translated, TranslateError>) {
     let AppState::Translating { job, .. } = &app.app_state else {
         panic!("not translating: {}", app.app_state.label());
     };
     let outcome = TranslationOutcome {
-        result: result.map(Into::into),
+        result,
         gen: GEN,
         job: job.clone(),
         target: None,
@@ -113,7 +117,7 @@ fn provider_error(status: u16) -> TranslateError {
 }
 
 /// Run one pass with the window focused / unfocused.
-fn focus(app: &mut ClipApp, focused: bool) {
+pub(super) fn focus(app: &mut ClipApp, focused: bool) {
     let ctx = ctx();
     let input = egui::RawInput {
         focused,
@@ -692,7 +696,14 @@ fn an_enter_typed_in_translating_never_copies_the_review_that_replaced_it() {
     );
     assert!(desktop.lock().unwrap().writes.is_empty(), "nothing copied");
 
+    // Nor does one right behind it: the user may still be typing.
+    frame(&mut app, &ctx, vec![enter(true)]);
+    frame(&mut app, &ctx, vec![enter(false)]);
+    assert!(desktop.lock().unwrap().writes.is_empty(), "nothing copied");
+
     // A fresh Enter in Review copies.
+    app.key_arming
+        .let_pass(std::time::Duration::from_millis(500));
     frame(&mut app, &ctx, vec![enter(true)]);
     frame(&mut app, &ctx, vec![enter(false)]);
     assert_eq!(desktop.lock().unwrap().writes, ["Hello"]);
@@ -1755,7 +1766,7 @@ pub(super) fn key_event(key: egui::Key, pressed: bool, modifiers: egui::Modifier
     }
 }
 
-fn enter(pressed: bool) -> egui::Event {
+pub(super) fn enter(pressed: bool) -> egui::Event {
     key_event(egui::Key::Enter, pressed, egui::Modifiers::NONE)
 }
 
@@ -1810,7 +1821,7 @@ pub(super) fn tab_to(app: &mut ClipApp, ctx: &egui::Context, label: &str) {
 }
 
 /// A Review result on screen for `Hello` (source `Hallo`).
-fn review_app() -> (
+pub(super) fn review_app() -> (
     tempfile::TempDir,
     ClipApp,
     Arc<Mutex<FakeDesktop>>,
@@ -2646,12 +2657,7 @@ fn quitting_commits_the_pending_delete_including_quit_and_discard() {
     app.held.push(super::held::HeldWork {
         id: 99,
         job: job("Hallo", true),
-        kind: HeldKind::Result {
-            text: "Hello".into(),
-            html: None,
-            reason: None,
-            findings: Vec::new(),
-        },
+        kind: HeldKind::result("Hello".into(), None),
     });
     delete_selected(&mut app);
     app.request_quit(&ctx);

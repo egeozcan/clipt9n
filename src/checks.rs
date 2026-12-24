@@ -15,6 +15,8 @@ use crate::scan::{digit, is_cjk, is_word, line_ranges};
 use crate::spans::{self, Often};
 use crate::translator::Action;
 
+pub(crate) mod solved;
+
 /// How much of a result can be compared with its source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Level {
@@ -1156,6 +1158,12 @@ impl Issue {
             }
             _ => self.line(),
         }
+    }
+
+    /// Whether the text itself shows that a change has solved it.
+    pub(crate) fn is_seen_when_solved(&self) -> bool {
+        use Issue::{Marker, Number, Span, Term};
+        matches!(self, Number(_) | Span(_) | Term { .. } | Marker(_))
     }
 
     /// What the model is told when it is asked again.

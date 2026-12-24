@@ -28,6 +28,7 @@ use crate::ui::held::{
 use crate::ui::prompt::SourceKind;
 use crate::ui::result::{BEFORE_REPLACEMENT, COPY_FAILED};
 
+use super::draft::Draft;
 use super::pure;
 use super::AppState;
 
@@ -65,8 +66,8 @@ pub(super) struct Job {
     /// request used: a 401 is a repair prompt only while this is still
     /// the running connection.
     pub(super) connection: crate::config::ConnectionId,
-    /// Set when this job retries a held Problem: its outcome takes the
-    /// Problem's place instead of becoming a new item.
+    /// Set when this job retries a held Problem or changes a result: its
+    /// outcome takes that item's place instead of becoming a new one.
     pub(super) held_id: Option<u64>,
     /// The action this ran ([`crate::actions::Entry::id`]): a retry uses
     /// the connection that action has by then.
@@ -162,7 +163,7 @@ impl Job {
     }
 
     /// Send over `cfg`'s connection from now on.
-    fn route_over(&mut self, cfg: Arc<Config>) {
+    pub(super) fn route_over(&mut self, cfg: Arc<Config>) {
         self.origin = origin_of(&cfg);
         self.connection = cfg.connection_id();
         self.cfg = cfg;
@@ -317,8 +318,11 @@ pub(super) enum HeldKind {
         /// `COPY_FAILED`), when there was a reason: Review shows it again
         /// as its banner whenever the result is reopened from Held work.
         reason: Option<String>,
-        /// What looks damaged in it. The user sees that before the text goes
-        /// anywhere, and `reason` doesn't replace it.
+        /// What the user made of `text`.
+        draft: Box<Draft>,
+        /// What looks damaged in `text`; the versions in `draft` have their
+        /// own. The user sees that before the text goes anywhere, and
+        /// `reason` doesn't replace it.
         findings: Vec<Finding>,
     },
     /// A failed request with its original source.
@@ -345,6 +349,7 @@ impl HeldKind {
             html,
             reason: reason.map(String::from),
             findings,
+            draft: Box::default(),
         }
     }
 }
@@ -373,23 +378,31 @@ impl HeldWork {
 
     /// A result that looks damaged.
     pub(super) fn is_damaged(&self) -> bool {
-        matches!(&self.kind, HeldKind::Result { findings, .. } if !findings.is_empty())
+        !self.findings().is_empty()
     }
 
     /// The text that Review shows and Copy copies; a Problem has none.
     pub(super) fn text(&self) -> Option<&str> {
         match &self.kind {
-            HeldKind::Result { text, .. } => Some(text),
+            HeldKind::Result { text, draft, .. } => Some(draft.text(text)),
             HeldKind::Original => Some(&self.job.source_text),
             HeldKind::Problem { .. } => None,
         }
     }
 
-    /// The same with its formatting, if there is any.
-    fn html(&self) -> Option<&str> {
+    /// Whether its text is open for editing.
+    pub(super) fn is_edited_now(&self) -> bool {
+        matches!(&self.kind, HeldKind::Result { draft, .. } if draft.editing)
+    }
+
+    /// The same with its formatting, if there is any: a reply has it, but
+    /// not what the user or the service made of it.
+    pub(super) fn html(&self) -> Option<&str> {
         match &self.kind {
-            HeldKind::Result { html, .. } => html.as_deref(),
-            _ => None,
+            HeldKind::Result {
+                text, html, draft, ..
+            } => html.as_deref().filter(|_| draft.is_as_it_came(text)),
+            HeldKind::Original | HeldKind::Problem { .. } => None,
         }
     }
 
@@ -412,6 +425,10 @@ pub(super) fn with_reason(mut item: HeldWork, banner: Option<String>) -> HeldWor
         *reason = Some(banner);
     }
     item
+}
+
+fn is_blank(text: &str) -> bool {
+    text.trim().is_empty()
 }
 
 /// One-line, bounded snippet of a text for list rows and the Problem view.
@@ -443,7 +460,8 @@ fn quit_question(running: Option<&str>, held: usize) -> String {
 /// What a blur does to the current state (plan §5 state table).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum BlurAction {
-    /// Editors, Custom (and its size-confirm), History: stay put.
+    /// Editors, Custom (and its size-confirm), History, a result that is
+    /// being edited: stay put.
     Stay,
     /// Transient pickers/modals: hide, nothing is lost.
     Dismiss,
@@ -470,6 +488,7 @@ pub(super) fn blur_action(state: &AppState, source: SourceKind) -> BlurAction {
             custom_draft: Some(_),
             ..
         } => BlurAction::Stay,
+        AppState::ShowingResult { item, .. } if item.is_edited_now() => BlurAction::Stay,
         AppState::ConfirmingSize {
             retry_of: Some(_), ..
         }
@@ -498,9 +517,11 @@ pub(super) fn blur_action(state: &AppState, source: SourceKind) -> BlurAction {
 
 /// Custom is an editor that must not float over other apps while
 /// unfocused, so it (and its size-confirm) drops always-on-top on blur. The
-/// same for everything that stays because its text is from the screen.
+/// same for a result that is being edited, and for everything that stays
+/// because its text is from the screen.
 fn floats_only_when_focused(state: &AppState, source: SourceKind) -> bool {
     match state {
+        AppState::ShowingResult { item, .. } => item.is_edited_now(),
         AppState::EnteringCustom { .. }
         | AppState::ReadingScreen { .. }
         | AppState::EditingSource { .. }
@@ -622,7 +643,7 @@ impl super::ClipApp {
     }
 
     /// Where a retry of `job` goes now, or why it can't.
-    fn retry_config(&self, job: &Job) -> Result<Arc<Config>, String> {
+    pub(super) fn retry_config(&self, job: &Job) -> Result<Arc<Config>, String> {
         self.actions
             .config_for_retry(&job.action_id, &job.action_label, &job.cfg, &self.cfg)
     }
@@ -688,7 +709,10 @@ impl super::ClipApp {
 
     /// Wrap a finished job as held work, reusing the id of the Problem it
     /// retried so a retry updates that item in place.
-    pub(super) fn held_item(&mut self, job: Job, kind: HeldKind) -> HeldWork {
+    pub(super) fn held_item(&mut self, job: Job, mut kind: HeldKind) -> HeldWork {
+        if let HeldKind::Result { text, draft, .. } = &mut kind {
+            **draft = Draft::new(&job.action, &job.source_text, text);
+        }
         let id = match job.held_id {
             Some(id) => id,
             None => self.next_held_id(),
@@ -698,7 +722,11 @@ impl super::ClipApp {
 
     /// Put an item into held work, keeping id order (oldest first). An
     /// item with the same id is replaced — that's a retry's outcome.
-    pub(super) fn hold(&mut self, item: HeldWork) {
+    pub(super) fn hold(&mut self, mut item: HeldWork) {
+        self.finish_check(&mut item);
+        if let HeldKind::Result { text, draft, .. } = &mut item.kind {
+            draft.close_editor(text);
+        }
         if let Some(existing) = self.held.iter_mut().find(|h| h.id == item.id) {
             *existing = item;
             return;
@@ -752,6 +780,7 @@ impl super::ClipApp {
             return;
         }
         let focused = ctx.input(|i| i.focused);
+        let focused = crate::ui::widgets::moving_took_focus(ctx) || focused;
         self.sync_window_level(ctx, focused);
         if !pure::update_focus_loss_latch(focused, &mut self.has_been_focused) {
             return;
@@ -939,11 +968,12 @@ impl super::ClipApp {
             crate::platform::current().activate_app();
             return;
         }
-        let running = match &self.app_state {
-            AppState::Translating { job, .. } | AppState::TranslatingInline { job, .. } => {
-                Some(job.action_label.clone())
+        let (running, retried) = match &self.app_state {
+            AppState::Translating { job, retry_of, .. } => {
+                (Some(job.action_label.clone()), retry_of.is_some())
             }
-            _ => None,
+            AppState::TranslatingInline { job, .. } => (Some(job.action_label.clone()), false),
+            _ => (None, false),
         };
         if running.is_none() && self.guard_open_work(ctx, "quit") {
             self.say_that_edits_are_open();
@@ -953,7 +983,9 @@ impl super::ClipApp {
             self.quit_now(ctx);
             return;
         }
-        let body = quit_question(running.as_deref(), self.held.len());
+        // What the job retries or changes is lost with it.
+        let held = self.held.len() + usize::from(retried);
+        let body = quit_question(running.as_deref(), held);
         ctx.send_viewport_cmd(ViewportCommand::InnerSize(
             crate::ui::tray_modal::TRAY_HIDE_MODAL_SIZE,
         ));
@@ -1033,13 +1065,11 @@ impl super::ClipApp {
                 .iter()
                 .rev()
                 .map(|item| {
-                    let (is_problem, can_open_settings, text) = match &item.kind {
-                        HeldKind::Result { text, .. } => (false, false, text.as_str()),
-                        HeldKind::Original => (false, false, item.job.source_text.as_str()),
-                        HeldKind::Problem { cause, .. } => {
-                            (true, cause.needs_settings(), item.job.source_text.as_str())
-                        }
+                    let (is_problem, can_open_settings) = match &item.kind {
+                        HeldKind::Result { .. } | HeldKind::Original => (false, false),
+                        HeldKind::Problem { cause, .. } => (true, cause.needs_settings()),
                     };
+                    let text = item.text().unwrap_or(&item.job.source_text);
                     let destination = match self.retry_config(&item.job) {
                         Ok(cfg) => {
                             let kept = is_problem
@@ -1127,6 +1157,10 @@ impl super::ClipApp {
                     return;
                 };
                 match &item.kind {
+                    // Everything in it was deleted: nothing to copy.
+                    HeldKind::Result { .. } if item.text().is_none_or(is_blank) => {
+                        self.show_item(item, None);
+                    }
                     HeldKind::Result { .. } if item.is_damaged() => self.show_item(item, None),
                     HeldKind::Result { .. } | HeldKind::Original => self.copy_result(ctx, item),
                     HeldKind::Problem { .. } => {
@@ -1188,6 +1222,7 @@ impl super::ClipApp {
     /// Put one item on screen: Review result or Problem view. A Result
     /// reopened without a fresh banner shows why it was held.
     pub(super) fn show_item(&mut self, item: HeldWork, banner: Option<String>) {
+        self.key_arming.typing.another_text();
         self.app_state = match &item.kind {
             HeldKind::Result { reason, .. } => AppState::ShowingResult {
                 banner: banner.or_else(|| reason.clone()),
@@ -1207,7 +1242,8 @@ impl super::ClipApp {
     /// Copy a Result or an Original. Success: notify, history (an Original
     /// is no result), hide. Failure: the Review window with the copy-failed
     /// banner (Copy stays enabled) — B7.
-    pub(super) fn copy_result(&mut self, ctx: &egui::Context, item: HeldWork) {
+    pub(super) fn copy_result(&mut self, ctx: &egui::Context, mut item: HeldWork) {
+        self.finish_check(&mut item);
         let Some(text) = item.text() else {
             return;
         };
@@ -1229,6 +1265,9 @@ impl super::ClipApp {
             }
             Err(e) => {
                 tracing::error!(error = %e, "clipboard write failed; result kept for review");
+                if let HeldKind::Result { draft, .. } = &mut item.kind {
+                    draft.failure = None;
+                }
                 self.app_state = AppState::ShowingResult {
                     item,
                     banner: Some(COPY_FAILED.into()),
@@ -1239,13 +1278,22 @@ impl super::ClipApp {
         }
     }
 
+    /// The request that was to retry or change `item` was cancelled: a
+    /// result is back on screen as it was, if the window is; anything else
+    /// is held work again.
+    pub(super) fn put_back(&mut self, ctx: &egui::Context, item: HeldWork, visible: bool) {
+        if visible && matches!(item.kind, HeldKind::Result { .. }) {
+            self.show_item(item, None);
+        } else {
+            self.hold(item);
+            self.dismiss_to_idle(ctx);
+        }
+    }
+
     /// A result was used although it only lacked glossary terms: the user
     /// doesn't want these here, so they are no reason to warn again.
     fn accept_terms(&mut self, item: &HeldWork) {
-        let HeldKind::Result { findings, .. } = &item.kind else {
-            return;
-        };
-        let terms = findings.iter().map(|finding| match &finding.issue {
+        let terms = item.findings().iter().map(|finding| match &finding.issue {
             Issue::Term { source, target } => Some((source.clone(), target.clone())),
             _ => None,
         });
