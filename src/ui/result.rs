@@ -175,7 +175,16 @@ fn body(ui: &mut egui::Ui, model: &mut ResultModel, rows: Rows) -> Option<Result
                 return;
             }
             let mut open = source_open(ui.ctx());
-            let toggle = ui.horizontal(|ui| {
+            // An id of its own: rows that come and go above it would change
+            // it, and take the focus from the button.
+            let row = egui::UiBuilder::new()
+                .scope_id(Id::unique(("clipt9n.review.source_row", model.item_id)))
+                .layout(egui::Layout::left_to_right(egui::Align::Center))
+                .max_rect(egui::Rect::from_min_size(
+                    ui.cursor().min,
+                    egui::vec2(ui.available_width(), theme::control_height(ui.ctx())),
+                ));
+            let toggle = ui.scope_builder(row, |ui| {
                 ui.spacing_mut().item_spacing.x = space::S;
                 let toggle = widgets::button(
                     ui,

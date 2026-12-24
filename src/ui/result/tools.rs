@@ -224,7 +224,7 @@ impl Tools {
         let color = theme::palette(ui).ink_3;
         let full = format!("Sends to {origin}");
         let font = FontId::proportional(size::SMALL);
-        let room = ui.available_width() - space::M;
+        let room = ui.available_width() - space::S;
         let mut shown = ui.painter().layout_no_wrap(full.clone(), font, color);
         if shown.size().x > room {
             if room < DESTINATION_MIN {
@@ -293,7 +293,7 @@ impl Tools {
     }
 }
 
-/// Less room than this says nothing about where a text goes.
+/// Less room than this leaves too little of an address to know it by.
 const DESTINATION_MIN: f32 = 96.0;
 
 /// Space between two buttons. They have no borders, so their labels are
@@ -485,6 +485,32 @@ mod tests {
         press(&mut view, Key::S, "s");
         press(&mut view, Key::F, "f");
         assert_eq!(view.state().1, None);
+    }
+
+    /// Where a text goes is on screen also when the row has a way back; it
+    /// is shortened there, with both ends left to know it by.
+    #[test]
+    fn the_address_is_shown_beside_the_way_back() {
+        let changes = Changes {
+            from: "Hallo".into(),
+            mostly_from: 0.5,
+            open: false,
+        };
+        let view = view(
+            Tools {
+                changes: Some(changes),
+                refine: Refine::To("api.anthropic.com".into()),
+                version: 1,
+                ..Default::default()
+            },
+            SIZE,
+        );
+        view.get_by_label("Sends to api.anthropic.com");
+        let shown = view.output().shapes.iter().any(|shape| {
+            matches!(&shape.shape, egui::Shape::Text(text)
+                if text.galley.text().starts_with("→ api.") && text.galley.text().ends_with(".com"))
+        });
+        assert!(shown);
     }
 
     /// Without room for the row, a letter doesn't press what isn't there,

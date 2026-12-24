@@ -130,6 +130,7 @@ mod tests {
     use super::*;
     use crate::ui::widgets::{Icon, Kind, Tone};
     use egui::vec2;
+    use egui_kittest::kittest::Queryable;
     use egui_kittest::Harness;
 
     /// The window as it was before there were tools: whether everything
@@ -315,6 +316,49 @@ mod tests {
                 assert!(rows.tools && copy_enabled(&view.ctx), "{case}");
                 assert_eq!(rows.source, SOURCE_BLOCK, "{case}");
             }
+        }
+    }
+
+    /// Rows come and go around the button that has the focus. It keeps it:
+    /// without, the next Enter would copy instead of closing the source.
+    #[test]
+    fn the_source_button_keeps_the_focus() {
+        let small = vec2(464.0, 284.0);
+        for (size, banner) in [(small, None), (vec2(WIDTH, 420.0), Some(COPY_FAILED))] {
+            let mut model = model(banner);
+            // One line of buttons.
+            model.tools.as_mut().unwrap().next = None;
+            let mut view = Harness::builder()
+                .with_context_setup(crate::ui::theme::install)
+                .with_size(size)
+                .build_ui_state(
+                    |ui, model: &mut ResultModel| {
+                        draw(ui, model);
+                    },
+                    model,
+                );
+            view.run();
+            let shown = |view: &Harness<'_, ResultModel>| {
+                let id = super::super::tools_shown_id();
+                view.ctx.data(|d| d.get_temp::<bool>(id)).unwrap()
+            };
+            assert!(shown(&view));
+            view.get_by_label("Source").focus();
+            view.run();
+            for open in [true, false] {
+                view.key_press(egui::Key::Enter);
+                view.run();
+                assert_eq!(source_open(&view.ctx), open);
+                assert!(view.get_by_label("Source").is_focused(), "{size}, {open}");
+            }
+            if size == small {
+                view.key_press(egui::Key::Enter);
+                view.run();
+                assert!(!shown(&view), "no room for both");
+            }
+            view.state_mut().banner = None;
+            view.run();
+            assert!(view.get_by_label("Source").is_focused(), "{size}");
         }
     }
 }
