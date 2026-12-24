@@ -1002,14 +1002,36 @@ fn draw_empty(
     );
 }
 
+/// The row with number `n` in the list, or where the line below the search
+/// field repeats it.
+fn row_id(place: Place, n: u8) -> Id {
+    match place {
+        Place::List => Id::unique("clipt9n.picker.slot").with(n),
+        Place::Repeated => Id::unique("clipt9n.picker.last_used"),
+    }
+}
+
+/// Whether the focus is on a row with a saved translation.
+fn is_on_saved(ui: &Ui, model: &PromptModel, list: &List<'_>) -> bool {
+    let has_focus = |id| ui.memory(|mem| mem.has_focus(id));
+    (1..=u8::MAX).zip(list.rows.iter()).any(|(n, row)| {
+        let is_repeated = model.last_slot == Some(n);
+        row.saved
+            && (has_focus(row_id(Place::List, n))
+                || is_repeated && has_focus(row_id(Place::Repeated, n)))
+    })
+}
+
 /// The footer's hints in priority order (it drops from the end when
 /// narrow): the chevron on a row that asks already says it opens an editor.
+/// `on_saved`: the focus is on a row with a saved translation.
 fn hints(
     cfg: &Config,
     model: &PromptModel,
     list: &List<'_>,
     search: &Search,
     in_field: bool,
+    on_saved: bool,
 ) -> Vec<(String, &'static str)> {
     let send = if should_warn_large_paste(&model.clipboard_text, cfg) {
         "send (you'll confirm first)"
@@ -1079,6 +1101,10 @@ fn hints(
         (true, true) => hints.push(hint("Enter", "runs the first")),
         // There is nothing to run for an empty field.
         (true, false) => {}
+        // It explains the mark in the row, so nothing may push it out.
+        (false, _) if on_saved => {
+            hints.insert(1, hint("Enter", "uses your earlier text, sends nothing"));
+        }
         (false, _) if has_saved => hints.push(hint("Enter", "runs focused")),
         (false, _) => hints.push(hint("Enter", "sends focused")),
     }
@@ -1117,7 +1143,8 @@ fn draw_full(
     header(ui, notice, held_label, out);
     let list = List::new(cfg, model);
     let in_field = ui.memory(|mem| mem.has_focus(find_id()));
-    let hint_list = hints(cfg, model, &list, search, in_field);
+    let on_saved = is_on_saved(ui, model, &list);
+    let hint_list = hints(cfg, model, &list, search, in_field, on_saved);
     let hint_list: Vec<widgets::Hint<'_>> = hint_list
         .iter()
         .map(|(keys, label)| (keys.as_str(), *label))
@@ -1980,11 +2007,7 @@ fn slot_row(
     // headers appearing or not) and scrolling.
     let (_, rect) = ui.allocate_space(vec2(ui.available_width(), row.height));
     let repeated = row.place == Place::Repeated;
-    let id = if repeated {
-        Id::unique("clipt9n.picker.last_used")
-    } else {
-        Id::unique("clipt9n.picker.slot").with(row.n)
-    };
+    let id = row_id(row.place, row.n);
     let resp = ui.interact(rect, id, Sense::click());
     if should_focus {
         resp.request_focus();
@@ -2530,6 +2553,7 @@ mod tests {
                 &List::new(&cfg, &model),
                 &Search::default(),
                 false,
+                false,
             )
         };
         let short = |asks: &[bool]| {
@@ -2565,7 +2589,7 @@ mod tests {
                 ..PromptModel::default()
             };
             let list = List::new(&cfg, &model);
-            let hints = hints(&cfg, &model, &list, &Search::default(), false);
+            let hints = hints(&cfg, &model, &list, &Search::default(), false, false);
             hints.into_iter().map(|(keys, _)| keys).collect()
         };
         assert_eq!(keys(None), ["1–7", "Enter", "Shift", "Esc", "8"]);

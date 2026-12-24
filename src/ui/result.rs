@@ -105,6 +105,10 @@ pub enum ResultOutcome {
     AskAboutMemory,
     /// The answer to it.
     TurnMemoryOn(bool),
+    /// Close it without an answer.
+    CloseQuestion,
+    /// Delete the saved translation from the memory.
+    Forget,
 }
 
 fn copy_enabled_id() -> Id {
@@ -193,9 +197,12 @@ pub fn draw(ui: &mut egui::Ui, model: &mut ResultModel) -> Option<ResultOutcome>
         );
         clicked = clicked.or(tool);
     });
-    match model.memory.question {
-        true => model.memory.ask(ui.ctx()),
-        false => clicked,
+    // What is behind the question does nothing.
+    let answer = model.memory.ask(ui.ctx());
+    if model.memory.question {
+        answer
+    } else {
+        clicked
     }
 }
 

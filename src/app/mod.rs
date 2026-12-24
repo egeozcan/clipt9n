@@ -490,7 +490,7 @@ pub struct ClipApp {
     fits: Option<suggested::Fits>,
     /// Where the glossary editor leads when it closes.
     after_glossary: Option<suggested::After>,
-    /// The thread that learns from the last copy.
+    /// The thread that learns from the last copy, after those before it.
     learning: Option<std::thread::JoinHandle<()>>,
 
     /// Whether the user has reduced motion enabled at OS level. Queried

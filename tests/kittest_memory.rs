@@ -694,6 +694,31 @@ fn a_long_suggestion_leaves_its_buttons_in_the_window() {
     }
 }
 
+/// The buttons below stand over rows that are scrolled out of view.
+#[test]
+fn the_focus_below_the_list_does_not_scroll_it() {
+    for size in [Vec2::new(720.0, 640.0), Vec2::new(480.0, 420.0)] {
+        let mut rig = Rig::sized(stored(60), size);
+        let latest = |rig: &Rig| {
+            let row = rig.window.get_by(|node| {
+                node.role() == Role::ListBoxOption
+                    && node.label().is_some_and(|label| label.contains("Text 60"))
+            });
+            row.rect()
+        };
+        let place = latest(&rig);
+        rig.tab_to("Close");
+        assert_eq!(latest(&rig), place, "{size:?}");
+        let mut seen = 0;
+        for _ in 0..4 {
+            rig.press(Key::Tab, Modifiers::SHIFT);
+            assert_eq!(latest(&rig), place, "{size:?} {:?}", focused(&rig));
+            seen += usize::from(focused(&rig).as_deref() == Some("Delete"));
+        }
+        assert_eq!(seen, 1, "{size:?}");
+    }
+}
+
 /// Also in the smallest window at 125 %.
 #[test]
 fn everything_can_be_reached_in_a_small_window() {

@@ -529,6 +529,8 @@ impl super::ClipApp {
             ResultOutcome::AskAboutMemory => self.change_draft(ctx, |draft, _| {
                 draft.asking = Some(Asking::Open);
             }),
+            ResultOutcome::CloseQuestion => self.change_draft(ctx, |draft, _| draft.asking = None),
+            ResultOutcome::Forget => self.forget_saved(ctx),
             ResultOutcome::TurnMemoryOn(on) => {
                 self.answer_memory_question(on);
                 self.change_draft(ctx, |draft, _| {
@@ -541,7 +543,7 @@ impl super::ClipApp {
 
     /// Change the versions of the result on screen; `change` also gets the
     /// first one.
-    fn change_draft(
+    pub(super) fn change_draft(
         &mut self,
         ctx: &egui::Context,
         change: impl FnOnce(&mut super::draft::Draft, &str),

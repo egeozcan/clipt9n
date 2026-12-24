@@ -569,6 +569,8 @@ fn set(conn: &Connection, name: &str, value: &str) -> rusqlite::Result<()> {
     .map(|_| ())
 }
 
+/// Also those of a later version, which this one doesn't show: they are
+/// stored all the same, and "Delete all" takes them along.
 fn count(conn: &Connection) -> Result<usize, MemoryError> {
     if version(conn)? == 0 {
         return Ok(0);
@@ -671,3 +673,64 @@ fn reached(_step: &str) {}
 
 #[cfg(test)]
 use super::store_tests::reached;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::memory::examples::corrected;
+    use crate::memory::store_tests::Keys;
+
+    fn store(folder: &Path) -> Store {
+        let path = folder.join("memory.db");
+        let mut store = Store::turn_on(&path, Keys::beside(&path)).unwrap().store;
+        let entry = Arc::new(corrected("Ja.", "Yes."));
+        store.write(&[], &[(1, entry)]).unwrap();
+        store
+    }
+
+    #[test]
+    fn a_full_disk_takes_nothing_new_and_gives_the_old_back() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut store = store(folder.path());
+        let pages: i64 = store
+            .conn
+            .query_row("PRAGMA page_count", [], |row| row.get(0))
+            .unwrap();
+        store
+            .conn
+            .execute_batch(&format!("PRAGMA max_page_count = {pages}"))
+            .unwrap();
+        let long = Arc::new(corrected(&"Ein Satz. ".repeat(4000), "Long."));
+        assert_eq!(store.write(&[1], &[(2, long)]), Err(MemoryError::Full));
+        let (left, _) = store.entries().unwrap();
+        let left: Vec<_> = left.iter().map(|(id, _)| *id).collect();
+        assert_eq!(left, [1], "all or nothing");
+        store.write(&[1], &[]).unwrap();
+        assert_eq!(count(&store.conn), Ok(0));
+    }
+
+    /// What the user deletes must go, also from a full disk.
+    #[test]
+    fn deleting_works_without_room_for_the_journal() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut store = store(folder.path());
+        let mode = |conn: &Connection| -> String {
+            let mode = conn.query_row("PRAGMA journal_mode", [], |row| row.get(0));
+            mode.unwrap()
+        };
+        let modes = std::cell::RefCell::new(Vec::new());
+        delete(&mut store.conn, |tx| {
+            modes.borrow_mut().push(mode(tx));
+            tx.execute("DELETE FROM entries", [])?;
+            if modes.borrow().len() == 1 {
+                let full = rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_FULL);
+                return Err(rusqlite::Error::SqliteFailure(full, None));
+            }
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(modes.into_inner(), ["truncate", "memory"]);
+        assert_eq!(count(&store.conn), Ok(0));
+        assert_eq!(mode(&store.conn), "truncate", "the next one has it again");
+    }
+}

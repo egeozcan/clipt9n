@@ -9,7 +9,8 @@ use std::sync::Arc;
 use super::atomic::fnv1a;
 use super::draft::Draft;
 use super::held::{HeldKind, HeldWork, Job};
-use super::memory;
+use super::memory::{self, AppMemory};
+use super::AppState;
 use crate::config::ConnectionId;
 use crate::llm::templates::{TemplateKind, Templates};
 use crate::llm::LlmProvider;
@@ -96,6 +97,8 @@ pub(super) struct Translation<'a> {
     code: &'a str,
     label: &'a str,
     by: By,
+    /// The entry that it came from is still in the memory.
+    is_stored: bool,
     /// The user saw what was saved for this text and asked for another one.
     again: bool,
     offered: &'a str,
@@ -106,7 +109,7 @@ pub(super) struct Translation<'a> {
 impl<'a> Translation<'a> {
     /// `None` if the text isn't a translation, or if the service changed it
     /// afterwards: then nobody can tell what is a correction.
-    pub(super) fn of(item: &'a HeldWork) -> Option<Self> {
+    pub(super) fn of(item: &'a HeldWork, memory: &AppMemory) -> Option<Self> {
         let (HeldKind::Result { text, draft, .. }, Action::Translate { code, label }) =
             (&item.kind, &item.job.action)
         else {
@@ -123,6 +126,7 @@ impl<'a> Translation<'a> {
             job,
             code,
             label: label.as_deref().unwrap_or_default(),
+            is_stored: matches!(&by, By::Saved(saved) if memory.has(saved.id)),
             by,
             again: version > 0,
             offered: draft.version(version, text),
@@ -131,10 +135,10 @@ impl<'a> Translation<'a> {
         })
     }
 
-    /// The entry that the text is, letter for letter.
+    /// The entry that the text is, or was, letter for letter.
     pub(super) fn saved(&self) -> Option<&Saved> {
         match &self.by {
-            By::Saved(saved) if same_text(self.offered, self.copied) => Some(saved),
+            By::Saved(saved) if !self.is_edited() => Some(saved),
             _ => None,
         }
     }
@@ -156,9 +160,6 @@ impl<'a> Translation<'a> {
     }
 
     fn verdict(&self) -> Verdict {
-        if self.saved().is_some() {
-            return Verdict::No;
-        }
         Copied {
             language: &self.language(),
             source: &self.job.source_text,
@@ -278,18 +279,25 @@ fn memory_row(
     may_ask: bool,
 ) -> MemoryRow {
     let is_on = matches!(status, Status::On { .. });
-    let saved = match &translation.by {
-        By::Saved(saved) => Some(Says::Saved {
-            stored: ago_label(saved.created, None),
-        }),
-        By::Service(_) => None,
+    let (saved, gone) = match &translation.by {
+        By::Saved(saved) if translation.is_stored => {
+            let stored = ago_label(saved.created, None);
+            (Some(Says::Saved { stored, is_on }), None)
+        }
+        By::Saved(_) => (None, Some(Says::Forgotten)),
+        By::Service(_) => (None, None),
     };
-    let secret = is_on && verdict == Verdict::Credential;
+    let kept_out = match verdict {
+        Verdict::Credential => Some(Says::Secret),
+        Verdict::Private => Some(Says::Private),
+        Verdict::Remember | Verdict::No => None,
+    };
     let asks = may_ask && translation.is_edited() && verdict == Verdict::Remember;
     let says = saved
-        .or(secret.then_some(Says::Secret))
+        .or(kept_out.filter(|_| is_on))
         .or((draft.asking == Some(Asking::TurningOn)).then_some(Says::TurningOn))
         .or(suggested.map(Says::Often))
+        .or(gone.filter(|_| !translation.is_edited()))
         .or(asks.then_some(Says::Ask));
     MemoryRow {
         says,
@@ -310,7 +318,7 @@ impl super::ClipApp {
 
     pub(super) fn memory_row(&mut self, item: &HeldWork) -> MemoryRow {
         let (Some(translation), HeldKind::Result { draft, .. }) =
-            (Translation::of(item), &item.kind)
+            (Translation::of(item, &self.memory), &item.kind)
         else {
             return MemoryRow::default();
         };
@@ -321,7 +329,7 @@ impl super::ClipApp {
             && self.cfg.history.store_text;
         let looks = may_ask || matches!(status, Status::On { .. });
         let verdict = match &self.judged {
-            _ if !looks => Verdict::No,
+            _ if !looks || translation.saved().is_some() => Verdict::No,
             Some(judged) if judged.is_for(item.id, &translation) => judged.verdict,
             _ => {
                 let verdict = translation.verdict();
@@ -361,6 +369,18 @@ impl super::ClipApp {
         }
     }
 
+    /// The user doesn't want the saved translation on screen any more. Its
+    /// text stays there, and its tick is off: nothing may bring back what was
+    /// just deleted unless the user says so.
+    pub(super) fn forget_saved(&mut self, ctx: &egui::Context) {
+        if let AppState::ShowingResult { item, .. } = &self.app_state {
+            if let Some(saved) = &item.job.saved {
+                self.memory.forget(saved.id);
+                self.change_draft(ctx, |draft, _| draft.unticked = true);
+            }
+        }
+    }
+
     pub(super) fn set_memory_question(&mut self, asked: u8) {
         if self.state.memory_question == asked {
             return;
@@ -387,8 +407,8 @@ impl super::ClipApp {
             let asked = self.state.memory_question.saturating_add(1);
             self.set_memory_question(asked.min(ASKED));
         }
-        let (Some(translation), Some((memory, since))) = (Translation::of(item), self.memory.get())
-        else {
+        let translation = Translation::of(item, &self.memory);
+        let (Some(translation), Some((memory, since))) = (translation, self.memory.get()) else {
             return;
         };
         if translation.saved().is_some() {
@@ -399,7 +419,11 @@ impl super::ClipApp {
             return;
         }
         let (memory, to_learn) = (Arc::clone(memory), translation.to_learn());
+        let before = self.learning.take();
         let learn = move || {
+            // In the order of the copies: the last one counts. And who waits
+            // for this one waits for all.
+            join(before);
             let now = memory::now();
             let entries = to_learn.entries(&memory, now);
             memory.remember(entries, to_learn.again, now, since.deletions);
@@ -413,13 +437,16 @@ impl super::ClipApp {
         }
     }
 
-    /// Wait for what was just copied, which takes a moment only. Before the
+    /// Wait for all that was just copied, which takes a moment only. Before the
     /// memory is closed.
     pub(super) fn finish_learning(&mut self) {
-        let learned = self.learning.take().map(std::thread::JoinHandle::join);
-        if let Some(Err(_)) = learned {
-            tracing::warn!("learning from a copy failed");
-        }
+        join(self.learning.take());
+    }
+}
+
+fn join(learning: Option<std::thread::JoinHandle<()>>) {
+    if learning.is_some_and(|learning| learning.join().is_err()) {
+        tracing::warn!("learning from a copy failed");
     }
 }
 

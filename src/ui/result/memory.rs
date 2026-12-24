@@ -9,7 +9,7 @@ use egui::{vec2, Align, Context, FontId, Id, Label, Layout, Role, Ui, UiBuilder,
 use super::ResultOutcome;
 use crate::memory::Suggestion;
 use crate::ui::theme::{self, size, space, text};
-use crate::ui::widgets::{self, Confirm, ConfirmOutcome, Kind};
+use crate::ui::widgets::{self, Answer, Confirm, Kind};
 
 /// What there is to say. Empty for a text that has nothing to do with it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -25,11 +25,17 @@ pub struct MemoryRow {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Says {
     /// The text wasn't translated now. `stored`: "2 d ago".
+    /// `is_on`: the memory can forget it now.
     Saved {
         stored: String,
+        is_on: bool,
     },
+    /// The user deleted the saved translation while it was open here.
+    Forgotten,
     /// It may hold a password or a key.
     Secret,
+    /// It may hold a mail address or a number of a person.
+    Private,
     /// The user often changed something in the same way, in texts like this.
     Often(Suggestion),
     /// The memory is off, and the user just corrected something.
@@ -60,6 +66,7 @@ pub(super) fn keep_seen(ctx: &Context, seen: Seen) {
 const TICK: &str = "Remember this translation";
 const SHORT_TICK: &str = "Remember";
 const AGAIN: &str = "Translate again";
+const FORGET: &str = "Forget";
 const HOW: &str = "How it works…";
 pub(crate) const ADD: &str = "Add to glossary…";
 pub(crate) const DISMISS: &str = "Dismiss";
@@ -117,17 +124,23 @@ impl MemoryRow {
                 return;
             };
             let buttons: &[(&str, ResultOutcome)] = match says {
-                Says::Saved { .. } if address.is_some() => {
-                    &[(AGAIN, ResultOutcome::TranslateAgain)]
-                }
+                Says::Saved { is_on: true, .. } => &[
+                    (AGAIN, ResultOutcome::TranslateAgain),
+                    (FORGET, ResultOutcome::Forget),
+                ],
+                Says::Saved { .. } => &[(AGAIN, ResultOutcome::TranslateAgain)],
                 Says::Often(_) => &[
                     (ADD, ResultOutcome::AddToGlossary),
                     (DISMISS, ResultOutcome::DismissSuggestion),
                 ],
                 Says::Ask => &[(HOW, ResultOutcome::AskAboutMemory)],
-                Says::Saved { .. } | Says::Secret | Says::TurningOn => &[],
+                Says::Forgotten | Says::Secret | Says::Private | Says::TurningOn => &[],
             };
-            let labels = buttons.iter().map(|(label, _)| *label);
+            let sends = |outcome: &ResultOutcome| *outcome == ResultOutcome::TranslateAgain;
+            let buttons = buttons
+                .iter()
+                .filter(|(_, outcome)| address.is_some() || !sends(outcome));
+            let labels = buttons.clone().map(|(label, _)| *label);
             let (long, short) = says.texts();
             widgets::text_before_buttons(ui, labels, |ui, width| {
                 let fits = text_width(ui.ctx(), &long, size::SMALL) <= width;
@@ -144,14 +157,24 @@ impl MemoryRow {
             });
             for (label, outcome) in buttons {
                 let mut button = widgets::button(ui, Kind::Ghost, label, None);
-                if let (Says::Saved { .. }, Some(address)) = (says, address) {
-                    let about = format!("Sends the source to {address}");
+                let about = match (outcome, address) {
+                    (ResultOutcome::TranslateAgain, Some(address)) => {
+                        Some(format!("Sends the source to {address}"))
+                    }
+                    (ResultOutcome::Forget, _) => {
+                        Some("Deletes it from the translation memory".to_owned())
+                    }
+                    _ => None,
+                };
+                if let Some(about) = about {
                     ui.ctx().accesskit_node_builder(button.id, |node| {
                         node.set_description(about.clone());
                     });
                     button = button.on_hover_text(about);
                 }
-                if button.clicked() {
+                // It can be where another button was a moment ago.
+                let is_second = button.double_clicked() || button.triple_clicked();
+                if button.clicked() && !is_second {
                     clicked = Some(*outcome);
                 }
             }
@@ -177,9 +200,24 @@ impl MemoryRow {
 
     /// The question, if it is open.
     pub(super) fn ask(&self, ctx: &Context) -> Option<ResultOutcome> {
+        let since = Id::unique("clipt9n.review.question_since");
         if !self.question {
+            ctx.data_mut(|d| d.remove::<f64>(since));
             return None;
         }
+        let (now, is_held) = ctx.input(|i| {
+            let keys = [egui::Key::Enter, egui::Key::Space];
+            (i.time, keys.iter().any(|key| i.key_down(*key)))
+        });
+        // A key that is still down repeats.
+        let is_unread = ctx.data_mut(|d| {
+            let since: &mut f64 = d.get_temp_mut_or(since, now);
+            let is_unread = now - *since < UNREAD;
+            if is_unread && is_held {
+                *since = now;
+            }
+            is_unread
+        });
         let question = Confirm {
             title: "Remember the texts you copy here?",
             body: QUESTION,
@@ -187,31 +225,42 @@ impl MemoryRow {
             cancel: "Not now",
             danger: false,
         };
-        match widgets::confirm_modal(ctx, Id::unique("clipt9n.review.question"), &question) {
-            ConfirmOutcome::Open => None,
-            ConfirmOutcome::Confirmed => Some(ResultOutcome::TurnMemoryOn(true)),
-            ConfirmOutcome::Cancelled => Some(ResultOutcome::TurnMemoryOn(false)),
+        let answer = widgets::question_modal(ctx, Id::unique("clipt9n.review.question"), &question);
+        // The second half of a double click or press on what opened it is no
+        // answer.
+        match answer.filter(|_| !is_unread)? {
+            Answer::Confirm => Some(ResultOutcome::TurnMemoryOn(true)),
+            Answer::Cancel => Some(ResultOutcome::TurnMemoryOn(false)),
+            Answer::Close => Some(ResultOutcome::CloseQuestion),
         }
     }
 }
+
+/// In so many seconds nobody has read the question.
+const UNREAD: f64 = 0.5;
 
 const QUESTION: &str = "clipt9n can keep the texts you copy from this window, with their \
      translations, encrypted on this computer. You can untick this for a single text.\n\n\
      The same text is then answered at once, and terms you keep changing are suggested for the \
      glossary. This sends nothing.\n\n\
-     Entries you don't use for 12 months are deleted. You can see and delete them, or turn this \
-     off, under Translation memory… in the menu.";
+     Entries you don't use for 12 months are deleted. You can see and delete them, and turn this \
+     on or off later, under Translation memory… in the menu.";
 
 impl Says {
     /// In a wide line and in a narrow one.
     fn texts(&self) -> (String, String) {
         let both = |text: &str| (text.to_string(), text.to_string());
         match self {
-            Self::Saved { stored } => (
+            Self::Saved { stored, .. } => (
                 format!("Your saved translation, stored {stored}. Nothing was sent."),
-                "Saved translation. Nothing was sent.".into(),
+                "Saved. Nothing was sent.".into(),
             ),
+            Self::Forgotten => both("Deleted from the translation memory"),
             Self::Secret => both("Not remembered: may contain a password or key"),
+            Self::Private => (
+                "Not remembered: may contain an email address, phone or account number".into(),
+                "Not remembered: may contain personal data".into(),
+            ),
             Self::Often(one) => {
                 let Suggestion {
                     instead, target, ..
@@ -275,7 +324,8 @@ mod tests {
 
     fn saved() -> Says {
         let stored = "2 d ago".into();
-        Says::Saved { stored }
+        let is_on = true;
+        Says::Saved { stored, is_on }
     }
 
     const USUAL: Vec2 = vec2(520.0, 420.0);
@@ -329,12 +379,30 @@ mod tests {
             again.click();
             view.run();
             assert_eq!(view.state().1, Some(ResultOutcome::TranslateAgain));
+            let forget = view.get(by().role(AccessRole::Button).label(FORGET));
+            let about = forget.accesskit_node().data().description();
+            assert_eq!(about, Some("Deletes it from the translation memory"));
+            assert!(forget.rect().right() <= size.x + 8.0 - space::L + 0.5);
+            forget.focus();
+            view.run();
+            view.key_press(Key::Space);
+            view.run();
+            assert_eq!(view.state().1, Some(ResultOutcome::Forget));
 
             // Nothing sends without saying where to.
             let off = Refine::Off("No provider is set up".into());
             view.state_mut().0.tools.as_mut().unwrap().refine = off;
             view.run();
             assert!(view.query_by_label(AGAIN).is_none());
+            assert!(view.query_by_label(FORGET).is_some());
+            assert!(view.query_by_label(said).is_some());
+
+            // Turned off, the memory deletes nothing but everything.
+            let stored = "2 d ago".into();
+            let is_on = false;
+            view.state_mut().0.memory.says = Some(Says::Saved { stored, is_on });
+            view.run();
+            assert!(view.query_by_label(FORGET).is_none());
             assert!(view.query_by_label(said).is_some());
         }
     }
@@ -388,11 +456,23 @@ mod tests {
 
     #[test]
     fn what_is_not_remembered_is_said_without_a_tick() {
-        let view = view(says(Says::Secret, None), USUAL);
-        let said = "Not remembered: may contain a password or key";
-        view.get(by().role(AccessRole::Label).label(said));
-        assert!(view.query_by_label(TICK).is_none());
-        assert!(!memory_seen(&view.ctx).tick);
+        for (why, said) in [
+            (
+                Says::Secret,
+                "Not remembered: may contain a password or key",
+            ),
+            (
+                Says::Private,
+                "Not remembered: may contain an email address, phone or account number",
+            ),
+        ] {
+            for size in [USUAL, SMALL] {
+                let view = view(says(why.clone(), None), size);
+                view.get(by().role(AccessRole::Label).label(said));
+                assert!(view.query_by_label(TICK).is_none());
+                assert!(!memory_seen(&view.ctx).tick);
+            }
+        }
     }
 
     #[test]
@@ -403,8 +483,11 @@ mod tests {
         assert_eq!(view.state().1, Some(ResultOutcome::AskAboutMemory));
         let open = |view: &mut View<'_>| {
             view.state_mut().1 = None;
-            view.state_mut().0.memory.question = true;
+            view.state_mut().0.memory.question = false;
             view.run();
+            view.state_mut().0.memory.question = true;
+            // Long enough to read it.
+            view.run_steps(4);
         };
         open(&mut view);
         for name in [
@@ -421,7 +504,7 @@ mod tests {
         assert!(view.get_by_label("Not now").is_focused(), "the safe answer");
         view.key_press(Key::Escape);
         view.run();
-        assert_eq!(view.state().1, Some(ResultOutcome::TurnMemoryOn(false)));
+        assert_eq!(view.state().1, Some(ResultOutcome::CloseQuestion));
         for (answer, on) in [("Not now", false), ("Turn on", true)] {
             open(&mut view);
             view.get_by_label(answer).click();
@@ -432,6 +515,56 @@ mod tests {
         open(&mut view);
         view.get_by_label("Discard").click();
         view.run();
-        assert_ne!(view.state().1, Some(ResultOutcome::Discard));
+        assert_eq!(view.state().1, Some(ResultOutcome::CloseQuestion));
+    }
+
+    /// The second click of a double click, and a key that is held down.
+    #[test]
+    fn what_opened_the_question_does_not_answer_it() {
+        let mut view = view(says(Says::Ask, None), USUAL);
+        view.step();
+        let how = view.get_by_label(HOW).rect().center();
+        let answers = [how, egui::pos2(12.0, 12.0)];
+        view.state_mut().0.memory.question = true;
+        view.step();
+        let not_now = view.get_by_label("Not now").rect().center();
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        for pos in answers.into_iter().chain([not_now]) {
+            view.state_mut().0.memory.question = false;
+            view.step();
+            view.state_mut().0.memory.question = true;
+            view.step();
+            view.input_mut().events.push(egui::Event::PointerMoved(pos));
+            view.input_mut().events.push(button(pos, true));
+            view.input_mut().events.push(button(pos, false));
+            view.step();
+            assert_eq!(view.state().1, None, "{pos}");
+        }
+
+        view.state_mut().0.memory.question = false;
+        view.step();
+        view.state_mut().0.memory.question = true;
+        for _ in 0..12 {
+            view.input_mut().events.push(egui::Event::Key {
+                key: Key::Enter,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            });
+            view.step();
+        }
+        assert_eq!(view.state().1, None, "held for three seconds");
+        view.key_up(Key::Enter);
+        view.run_steps(4);
+        assert_eq!(view.state().1, None);
+        view.key_press(Key::Enter);
+        view.step();
+        assert_eq!(view.state().1, Some(ResultOutcome::TurnMemoryOn(false)));
     }
 }

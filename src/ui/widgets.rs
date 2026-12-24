@@ -376,8 +376,12 @@ pub fn reveal_keyboard_focus(ui: &Ui) {
     {
         return;
     }
-    // Only widgets laid out in this scroll area's content.
-    if !ui.min_rect().contains_rect(resp.rect) {
+    // Only widgets laid out in this scroll area's content. What stands below
+    // the area, over a part of the content that is scrolled out of view, can
+    // be seen outside of it.
+    let seen = resp.interact_rect;
+    let is_elsewhere = seen.is_positive() && !ui.clip_rect().expand(1.0).contains_rect(seen);
+    if is_elsewhere || !ui.min_rect().contains_rect(resp.rect) {
         return;
     }
     // Immediate: typing must not land in a field that is still sliding in.
@@ -2196,8 +2200,26 @@ pub enum ConfirmOutcome {
 /// (cancel); Esc or a backdrop click cancels. While it is open the
 /// app-level key handler should return early.
 pub fn confirm_modal(ctx: &Context, id: Id, c: &Confirm<'_>) -> ConfirmOutcome {
+    match question_modal(ctx, id, c) {
+        None => ConfirmOutcome::Open,
+        Some(Answer::Confirm) => ConfirmOutcome::Confirmed,
+        Some(Answer::Cancel | Answer::Close) => ConfirmOutcome::Cancelled,
+    }
+}
+
+/// How a [`question_modal`] was answered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Answer {
+    Confirm,
+    Cancel,
+    /// Esc, or a click beside it: no answer.
+    Close,
+}
+
+/// [`confirm_modal`] where closing it isn't the same as its cancel button.
+pub fn question_modal(ctx: &Context, id: Id, c: &Confirm<'_>) -> Option<Answer> {
     let p = theme::palette_of(ctx);
-    let mut outcome = ConfirmOutcome::Open;
+    let mut answer = None;
     let modal = egui::Modal::new(id)
         .backdrop_color(Color32::from_black_alpha(if p.dark { 140 } else { 70 }))
         .frame(
@@ -2239,10 +2261,10 @@ pub fn confirm_modal(ctx: &Context, id: Id, c: &Confirm<'_>) -> ConfirmOutcome {
                     None,
                 );
                 if cancel.clicked() {
-                    outcome = ConfirmOutcome::Cancelled;
+                    answer = Some(Answer::Cancel);
                 }
                 if confirm.clicked() {
-                    outcome = ConfirmOutcome::Confirmed;
+                    answer = Some(Answer::Confirm);
                 }
                 cancel_id = Some(cancel.id);
                 confirm_id = Some(confirm.id);
@@ -2254,10 +2276,10 @@ pub fn confirm_modal(ctx: &Context, id: Id, c: &Confirm<'_>) -> ConfirmOutcome {
                 }
             }
         });
-    if outcome == ConfirmOutcome::Open && modal.should_close() {
-        outcome = ConfirmOutcome::Cancelled;
+    if answer.is_none() && modal.should_close() {
+        answer = Some(Answer::Close);
     }
-    outcome
+    answer
 }
 
 #[cfg(test)]

@@ -1715,7 +1715,8 @@ fn render_review() {
         question,
     };
     let stored = "2 d ago".into();
-    let saved = ui::result::Says::Saved { stored };
+    let is_on = true;
+    let saved = ui::result::Says::Saved { stored, is_on };
     let often = suggestion("Rechnung", "invoice", "bill", 3);
     let often = ui::result::Says::Often(often);
     for (name, memory) in [
@@ -1727,6 +1728,10 @@ fn render_review() {
             remembers(Some(ui::result::Says::Secret), None, false),
         ),
         (
+            "54b_private",
+            remembers(Some(ui::result::Says::Private), None, false),
+        ),
+        (
             "55_asks",
             remembers(Some(ui::result::Says::Ask), None, false),
         ),
@@ -1736,19 +1741,19 @@ fn render_review() {
         ),
         ("57_suggests", remembers(Some(often), Some(true), false)),
     ] {
-        for (narrow, width) in [("", 520.0), ("_416", 416.0)] {
+        for (narrow, size) in [
+            ("", Vec2::new(520.0, 420.0)),
+            ("_416", Vec2::new(416.0, 420.0)),
+            ("_small", Vec2::new(480.0, 300.0)),
+        ] {
             let model = ResultModel {
                 action_label: "Translate to English".into(),
                 memory: memory.clone(),
                 ..base.clone()
             };
-            shoot_themed(
-                &format!("{name}{narrow}"),
-                Vec2::new(width, 420.0),
-                move |ui| {
-                    let _ = ui::result::draw(ui, &mut model.clone());
-                },
-            );
+            shoot_themed(&format!("{name}{narrow}"), size, move |ui| {
+                let _ = ui::result::draw(ui, &mut model.clone());
+            });
         }
     }
 

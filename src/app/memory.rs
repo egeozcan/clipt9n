@@ -331,6 +331,21 @@ impl AppMemory {
         }
     }
 
+    /// Whether entry `id` is still there, as far as anybody can tell.
+    pub(super) fn has(&self, id: i64) -> bool {
+        match &self.state {
+            MemoryState::On(memory) => memory.get(id).is_some(),
+            _ => true,
+        }
+    }
+
+    /// Delete an entry for good.
+    pub(super) fn forget(&self, id: i64) {
+        if let MemoryState::On(memory) = &self.state {
+            memory.delete(id);
+        }
+    }
+
     fn delete(&mut self, id: i64, now: Instant) {
         let MemoryState::On(memory) = &self.state else {
             return;

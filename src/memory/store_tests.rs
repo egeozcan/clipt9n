@@ -378,8 +378,14 @@ fn an_entry_of_a_later_version_stays() {
     drop(conn);
     assert_eq!(folder.stored().len(), 3);
     assert_eq!(blobs(&folder).len(), 4);
-    // It goes with everything else.
+    // Turned off, the window counts what is in the file.
     let (memory, events) = folder.opened();
+    assert_eq!(memory.len(), 3);
+    memory.turn_off();
+    assert_eq!(events.recv_timeout(LONG), Ok(Event::Off { stored: 4 }));
+    close(&memory);
+    // It goes with everything else.
+    let (memory, events) = folder.turn_on();
     memory.delete_all();
     assert_eq!(events.recv_timeout(LONG), Ok(Event::AllDeleted));
     close(&memory);

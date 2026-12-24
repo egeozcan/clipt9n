@@ -123,7 +123,8 @@ Copy and Enter work only while everything in the body fits (`copy_enabled`, `ui/
   cursor is scrolled into view. An open list of findings leaves the editor four lines.
 - It replaces `REVIEW_SIZE`.
 - **If the screen is too small,** rows give way in this order: Source block from 84 to 40 pt, the check banner down to one line,
-  tools row, memory line. A notice (`Couldn't change the text: …`) becomes one line, with the whole text under the pointer
+  tools row, memory line. A tick that would have this line to itself goes to the Source row before the text gets less than
+  four lines. A notice (`Couldn't change the text: …`) becomes one line, with the whole text under the pointer
   and for screen readers, if Copy would go off otherwise. The buttons that send are there only together with the address,
   which can move to the Source row; without room for either, `S` and `F` do nothing. What remains is today's layout,
   where the Source row can go, too; then the tools get its place if they fit. It is shown with the text instead of Changes, as
@@ -150,11 +151,13 @@ One line, first match wins:
 
 | When | Text |
 |---|---|
-| Served from memory | `Your saved translation, stored 2 d ago. Nothing was sent.` · `Translate again` (narrow: `Saved translation. Nothing was sent.`) |
+| Served from memory | `Your saved translation, stored 2 d ago. Nothing was sent.` · `Translate again` · `Forget` (narrow: `Saved. Nothing was sent.`) |
 | Examples were sent | `Sent with 2 earlier corrections.` · `Show` (each with `Forget`) |
 | Text has a credential word or value | `Not remembered: may contain a password or key` |
+| Only numbers or addresses of a person keep it out | `Not remembered: may contain an email address, phone or account number` (narrow: `Not remembered: may contain personal data`) |
 | The user just said yes to the question of 3.2 | `Turning it on…`; if that fails, the reason as a notice above the text |
 | A glossary suggestion fits this source | `You often change “contract” to “agreement”.` · `Add to glossary…` · `Dismiss` (narrow: `“contract” → “agreement”`) |
+| Its saved translation was deleted meanwhile, and the text is as it was | `Deleted from the translation memory` |
 | Memory on, this copy would be remembered | `☑ Remember this translation` (unticking counts for this result only) |
 | Memory off, text was edited, question still open | `Remember the texts you copy here?` · `How it works…` |
 
@@ -170,6 +173,9 @@ goes: a password can appear with any key.
 another version of the same text (`B` goes back to the saved one), and copying it replaces the entry. A saved translation that
 the user edits keeps the connection, key mark and template of the entry: that service made the wording.
 
+`Forget` deletes the entry, as in the window, also for work that still waits (3.3). The text stays in Review, and its tick is off
+from then on, also when it is edited: what was just deleted comes back only if the user says so.
+
 `Add to glossary…` opens the glossary editor on a new entry with the term, its translation and the pair (`de->en`); nothing
 is written before the user saves it. The result waits in Held work and comes back when the editor closes. If the glossary
 can't be read, the editor says so and there is no new entry: saved, it would replace the whole file. One suggestion for each
@@ -184,12 +190,14 @@ It comes when the user has just corrected a translation; Enter still copies. `Ho
 > clipt9n can keep the texts you copy from this window, with their translations, encrypted on this computer. You can untick
 > this for a single text.
 > The same text is then answered at once, and terms you keep changing are suggested for the glossary. This sends nothing.
-> Entries you don't use for 12 months are deleted. You can see and delete them, or turn this off, under Translation memory…
-> in the menu.
+> Entries you don't use for 12 months are deleted. You can see and delete them, and turn this on or off later, under
+> Translation memory… in the menu.
 > `Not now` `Turn on`
 
-- `Not now`, Esc, a click beside it, or using the switch in the window: never asked again. The same after three copies with
-  the line on screen (`memory_question` in `state.toml`, 0 to 3).
+- `Not now`, or using the switch in the window: never asked again. The same after three copies with the line on screen
+  (`memory_question` in `state.toml`, 0 to 3).
+- Esc or a click beside it only closes it: the line stays, and it may come again with the next correction, three times in all.
+- For the first 0.5 s, and while a key is held, it takes no answer: a double click on `How it works…` is none.
 - `Turn on` also counts for the text in Review: it gets its tick as soon as the memory is open.
 - Keychain not available: `Your system's keychain isn't available, so translations can't be stored encrypted. Memory stays
   off.` There is no unencrypted fallback.
@@ -253,7 +261,8 @@ The picker line replaces the glossary line, which folds into its `Glossary 3` pi
 marks stay. A `Saved` row copies at once, with today's clipboard check, History entry and notification; with Shift it opens
 Review, and also if the entry is corrected but without `replaced`: then the user changed more than the wording, maybe a name or
 a number that was right on that day only. If the entry is deleted before the row is picked, nothing is sent and the picker says
-so. With a `Saved` row the footer says `run now` and `runs focused`, not `send now`. Replace-in-place, action shortcuts and
+so. With a `Saved` row the footer says `run now` and `runs focused`, not `send now`, and while the focus is on that row `Enter
+uses your earlier text, sends nothing`. Replace-in-place, action shortcuts and
 the command line use neither, because they show nothing beforehand.
 
 ## 4. What is stored, sent and kept
@@ -553,7 +562,10 @@ pub struct Version { pub text: String, pub made_from: usize, pub refined: Option
 // A refinement carries its item in `retry_of` of AppState::Translating and ConfirmingSize; its kind tells the two apart.
 
 // src/ui/result.rs
-pub enum ResultOutcome { Copy, Later, Discard, Changes(bool), Edit(bool), Show(usize), Refine(Refinement) }
+pub enum ResultOutcome { Copy, Later, Discard, Changes(bool), Edit(bool), Show(usize), Refine(Refinement),
+    // Part B
+    Remember(bool), TranslateAgain, Forget, AddToGlossary, DismissSuggestion,
+    AskAboutMemory, TurnMemoryOn(bool), CloseQuestion }
 // Typing changes `model.result_text`, so text and a click or Ctrl+Enter of the same frame both count.
 pub fn draw(ui: &mut Ui, model: &mut ResultModel) -> Option<ResultOutcome>;
 pub fn wanted_height(ctx: &Context, model: &ResultModel, source: bool) -> f32;  // source: it was open when Review opened

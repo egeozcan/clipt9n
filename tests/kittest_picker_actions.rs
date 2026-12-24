@@ -197,7 +197,7 @@ fn rows_with_a_saved_translation_say_so() {
             }
             row(&h, "Own 1");
             h.get_by_label("run now");
-            h.get_by_label("runs focused");
+            h.get_by_label("uses your earlier text, sends nothing");
             let tick = by().role(Role::CheckBox).label("Use earlier translations");
             let has_room = last_compression(&h.ctx) == Some(Compression::Full);
             assert_eq!(h.query(tick.clone()).is_some(), has_room, "{size}");
@@ -236,6 +236,52 @@ fn rows_with_a_saved_translation_say_so() {
         let (h, _) = searching(cfg, model, natural);
         h.get_by_label("Use earlier translations");
         assert!(h.query_by_label("Show earlier translations").is_none());
+    }
+}
+
+/// Without the pointer: what Enter does on a row is said below the list, all
+/// of it on screen.
+#[test]
+fn the_footer_says_what_a_saved_translation_is() {
+    let cfg = config(false);
+    let mut model = model(&list(12), &cfg);
+    // The last one has no digit: a line above the list repeats it.
+    model.last_slot = Some(12);
+    for at in [0, 11] {
+        model.actions[at].saved = true;
+    }
+    let natural = natural_size(&cfg, &model);
+    let (saved, usual) = ("uses your earlier text, sends nothing", "runs focused");
+    for size in [natural, Vec2::new(480.0, 300.0)] {
+        let mut h = show(cfg.clone(), model.clone(), size);
+        for (name, says, not) in [
+            (
+                "Own 1, uses your saved translation, sends nothing",
+                saved,
+                usual,
+            ),
+            ("Own 2", usual, saved),
+            (
+                "Own 12, uses your saved translation, sends nothing, last used",
+                saved,
+                usual,
+            ),
+            ("Own 3", usual, saved),
+            (
+                "Own 12, uses your saved translation, sends nothing",
+                saved,
+                usual,
+            ),
+        ] {
+            let mut rows = h.get_all(by().role(Role::Button).label(name));
+            rows.next().unwrap().focus();
+            drop(rows);
+            h.run();
+            let hint = h.get_by_label(says).rect();
+            assert!(hint.right() <= size.x - 16.0 && hint.bottom() <= size.y);
+            assert!(hint.height() < 24.0, "one line");
+            assert!(h.query_by_label(not).is_none(), "{size}, {name}");
+        }
     }
 }
 

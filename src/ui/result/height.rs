@@ -153,7 +153,8 @@ pub(super) fn keep_height(ctx: &Context, model: &ResultModel, rows: Rows) {
 /// its place as long as they fit.
 ///
 /// While the text is edited, that line takes what everything above the text
-/// leaves: it can come and go with each key, and nothing may move then.
+/// leaves: it can come and go with each key, and nothing may move then. A
+/// tick alone does so, too, because there is a place for it beside the source.
 ///
 /// Without room for the warnings and the result, Copy would be off, so in
 /// the end the notice has one line only.
@@ -182,8 +183,10 @@ pub(super) fn divide(ctx: &Context, model: &ResultModel, width: f32, height: f32
     let source_wanted = if open { SOURCE_BLOCK_WANTED } else { 0.0 };
 
     let editing = model.tools.as_ref().is_some_and(|t| t.editing.is_some());
+    let has_place = model.memory.has_long_tick() && source_row.is_some();
+    let is_last = fixed.memory > 0.0 && (editing || has_place);
     let mut memory =
-        fixed.memory > 0.0 && !editing && left - fixed.memory >= check + CARD_MIN + source_wanted;
+        fixed.memory > 0.0 && !is_last && left - fixed.memory >= check + CARD_MIN + source_wanted;
     if memory {
         left -= fixed.memory;
     }
@@ -222,7 +225,7 @@ pub(super) fn divide(ctx: &Context, model: &ResultModel, width: f32, height: f32
     if has_check {
         left -= check + space::S;
     }
-    if editing && fixed.memory > 0.0 && left - fixed.memory >= CARD_EDITED + source_wanted {
+    if is_last && left - fixed.memory >= CARD_EDITED + source_wanted {
         memory = true;
         left -= fixed.memory;
     }
@@ -438,14 +441,14 @@ mod tests {
             tick,
             question: false,
         };
-        let stored = "12 months ago".into();
+        let (stored, is_on) = ("12 months ago".into(), true);
         [
             MemoryRow {
                 tick: Some(true),
                 ..MemoryRow::default()
             },
             says(Says::Ask, None),
-            says(Says::Saved { stored }, Some(true)),
+            says(Says::Saved { stored, is_on }, Some(true)),
             says(Says::Often(suggestion()), Some(true)),
         ]
     }
@@ -589,6 +592,29 @@ mod tests {
             lines > 300 && ticks > 300 && none > 20,
             "{lines}, {ticks}, {none}"
         );
+    }
+
+    /// A line of its own for the tick would cost the result a line, and
+    /// beside the source there is a place for it.
+    #[test]
+    fn the_tick_takes_no_line_from_a_short_result() {
+        let [tick, ..] = memory_rows();
+        for width in [416.0, 480.0, 520.0] {
+            let mut beside = 0;
+            for height in (240..=520).step_by(10) {
+                let size = vec2(width, height as f32);
+                let mut view = view(model(None), size);
+                let card = rows(&view, size).card;
+                view.state_mut().memory = tick.clone();
+                view.run();
+                let now = rows(&view, size);
+                let case = format!("{size}");
+                assert!(now.card >= card.min(CARD_EDITED), "{case}: {}", now.card);
+                assert_eq!(memory_seen(&view.ctx).tick, now.source_row, "{case}");
+                beside += usize::from(now.source_row && !now.memory);
+            }
+            assert!(beside > 2, "{width}: {beside}");
+        }
     }
 
     /// It comes and goes with each key while the user writes: a password can

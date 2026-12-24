@@ -12,7 +12,7 @@ use super::flow_tests::{blur, finish, frame, held_kinds, job, key_event, new_app
 use super::held::{HeldKind, Job};
 use super::memory::{AppMemory, MemoryState};
 use super::refine_tests::request;
-use super::remember::Maker;
+use super::remember::{Maker, Saved};
 use super::review_tests::Review;
 use super::{AppState, ClipApp};
 use crate::checks::{Finding, Issue};
@@ -347,6 +347,64 @@ fn a_text_from_the_held_list_is_remembered_if_its_tick_was_seen() {
     assert!(stored(&mut review.app).is_empty());
 }
 
+/// The user sees why there is no tick.
+#[test]
+fn what_belongs_to_a_person_is_never_remembered_and_the_user_is_told() {
+    let says = "Not remembered: may contain an email address, phone or account number";
+    for private in [
+        "DE89 3704 0044 0532 0130 00",
+        "030 1234567",
+        "tom@example.com",
+    ] {
+        let source = format!("Bitte notieren Sie {private}.");
+        let result = format!("Please write down {private}.");
+        let mut review = Review::of_job(made(&source), &result);
+        give_memory(&mut review.app);
+        review.frame(vec![]);
+        assert!(!has(&mut review, says), "the memory is off");
+        turn_on(&mut review.app);
+        review.pause(500);
+        assert!(has(&mut review, says), "{private}");
+        assert!(!has(&mut review, TICK));
+        review.press(Key::Enter, "");
+        assert_eq!(review.copied().len(), 1);
+        assert!(stored(&mut review.app).is_empty());
+    }
+}
+
+/// Work on the memory that lasts until the sender is dropped.
+fn hold(app: &mut ClipApp) -> std::sync::mpsc::Sender<()> {
+    let (gate, wait) = std::sync::mpsc::channel::<()>();
+    app.learning = Some(std::thread::spawn(move || wait.recv().unwrap_or(())));
+    gate
+}
+
+/// Whoever waits for the last copy, as when the app quits, has them all.
+#[test]
+fn quick_copies_are_learned_one_after_the_other() {
+    let mut review = review();
+    let gate = hold(&mut review.app);
+    review.press(Key::Enter, "");
+    for (source, result) in [
+        ("Guten Tag, Herr Meier.", "Good day, Mr Meier."),
+        (LETTER, "The lease starts in May."),
+    ] {
+        translating(&mut review.app, made(source), true);
+        finish(&mut review.app, Ok(result.into()));
+        review.pause(500);
+        review.pause(500);
+        review.press(Key::Enter, "");
+    }
+    assert_eq!(review.copied().len(), 3);
+    assert_eq!(memory(&review.app).len(), 0);
+    drop(gate);
+    let of_both = [
+        ("Good day, Mr Meier.".to_string(), false),
+        ("The lease starts in May.".to_string(), false),
+    ];
+    assert_eq!(texts(&mut review.app), of_both, "the last one counts");
+}
+
 /// What the user deletes doesn't come back with a text that waited. Seen
 /// again with its tick, that text counts again.
 #[test]
@@ -453,6 +511,7 @@ fn the_question_can_be_answered_by_keyboard() {
     assert!(review.item().asks());
     review.letter('e');
     assert!(!review.editing(), "letters do nothing");
+    read_question(&mut review);
     review.press(Key::Enter, "");
     assert!(review.copied().is_empty(), "it answered the question");
     assert!(!has(&mut review, "Not now"));
@@ -466,12 +525,56 @@ fn the_question_can_be_answered_by_keyboard() {
     assert_eq!(review.copied().len(), 1);
 }
 
+/// A frame half a second later: the user has read the question.
+fn read_question(review: &mut Review) {
+    review.frame(vec![]);
+    let mut input = egui::RawInput {
+        time: Some(review.ctx.input(|i| i.time) + 0.6),
+        ..egui::RawInput::default()
+    };
+    review.app.preprocess_input(&mut input);
+    let mut output = review.ctx.run_ui(input, |ui| review.app.render(ui));
+    output.textures_delta.clear();
+}
+
+/// It may come again with the next correction, three times in all.
+#[test]
+fn closing_the_question_is_no_answer() {
+    let mut review = off(OFFERED);
+    correct(&mut review);
+    review.escape();
+    // A double click.
+    review.click("How it works…");
+    review.click("How it works…");
+    assert!(review.item().asks());
+    read_question(&mut review);
+    review.escape();
+    assert!(!review.item().asks());
+    assert!(has(&mut review, ASKS), "it can be opened again");
+    assert_eq!(review.app.state.memory_question, 0);
+    review.press(Key::Enter, "");
+    assert_eq!(review.copied().len(), 1);
+    assert_eq!(review.app.state.memory_question, 1);
+
+    translating(&mut review.app, made(LETTER), true);
+    finish(&mut review.app, Ok(OFFERED.into()));
+    review.pause(500);
+    correct(&mut review);
+    review.escape();
+    review.click("How it works…");
+    read_question(&mut review);
+    review.click("Not now");
+    assert!(!has(&mut review, ASKS));
+    assert_eq!(review.app.state.memory_question, 3, "this is an answer");
+}
+
 #[test]
 fn turned_on_from_the_question_this_very_text_is_remembered() {
     let mut review = off(OFFERED);
     correct(&mut review);
     review.escape();
     review.click("How it works…");
+    read_question(&mut review);
     review.click("Turn on");
     settle(&mut review.app);
     review.app.drain_memory();
@@ -490,6 +593,7 @@ fn without_a_keychain_the_user_is_told_and_the_text_stays() {
     correct(&mut review);
     review.escape();
     review.click("How it works…");
+    read_question(&mut review);
     review.click("Turn on");
     settle(&mut review.app);
     review.app.drain_memory();
@@ -831,6 +935,84 @@ fn a_saved_translation_survives_a_failed_new_one() {
     command_enter(&mut f, &ctx);
     assert_eq!(f.desktop.lock().unwrap().writes, ["Saved for you."]);
     assert_eq!(texts(&mut f.app), [("Saved for you.".to_string(), false)]);
+}
+
+/// Review of the text that the memory has for [`LETTER`].
+fn review_of_saved() -> Review {
+    let mut review = review();
+    put(&review.app, vec![confirmed(LETTER, OFFERED)]);
+    let (id, entry) = memory(&review.app).entries()[0].clone();
+    let AppState::ShowingResult { item, .. } = &mut review.app.app_state else {
+        panic!("Review is gone");
+    };
+    item.job.saved = Some(Saved::new(id, &entry));
+    review.pause(500);
+    review
+}
+
+const FORGOTTEN: &str = "Deleted from the translation memory";
+
+#[test]
+fn a_saved_translation_can_be_forgotten_in_review() {
+    for edits in [false, true] {
+        let mut review = review_of_saved();
+        review.click("Forget");
+        assert!(has(&mut review, FORGOTTEN));
+        assert!(!has(&mut review, "Forget"));
+        assert!(!has(&mut review, TICK), "it is what was just deleted");
+        assert!(stored(&mut review.app).is_empty());
+        assert_eq!(review.text(), OFFERED, "the text stays");
+        if edits {
+            correct(&mut review);
+            assert!(has(&mut review, TICK));
+            assert!(!has(&mut review, FORGOTTEN));
+            review.command_enter();
+        } else {
+            review.press(Key::Enter, "");
+        }
+        assert_eq!(review.copied().len(), 1);
+        assert!(stored(&mut review.app).is_empty(), "the tick is off");
+    }
+}
+
+/// Neither from a copy that is still being learned nor from a result that
+/// waits.
+#[test]
+fn what_is_forgotten_does_not_come_back_from_waiting_work() {
+    let mut review = review_of_saved();
+    correct(&mut review);
+    assert!(has(&mut review, TICK));
+    let ctx = review.ctx.clone();
+    let AppState::ShowingResult { item, .. } = &review.app.app_state else {
+        panic!("Review is gone");
+    };
+    let saved = item.job.saved.clone();
+    let gate = hold(&mut review.app);
+    review.command_enter();
+    assert_eq!(review.copied().len(), 1);
+
+    // Another text waits with its tick on.
+    translating(&mut review.app, made("Guten Tag, Herr Meier."), true);
+    finish(&mut review.app, Ok("Good day, Mr Meier.".into()));
+    review.pause(500);
+    review.pause(500);
+    assert!(has(&mut review, TICK));
+    review.app.later(&ctx);
+
+    // The first one again.
+    let job = Job {
+        saved,
+        ..made(LETTER)
+    };
+    translating(&mut review.app, job, true);
+    finish(&mut review.app, Ok(OFFERED.into()));
+    review.pause(500);
+    review.click("Forget");
+    drop(gate);
+    assert!(stored(&mut review.app).is_empty());
+    copy_held(&mut review);
+    assert_eq!(review.copied().len(), 2);
+    assert!(stored(&mut review.app).is_empty());
 }
 
 /// Nothing was saved for a text whose entry the user deleted meanwhile.
