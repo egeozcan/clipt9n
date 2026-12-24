@@ -27,11 +27,13 @@ pub struct SizeConfirmModel {
     pub destination: String,
     /// The result will be reviewed before it's copied.
     pub review: bool,
+    /// It was to replace the selection, but this window took the focus from
+    /// there, so nothing is replaced.
+    pub replaces: bool,
     /// The source is selected text (vs. the clipboard).
     pub selection: bool,
-    /// The Replace shortcut asked, but this window took the focus from the
-    /// selection, so nothing is replaced.
-    pub replace: bool,
+    /// It is a result that the action changes, neither of the two.
+    pub refines: bool,
     /// Over the size threshold (the "Large …" banner). A retry whose
     /// origin changed asks even when it isn't.
     pub large: bool,
@@ -48,6 +50,14 @@ pub fn origin_change_text(previous: &str, now: &str) -> String {
     format!(
         "The provider connection changed. This request went to {previous}; Send retries it at \
          {now} (your text and API key go there)."
+    )
+}
+
+/// The same for a result that is to be changed.
+pub fn refine_origin_change_text(previous: &str, now: &str) -> String {
+    format!(
+        "The provider connection changed. This result came from {previous}; Send sends it to {now} \
+         (your text and API key go there)."
     )
 }
 
@@ -85,10 +95,10 @@ pub fn thousands(n: usize) -> String {
 pub fn banner_text(model: &SizeConfirmModel) -> String {
     format!(
         "Large {} — {} characters",
-        if model.selection {
-            "selection"
-        } else {
-            "clipboard"
+        match (model.refines, model.selection) {
+            (true, _) => "text",
+            (false, true) => "selection",
+            (false, false) => "clipboard",
         },
         thousands(model.char_count)
     )
@@ -103,12 +113,14 @@ pub fn result_line(review: bool) -> &'static str {
     }
 }
 
+/// Also says what becomes of a selection that was to be replaced: with this
+/// window open, the focus isn't there any more.
 fn result_text(model: &SizeConfirmModel) -> String {
-    let line = match (model.replace, model.review) {
+    let line = match (model.replaces, model.review) {
         (true, false) => "The result is copied to your clipboard",
         (_, review) => result_line(review),
     };
-    if model.replace {
+    if model.replaces {
         format!("The selection stays as it is. {line}")
     } else {
         line.to_string()
@@ -210,7 +222,12 @@ fn body(ui: &mut egui::Ui, model: &SizeConfirmModel) -> bool {
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = space::S + 2.0;
                     if let Some((previous, now)) = &model.origin_change {
-                        widgets::banner(ui, Tone::Warn, &origin_change_text(previous, now));
+                        let text = if model.refines {
+                            refine_origin_change_text(previous, now)
+                        } else {
+                            origin_change_text(previous, now)
+                        };
+                        widgets::banner(ui, Tone::Warn, &text);
                     }
                     if model.large {
                         widgets::banner(ui, Tone::Warn, &banner_text(model));
@@ -373,7 +390,7 @@ mod tests {
             "You'll review the result before it's copied"
         );
         assert_eq!(result_text(&m), result_line(false));
-        m.replace = true;
+        m.replaces = true;
         assert_eq!(
             result_text(&m),
             "The selection stays as it is. The result is copied to your clipboard"
@@ -394,8 +411,9 @@ mod tests {
             action_label: "Translate to English".into(),
             destination: "api.anthropic.com".into(),
             review: false,
+            replaces: false,
             selection: false,
-            replace: false,
+            refines: false,
             large: true,
             origin_change: None,
             confirm_id: 0,

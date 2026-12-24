@@ -346,10 +346,11 @@ pub enum Icon {
     Eye,
     EyeOff,
     Book,
+    Undo,
 }
 
 impl Icon {
-    pub const ALL: [Icon; 16] = [
+    pub const ALL: [Icon; 17] = [
         Icon::Check,
         Icon::X,
         Icon::ChevronRight,
@@ -366,6 +367,7 @@ impl Icon {
         Icon::Eye,
         Icon::EyeOff,
         Icon::Book,
+        Icon::Undo,
     ];
 }
 
@@ -524,6 +526,13 @@ pub fn paint_icon(painter: &Painter, icon: Icon, rect: Rect, color: Color32) {
             painter.add(Shape::line(left, stroke));
             painter.add(Shape::line(right, stroke));
             line(&[(0.50, 0.30), (0.50, 0.84)]);
+        }
+        Icon::Undo => {
+            line(&[(0.36, 0.20), (0.16, 0.38), (0.36, 0.56)]);
+            let mut back = vec![pt(0.16, 0.38), pt(0.60, 0.38)];
+            back.extend(arc(0.60, 0.60, 0.22, -0.25, 0.25));
+            back.push(pt(0.40, 0.82));
+            painter.add(Shape::line(back, stroke));
         }
     }
 }
@@ -702,12 +711,25 @@ pub fn button(ui: &mut Ui, kind: Kind, label: &str, icon: Option<Icon>) -> Respo
 pub fn icon_button(ui: &mut Ui, icon: Icon, a11y_label: &str) -> Response {
     let h = theme::control_height(ui.ctx());
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(h), Sense::click());
+    show_icon_button(ui, rect, &resp, icon, a11y_label);
+    resp.on_hover_text(a11y_label)
+}
+
+/// [`icon_button`] as the widget `id`, with a tooltip that says more.
+pub fn icon_tool_button(ui: &mut Ui, id: Id, icon: Icon, a11y_label: &str, tip: &str) -> Response {
+    let (_, rect) = ui.allocate_space(Vec2::splat(theme::control_height(ui.ctx())));
+    let resp = ui.interact(rect, id, Sense::click());
+    show_icon_button(ui, rect, &resp, icon, a11y_label);
+    resp.on_hover_text(tip)
+}
+
+fn show_icon_button(ui: &Ui, rect: Rect, resp: &Response, icon: Icon, a11y_label: &str) {
     let enabled = ui.is_enabled();
     let name = a11y_label.to_owned();
     resp.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, &name));
-    note_focus(ui, &resp, a11y_label);
+    note_focus(ui, resp, a11y_label);
     if ui.is_rect_visible(rect) {
-        let state = visual_state(ui, &resp);
+        let state = visual_state(ui, resp);
         let p = theme::palette(ui);
         let c = button_colors(p, Kind::Ghost, state);
         let painter = painter_for(ui, state);
@@ -718,9 +740,150 @@ pub fn icon_button(ui: &mut Ui, icon: Icon, a11y_label: &str) -> Response {
             Rect::from_center_size(rect.center(), Vec2::splat(ICON_SIZE)),
             c.ink,
         );
+        focus_ring(ui, resp);
+    }
+}
+
+/// A borderless toolbar button that a letter presses as well.
+#[derive(Clone, Copy, Debug)]
+pub struct Tool<'a> {
+    pub label: &'a str,
+    /// Shown behind the label, as plain text.
+    pub letter: Option<char>,
+    /// Whether the letter works now. While it types into a field instead,
+    /// it isn't shown; the button stays as wide as it is.
+    pub letter_works: bool,
+    /// For a toggle: whether it is on.
+    pub selected: Option<bool>,
+}
+
+const TOOL_PAD: f32 = 8.0;
+
+fn letter_width(ctx: &Context, letter: Option<char>) -> f32 {
+    letter.map_or(0.0, |letter| {
+        6.0 + ctx.fonts_mut(|f| f.glyph_width(&FontId::proportional(size::BODY), letter))
+    })
+}
+
+/// Width [`tool_button`] allocates.
+pub fn tool_button_width(ctx: &Context, tool: &Tool<'_>) -> f32 {
+    let font = theme::strong_font(ctx, size::BODY);
+    let text = ctx.fonts_mut(|f| {
+        f.layout_no_wrap(tool.label.to_owned(), font, Color32::PLACEHOLDER)
+            .size()
+            .x
+    });
+    (2.0 * TOOL_PAD + text + letter_width(ctx, tool.letter)).ceil()
+}
+
+/// Draw `tool` as the widget `id`. The accessible name is the label.
+pub fn tool_button(ui: &mut Ui, id: Id, tool: &Tool<'_>) -> Response {
+    let width = tool_button_width(ui.ctx(), tool);
+    let (_, rect) = ui.allocate_space(vec2(width, theme::control_height(ui.ctx())));
+    let resp = ui.interact(rect, id, Sense::click());
+    let enabled = ui.is_enabled();
+    resp.widget_info(|| match tool.selected {
+        Some(on) => WidgetInfo::selected(Role::Button, enabled, on, tool.label),
+        None => WidgetInfo::labeled(Role::Button, enabled, tool.label),
+    });
+    let letter = tool.letter.filter(|_| tool.letter_works);
+    if let Some(letter) = letter.filter(|_| enabled) {
+        ui.ctx().accesskit_node_builder(id, |node| {
+            node.set_keyboard_shortcut(letter.to_string());
+        });
+    }
+    note_focus(ui, &resp, tool.label);
+
+    if ui.is_rect_visible(rect) {
+        let state = visual_state(ui, &resp);
+        let p = theme::palette(ui);
+        let mut c = button_colors(p, Kind::Ghost, state);
+        if tool.selected == Some(true) && state != VisualState::Disabled {
+            c.fill = Palette::over(p.accent_soft, p.surface);
+            c.ink = p.ink;
+        }
+        let painter = painter_for(ui, state);
+        painter.rect_filled(rect, RADIUS_CONTROL, c.fill);
+        let font = theme::strong_font(ui.ctx(), size::BODY);
+        let label = layout(ui, tool.label, font, Color32::PLACEHOLDER);
+        let x = if letter.is_some() {
+            rect.left() + TOOL_PAD
+        } else {
+            rect.center().x - label.size().x / 2.0
+        };
+        let y = rect.center().y - label.size().y / 2.0;
+        painter.galley(pos2(x, y).round(), label, c.ink);
+        if let Some(letter) = letter {
+            painter.text(
+                pos2(rect.right() - TOOL_PAD, rect.center().y).round(),
+                egui::Align2::RIGHT_CENTER,
+                letter,
+                FontId::proportional(size::BODY),
+                p.ink_3,
+            );
+        }
         focus_ring(ui, &resp);
     }
-    resp.on_hover_text(a11y_label)
+    resp
+}
+
+// ===================================================================
+// Menus and combo boxes
+// ===================================================================
+
+/// An item of an open menu or combo box: `true` when it is chosen, which
+/// closes the menu. egui closes one only for a click of the pointer, not
+/// for Enter, Space or a screen reader.
+pub fn menu_item(ui: &mut Ui, selected: bool, label: impl Into<egui::WidgetText>) -> bool {
+    let label: egui::WidgetText = label.into();
+    let resp = ui.selectable_label(selected, label);
+    focus_ring(ui, &resp);
+    let chosen = resp.clicked();
+    if chosen {
+        ui.close();
+    }
+    chosen
+}
+
+/// [`menu_item`] for one of the values `current` can have.
+pub fn menu_value<T: PartialEq>(
+    ui: &mut Ui,
+    current: &mut T,
+    value: T,
+    label: impl Into<egui::WidgetText>,
+) {
+    if menu_item(ui, *current == value, label) {
+        *current = value;
+    }
+}
+
+/// Show a combo box with [`menu_item`]s, and its focus ring.
+pub fn combo_box(ui: &mut Ui, combo: egui::ComboBox, items: impl FnOnce(&mut Ui)) -> Response {
+    let shown = combo.show_ui(ui, items);
+    let button = shown.response;
+    if shown.inner.is_some() {
+        let open = egui::ComboBox::is_open(ui.ctx(), button.id);
+        menu_shown(ui, &button, open);
+    }
+    focus_ring(ui, &button);
+    button
+}
+
+/// The menu of `button`: opens with it, and has [`menu_item`]s.
+pub fn button_menu(ui: &mut Ui, button: &Response, items: impl FnOnce(&mut Ui)) {
+    if egui::Popup::menu(button).show(items).is_some() {
+        let popup = egui::Popup::default_response_id(button);
+        let open = egui::Popup::is_id_open(ui.ctx(), popup);
+        menu_shown(ui, button, open);
+    }
+}
+
+/// A menu closed by keyboard gives the focus back to its button; it would
+/// otherwise be nowhere, and Tab start from the top of the window.
+fn menu_shown(ui: &Ui, button: &Response, still_open: bool) {
+    if !still_open && !ui.input(|i| i.pointer.any_click()) {
+        button.request_focus();
+    }
 }
 
 // ===================================================================
@@ -1012,6 +1175,13 @@ pub fn key_spoken(spec: &str, mac: bool) -> String {
 
 fn kbd_font() -> FontId {
     FontId::monospace(size::CAPTION)
+}
+
+/// Text of a shortcut spec as [`kbd`] shows it, without the cap.
+pub fn key_text(ui: &Ui, spec: &str) -> String {
+    let font = kbd_font();
+    ui.ctx()
+        .fonts_mut(|f| key_label(spec, cfg!(target_os = "macos"), |c| f.has_glyph(&font, c)))
 }
 
 /// Platform-aware key cap (`⌘↵` on macOS, `Ctrl+Enter` elsewhere).
@@ -1493,7 +1663,16 @@ pub fn header(
             Stroke::new(1.0, p.accent_text.gamma_multiply(0.5)),
         );
     }
-    child.add(egui::Label::new(text::body_strong(title).color(p.ink)).selectable(false));
+    // A name the user gave leaves room for a subtitle.
+    let width = child.available_width() * if subtitle.is_some() { 0.5 } else { 1.0 };
+    child.scope(|ui| {
+        ui.set_max_width(width);
+        ui.add(
+            egui::Label::new(text::body_strong(title).color(p.ink))
+                .truncate()
+                .selectable(false),
+        );
+    });
     if let Some(sub) = subtitle {
         child.add(
             egui::Label::new(text::small(sub).color(p.ink_3))

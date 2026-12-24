@@ -342,6 +342,7 @@ pub const ALLOWED_COMBINATIONS: &[(Tok, Tok, Need)] = &[
     (Tok::Warn, WARN_ON_SURFACE, Need::Text),
     (Tok::Warn, WARN_TWICE, Need::Text),
     (Tok::Good, Tok::Surface, Need::Text),
+    (Tok::Good, Tok::Surface2, Need::Text),
     (Tok::Good, GOOD_ON_SURFACE, Need::Text),
     (Tok::Ink, WARN_ON_SURFACE, Need::Text),
     (Tok::Ink, BAD_ON_SURFACE, Need::Text),

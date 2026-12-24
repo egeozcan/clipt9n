@@ -254,7 +254,7 @@ pub fn draw(ui: &mut egui::Ui, model: &mut TemplatesModel) -> Option<TemplatesOu
         .conflict
         .as_ref()
         .is_some_and(|(_, c)| c.confirm_reload);
-    if esc && !conflict_modal && !ctx.any_popup_open() {
+    if esc && !conflict_modal && !egui::Popup::is_any_open(ctx) {
         if model.confirm_discard {
             model.confirm_discard = false;
         } else if dirty {
@@ -577,19 +577,17 @@ fn draw_header_band(
                     let seg = widgets::segmented_width(ui, &["Edit", "Preview"]);
                     let width = (ui.available_width() - seg - 2.0 * ui.spacing().item_spacing.x)
                         .clamp(80.0, 200.0);
-                    let resp = egui::ComboBox::from_id_salt("templates_kind")
+                    let combo = egui::ComboBox::from_id_salt("templates_kind")
                         .selected_text(text::body_strong(shown).color(p.ink))
-                        .width(width)
-                        .show_ui(ui, |ui| {
-                            for i in 0..model.slots.len() {
-                                let s = &model.slots[i];
-                                let item = format!("{} · {}", s.kind.label(), slot_badge(s).0);
-                                ui.selectable_value(&mut model.selected, i, item);
-                            }
-                        })
-                        .response
-                        .accessible_name("Template");
-                    widgets::focus_ring(ui, &resp);
+                        .width(width);
+                    widgets::combo_box(ui, combo, |ui| {
+                        for i in 0..model.slots.len() {
+                            let s = &model.slots[i];
+                            let item = format!("{} · {}", s.kind.label(), slot_badge(s).0);
+                            widgets::menu_value(ui, &mut model.selected, i, item);
+                        }
+                    })
+                    .accessible_name("Template");
                 } else {
                     ui.add(
                         egui::Label::new(

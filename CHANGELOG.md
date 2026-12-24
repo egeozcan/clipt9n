@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+- **Your own actions.** Settings › Actions replaces the five language slots
+  with a list you can add to, reorder and shorten: more languages and styles,
+  and instructions you use often. The first nine run with one digit; with more
+  than nine the picker gets a search field. An action can open its result in
+  Review or replace the selection, can have its own shortcut for the selected
+  text, and can use another model or another provider with its own key. The
+  picker marks every action that sends somewhere else.
+- Until you change something, all eight actions work and send exactly what
+  they did before. The list is in the new file `actions.toml`; 0.2.0 ignores
+  that file, so going back to it is safe.
+- New: `clipt9n --action <name>` runs one of your actions from the command
+  line.
+- **More in Review.** The review window marks what Fix grammar and Rewrite
+  changed (`C`), lets you edit the result before you copy it (`E`), and can
+  make it shorter (`S`) or more formal (`F`). Every version stays within reach
+  (`B`) until you copy or discard the result. Shorter and More formal are
+  requests of their own: they send the text on screen, and the window says
+  where before you press them.
+- The review window is as high as its content needs, so a notice no longer
+  takes its room from the result.
+- Settings now keeps your `config.toml` as `config.toml.bak` before a save
+  that would drop comments. Until now they were lost without a copy.
 - **Replace a selection on Windows and Linux.** The result now takes the place
   of the selected text there as well; until now it was only copied. On Linux
   this needs an X11 session, and `xdotool` is no longer needed.
@@ -42,6 +64,12 @@
 - Fixed (Linux): the tray icon never appeared. It now does on every desktop
   that shows StatusNotifierItem icons, such as KDE Plasma, Xfce and Cinnamon;
   GNOME needs the AppIndicator extension. The app no longer needs GTK.
+- Windows and Linux: shortcuts are written with Ctrl and Alt everywhere, no
+  longer with the names of the Mac keys. Config files stay as they are.
+- Fixed (Linux): on a small screen the picker and the other windows could be
+  partly outside it.
+- Fixed: a menu in Settings stayed open when an item was chosen with the
+  keyboard, and Esc in an open menu closed the whole window.
 - Fixed (Linux, Windows): the "T" of the tray icon was black and disappeared
   on a dark taskbar.
 - Fixed (macOS, Linux): other users of the same computer could read when, with
