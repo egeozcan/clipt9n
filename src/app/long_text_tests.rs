@@ -293,7 +293,7 @@ fn a_retry_sends_only_the_missing_parts() {
     t.send(2, &text);
     t.settle();
     assert_eq!(t.texts(), ["The first", "The second", "The third"]);
-    assert_eq!(t.problem().1.as_deref(), Some("2 of 5"));
+    assert_eq!(t.problem().1.as_deref(), Some("2 of 5 parts are"));
 
     // Held and reopened, it still knows them.
     t.app().apply_problem_outcome(&ctx(), ProblemOutcome::Later);
@@ -351,6 +351,106 @@ fn a_retry_over_another_connection_keeps_the_finished_parts() {
     assert!(sent.iter().all(|(to, _)| *to == large), "{sent:?}");
 }
 
+/// A part counts as done only if the model would be told the same again.
+#[test]
+fn what_retry_sends_is_told_after_a_changed_glossary_or_template() {
+    let text = chapters(&FIVE);
+    let mut t = long([Good, Good, Good, Good, Fails(400)]);
+    t.send(2, &text);
+    t.settle();
+    t.sent();
+    t.app().apply_problem_outcome(&ctx(), ProblemOutcome::Later);
+    let told = |t: &Long| {
+        let app = &t.f.app;
+        let line = app.problem_model(&app.held[0], None).kept_line.unwrap();
+        (
+            line,
+            app.held_list_model(false).items[0].destination.clone(),
+        )
+    };
+    let kept = |parts: &str| format!("{parts} done and kept. Retry continues from there.");
+    let (line, destination) = told(&t);
+    assert_eq!(line, kept("4 of 5 parts are"));
+    assert!(
+        destination.starts_with("Retry sends the rest to https://")
+            && destination.ends_with(" (4 of 5 parts are done)"),
+        "{destination}"
+    );
+
+    let entry = GlossaryEntry {
+        source: "second".into(),
+        target: "zweite".into(),
+        languages: vec!["*".into()],
+        note: None,
+    };
+    let glossary = Glossary::from_entries(vec![entry]).unwrap();
+    t.app().install_glossary("glossary.toml".into(), glossary);
+    assert_eq!(told(&t).0, kept("3 of 5 parts are"));
+
+    let built_in = Arc::clone(&t.f.app.templates);
+    let kind = TemplateKind::Translate;
+    let source = format!("{}\nBe brief.", kind.built_in_source());
+    let edited = built_in.with_source(kind, &source, "x".as_ref());
+    t.app().templates = Arc::new(edited.unwrap());
+    let (line, destination) = told(&t);
+    assert_eq!(
+        line,
+        "The glossary or a template has changed, so Retry sends the whole text again."
+    );
+    assert!(
+        destination.starts_with("sends to https://"),
+        "{destination}"
+    );
+
+    // It is true.
+    t.app().templates = built_in;
+    assert_eq!(told(&t).0, kept("3 of 5 parts are"));
+    let item = t.app().held.remove(0);
+    t.app().show_item(item, None);
+    t.retry();
+    t.settle();
+    let mut texts = t.texts();
+    texts.dedup();
+    assert_eq!(texts, ["The second", "The fifth"]);
+}
+
+/// The last part had come, but its result was never handled.
+#[test]
+fn a_retry_that_sends_nothing_doesnt_ask() {
+    let text = chapters(&FIVE);
+    let mut t = long([]);
+    t.send(2, &text);
+    t.until_sent(5);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let (AppState::Translating { job, .. }, true) =
+            (&t.f.app.app_state, Instant::now() < deadline)
+        else {
+            panic!("{}", t.label());
+        };
+        if job.parts.progress().finished == 5 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    // A frame could handle the result first.
+    t.app().dispatch_cancel_job(&ctx());
+    assert_eq!(
+        t.problem(),
+        (ProblemCause::Stopped, Some("5 of 5 parts are".into()))
+    );
+    t.sent();
+    t.app().last_translation_at = None;
+    t.app().apply_problem_outcome(&ctx(), ProblemOutcome::Retry);
+    assert_eq!(t.label(), "translating");
+    // The result of the cancelled job may come first and is ignored.
+    while t.label() == "translating" {
+        t.settle();
+    }
+    assert_eq!(t.sent(), []);
+    assert!(t.writes() == [translated(&text)]);
+}
+
 #[test]
 fn cancel_keeps_the_finished_parts_within_reach() {
     let text = chapters(&FIVE);
@@ -358,11 +458,17 @@ fn cancel_keeps_the_finished_parts_within_reach() {
     t.send(2, &text);
     t.until_sent(3);
     t.press(egui::Key::Escape);
-    assert_eq!(t.problem(), (ProblemCause::Stopped, Some("2 of 5".into())));
+    assert_eq!(
+        t.problem(),
+        (ProblemCause::Stopped, Some("2 of 5 parts are".into()))
+    );
     // Esc again: later.
     t.press(egui::Key::Escape);
     assert_eq!(t.label(), "idle");
-    assert_eq!(t.f.app.held_button_label().as_deref(), Some("Stopped"));
+    assert_eq!(
+        t.f.app.held_button_label().as_deref(),
+        Some("Translation stopped")
+    );
 
     t.sent();
     let item = t.app().held.remove(0);
@@ -397,7 +503,10 @@ fn a_cancelled_retry_goes_back_with_the_parts_it_added() {
     let [item] = &t.f.app.held[..] else {
         panic!("one held problem");
     };
-    assert_eq!(item.job.finished_parts().as_deref(), Some("3 of 5"));
+    assert_eq!(
+        item.job.finished_parts().as_deref(),
+        Some("3 of 5 parts are")
+    );
 }
 
 /// From the tray menu, with the window hidden: nothing pops up.
@@ -448,7 +557,7 @@ fn the_notification_about_a_hidden_job_names_the_kept_parts() {
     t.app().dispatch_cancel_job(&ctx());
     assert_eq!(
         body(&t),
-        "Translate to Deutsch (formell) — 1 of 5 parts are kept in Held work"
+        "Translate to Deutsch (formell) — 1 of 5 parts is kept in Held work"
     );
 }
 
@@ -457,7 +566,7 @@ fn a_crash_keeps_the_finished_parts() {
     let mut t = long([Good, Good, Good, Panics]);
     t.send(2, &chapters(&FIVE));
     t.settle();
-    assert_eq!(t.problem().1.as_deref(), Some("3 of 5"));
+    assert_eq!(t.problem().1.as_deref(), Some("3 of 5 parts are"));
 }
 
 /// The selection may be gone by then, so a retry only copies.
@@ -489,7 +598,10 @@ fn a_long_replacement_that_is_cancelled_keeps_its_parts() {
     t.until_sent(2);
     t.app().on_hotkey(&ctx(), HotkeyAction::Prompt);
     t.press(egui::Key::Escape);
-    assert_eq!(t.problem(), (ProblemCause::Stopped, Some("1 of 5".into())));
+    assert_eq!(
+        t.problem(),
+        (ProblemCause::Stopped, Some("1 of 5 parts is".into()))
+    );
 }
 
 /// Nothing is paid for, and the text is still selected.
@@ -508,17 +620,23 @@ fn the_size_question_counts_the_requests() {
         AppState::ConfirmingSize { parts, .. } => *parts,
         _ => panic!("{}", t.label()),
     };
+    let preview = |t: &Long| match &t.f.app.app_state {
+        AppState::ConfirmingSize { preview, .. } => preview.clone(),
+        _ => panic!("{}", t.label()),
+    };
     let mut t = long([Good, Good, Fails(400)]);
     t.app().cfg.ui.confirm_size_threshold = 100;
     let text = chapters(&FIVE);
     t.f.desktop.lock().unwrap().external_copy(&text);
     t.f.pick(2);
     assert_eq!(parts(&t), Some((5, 5)));
+    assert!(preview(&t).starts_with("The first chapter"));
     t.confirm();
     t.settle();
     t.app().last_translation_at = None;
     t.app().apply_problem_outcome(&ctx(), ProblemOutcome::Retry);
     assert_eq!(parts(&t), Some((3, 5)));
+    assert!(preview(&t).starts_with("…The third chapter"));
 
     t.f.desktop.lock().unwrap().external_copy(&PRICE.repeat(4));
     t.app().app_state = AppState::Idle;
@@ -573,7 +691,7 @@ fn a_wait_is_counted_down_and_can_be_cancelled() {
     assert!((500..=600).contains(&seconds), "{seconds}");
     assert_eq!(t.progress_in(601).step, Step::Working);
     t.press(egui::Key::Escape);
-    assert_eq!(t.problem().1.as_deref(), Some("1 of 5"));
+    assert_eq!(t.problem().1.as_deref(), Some("1 of 5 parts is"));
 }
 
 /// Nobody knows how long the result of an own instruction or template gets.

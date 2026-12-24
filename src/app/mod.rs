@@ -303,6 +303,9 @@ pub struct ClipApp {
     /// glossary changes. In memory only.
     quiet_terms: crate::translator::QuietTerms,
 
+    /// Kept until the glossary changes; `held::Counted` knows the rest.
+    counted: std::cell::RefCell<Vec<held::Counted>>,
+
     /// Set to true at startup iff `Glossary::load` returned an error
     /// (file existed but was malformed). Cleared by `reload_glossary`
     /// when a SIGHUP-triggered reload succeeds with at least one entry.
@@ -610,6 +613,7 @@ impl ClipApp {
             glossary,
             glossary_path,
             quiet_terms: Default::default(),
+            counted: Default::default(),
             glossary_malformed: std::sync::atomic::AtomicBool::new(false),
             runtime,
             hotkey_rx,

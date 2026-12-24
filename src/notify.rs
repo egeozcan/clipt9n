@@ -59,7 +59,7 @@ pub(crate) fn failure_body(action_label: &str, category: &str) -> String {
 /// Body for a result that looks damaged. What looks damaged is part of the
 /// user's text, so only the window shows it.
 pub(crate) fn check_body(action_label: &str) -> String {
-    format!("{action_label} — check it before you use it")
+    format!("{action_label} — check it in Held work before you use it")
 }
 
 /// Tell the user a hidden job's result or failure is waiting as held work
@@ -483,7 +483,7 @@ mod tests {
                 Replacement::Flagged { action: action() },
                 Some((
                     "Result not pasted",
-                    "Fix grammar — check it before you use it",
+                    "Fix grammar — check it in Held work before you use it",
                 )),
             ),
         ];

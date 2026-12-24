@@ -167,6 +167,7 @@ fn held_items() -> Vec<HeldItemView> {
         snippet: "Guten Morgen. Bitte sende mir die Rechnung, sobald sie fertig ist.".into(),
         is_problem: problem,
         check: status == "Check result",
+        stopped: false,
         can_retry: problem,
         can_open_settings: settings,
         destination: "sends to https://llm-gateway.platform.internal.example.com:8443".into(),

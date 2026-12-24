@@ -251,6 +251,7 @@ fn the_held_list_shows_a_damaged_result_instead_of_copying_it() {
         snippet: "Good morning.".into(),
         is_problem: false,
         check,
+        stopped: false,
         can_retry: false,
         can_open_settings: false,
         destination: String::new(),
@@ -287,8 +288,14 @@ fn copy_is_within_reach_in_a_small_window() {
 #[test]
 fn a_problem_tells_what_is_kept_next_to_retry() {
     let kept = "6 of 12 parts are done and kept. Retry continues from there.";
+    let changed = "The glossary or a template has changed, so Retry sends the whole text again \
+                   and copies the result.";
     for width in WIDTHS {
-        for (stopped, title) in [(false, "Request failed"), (true, "Stopped")] {
+        for (stopped, title, kept) in [
+            (false, "Request failed", kept),
+            (true, "Stopped", kept),
+            (false, "Request failed", changed),
+        ] {
             let model = ProblemModel {
                 action_label: "Translate to English".into(),
                 snippet: "Guten Morgen. ".repeat(8),

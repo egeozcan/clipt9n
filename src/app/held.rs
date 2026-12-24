@@ -14,11 +14,12 @@ use egui::ViewportCommand;
 
 use crate::actions::{Actions, Intent, Prepared};
 use crate::checks::{Finding, Issue};
-use crate::config::Config;
+use crate::config::{Config, GlossaryConfig};
 use crate::desktop_io::ClipboardPrint;
 use crate::error::TranslateError;
+use crate::llm::templates::Templates;
 use crate::platform::Platform;
-use crate::translator::{Action, JobParts};
+use crate::translator::{Action, JobParts, PartCount};
 use crate::ui::held::{
     HeldItemView, HeldListModel, HeldListOutcome, ProblemModel, ProblemOutcome, ProblemPrimary,
     QuitModel, QuitOutcome,
@@ -128,11 +129,11 @@ impl Job {
         }
     }
 
-    /// "6 of 12": what is finished of a text with several parts, if
-    /// anything is.
+    /// "6 of 12 parts are": what is finished of a text with several parts,
+    /// if anything is.
     pub(super) fn finished_parts(&self) -> Option<String> {
         let progress = self.parts.progress();
-        (progress.finished > 0).then(|| format!("{} of {}", progress.finished, progress.parts))
+        (progress.finished > 0).then(|| parts_are(progress.finished, progress.parts))
     }
 
     /// Send over `cfg`'s connection from now on.
@@ -141,6 +142,25 @@ impl Job {
         self.connection = cfg.connection_id();
         self.cfg = cfg;
     }
+}
+
+fn parts_are(some: usize, parts: usize) -> String {
+    format!(
+        "{some} of {parts} parts {}",
+        if some == 1 { "is" } else { "are" }
+    )
+}
+
+/// How much of a held text would be sent, and what that depends on besides
+/// the glossary. The views ask in every frame, and a long text takes a
+/// while to count.
+#[derive(Debug)]
+pub(super) struct Counted {
+    item: u64,
+    finished: usize,
+    settings: GlossaryConfig,
+    templates: Arc<Templates>,
+    count: Option<PartCount>,
 }
 
 /// Why a request failed, reduced to what the user can do about it.
@@ -296,6 +316,11 @@ impl HeldWork {
             HeldKind::Problem { cause, .. } => cause.status(),
             HeldKind::Original => "Original text",
         }
+    }
+
+    fn is_stopped(&self) -> bool {
+        let stopped = |cause: &ProblemCause| *cause == ProblemCause::Stopped;
+        matches!(&self.kind, HeldKind::Problem { cause, .. } if stopped(cause))
     }
 
     /// A result that looks damaged.
@@ -512,6 +537,60 @@ impl super::ClipApp {
             .config_for_retry(&job.action_id, &job.action_label, &job.cfg, &self.cfg)
     }
 
+    /// "6 of 12 parts are": those of a held job that don't have to be sent
+    /// again; `None` if everything is sent. A part counts as long as the
+    /// model would be told the same about it, so with a changed glossary or
+    /// template it can be less than what was finished.
+    fn parts_kept(&self, item: u64, job: &Job, cfg: &Config) -> Option<String> {
+        let finished = job.parts.progress().finished;
+        if finished == 0 {
+            return None;
+        }
+        let mut counted = self.counted.borrow_mut();
+        let known = counted.iter().find(|known| {
+            (known.item, known.finished) == (item, finished)
+                && known.settings == cfg.glossary
+                && Arc::ptr_eq(&known.templates, &self.templates)
+        });
+        let count = match known {
+            Some(known) => known.count,
+            None => {
+                let is_held = |id: u64| self.held.iter().any(|held| held.id == id);
+                counted.retain(|old| old.item != item && is_held(old.item));
+                let count = self.parts_to_send(job, cfg);
+                counted.push(Counted {
+                    item,
+                    finished,
+                    settings: cfg.glossary.clone(),
+                    templates: Arc::clone(&self.templates),
+                    count,
+                });
+                count
+            }
+        };
+        count
+            .filter(|count| count.missing < count.parts)
+            .map(|count| parts_are(count.parts - count.missing, count.parts))
+    }
+
+    /// What Retry does with the parts that are finished, if any are.
+    fn kept_line(&self, item: u64, job: &Job) -> Option<String> {
+        job.finished_parts()?;
+        // Another application may have the focus by then.
+        let then = if job.replaces {
+            " and copies the result"
+        } else {
+            ""
+        };
+        Some(match self.parts_kept(item, job, &job.cfg) {
+            Some(kept) => format!("{kept} done and kept. Retry continues from there{then}."),
+            None => format!(
+                "The glossary or a template has changed, so Retry sends the whole text \
+                 again{then}."
+            ),
+        })
+    }
+
     fn next_held_id(&mut self) -> u64 {
         self.next_held_id += 1;
         self.next_held_id
@@ -545,7 +624,12 @@ impl super::ClipApp {
 
     /// Label for the picker's held-work control, if anything is held.
     pub(super) fn held_button_label(&self) -> Option<String> {
-        crate::ui::held::held_button_label(self.held.len(), self.held.first().map(HeldWork::status))
+        // On its own it could mean the app.
+        let status = |item: &HeldWork| match item.is_stopped() {
+            true => "Translation stopped",
+            false => item.status(),
+        };
+        crate::ui::held::held_button_label(self.held.len(), self.held.first().map(status))
     }
 
     /// A rejected key is waiting somewhere (held or on screen): the tray
@@ -867,10 +951,21 @@ impl super::ClipApp {
                             (true, cause.needs_settings(), item.job.source_text.as_str())
                         }
                     };
-                    let kept = item.job.finished_parts();
-                    let sends = kept.map_or("sends to".into(), |parts| {
-                        format!("{parts} parts are done, sends the rest to")
-                    });
+                    let destination = match self.retry_config(&item.job) {
+                        Ok(cfg) => {
+                            let kept = is_problem
+                                .then(|| self.parts_kept(item.id, &item.job, &cfg))
+                                .flatten();
+                            let origin = origin_of(&cfg);
+                            match kept {
+                                Some(kept) => {
+                                    format!("Retry sends the rest to {origin} ({kept} done)")
+                                }
+                                None => format!("sends to {origin}"),
+                            }
+                        }
+                        Err(_) => "can't be sent right now".into(),
+                    };
                     HeldItemView {
                         id: item.id,
                         status: item.status().to_string(),
@@ -878,12 +973,10 @@ impl super::ClipApp {
                         snippet: snippet(text),
                         is_problem,
                         check: item.is_damaged(),
+                        stopped: item.is_stopped(),
                         can_retry: item.can_retry(),
                         can_open_settings,
-                        destination: match self.retry_config(&item.job) {
-                            Ok(cfg) => format!("{sends} {}", origin_of(&cfg)),
-                            Err(_) => "can't be sent right now".into(),
-                        },
+                        destination,
                     }
                 })
                 .collect(),
@@ -1082,9 +1175,9 @@ impl super::ClipApp {
         };
         // The full routing identity, not just the origin: two tenants on
         // one gateway share it (`retry_origin_change`, which Retry uses).
+        let mut now_job = item.job.clone();
         let (retry_line, origin_change) = match self.retry_config(&item.job) {
             Ok(cfg) => {
-                let mut now_job = item.job.clone();
                 now_job.route_over(cfg);
                 let change =
                     super::prompt::retry_origin_change(&now_job, Some(item)).map(|(was, now)| {
@@ -1106,15 +1199,7 @@ impl super::ClipApp {
             can_retry: item.can_retry(),
             retry_line,
             origin_change,
-            kept_line: item.job.finished_parts().map(|parts| {
-                // Another application may have the focus by then.
-                let then = if item.job.replaces {
-                    " and copies the result"
-                } else {
-                    ""
-                };
-                format!("{parts} parts are done and kept. Retry continues from there{then}.")
-            }),
+            kept_line: self.kept_line(item.id, &now_job),
             stopped: *cause == ProblemCause::Stopped,
             status,
             item_id: item.id,

@@ -621,6 +621,7 @@ fn render_transient_windows() {
             snippet: snippet.into(),
             is_problem: problem,
             check: status == "Check result",
+            stopped: false,
             can_retry: problem,
             can_open_settings: problem && status == "Key rejected",
             destination: "sends to api.anthropic.com".into(),

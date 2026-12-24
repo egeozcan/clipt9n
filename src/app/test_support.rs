@@ -465,6 +465,7 @@ pub(super) fn test_app(glossary_path: PathBuf) -> super::ClipApp {
         glossary: Arc::new(RwLock::new(crate::glossary::Glossary::empty())),
         glossary_path,
         quiet_terms: Default::default(),
+        counted: Default::default(),
         glossary_malformed: std::sync::atomic::AtomicBool::new(true),
         runtime,
         hotkey_rx,

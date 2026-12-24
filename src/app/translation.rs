@@ -20,7 +20,7 @@ use crate::error::TranslateError;
 use crate::history::store::NewEntry;
 use crate::llm::LlmProvider;
 use crate::notify::Replacement;
-use crate::translator::{Action, Translated, Translator};
+use crate::translator::{Action, PartCount, Translated, Translator};
 use crate::ui::result::{CLIPBOARD_CHANGED, COPY_FAILED};
 
 /// Outcome from a translation worker. Sent from the tokio runtime to the
@@ -121,7 +121,13 @@ impl super::ClipApp {
         // stated before anything is resent.
         let origin_changed =
             super::prompt::retry_origin_change(&job, retry_of.as_deref()).is_some();
-        if pure::requires_size_confirm(&job.source_text, &self.cfg) || origin_changed {
+        let asks = pure::requires_size_confirm(&job.source_text, &self.cfg) || origin_changed;
+        // Cancelled when its last part had just come: nothing goes anywhere.
+        let is_done = job.finished_parts().is_some()
+            && self
+                .parts_to_send(&job, &job.cfg)
+                .is_some_and(|count| count.missing == 0);
+        if asks && !is_done {
             self.confirm_size(job, custom_draft, retry_of);
             return;
         }
@@ -141,9 +147,14 @@ impl super::ClipApp {
         custom_draft: Option<crate::ui::custom_prompt::CustomPromptModel>,
         retry_of: Option<Box<HeldWork>>,
     ) {
-        let preview = crate::ui::size_confirm::format_preview(&job.source_text);
+        let count = self.parts_to_send(&job, &job.cfg);
+        let from = count.map_or(0, |count| count.from);
+        let mut preview = crate::ui::size_confirm::format_preview(&job.source_text[from..]);
+        if from > 0 {
+            preview.insert(0, '…');
+        }
         let char_count = job.source_text.chars().count();
-        let parts = self.parts_to_send(&job);
+        let parts = count.map(|count| (count.missing, count.parts));
         // A new confirmation: its preview starts scrolled to the top.
         self.size_confirm_seq = self.size_confirm_seq.wrapping_add(1);
         self.app_state = super::AppState::ConfirmingSize {
@@ -156,16 +167,16 @@ impl super::ClipApp {
         };
     }
 
-    /// How many parts of `job` will be sent, and how many it has, if it is
-    /// cut into several.
-    fn parts_to_send(&self, job: &Job) -> Option<(usize, usize)> {
+    /// What of `job` will be sent with `cfg`, if it is cut into several
+    /// parts.
+    pub(super) fn parts_to_send(&self, job: &Job, cfg: &Config) -> Option<PartCount> {
         // They are only counted, so the provider doesn't matter.
         let provider = self.provider.as_ref()?;
         let glossary = crate::glossary::Glossary::read_shared(&self.glossary);
-        let count = Translator::new(&job.cfg, provider.as_ref(), &self.templates, &glossary)
+        let count = Translator::new(cfg, provider.as_ref(), &self.templates, &glossary)
             .count_parts(&job.action, &job.source_text, &job.parts);
         // The request will say what is wrong.
-        count.ok().filter(|(_, parts)| *parts > 1)
+        count.ok().filter(|count| count.parts > 1)
     }
 
     pub(super) fn start_translation(
@@ -631,7 +642,7 @@ pub(super) fn notification_body(item: &HeldWork, banner: Option<&str>) -> String
         }
         HeldKind::Problem { cause, .. } => {
             let kept = item.job.finished_parts();
-            let kept = kept.map(|parts| format!("{parts} parts are kept in Held work"));
+            let kept = kept.map(|parts| format!("{parts} kept in Held work"));
             match (cause, kept) {
                 (ProblemCause::Stopped, Some(kept)) => format!("{label} — {kept}"),
                 (cause, kept) => {

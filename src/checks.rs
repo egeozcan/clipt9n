@@ -316,6 +316,8 @@ pub(crate) fn first_words(text: &str) -> String {
     {
         start.truncate(space);
     }
+    // "Nr.…" looks like four dots.
+    start.truncate(start.trim_end_matches(['.', '…']).len());
     start.push('…');
     start
 }

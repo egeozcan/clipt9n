@@ -719,6 +719,11 @@ fn near_is_the_start_of_a_paragraph() {
     assert_eq!(first_words("Short  one\nhere"), "Short one here");
     let exact = "a".repeat(40);
     assert_eq!(first_words(&exact), exact);
+    let number = "Vielen Dank für Ihre neue Bestellung Nr. 12345";
+    assert_eq!(
+        first_words(number),
+        "Vielen Dank für Ihre neue Bestellung Nr…"
+    );
     assert_eq!(
         first_words(&"漢".repeat(41)),
         format!("{}…", "漢".repeat(40))

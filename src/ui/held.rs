@@ -42,6 +42,8 @@ pub struct HeldItemView {
     /// A result that looks damaged: Review shows what, so that is where it
     /// is copied from.
     pub check: bool,
+    /// Cancelled by the user: nothing went wrong.
+    pub stopped: bool,
     /// Retry is offered (problems from the picker path, never inline).
     pub can_retry: bool,
     /// Open Settings is offered (key / endpoint problems).
@@ -169,6 +171,7 @@ fn draw_item(ui: &mut egui::Ui, item: &HeldItemView, outcome: &mut Option<HeldLi
                 widgets::pill(
                     ui,
                     match (item.is_problem, item.check) {
+                        (true, _) if item.stopped => Tone::Neutral,
                         (true, _) => Tone::Bad,
                         (false, true) => Tone::Warn,
                         (false, false) => Tone::Good,
@@ -687,6 +690,7 @@ mod tests {
                 snippet: "Hallo".into(),
                 is_problem: true,
                 check: false,
+                stopped: false,
                 can_retry: true,
                 can_open_settings: true,
                 destination: "sends to https://api.openai.com".into(),
@@ -780,6 +784,7 @@ mod tests {
                 snippet: "Lorem ipsum dolor sit amet, consectetur adipiscing elit".into(),
                 is_problem: true,
                 check: false,
+                stopped: false,
                 can_retry: true,
                 can_open_settings: true,
                 destination: "sends to https://api.openai.com".into(),

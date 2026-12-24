@@ -58,6 +58,15 @@ struct DonePart {
     result: Translated,
 }
 
+/// How much of a text would be sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PartCount {
+    pub missing: usize,
+    pub parts: usize,
+    /// Where the first missing part begins, in bytes.
+    pub from: usize,
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Progress {
     /// The part in work, from 1.

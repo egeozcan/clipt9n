@@ -48,8 +48,8 @@ attempt is **never copied or pasted automatically**. Copy stays one keystroke aw
 | Path | Behaviour |
 |---|---|
 | Window visible | The existing Review window opens with a warning banner. Enter copies, Esc keeps it for later. |
-| Window hidden | Held, listed as `Check result` instead of `Result ready`. Notification `Check the result` / `Translate to Deutsch — check it before you use it`. |
-| Inline replacement | Nothing written, neither to the selection nor to the clipboard. Held. Notification `Result not pasted` / `Translate to Deutsch — check it before you use it`. |
+| Window hidden | Held, listed as `Check result` instead of `Result ready`. Notification `Check the result` / `Translate to Deutsch — check it in Held work before you use it`. |
+| Inline replacement | Nothing written, neither to the selection nor to the clipboard. Held. Notification `Result not pasted` / `Translate to Deutsch — check it in Held work before you use it`. |
 | CLI | Written as today, then one stderr line `warning: check the result before you use it (2 possible problems)`, left out if nobody reads it any more. Exit code 0. If a long text fails, one line says how many parts were done in vain: nothing is kept there. |
 
 Why not copy or paste, then warn: people paste blind as soon as the window closes, and inline replacement overwrites the only
@@ -99,14 +99,18 @@ not checked again until the glossary changes or the app quits. The terms still g
 ### 2.3 A job that fails
 
 Service failures (network, silence, 5xx, 429, 4xx) end the job in the existing Problem view. If parts are done, one line is
-added above the retry line: `6 of 12 parts are done and kept. Retry continues from there.`, and in Held work `6 of 12 parts are
-done, sends the rest to api.openai.com`. Finished parts live in memory with the held item, exactly as long as it. An inline job with finished parts is held the same way as `KeyMissing` is today
+added above the retry line: `6 of 12 parts are done and kept. Retry continues from there.`, and in Held work `Retry sends the rest to
+https://api.openai.com (6 of 12 parts are done)`. Retry goes by the prompt of each part, and so do these numbers: a part that a changed
+glossary or template would now ask for differently doesn't count. If none is left, the line says `The glossary or a template has
+changed, so Retry sends the whole text again.` Finished parts live in memory with the held item, exactly as long as it. An inline job with finished parts is held the same way as `KeyMissing` is today
 (`repair_only: false`); its Retry copies the result and never pastes. Its notification, like that of every hidden job, adds
 `6 of 12 parts are kept in Held work.`
 
 **Cancel** with finished parts opens the same view, titled `Stopped`: the parts are paid for, and only the user knows whether
 they are still wanted. Retry goes on, Esc again keeps it for later, Discard drops it. Cancelled from the tray menu while the
-window is hidden, it is held with a notification instead. Without finished parts Cancel leaves nothing behind, as today.
+window is hidden, it is held with a notification instead. Without finished parts Cancel leaves nothing behind, as today. In the
+picker the button reads `Translation stopped`, since `Stopped` alone could mean the app; in Held work the word isn't red. If
+all parts were there already, Retry asks nothing, because it sends nothing.
 
 **Quit** while a job runs used to show its progress and nothing else. Now it asks: `Quit and stop Translate to Deutsch? It isn't
 finished yet.`, with held work `Quit, stop Translate to Deutsch and discard 2 held results or failed requests?` The job goes on
@@ -124,7 +128,8 @@ failure: `The connection to api.openai.com broke off`. Notification: `the connec
 ### 2.4 Size confirmation, Settings, Templates
 
 - One confirmation covers the whole job, including second attempts. When there will be several parts the banner says so:
-  `Large clipboard — 40,000 characters in 12 parts`; on a retry `Large clipboard — 40,000 characters, 6 of 12 parts left`.
+  `Large clipboard — 40,000 characters in 12 parts`; on a retry `Large clipboard — 40,000 characters, 6 of 12 parts left`, and
+  the preview begins at the first of them.
   The sentence with the destination counts the requests: `Translate to Deutsch sends this text to api.openai.com in at least 12
   requests.`, on a retry `… sends the rest of this text to api.openai.com in at least 6 requests.` "At least", because of second
   attempts. When inline replacement asks, and what it says then, is native-selection's (`SizeConfirmModel.replaces`); unchanged
@@ -758,7 +763,9 @@ language are not stored, so a retry tries them again.
   replace.
 - `ProblemCause::Stopped`. `ConfirmingQuit` gains `running: Option<Box<AppState>>`, the state of the job behind the question;
   `resume_job` puts it back.
-- `Translator::count_parts(action, text, &JobParts) -> (missing, parts)` for the size question, asked once when it opens.
+- `Translator::count_parts(action, text, &JobParts) -> PartCount { missing, parts, from }` for the size question, asked once when
+  it opens, and for the Problem view and Held work, which keep the answer until the glossary, a template or the parts change
+  (`ClipApp.counted`).
 - **Quiet terms.** `ClipApp.quiet_terms: QuietTerms` (`HashSet<(String, String)>`; a term in it is quiet with every translation,
   else a second entry for it would bring the same warning again), filled when Copy is used on a result whose findings are all
   `Term`, cleared where the shared glossary is replaced. Never written to disk.
