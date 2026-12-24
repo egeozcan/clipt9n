@@ -270,7 +270,7 @@ fn other_transient_views_never_overlap() {
             action_label: "Translate to English".into(),
             destination: "api.anthropic.com".into(),
             review: true,
-            selection: true,
+            source: ui::prompt::SourceKind::Selection,
             replace,
             large: true,
             origin_change,
@@ -304,6 +304,62 @@ fn other_transient_views_never_overlap() {
     };
     check_view("picker", 480.0, move |ui| {
         let _ = ui::prompt::draw_with_held(ui, &cfg, &model, Some("Held (2)"), None, &mut None);
+    });
+}
+
+#[test]
+fn screen_text_views_never_overlap() {
+    use clipt9n::screen_text::{Install, ScreenProblem, ScreenTextError, System};
+    let cfg = Config::default();
+    let text = "Der Aufzug ist heute außer Betrieb. Bitte die Treppe benutzen.\n".repeat(12);
+    let picker = ui::prompt::PromptModel {
+        clipboard_text: text,
+        source_kind: ui::prompt::SourceKind::Screen,
+        source_note: Some("Some words were hard to read. Check them before you send.".into()),
+        ..Default::default()
+    };
+    let empty = ui::prompt::PromptModel {
+        clipboard_offer: true,
+        notice: Some("No text selected".into()),
+        ..Default::default()
+    };
+    // The longest message, and the one with the most buttons.
+    let problems = [
+        (
+            ScreenTextError::NoCaptureTool(Install {
+                what: "grim and slurp".into(),
+                command: Some("sudo apt install grim slurp".into()),
+            }),
+            System::Linux,
+        ),
+        (ScreenTextError::NoAccess, System::MacOs),
+        (ScreenTextError::NoLanguages, System::Windows),
+    ];
+    let problems = problems.map(|(error, system)| ui::prompt::PromptModel {
+        screen_problem: ScreenProblem::new(&error, system, true),
+        notice: Some("Command copied.".into()),
+        ..Default::default()
+    });
+    for model in [picker, empty].into_iter().chain(problems) {
+        // Down to the smallest window the picker lays out.
+        for height in [560.0, 480.0, 300.0, 170.0] {
+            let (cfg, model) = (cfg.clone(), model.clone());
+            check_view("screen text", height, move |ui| {
+                let held = Some("Held (2)");
+                let _ = ui::prompt::draw_with_held(ui, &cfg, &model, held, None, &mut None);
+            });
+        }
+    }
+    let mut model = ui::screen_text::SourceEditModel {
+        text: "Der Aufzug ist heute außer Betrieb.\n".repeat(40),
+        focus: true,
+        ..Default::default()
+    };
+    check_view("edit text", ui::custom_prompt::SIZE.y, move |ui| {
+        let _ = ui::screen_text::draw_editor(ui, &mut model);
+    });
+    check_view("reading", 176.0, move |ui| {
+        let _ = ui::screen_text::draw_reading(ui, Duration::from_secs(3), true);
     });
 }
 
@@ -400,43 +456,6 @@ fn editor_windows_controls_never_overlap() {
         };
         check_editor(
             &format!("settings {tab:?}"),
-            ui::settings::SETTINGS_INNER_SIZE,
-            &move |ui| {
-                let mut m = m.clone();
-                let _ = ui::settings::draw(ui, &mut m);
-            },
-        );
-    }
-    // The Actions page with each kind of row open.
-    let toml = "[[action]]\nid = \"slot_3\"\n\
-                [[action]]\nid = \"custom\"\n\
-                [[action]]\nid = \"a\"\nname = \"Kundenmail\"\ndoes = \"translate\"\n\
-                language = \"German\"\nprovider = \"openai\"\n\
-                [[action]]\nid = \"b\"\nname = \"Bullet points\"\ndoes = \"instruction\"\n\
-                instruction = \"Summarize the text.\"\noutput = \"review\"\n\
-                [[action]]\nid = \"c\"\ndoes = \"sing\"\n\
-                [[connection]]\ntype = \"openai\"\n";
-    let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join(clipt9n::actions::FILE), toml).unwrap();
-    let main = ui::settings::SettingsModel::default().cfg;
-    let list = clipt9n::actions::Actions::load(dir.path(), &main).actions;
-    let openai = list.connection("openai").unwrap();
-    let failed = clipt9n::config::ConnectionId::new(openai, &openai.api_key.source);
-    // The last round is the connection, with what is said about its key.
-    for row in 0..6 {
-        let mut m = ui::settings::SettingsModel {
-            tab: SettingsTab::Actions,
-            ..Default::default()
-        };
-        let loaded = clipt9n::actions::Actions::load(dir.path(), &m.cfg);
-        m.actions = ui::settings::ActionsForm::new(loaded);
-        m.actions.open_row(row);
-        if row == 5 {
-            let banner = "There is no API key for api.openai.com yet.".to_string();
-            assert!(m.actions.repair(&failed, banner, true));
-        }
-        check_editor(
-            &format!("settings Actions, row {row}"),
             ui::settings::SETTINGS_INNER_SIZE,
             &move |ui| {
                 let mut m = m.clone();

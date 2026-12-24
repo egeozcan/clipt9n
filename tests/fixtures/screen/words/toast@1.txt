@@ -1,0 +1,11 @@
+look Normal en de tr ja
+line
+G 218 131.5 273 144 Message
+G 278.5 131 322.5 141 deleted
+unread 4
+look Local en de tr ja
+line
+G 218 131 273 144 Message
+G 278 130.5 323 141.5 deleted
+G 350.5 131 382.5 141 Undo
+unread 0

@@ -1,0 +1,660 @@
+=== agenda
+9 March	Board meeting in the harbour office	Tove
+	Visit from the insurance company	Marit
+10 March	Inspection of the northern pier	Ivar
+	Lunch with the new captain	Tove
+=== ar
+تم إرسال طلبك. يستغرق التسليم من ثلاثة إلى خمسة أيام. إذا لم يصل الطرد في الوقت المحدد فاكتب إلينا.
+=== badges
+Inbox
+12
+Waiting for reply
+7
+Drafts
+3
+Overdue invoices
+48
+Spam
+156
+=== board
+Waiting
+Order new door signs
+Office
+Call the roofer about the leak
+Urgent
+Working on it
+Translate the visitor guide
+Text
+Repaint the bicycle stand
+Outside
+Finished
+Replace batteries in smoke alarms
+Safety
+=== chat
+Mara Lindqvist 09:41
+Hey, did you get the contract from the agency? They said they sent it yesterday evening.
+Yes, it arrived this morning. I still have to check paragraph four, because the dates look wrong.
+09:43 ✓✓
+Mara Lindqvist 09:44
+Good catch!
+Can we call them at two?
+Sure 👍
+09:45 ✓✓
+=== chat_2
+Mara Lindqvist 09:41
+Hey, did you get the contract from the agency? They said they sent it yesterday evening.
+Yes, it arrived this morning. I still have to check paragraph four, because the dates look wrong.
+09:43 ✓✓
+Mara Lindqvist 09:44
+Good catch!
+Can we call them at two?
+Sure 👍
+09:45 ✓✓
+=== chat_3
+Mara Lindqvist 09:41
+Hey, did you get the contract from the agency? They said they sent it yesterday evening.
+Yes, it arrived this morning. I still have to check paragraph four, because the dates look wrong.
+09:43 ✓✓
+Mara Lindqvist 09:44
+Good catch!
+Can we call them at two?
+Sure 👍
+09:45 ✓✓
+=== chat_4
+Mara Lindqvist 09:41
+Hey, did you get the contract from the agency? They said they sent it yesterday evening.
+Yes, it arrived this morning. I still have to check paragraph four, because the dates look wrong.
+09:43 ✓✓
+Mara Lindqvist 09:44
+Good catch!
+Can we call them at two?
+Sure 👍
+09:45 ✓✓
+=== chat_5
+Selin
+Toplantı saat kaçta başlıyor? Takvimde göremedim.
+10:02
+Selin
+Toplantı saat kaçta başlıyor?
+Üçte başlıyor ama yarım saat erken gelirsen projeksiyonu kurarız.
+10:04
+Selin
+Sen
+yarım saat erken gelirsen projeksiyonu kurarız
+Olur, gelirim. Kablo sende mi?
+10:05
+Evet, çantamda.
+10:05
+=== chat_6
+Hast du den Schlüssel für den Fahrradkeller gefunden?
+Hast du den Schlüssel für den Fahrradkeller gefunden?
+Ja, er lag unter der Zeitung im Flur. Ich hänge ihn wieder ans Brett.
+Super, danke dir!
+Gerne
+Kannst du morgen auch die Mülltonnen rausstellen? Ich bin erst spät zurück.
+Kannst du morgen auch die Mülltonnen rausstellen?
+Mache ich.
+=== chat_7
+Priya Nair10:12
+The build on the staging server failed again this morning. Can somebody look at the log before the meeting?
+Tom Becker10:14
+I will do it. It looks like the certificate expired last night.
+Priya Nair10:15
+Thanks! Please write down what you changed.
+Tom Becker10:31
+Done, everything is green now.
+=== code
+ 41 // Wait until the queue is empty before closing the file,
+ 42 // otherwise the last entries would be lost.
+ 43 async function flushAndClose(queue, file) {
+ 44 while (queue.length > 0) {
+ 45 await sleep(50);
+ 46 }
+ 47 if (!file.closed) file.close("done");
+ 48 }
+=== cols
+City council approves new tram line after long debate
+By Jonas Weber · 24 December · 4 min read
+The council voted on Tuesday to build the tram line that residents have been asking for since the bus service was cut three years ago. Work is due to start in spring.
+Opponents had argued that the project was too expensive and that the money should go to schools instead. A last-minute amendment was rejected.
+The mayor called the decision a turning point. Shop owners along the route are worried about two years of building sites in front of their doors.
+Compensation is planned, but the details will only be settled after the summer break, a spokeswoman said.
+=== columns1
+Morning at the pier
+The harbour office opens at seven, but the ferry crew arrives long before that. They check the ropes, count the life jackets and write the weather into a small green book. Nobody has asked for the book in years, yet every page is filled in, because the captain believes that habits keep a ship afloat.
+On Fridays the café next to the pier sells the bread that was left over during the week. It is cut into thick slices, toasted twice and served with onion jam. Tourists think it is a local recipe, and the owner has stopped correcting them since the regional newspaper printed a whole column about it.
+A second route was added in spring. It is shorter by eleven minutes and passes the old lighthouse, which has been empty since 1987. The keeper moved to the mainland with two goats and a piano, and the piano is still played at weddings in the village hall.
+=== columns2
+Morning at the pier
+The harbour office opens at seven, but the ferry crew arrives long before that. They check the ropes, count the life jackets and write the weather into a small green book. Nobody has asked for the book in years, yet every page is filled in, because the captain believes that habits keep a ship afloat.
+On Fridays the café next to the pier sells the bread that was left over during the week. It is cut into thick slices, toasted twice and served with onion jam. Tourists think it is a local recipe, and the owner has stopped correcting them since the regional newspaper printed a whole column about it.
+A second route was added in spring. It is shorter by eleven minutes and passes the old lighthouse, which has been empty since 1987. The keeper moved to the mainland with two goats and a piano, and the piano is still played at weddings in the village hall.
+=== columns3
+Morning at the pier
+The harbour office opens at seven, but the ferry crew arrives long before that. They check the ropes, count the life jackets and write the weather into a small green book. Nobody has asked for the book in years, yet every page is filled in, because the captain believes that habits keep a ship afloat.
+Bread and jam
+On Fridays the café next to the pier sells the bread that was left over during the week. It is cut into thick slices, toasted twice and served with onion jam. Tourists think it is a local recipe, and the owner has stopped correcting them since the regional newspaper printed a whole column about it.
+=== columns4
+Jars, glue and a gutter
+Moss grows on the north wall of the brewery, and every October a retired chemist scrapes some of it into a jar. She has forty jars by now. The colours range from pale lemon to something close to black, and she labels each with the date, the temperature and the song that was on the radio.
+Her neighbour repairs accordions. He works at night because the glue sets better when the street is cold, and he keeps a list of every tune that has come back wrong. Some instruments, he claims, remember their former owners and refuse to play anything written after 1960.
+Between the two houses runs a gutter that belongs to nobody. The town has written eleven letters about it. In winter it freezes into a long grey tongue, and the children slide along it to school with their bags held out to both sides for balance.
+=== columns5
+Die Wasserversorgung der Oberstadt wird in der kommenden Woche an drei Abenden unterbrochen. Betroffen sind sämtliche Haushalte zwischen Mühlenstraße und Bahnhofsvorplatz. Die Stadtwerke empfehlen, rechtzeitig einige Behälter mit Trinkwasser bereitzustellen und Waschmaschinen während der Arbeiten auszuschalten.
+Nach Abschluss der Instandsetzungsarbeiten kann das Leitungswasser kurzzeitig trüb erscheinen. Das ist gesundheitlich unbedenklich und verschwindet, wenn man das Wasser einige Minuten laufen lässt. Rückfragen beantwortet die Störungsstelle unter der Durchwahl 417 täglich zwischen 6:30 und 21:15 Uhr.
+=== compare
+Feature	Free plan	Team plan
+Storage	Five gigabytes for each user, shared with your mail	One terabyte for each user, with version history for a year
+Support	Answers from the community forum only	Phone and chat on weekdays from eight to six
+Sharing	Up to three people for each document	Unlimited, with a password and an end date for links
+=== darkdlg
+Neues Update verfügbar
+Die Aktualisierung behebt mehrere Fehler und schließt eine Sicherheitslücke. Während der Installation wird das Gerät neu gestartet.
+Später erinnernJetzt installieren
+=== darkmail
+Travel desk
+Your booking is confirmed
+Ines Duarte
+Notes from the workshop
+Garage Holm
+Your car is ready
+Your booking is confirmed
+The train to Lisbon leaves at seven in the evening from platform nine. Please be there twenty minutes earlier with a valid passport.
+Show ticket
+=== darkset
+Account
+Appearance
+Shortcuts
+Downloads
+Languages
+Appearance
+Theme
+Follow system
+Text size
+Medium
+Show line numbers in every editor window
+Off
+Accent colour
+Blue
+=== dash
+Orders today
+148
+12 more than yesterday
+Open tickets
+23
+Oldest from Tuesday
+Average rating
+4.6
+Based on 310 reviews
+=== de
+Ihre Bestellung wurde versandt
+Sehr geehrte Frau Yıldız,
+vielen Dank für Ihre Bestellung vom 19. Dezember. Wir haben die Ware heute an den Paketdienst übergeben; die Zustellung dauert üblicherweise zwei bis drei Werktage. Größere Artikel werden getrennt verschickt.
+Schreibtischlampe „Höhe“, 2 Stück
+Übergangsstück für Steckdosen
+Rückfragen? Schreiben Sie uns oder rufen Sie uns an: 030 23125 617.
+Mit freundlichen Grüßen
+Ihr Team vom Lichthaus Köln
+=== de_dark
+Einstellungen für Benachrichtigungen
+Wählen Sie, worüber wir Sie per E-Mail informieren dürfen. Änderungen werden sofort übernommen und gelten für alle Geräte, auf denen Sie angemeldet sind.
+Sicherheitsrelevante Hinweise können Sie nicht abschalten.
+Übernehmen Zurücksetzen
+=== dereport
+Zusammenfassung
+Der Umsatz ist im dritten Quartal um vier Prozent gestiegen. Besonders gefragt waren Wärmepumpen und Zubehör für ältere Gebäude.
+Nächste Schritte
+Verträge mit den Zulieferern verlängern
+Lagerfläche in Süddeutschland vergrößern, sobald die Genehmigung vorliegt
+Schulungen für neue Mitarbeiterinnen und Mitarbeiter planen
+Mit freundlichen Grüßen
+Jürgen Weiß
+=== dialog
+!
+Do you want to save the changes you made to “Quarterly report.docx”?
+Your changes will be lost if you don’t save them. A recovery copy is kept for seven days in the folder that you chose under Settings.
+ Don’t ask me again
+Don’t save Cancel Save
+=== dlg_dark
+Bilgisayar yeniden başlatılsın mı?
+Güncellemenin tamamlanması için yeniden başlatma gerekiyor. Açık belgelerinizi önce kaydedin.
+Sonra
+Şimdi başlat
+=== dlg_del
+Album endgültig löschen?
+127 Fotos werden von allen Geräten entfernt. Das lässt sich nicht rückgängig machen.
+Abbrechen
+Löschen
+=== dlg_mini
+Printer offline
+Check the cable, then try again.
+Cancel
+Retry
+=== dlg_save
+Leave without saving?
+You changed two fields. They go back to the old values if you leave now.
+Stay
+Leave
+Save and leave
+=== docs
+Getting started
+Install
+First trip
+Tickets
+Refunds
+Timetables
+Contact
+Refunds
+The harbour office opens at seven, but the ferry crew arrives long before that. They check the ropes, count the life jackets and write the weather into a small green book. Nobody has asked for the book in years, yet every page is filled in, because the captain believes that habits keep a ship afloat.
+If a trip is cancelled by us, the full price is paid back within 14 days. A fee of 4.50 is kept if you cancel yourself.
+=== el
+Η παραγγελία σας έχει αποσταλεί. Η παράδοση διαρκεί τρεις έως πέντε ημέρες. Αν δεν φτάσει εγκαίρως, γράψτε μας.
+=== fahrplan
+Nächste Abfahrten
+06:12	Hamburg Hbf	Regionalzug nach Lübeck	Gleis 7a
+06:25	Berlin Gesundbrunnen	Schnellzug über Wittenberge	Gleis 14
+06:41	Kiel	Fällt heute aus	Gleis 5
+07:03	Köln Messe/Deutz	Umleitung über Münster, etwa 40 Minuten später	Gleis 11
+=== faq
+How long does delivery take?
+Three to five working days within the country, up to two weeks elsewhere.
+Can I change my address?
+Yes, as long as the parcel has not left our warehouse.
+What if something is broken?
+Take a photo of the damage.
+Send it to us within fourteen days, together with the number on your receipt.
+We replace the item free of charge.
+=== faq_arrows
+What does a season ticket cost?
+Can I bring my bicycle?
+Where do I collect lost property?
+Is there a quiet cabin?
+How do I cancel a trip?
+=== faq_plus
+Free changes until the day before
+A seat by the window
+Breakfast on board
+No fee for luggage
+Help by phone at night
+=== film
+Wenn der Regen aufhört, gehen wir los.
+Bis dahin bleibt das Licht aus.
+=== form
+Create account
+Full name
+Ada Lovelace
+E-mail address
+ada@example.com
+Password
+Country of residence
+United Kingdom
+The password must contain at least one special character.
+Create account
+=== forum
+marten 3 hours ago
+Has anybody managed to replace the battery without opening the whole case?
+lighthouse 2 hours ago
+Yes, there are two screws under the rubber feet. Remove them first and the cover slides off.
+marten 1 hour ago
+That worked, thank you! The connector is quite tight, though.
+quiet_owl 20 minutes ago
+Please buy an original part. The cheap ones swell after a year.
+=== fr
+Il manque des documents
+Votre dossier est incomplet. Merci de nous envoyer une copie de votre pièce d’identité et un justificatif de domicile de moins de trois mois. Sans réponse de votre part avant le 15 janvier, la demande sera classée.
+Ajouter un document
+=== game
+The Miller's Daughter
+She left before dawn and took the lantern with her. If you find it on the old road, you will know which way she went.
+Reward: 40 silver, a sharp knife
+=== grid
+Garden
+Plan your beds, note when you sowed and get a reminder to water the plants.
+Kitchen
+Save recipes from any page and turn them into a shopping list for the week.
+Workshop
+Keep manuals and receipts together, so that you find them when something breaks.
+Travel
+Collect tickets, addresses and opening hours in one place, even without a connection.
+=== hero
+Three days in the desert
+Sleep under open skies, ride at sunrise and learn to bake bread in the sand.
+See dates and prices
+=== hyphens
+You must re-sign the part-time contract by Friday. The new-build flat is a two-minute walk from the station, and long-term tenants pay less.
+Download the form from https://forms.harbour.example/part-time/re-entry-permit/2026-04 and send it back.
+=== ide
+shop
+kasse.py
+lager.py
+tests
+README.md
+kasse.py × lager.py
+12 # Preise werden in Cent gespeichert, damit nichts gerundet wird.
+13 def gesamtpreis(posten, rabatt=0):
+14 summe = sum(p.menge * p.preis for p in posten)
+15 # Der Rabatt gilt nicht für Bücher.
+16 return summe - rabatt
+=== inbox
+Hanna Vogel
+Offer for the new office furniture
+09:20
+City library
+Two of your books are due next week
+08:55
+Marco Rossi
+Photos from the summer party
+Tue
+Energy supplier
+Your annual statement is available
+Mon
+Book club
+Which novel should we read in March
+Sun
+=== invoice
+Malerbetrieb Kühn
+Lindenstraße 8
+50674 Köln
+Rechnung 2217
+Datum 03.11.2026
+Rechnung für Renovierungsarbeiten
+Wände streichen	32 Stunden	1.440,00
+Türen lackieren	6 Stück	390,00
+Farbe und Material	pauschal	215,50
+Bitte überweisen Sie den Betrag innerhalb von vierzehn Tagen. Bei Fragen erreichen Sie uns werktags zwischen acht und siebzehn Uhr.
+=== ja
+ご利用規約の変更について
+平素より当サービスをご利用いただき、誠にありがとうございます。2027年1月15日より、ご利用規約の一部を変更いたします。変更後の規約は、同日以降のすべてのご利用に適用されます。
+・料金プランの名称変更
+・解約手続きの簡素化
+ご不明な点がございましたら、サポート窓口までお問い合わせください。
+=== jaset
+通知を受け取る
+オン
+言語
+日本語
+自動的に更新する
+オフ
+変更した設定は、アプリを再起動した後に有効になります。保存していない文書は、先に保存してください。
+=== jnews
+新しい橋が来月開通
+市は、川の両岸を結ぶ新しい橋が来月十日に開通すると発表した。工事は予定より三週間早く終わった。
+開通後は、駅から病院までの所要時間が半分になる見込みだ。自転車と歩行者のための専用の道も設けられる。
+=== ko
+주문 안내
+배송이 지연되고 있습니다. 불편을 드려 죄송합니다. 내일 오후까지 도착할 예정입니다.
+=== ko_mail
+주문하신 상품이 발송되었습니다. 배송에는 삼일에서 오일이 걸립니다. 제때 도착하지 않으면 연락해 주세요.
+=== league
+#	Team	P	W	D	L	Pts
+1	Port Rovers	8	6	1	1	19
+2	Hillside	8	5	2	1	17
+3	Old Mill FC	8	5	0	3	15
+4	United North	8	3	3	2	12
+5	Lakeview	8	2	1	5	7
+6	Harbour Boys	8	0	1	7	1
+=== lessons
+Monday	09:00	Maths	Room 12
+	10:00	English	Room 4
+	11:15	Art	Hall B
+Tuesday	09:00	Biology	Room 7
+	10:00	History	Room 12
+Wednesday	09:00	Sports	Gym
+=== likes
+Fog over the pier
+Eleven letters
+The gutter song
+Forty jars
+A lamp for nobody
+Bread and jam
+=== lyrics
+the tide went out and took the key
+the door was left for you and me
+we knocked and nobody was home
+so we went back across the foam
+=== mark
+The lease runs for twelve months. Either side may end it with three months of notice, in writing, unless rent is overdue. Repairs under eighty euros are paid by the tenant, larger ones by the owner within two weeks. Pets need permission.
+=== marks
+Feature	Basic	Plus
+Offline maps	No	Yes
+Traffic	–	Live
+Storage	2 GB	50 GB
+Devices	1	5
+Support	Email	Phone + email
+Price per month	0 €	4 €
+=== menu
+📄
+New document
+Ctrl+N
+📂
+Open recent
+▸
+💾
+Save a copy…
+Ctrl+Shift+S
+🖨
+Print
+Ctrl+P
+Close window
+Alt+F4
+=== mixed
+Station sign: 港町駅 (Minatomachi)
+Platform 2 for trains to 東京 leaves at 14:05.
+Gleis 2, Züge Richtung Tokio, Abfahrt 14:05 Uhr.
+=== nav
+Tarnholt
+Products
+Solutions
+Pricing
+Support
+Moving your data to the new server
+Before you begin, make sure that every user has signed out. The transfer cannot be paused once it has started.
+1. Open the admin console and choose Transfer.
+2. Enter the address of the new server.
+3. Confirm with your password.
+On this page
+Before you begin
+Start the transfer
+Check the result
+Known problems
+Get help
+=== nested
+Salt that remembers the summer
+Researchers have found a way to store heat from summer sun and release it months later, without the losses that made earlier attempts pointless.
+The material looks like coarse salt. When it is dried it holds energy, and a little water is enough to set that energy free again.
+A test house near the coast has run on it since October. Its owners say they forget that it is there.
+Most read
+Why bread went out of fashion
+A bridge that sings in the wind
+Letters from an empty office
+=== news
+Trains back on schedule
+After two days of delays, services are running normally again, the operator said.
+Storm warning lifted
+The coast guard has reopened the harbour. Ferries leave every hour from noon.
+Museum opens late
+Visitors can see the new exhibition until ten at night on Fridays.
+=== news_arrows
+Free changes until the day before
+A seat by the window
+Breakfast on board
+No fee for luggage
+Help by phone at night
+=== pale
+Where should it go?
+Company name
+Optional
+Street and number
+For example Mill Lane 4
+Delivery notes
+Tell the driver where to leave the parcel
+Continue
+=== paper
+Flood waters recede after a week of heavy rain
+The river had been rising since the early hours, and by noon the lower meadow was under water. Farmers moved their animals to higher ground while volunteers filled sandbags near the old bridge.
+Nobody expected the rain to last for a whole week. The mayor asked residents to avoid the valley road until further notice.
+In the evening the sky finally cleared. Engineers inspected the dam and found no damage, although one of the pumps had stopped working during the night.
+Schools will open again on Monday. Buses follow the normal timetable, but the ferry stays closed for repairs.
+=== pl
+Twoje zamówienie zostało wysłane. Dostawa potrwa od trzech do pięciu dni. Jeśli paczka nie dotrze na czas, napisz do nas.
+=== plans
+Free
+✓ 5 projects
+✓ Community help
+✓ 1 GB of storage
+Team
+✓ Unlimited projects
+✓ Answers within a day
+✓ 100 GB of storage
+Studio
+✓ Unlimited projects
+✓ A person you can call
+✓ 2 TB of storage
+=== player
+ Fog over the pier
+ Eleven letters
+ The gutter song
+ Forty jars
+ A lamp for nobody
+=== playlist
+Fog over the pier
+Eleven letters
+The gutter song
+Forty jars
+A lamp for nobody
+Bread and jam
+=== promo
+Season ticket sale ends tonight
+Members save thirty percent on all regional lines. The offer applies to new customers and to anyone who extends an existing ticket.
+Tickets bought online cannot be returned at the counter.
+Buy a ticket now Compare all prices
+=== quote
+Hi Lena,
+the second draft reads much better. I would only shorten the introduction and move the price list to the end.
+Best wishes
+Oskar
+On Monday Lena wrote:
+Here is the new version of the brochure. Could you have a look at it before the printer closes on Thursday?
+=== ru
+Ваш заказ отправлен. Доставка займёт от трёх до пяти дней. Если посылка не придёт вовремя, напишите нам.
+=== schedule
+08:30 – 09:15 Doors open and coffee
+09:15 – 10:00 How ropes are made
+10:15 – 11:00 Knots for beginners
+11:15 – 12:00 Boats that sank
+=== search
+lighthouse keeper jobs near me
+lighthouse for sale by owner
+lighthouse hotel with sauna
+lighthouse lamp replacement
+=== sel
+The delivery will arrive on Monday morning between eight and ten. Please make sure that somebody is at home, because the driver needs a signature. If nobody opens the door, the parcel goes back to the depot, where it is kept for one week.
+=== server
+2026-03-04 06:12:09 INFO ferry[214]: pump 2 started
+2026-03-04 06:12:11 WARN ferry[214]: oil pressure 1.8 bar
+2026-03-04 06:12:40 ERROR ferry[214]: pump 2 stopped (code -5)
+2026-03-04 06:13:02 INFO ferry[214]: retry 1 of 3
+=== settings
+⚙ General
+🔔 Notifications
+🔒 Privacy
+🖥 Display
+About
+General
+Start when I log in
+The app opens hidden in the menu bar.
+Language
+Changes apply after a restart.
+English (UK) ▾
+Check for updates automatically
+Once a day, and only on unmetered connections.
+Storage used
+1.4 GB of 5 GB
+=== sheet
+Product	Units	Price	Total
+Desk lamp	12	24.50	294.00
+Office chair	4	189.00	756.00
+Whiteboard	2	75.90	151.80
+Paper box	30	3.20	96.00
+Monitor arm	8	61.00	488.00
+=== small
+This program is tested every evening on five old computers. By continuing you agree that the vendor may collect anonymous statistics about crashes. You can withdraw your consent at any time under Help, Privacy options. Requests are answered within thirty days.
+=== spec
+Engine	Power	81 kW
+	Torque	240 Nm
+	Fuel	Diesel
+Body	Length	4.31 m
+	Width	1.80 m
+	Doors	5
+=== subs
+I told you not to open that door.
+Now we both have to live with it.
+=== table
+Date	Description of the transaction	Reference or booking text	Amount
+02.12.2026	Monthly rent for the apartment	Standing order, December 2026	-1,250.00
+05.12.2026	Supermarket on Hill Street	Card payment with contactless	-48.17
+15.12.2026	Salary from Tarnholt Limited	Transfer, reference TH-2212	3,410.00
+=== table2
+Date	Description of the transaction	Reference or booking text	Amount
+02.12.2026	Monthly rent for the apartment	Standing order, December 2026	-1,250.00
+05.12.2026	Supermarket on Hill Street	Card payment with contactless	-48.17
+15.12.2026	Salary from Tarnholt Limited	Transfer, reference TH-2212	3,410.00
+=== term
+$ npm run build
+warning: 3 packages are out of date
+error: cannot find module './config/local'
+ required by src/server/start.js, line 18
+Build stopped after 4.2 seconds.
+Hint: copy config/example.js and adjust the paths.
+=== terms
+Words you will meet in your policy
+Deductible
+The part of a claim that you pay yourself before the insurer pays anything.
+Waiting period
+The time that must pass after you sign the contract before benefits begin.
+Rider
+An optional extra that changes what the basic policy covers, for example travel abroad.
+Lapse
+The end of a policy because a premium was not paid within thirty days.
+=== toast
+Message deleted Undo
+=== tr
+Hesabınız askıya alınmak üzere
+Sayın müşterimiz,
+Son ödemeniz bankanız tarafından reddedildi. Aboneliğinizin kesintiye uğramaması için lütfen kart bilgilerinizi en geç 31 Aralık’a kadar güncelleyin. Bu işlem yalnızca birkaç dakika sürer.
+Hesap ayarlarınızı açın
+“Ödeme yöntemleri” bölümüne girin
+Yeni kartınızı ekleyin ve değişiklikleri kaydedin
+Sorularınız için bize ulaşabilirsiniz.
+=== trbulten
+Mahalle bülteni
+Kütüphanemiz bu ay yenileniyor. Çalışmalar sırasında ödünç alınan kitapların süresi kendiliğinden uzatılacak.
+Çocuklar için resim kursu cumartesi günleri düzenleniyor. Kayıt yaptırmak isteyenler danışmaya başvurabilir.
+Pazar yerindeki ağaçlar budanacağı için sokak çarşamba sabahı araç trafiğine kapatılacak.
+Görüş ve önerilerinizi kapıdaki kutuya bırakabilirsiniz.
+=== trnews
+Boğazda vapur seferleri yeniden başladı
+Yoğun sis nedeniyle durdurulan seferler öğleden sonra yeniden başladı. Yetkililer, yolcuların iskeleye gitmeden önce güncel tarifeyi kontrol etmesini istedi.
+Akşam saatlerinde rüzgârın güçlenmesi bekleniyor. Bazı hatlarda gecikmeler yaşanabilir.
+=== week
+Mon
+Dentist at nine
+Tue
+Team lunch
+Send invoices
+Wed
+Parents evening
+Thu
+Swimming
+Fri
+Train to Graz
+Pack the tent
+=== zellen
+Montag	Reinigung der
+Fenster und Türen	Frau Holm
+Dienstag	Prüfung der
+Heizung im Keller	Herr Lind
+Freitag	Lieferung von
+Papier	Firma Brandt
+=== zh
+您的订单已经发货。送达需要三到五天。如果包裹没有按时到达，请写信给我们。

@@ -1,0 +1,22 @@
+look Normal en de fr it es pt zh ko ja ru uk th vi ar
+whole
+G 13.628571 12.401377 128.37143 43.59862 9 March
+whole
+G 13.809736 103.01257 144.19026 130.98743 10 March
+whole
+G 194 14 672 46 Board meeting in the harbour office
+whole
+G 188.10002 53.746033 646.95 95.26984 Visit from the insurance company
+whole
+G 192 104 604 134 Inspection of the northern pier
+whole
+G 191.55 140 567.6 182 Lunch with the new captain
+whole
+G 718 14 786 42 Tove
+whole
+G 720 60 792 86 Marit
+whole
+G 718 104 774 130 Ivar
+whole
+G 718 150 786 176 Tove
+unread 0

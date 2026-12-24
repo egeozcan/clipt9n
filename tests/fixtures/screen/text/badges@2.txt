@@ -1,0 +1,6 @@
+[missing]
+Inbox
+Waiting for reply
+Drafts
+Overdue invoices
+Spam

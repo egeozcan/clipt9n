@@ -1,0 +1,77 @@
+look Normal en de tr ja
+line
+G 19 16 183 54 Bogazda
+G 194 24 302 54 vapur
+G 315 17 467 47 seferleri
+G 481 17 629 54 yeniden
+G 646 17 778 54 basladı
+line
+G 17 80 93 107 Yoğun
+G 103 81 135 101 sis
+G 146 81 263 107 nedeniyle
+G 273 81 404 101 durdurulan
+G 415 81 506 101 seferler
+G 516 80 613 107 öğleden
+G 623 86 692 101 sonra
+G 700 81 796 107 yeniden
+G 808 81 901 107 başladı.
+G 912 81 1018 105 Yetkililer,
+line
+G 16 121 134 147 yolcuların
+G 145 121 244 147 iskeleye
+G 254 121 366 147 gitmeden
+G 377 122 435 141 önce
+G 445 121 525 147 güncel
+G 535 121 615 147 tarifeyi
+G 626 121 707 141 kontrol
+G 717 121 819 141 etmesini
+G 830 121 899 141 istedi.
+line
+G 16 177 100 203 Akşam
+G 110 177 245 197 saatlerinde
+G 256 176 355 203 rüzgârın
+G 366 177 504 203 güçlenmesi
+G 516 177 645 203 bekleniyor.
+G 658 178 709 197 Bazı
+G 721 177 821 197 hatlarda
+G 830 177 963 203 gecikmeler
+G 972 177 1109 203 yaşanabilir.
+look Normal tr en de
+line
+G 19 16 183 54 Boğazda
+G 194 24 302 54 vapur
+G 315 17 467 47 seferleri
+G 481 17 629 54 yeniden
+G 646 17 778 54 başladı
+line
+G 17 80 93 107 Yoğun
+G 103 81 135 101 sis
+G 146 81 263 107 nedeniyle
+G 273 81 404 101 durdurulan
+G 415 81 506 101 seferler
+G 516 80 613 107 öğleden
+G 623 86 692 101 sonra
+G 700 81 796 107 yeniden
+G 808 81 901 107 başladı.
+G 912 81 1018 105 Yetkililer,
+line
+G 16 121 134 147 yolcuların
+G 145 121 244 147 iskeleye
+G 254 121 366 147 gitmeden
+G 377 122 435 141 önce
+G 445 121 525 147 güncel
+G 535 121 615 147 tarifeyi
+G 626 121 707 141 kontrol
+G 717 121 819 141 etmesini
+G 830 121 899 141 istedi.
+line
+G 16 177 100 203 Akşam
+G 110 177 245 197 saatlerinde
+G 256 176 355 203 rüzgârın
+G 366 177 504 203 güçlenmesi
+G 516 177 645 203 bekleniyor.
+G 658 178 709 197 Bazı
+G 721 177 821 197 hatlarda
+G 830 177 963 203 gecikmeler
+G 972 177 1109 203 yaşanabilir.
+unread 0

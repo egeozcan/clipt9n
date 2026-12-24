@@ -4,6 +4,8 @@
 
 use crate::error::TranslateError;
 
+pub mod front;
+pub mod screen;
 #[allow(dead_code)] // Each system uses its own part.
 pub(crate) mod selection;
 pub use selection::{

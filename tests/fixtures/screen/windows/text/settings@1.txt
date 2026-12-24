@@ -1,0 +1,20 @@
+[]
+O General	General
+
+Notifications
+Privacy
+
+Display
+i About
+
+Start when I log in
+The app opens hidden in the menu bar.
+
+Language
+Changes apply after a restart.
+Check for updates automatically
+Once a day, and only on unmetered connections.
+Storage used
+
+English (I-JK) •
+1.4 GB of 5 GB

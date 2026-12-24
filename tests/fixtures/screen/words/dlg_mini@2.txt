@@ -1,0 +1,34 @@
+look Normal en de tr ja
+line
+G 70 60 165 83 Printer
+G 174 60 264 83 offline
+line
+G 69 112 146 131 Check
+G 154 112 192 131 the
+G 202 112 273 136 cable,
+G 282 112 335 131 then
+G 344 113 376 137 try
+G 386 111 457 137 again.
+unread 11
+look Local en de tr ja
+line
+G 68 4 84 19 m
+G 480 0 488 30 |
+B 505 4 515 20 回
+line
+G 70 60 165 83 Printer
+G 174 60 264 83 offline
+line
+G 70 112 146 131 Check
+G 154 112 192 131 the
+G 202 112 273 136 cable,
+G 282 112 335 131 then
+G 344 113 376 137 try
+G 386 111 457 137 again.
+line
+G 239 192 321 211 Cancel
+G 357 196 367 212 a
+G 404 190 465 215 Retry
+line
+B 37 260 527 276 ie
+unread 0

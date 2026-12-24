@@ -4,14 +4,14 @@
 
 use std::time::Duration;
 
-use super::held::{HeldKind, Job, Request};
-use crate::actions::Prepared;
+use super::held::{HeldKind, Job};
 use crate::desktop_io::{
     same_text, Checked, DesktopTarget, PasteDisposition, SelectionCheck, SelectionSnapshot,
 };
 use crate::notify::Replacement;
 use crate::platform::selection::with_lf;
 use crate::platform::{NativeWrite, NoWrite};
+use crate::translator::Action;
 use crate::ui::result::CLIPBOARD_CHANGED;
 
 impl super::ClipApp {
@@ -177,12 +177,14 @@ impl super::ClipApp {
         &mut self,
         ctx: &egui::Context,
         snapshot: SelectionSnapshot,
-        run: &Prepared,
-        request: Request,
+        slot: u8,
+        action: Action,
+        action_label: String,
+        overlay_label: String,
     ) {
         self.open_picker_with(ctx, snapshot);
         let review = self.prompt_model.review;
-        let job = self.job_for_current_source(run, request, review);
+        let job = self.job_for_current_source(slot, action, action_label, overlay_label, review);
         self.submit_job(ctx, job, None, None);
         if matches!(self.app_state, super::AppState::ConfirmingSize { .. }) {
             self.replace_confirm = Some(self.size_confirm_seq);

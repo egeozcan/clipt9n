@@ -1,7 +1,6 @@
 //! Translator orchestration.
 //!
-//! Cuts a long text → renders a prompt for each part → calls the provider
-//! → post-processes and checks the reply.
+//! Selects template → renders with context → calls provider → post-processes.
 //!
 //! M1 callers wire one of:
 //!   - `Action::Translate { code: "de" }`
@@ -12,19 +11,11 @@
 //! ...with a `LlmProvider` impl and a `Config`. The translator does no I/O of
 //! its own — clipboard read/write is the caller's concern.
 
-use crate::checks;
 use crate::config::Config;
 use crate::error::TranslateError;
 use crate::glossary::Glossary;
-use crate::llm::templates::{TemplateContext, TemplateKind, Templates};
+use crate::llm::templates::{render, TemplateContext, TemplateKind, Templates};
 use crate::llm::LlmProvider;
-
-mod job;
-mod run;
-#[cfg(test)]
-mod run_tests;
-
-pub use job::{JobParts, Phase, Progress, QuietTerms, Translated};
 
 /// What the user wants to do with their clipboard text.
 #[derive(Debug, Clone)]
@@ -51,27 +42,6 @@ pub struct Translator<'a> {
     provider: &'a dyn LlmProvider,
     templates: &'a Templates,
     glossary: &'a Glossary,
-    quiet: QuietTerms,
-    pauses: run::Pauses,
-}
-
-/// What the template of an action is filled with.
-struct TemplateInputs {
-    kind: TemplateKind,
-    target_label: String,
-    target_code: Option<String>,
-    instruction: String,
-}
-
-impl TemplateInputs {
-    fn context<'a>(&'a self, glossary: &'a str) -> TemplateContext<'a> {
-        match self.kind {
-            TemplateKind::Translate => TemplateContext::for_translate(&self.target_label, glossary),
-            TemplateKind::FixGrammar => TemplateContext::for_fix_grammar(glossary),
-            TemplateKind::Rewrite => TemplateContext::for_rewrite(glossary),
-            TemplateKind::Custom => TemplateContext::for_custom(&self.instruction, glossary),
-        }
-    }
 }
 
 impl<'a> Translator<'a> {
@@ -86,69 +56,89 @@ impl<'a> Translator<'a> {
             provider,
             templates,
             glossary,
-            quiet: QuietTerms::new(),
-            pauses: run::Pauses::default(),
         }
     }
 
-    /// Don't warn about these glossary entries. The model is still told to
-    /// use them.
-    pub fn with_quiet_terms(mut self, quiet: QuietTerms) -> Self {
-        self.quiet = quiet;
-        self
-    }
-
-    /// Tests don't wait for rate limits and broken connections.
-    #[doc(hidden)]
-    pub fn with_pauses(mut self, pause: std::time::Duration) -> Self {
-        self.pauses = run::Pauses::all(pause);
-        self
-    }
-
-    /// [`Self::run`] for callers that only take the text.
+    /// Run the requested action against `clipboard_text` and return the
+    /// post-processed result ready to write back to the clipboard.
     pub async fn execute(
         &self,
         action: &Action,
         clipboard_text: &str,
     ) -> Result<String, TranslateError> {
-        let result = self
-            .run(action, clipboard_text, &JobParts::default())
-            .await?;
-        if !result.findings.is_empty() {
-            let findings = result.findings.len();
-            tracing::warn!(findings, "the result may be damaged");
+        let (kind, target_label, instruction, target_iso2) =
+            self.resolve_template_inputs(action)?;
+
+        // Resolve glossary block. Detection is best-effort.
+        let detected_iso3 = crate::glossary::detect_source_lang(clipboard_text);
+        let source_iso2 = detected_iso3
+            .as_deref()
+            .and_then(crate::glossary::iso3_to_iso2);
+        let matched = self.glossary.matching_entries(
+            clipboard_text,
+            source_iso2,
+            target_iso2.as_deref(),
+            &self.config.glossary,
+        );
+        let glossary_block = crate::glossary::format_block(&matched);
+
+        let ctx = match kind {
+            TemplateKind::Translate => TemplateContext::for_translate(
+                target_label.as_deref().unwrap_or(""),
+                &glossary_block,
+            ),
+            TemplateKind::FixGrammar => TemplateContext::for_fix_grammar(&glossary_block),
+            TemplateKind::Rewrite => TemplateContext::for_rewrite(&glossary_block),
+            TemplateKind::Custom => {
+                TemplateContext::for_custom(instruction.as_deref().unwrap_or(""), &glossary_block)
+            }
         }
-        Ok(result.text)
+        .with_source_language(
+            detected_iso3
+                .as_deref()
+                .and_then(crate::glossary::language_name),
+        );
+        let system = render(self.templates, kind, &ctx)?;
+        let model_output = self.provider.complete(&system, clipboard_text).await?;
+        let result = post_process(&model_output, clipboard_text);
+        if result.chars().all(shows_nothing) {
+            // Nothing is left of `""` or a bare "Translation:" either.
+            // Delivered, it would delete the text it stands for.
+            return Err(TranslateError::EmptyReply);
+        }
+        Ok(result)
     }
 
-    fn resolve_template_inputs(&self, action: &Action) -> Result<TemplateInputs, TranslateError> {
-        let mut inputs = TemplateInputs {
-            kind: TemplateKind::Translate,
-            target_label: String::new(),
-            target_code: None,
-            instruction: String::new(),
-        };
-        match action {
+    #[allow(clippy::type_complexity)]
+    fn resolve_template_inputs(
+        &self,
+        action: &Action,
+    ) -> Result<(TemplateKind, Option<String>, Option<String>, Option<String>), TranslateError>
+    {
+        Ok(match action {
             Action::Translate { code, label } => {
-                inputs.target_label = match label {
+                let label = match label {
                     Some(label) => label.clone(),
                     None => self.config.label_for_code(code)?.to_string(),
                 };
-                inputs.target_code = Some(code.clone());
+                (
+                    TemplateKind::Translate,
+                    Some(label),
+                    None,
+                    Some(code.clone()),
+                )
             }
-            Action::FixGrammar => inputs.kind = TemplateKind::FixGrammar,
-            Action::Rewrite => inputs.kind = TemplateKind::Rewrite,
+            Action::FixGrammar => (TemplateKind::FixGrammar, None, None, None),
+            Action::Rewrite => (TemplateKind::Rewrite, None, None, None),
             Action::Custom { instruction } => {
                 if instruction.trim().is_empty() {
                     return Err(TranslateError::InvalidClipboard(
                         "custom instruction is empty".into(),
                     ));
                 }
-                inputs.kind = TemplateKind::Custom;
-                inputs.instruction = instruction.clone();
+                (TemplateKind::Custom, None, Some(instruction.clone()), None)
             }
-        }
-        Ok(inputs)
+        })
     }
 }
 
@@ -178,49 +168,9 @@ fn shows_nothing(c: char) -> bool {
 // ---------------------------------------------------------------------------
 
 pub fn post_process(model_output: &str, source_text: &str) -> String {
-    let trimmed = strip_thinking(model_output.trim(), source_text);
+    let trimmed = model_output.trim();
     let dequoted = strip_wrapping_quotes_if_safe(trimmed, source_text);
-    strip_preamble(&dequoted, source_text).into_owned()
-}
-
-/// Some local servers send the model's thoughts as part of the text. An
-/// unclosed block stays: nothing says where the answer begins.
-fn strip_thinking<'a>(text: &'a str, source: &str) -> &'a str {
-    let thoughts = text.strip_prefix("<think>");
-    match thoughts.and_then(|text| text.split_once("</think>")) {
-        Some((_, answer)) if !source.contains("<think>") => answer.trim(),
-        _ => text,
-    }
-}
-
-/// The answer in a reply that has only the end of the thoughts: some models
-/// get `<think>` from the server's template. Nothing is cut if the mark can
-/// belong to the text, or if too little would be left. `any_length`: an own
-/// prompt can ask for a summary.
-fn strip_unopened_thinking<'a>(
-    text: &'a str,
-    source: &str,
-    prompt: &str,
-    any_length: bool,
-) -> &'a str {
-    let Some((thoughts, answer)) = text.split_once("</think>") else {
-        return text;
-    };
-    let blank = |c| c == ' ' || c == '\t';
-    let (before, after) = (
-        thoughts.trim_end_matches(blank),
-        answer.trim_start_matches(blank),
-    );
-    let on_its_own = before.is_empty() || before.ends_with('\n') || after.starts_with(['\r', '\n']);
-    let mentioned = |text: &str| text.contains("think>");
-    let answer = answer.trim();
-    let enough = any_length || 3.0 * checks::size(answer) >= checks::size(source);
-    let thoughts = on_its_own && !mentioned(source) && !mentioned(prompt) && !mentioned(thoughts);
-    if thoughts && enough && !answer.is_empty() {
-        answer
-    } else {
-        text
-    }
+    strip_preamble(&dequoted).into_owned()
 }
 
 const QUOTE_PAIRS: &[(char, char)] = &[
@@ -230,50 +180,29 @@ const QUOTE_PAIRS: &[(char, char)] = &[
     ('\u{201E}', '\u{201C}'),
 ];
 
-/// Every mark a text can start or end with when the quotes are its own.
-const QUOTE_MARKS: &str = "\"“”„«»‹›'‘’「」『』《》";
-
-/// What can stand before or after such a mark: `**"Yes"**`, `("Yes")`.
-const AROUND_QUOTES: &[char] = &['*', '_', '~', '#', '>', '-', '(', ')', '[', ']', ' '];
-
-/// Remove quotes the model put around the whole reply. They are the
-/// text's own if the source starts or ends with a quotation mark of any
-/// kind (the model may write another one), or if the same mark also occurs
-/// inside: a text that begins and ends with speech isn't one quotation.
 fn strip_wrapping_quotes_if_safe(text: &str, source: &str) -> String {
-    let source = source.trim().trim_matches(AROUND_QUOTES);
-    let mut inner = text.chars();
-    let (Some(first), Some(last)) = (inner.next(), inner.next_back()) else {
-        return text.to_string();
-    };
-    let inner = inner.as_str();
-    let quoted_source = source.starts_with(|c| QUOTE_MARKS.contains(c))
-        || source.ends_with(|c| QUOTE_MARKS.contains(c));
-    if !QUOTE_PAIRS.contains(&(first, last)) || quoted_source || inner.contains([first, last]) {
+    let chars: Vec<char> = text.chars().collect();
+    if chars.len() < 2 {
         return text.to_string();
     }
-    inner.trim().to_string()
+    let first = chars[0];
+    let last = chars[chars.len() - 1];
+
+    if !QUOTE_PAIRS.iter().any(|(o, c)| first == *o && last == *c) {
+        return text.to_string();
+    }
+
+    if let Some(src_first) = source.trim().chars().next() {
+        if src_first == first {
+            return text.to_string();
+        }
+    }
+
+    chars[1..chars.len() - 1].iter().collect()
 }
 
-/// Whether the text itself begins with "Translation:" or the like, in any
-/// language.
-fn has_own_preamble(source: &str) -> bool {
-    let line = source.trim_start().lines().next().unwrap_or_default();
-    let digit = |c: Option<char>| c.is_some_and(|c| c.is_ascii_digit());
-    // Not the one in 10:30.
-    let mut colons = line.match_indices([':', '：']).filter(|(at, colon)| {
-        let (before, after) = (&line[..*at], &line[at + colon.len()..]);
-        !(digit(before.chars().next_back()) && digit(after.chars().next()))
-    });
-    let label = colons.next().map(|(at, _)| &line[..at]);
-    label.is_some_and(checks::is_translation_label)
-}
-
-fn strip_preamble<'a>(text: &'a str, source: &str) -> std::borrow::Cow<'a, str> {
+fn strip_preamble(text: &str) -> std::borrow::Cow<'_, str> {
     const PREAMBLES: &[&str] = &["Here is the translation:", "Translation:", "Übersetzung:"];
-    if has_own_preamble(source) {
-        return std::borrow::Cow::Borrowed(text);
-    }
     for p in PREAMBLES {
         // `text.get(..n)` returns `None` if `n` is not a UTF-8 char boundary,
         // unlike `&text[..n]` which would panic. This matters for source-text
@@ -367,39 +296,6 @@ mod tests {
     }
 
     #[test]
-    fn a_preamble_of_the_text_itself_stays() {
-        for (reply, source) in [
-            ("Translation: 3 pages", "Übersetzung: 3 Seiten"),
-            ("Übersetzung: 3 Seiten", "Translation: 3 pages"),
-            ("Translation: 3 pages", "Traduction : 3 pages"),
-            ("Translation: 3 pages", "翻译：3页"),
-            ("Translation: 3 pages", "Tercüme: 3 sayfa"),
-            ("Translation: 3 pages", "Translation: 3 page"),
-            ("Translation: 3 pages", "ÇEVİRİ: 3 sayfa"),
-            ("Translation: 3 pages", "ÇEVI\u{307}RI\u{307}: 3 sayfa"),
-            ("Translation: 3 pages", "U\u{308}bersetzung: 3 Seiten"),
-            ("Translation: 3 pages", "Türkçesi: 3 sayfa"),
-            ("Übersetzung: 3 Seiten", "Version française : 3 pages"),
-            ("Translation: 3 pages", "Dolmetscher, 10:30: 3 Seiten"),
-            (
-                "Here is the translation: 3 pages",
-                "Hier ist die Übersetzung:\n3 Seiten",
-            ),
-        ] {
-            assert_eq!(post_process(reply, source), reply);
-        }
-        // Another label, or the word without one, is no reason.
-        for source in [
-            "Hinweis: ruf an",
-            "Die Übersetzung fehlt.",
-            "Unser Dolmetscher kommt um 10:30 Uhr",
-            "Notre interprète arrive à 10:30",
-        ] {
-            assert_eq!(post_process("Translation: Call me", source), "Call me");
-        }
-    }
-
-    #[test]
     fn preamble_is_case_insensitive() {
         assert_eq!(post_process("translation: Hallo", "Hello"), "Hallo");
     }
@@ -410,103 +306,6 @@ mod tests {
             post_process("\u{201C}Hallo\u{201D}", "\u{201C}Hello\u{201D}"),
             "\u{201C}Hallo\u{201D}"
         );
-    }
-
-    #[test]
-    fn a_text_that_begins_and_ends_with_speech_keeps_every_quote() {
-        let speech = "\"Ich komme\", sagte sie. \"Auf Wiedersehen.\"";
-        for source in [
-            "“I will come,” she said. “Goodbye.”",
-            "„Ik kom,” zei ze. „Tot ziens.”",
-            "«Je viens», dit-elle. «Au revoir.»",
-            "'I will come,' she said. 'Goodbye.'",
-            "「行くよ」と彼女は言った。「さようなら」",
-            // The source has no mark at all: the reply's are still speech.
-            "She said she would come and said goodbye.",
-        ] {
-            assert_eq!(post_process(speech, source), speech, "{source}");
-        }
-    }
-
-    #[test]
-    fn a_quoted_source_keeps_its_quotes_whatever_mark_the_model_writes() {
-        for source in [
-            "„Ich komme.“",
-            "“Ich komme.”",
-            "«Ich komme.»",
-            "'Ich komme.'",
-            "「行きます。」",
-            // Only the end is quoted.
-            "Sie sagte: „Ich komme.“",
-            "**„Ich komme.“**",
-            "(„Ich komme.“)",
-            "> - „Ich komme“, sagte sie.",
-        ] {
-            assert_eq!(
-                post_process("\"I will come.\"", source),
-                "\"I will come.\"",
-                "{source}"
-            );
-        }
-        assert_eq!(
-            post_process("\"I will come.\"", "Ich komme."),
-            "I will come."
-        );
-    }
-
-    #[test]
-    fn thoughts_before_the_answer_are_dropped() {
-        let reply = "<think>\nThey want \"Hallo\".\n</think>\n\n\"Hallo\"";
-        assert_eq!(post_process(reply, "Hello"), "Hallo");
-        // Not thoughts, or no end of them.
-        let about = "<think>a</think> bleibt";
-        assert_eq!(post_process(about, "<think>a</think> stays"), about);
-        assert_eq!(post_process("<think> Hallo", "Hello"), "<think> Hallo");
-    }
-
-    #[test]
-    fn thoughts_that_only_have_an_end_are_dropped() {
-        let cut = |reply, source| strip_unopened_thinking(reply, source, "Translate.", false);
-        for (reply, answer) in [
-            ("They greet.\n</think>\n\nHallo", "Hallo"),
-            ("They greet.</think>\nHallo", "Hallo"),
-            ("They greet.\r\n</think> Hallo", "Hallo"),
-            ("</think> Hallo", "Hallo"),
-            (
-                "Hm.\n</think>\nHallo\n\nNote: informal.",
-                "Hallo\n\nNote: informal.",
-            ),
-            // Up to the first one.
-            ("Hm.\n</think>\nHallo\n</think>\nHi", "Hallo\n</think>\nHi"),
-        ] {
-            assert_eq!(cut(reply, "Hello"), answer);
-        }
-        let long = "Hello, and thank you all for coming.";
-        for (reply, source) in [
-            ("Hallo", "Hello"),
-            ("Hallo\n</think>", "Hello"),
-            ("Der Tag </think> endet hier.", "This ends here."),
-            ("<think>\na</think>\nHallo", "Hello"),
-            ("a\n</think>\nb", "a\n</think>\nb"),
-            ("a\n</think>\nb", "<think>a"),
-            ("They greet.\n</think>\nHallo", long),
-        ] {
-            assert_eq!(cut(reply, source), reply);
-        }
-        // An own prompt can ask for less, and for the mark.
-        let reply = "They greet.\n</think>\nHallo";
-        let own = |prompt| strip_unopened_thinking(reply, long, prompt, true);
-        assert_eq!(own("One word."), "Hallo");
-        assert_eq!(own("Think in <think> marks."), reply);
-        let empty = strip_unopened_thinking("Hm.\n</think>\n", long, "", true);
-        assert_eq!(empty, "Hm.\n</think>\n");
-    }
-
-    #[test]
-    fn a_reply_of_quotes_only_does_not_panic() {
-        assert_eq!(post_process("\"", "x"), "\"");
-        assert_eq!(post_process("\"\"", "x"), "");
-        assert_eq!(post_process("", "x"), "");
     }
 
     #[test]

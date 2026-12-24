@@ -1,0 +1,9 @@
+[]
+marten 3 hours ago
+Has anybody managed to replace the battery without opening the whole case?
+lighthouse 2 hours ago
+Yes, there are two screws under the rubber feet. Remove them first and the cover slides off.
+marten 1 hour ago
+That worked, thank you! The connector is quite tight, though.
+quiet_owl 20 minutes ago
+Please buy an original part. The cheap ones swell after a year.

@@ -1,0 +1,75 @@
+look Normal en de tr ja
+line
+G 93 19 120 50 oJ
+line
+G 49 18 80 50 Ok
+line
+G 16 18 47 50 KF
+line
+B 751 86 829 114 S|
+G 842 88 867 110 &
+line
+B 591 86 649 114 LICH.
+B 723 88 748 110 ©
+line
+B 534 86 587 102 Aöl
+line
+G 537 103 583 113 SH
+line
+B 407 87 432 113 言
+G 443 86 493 114 本
+G 507 86 529 114 到
+line
+B 62 134 223 162 SNPIHR
+line
+D 17 134 66 162 ag
+look Inside en de tr ja
+line
+B 751 86 861 114 S|
+G 844 82 864 121 &
+line
+B 591 86 649 114 LICH.
+B 723 88 748 110 ©
+line
+B 534 86 587 102 Aöl
+line
+G 537 103 583 113 SH
+line
+B 407 87 432 113 言
+G 443 86 493 114 本
+G 507 86 529 114 到
+line
+G 62 134 69 149 +
+B 83 134 125 156 OZ
+B 140 130 216 168 O!LICE
+line
+D 44 134 65 156 ‘St
+line
+D 22 134 42 156 KH
+unread 11
+look Local en de tr ja
+line
+G 93 19 120 50 oJ
+line
+G 49 18 80 50 Ok
+line
+G 16 18 47 50 KF
+line
+B 751 86 829 114 S|
+G 842 88 867 110 &
+line
+B 591 86 649 114 LC.
+B 661 86 711 113 Wie
+G 723 88 748 110 ©
+line
+B 534 86 587 102 Aöl
+line
+G 537 103 583 113 SH
+line
+B 407 86 529 114 Br
+line
+B 62 134 69 149 i
+B 80 134 223 162 OSSILICH.
+line
+G 17 134 66 162 ag
+unread 11

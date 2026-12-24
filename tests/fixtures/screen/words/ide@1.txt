@@ -1,0 +1,127 @@
+look Normal en de tr ja
+line
+G 8.5 19 36 30.5 shop
+line
+G 8.5 42 58 54 kasse.py
+line
+G 8.5 65 52.5 77 lager.py
+line
+G 8 89 35 97.5 tests
+line
+G 9 111 79 120.5 README.md
+line
+G 158.5 11 208 23 kasse.py
+D 220 14 225 19 x
+D 241 11 284 22.5 lager.py
+line
+G 159.5 44 172 53 12
+line
+G 159.5 63.5 172 73 13
+line
+G 159.5 84 172 93 14
+line
+G 159.5 103.5 172 113 15
+line
+G 159.5 124 172.5 133 16
+line
+G 190 43.5 196.5 53 #
+G 206 43 250.5 53.5 Preise
+G 260 43.5 305 53.5 werden
+G 315 43 328.5 53 in
+G 338.5 43.5 367.5 53.5 Cent
+G 377.5 43 467 55.5 gespeichert,
+G 479 43 516 53 damit
+G 525.5 43 570 53.5 nichts
+G 580 43.5 640.5 55.5 gerundet
+G 650 43 685.5 53 wird.
+line
+G 190 63 212 73.5 def
+G 221.5 62 366 75.5 gesamtpreis(posten,
+G 378 62 451.5 74.5 rabatt=0):
+line
+G 221.5 85.5 258.5 93.5 summe
+G 268 86.5 274 91 =
+G 284 82 368 95.5 sum(p.menge
+G 377 85 384 91.5 *
+G 393 83 445.5 95.5 p.preis
+G 455 83 477 93 for
+G 486.5 85.5 492.5 95.5 p
+G 502 83 516 93 in
+G 525.5 82 577 95.5 posten)
+line
+G 221 103.5 228 113 #
+G 237 103 258.5 113.5 Der
+G 268 103 313 113.5 Rabatt
+G 322.5 103 352 115.5 gilt
+G 362 103 399 113.5 nicht
+G 408 103 430.5 113.5 für
+G 440 103 490.5 113.5 Bücher.
+line
+G 222 123.5 266.5 133.5 return
+G 276 125.5 313 133.5 summe
+G 323.5 128 328 129.5 -
+G 339 123.5 383.5 133.5 rabatt
+look Normal de en tr
+line
+G 8.5 19 36 30.5 shop
+line
+G 8.5 42 58 54 kasse.py
+line
+G 8.5 65 52.5 77 lager.py
+line
+G 8 89 35 97.5 tests
+line
+G 9 111 79 120.5 README.md
+line
+G 158.5 11 208 23 kasse.py
+G 220 14 225 19 x
+G 241 11 284 22.5 lager.py
+line
+G 159.5 44 172 53 12
+line
+G 159.5 63.5 172 73 13
+line
+G 159.5 84 172 93 14
+line
+G 159.5 103.5 172 113 15
+line
+G 159.5 124 172.5 133 16
+line
+G 190 43.5 196.5 53 #
+G 206 43 250.5 53.5 Preise
+G 260 43.5 305 53.5 werden
+G 315 43 328.5 53 in
+G 338.5 43.5 367.5 53.5 Cent
+G 377.5 43 467 55.5 gespeichert,
+G 479 43 516 53 damit
+G 525.5 43 570 53.5 nichts
+G 580 43.5 640.5 55.5 gerundet
+G 650 43 685.5 53 wird.
+line
+G 190 63 212 73.5 def
+G 221.5 62 366 75.5 gesamtpreis(posten,
+G 378 62 451.5 74.5 rabatt=0):
+line
+G 221.5 85.5 258.5 93.5 summe
+G 268 86.5 274 91 =
+G 284 82 368 95.5 sum(p.menge
+G 377 85 384 91.5 *
+G 393 83 445.5 95.5 p.preis
+G 455 83 477 93 for
+G 486.5 85.5 492.5 95.5 p
+G 502 83 516 93 in
+G 525.5 82 577 95.5 posten)
+line
+G 221 103.5 228 113 #
+G 237 103 258.5 113.5 Der
+G 268 103 313 113.5 Rabatt
+G 322.5 103 352 115.5 gilt
+G 362 103 399 113.5 nicht
+G 408 103 430.5 113.5 für
+G 440 103 490.5 113.5 Bücher.
+line
+G 222 123.5 266.5 133.5 return
+G 276 125.5 313 133.5 summe
+G 323.5 128 328 129.5 -
+G 339 123.5 383.5 133.5 rabatt
+unread 0

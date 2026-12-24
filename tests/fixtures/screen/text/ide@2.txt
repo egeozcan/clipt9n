@@ -1,0 +1,12 @@
+[]
+shop	kasse.py x lager.py
+kasse.py	12 # Preise werden in Cent gespeichert, damit nichts gerundet wird.
+lager.py	13 def gesamtpreis(posten, rabatt=0):
+tests	14	summe = sum(p.menge * p.preis for p in posten)
+
+README.md
+
+NG)
+16
+
+# Der Rabatt gilt nicht für Bücher. return summe - rabatt

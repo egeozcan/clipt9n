@@ -1,0 +1,6 @@
+[doubtful]
+New document	CtrI+N
+Open recent
+I Save a copy...	Ctrl+Shift+S
+= Print	CtrI+P
+Close window	Alt+F4

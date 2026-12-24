@@ -1,0 +1,94 @@
+look Normal en de tr ja
+line
+G 9 9 73 20.5 Feature
+line
+G 9 45 56.5 57.5 Offline
+G 63 48.5 102.5 60.5 maps
+line
+G 8 82 52 94.5 Traffic
+line
+G 9 119.5 66 134.5 Storage
+line
+G 9 156.5 66.5 168.5 Devices
+line
+G 9 193.5 67 208.5 Support
+line
+G 9 230.5 44 242.5 Price
+G 50.5 233.5 74 245.5 per
+G 80 230.5 127 242 month
+line
+G 175 8 217 20.5 Basic
+line
+G 175 46 193.5 57.5 No
+line
+G 175 119.5 182 131 2
+G 189 119.5 209 131.5 GB
+line
+G 175 193.5 214 205.5 Email
+line
+G 174.5 230.5 197 242.5 0€
+line
+G 265.5 8.5 299 20.5 Plus
+line
+G 264.5 46 288 57.5 Yes
+line
+G 265.5 82.5 294 94.5 Live
+line
+G 265 119.5 282.5 131.5 50
+G 289 119.5 309 131.5 GB
+line
+G 265 157 272.5 168.5 5
+line
+G 265.5 193.5 310 205.5 Phone
+G 317 195.5 326.5 205 +
+G 333.5 193.5 373 205.5 email
+line
+G 265 230.5 287 242.5 4€
+unread 4
+look Local en de tr ja
+line
+G 9 9 73 20.5 Feature
+line
+G 9 45 56.5 57.5 Offline
+G 63 48.5 102.5 60.5 maps
+line
+G 8 82 52 94.5 Traffic
+line
+G 9 119.5 66 134.5 Storage
+line
+G 9 156.5 66.5 168.5 Devices
+line
+G 9 193.5 67 208.5 Support
+line
+G 9 230.5 44 242.5 Price
+G 50.5 233.5 74 245.5 per
+G 80 230.5 127 242 month
+line
+G 175 8 217 20.5 Basic
+line
+G 175 46 193.5 57.5 No
+line
+G 175 119.5 182 131 2
+G 189 119.5 209 131.5 GB
+line
+G 175 193.5 214 205.5 Email
+line
+G 174.5 230.5 197 242.5 0€
+line
+G 265.5 8.5 299 20.5 Plus
+line
+G 264.5 46 288 57.5 Yes
+line
+G 265.5 82.5 294 94.5 Live
+line
+G 265 119.5 282.5 131.5 50
+G 289 119.5 309 131.5 GB
+line
+G 265 157 272.5 168.5 5
+line
+G 265.5 193.5 310 205.5 Phone
+G 317 195.5 326.5 205 +
+G 333.5 193.5 373 205.5 email
+line
+G 265 230.5 287 242.5 4€
+unread 4

@@ -1,0 +1,121 @@
+look Normal en de tr ja
+line
+G 17 17 163 40 Hesabınız
+G 174 17 271 47 askıya
+G 281 17 399 40 alınmak
+G 410 18 491 40 üzere
+line
+G 16 84 80 107 Sayın
+G 90 83 219 108 müsterimiz,
+line
+G 16 148 60 166 Son
+G 70 147 180 166 ödemeniz
+G 190 147 293 166 bankanız
+G 302 147 417 166 tarafından
+G 427 147 543 166 reddedildi.
+G 551 147 710 172 Aboneliginizin
+G 721 147 819 171 kesintiye
+G 829 147 969 172 uğramaması
+G 981 147 1016 172 için
+line
+G 17 185 77 204 lütfen
+G 87 185 129 204 kart
+G 138 185 255 210 bilgilerinizi
+G 265 190 291 204 en
+G 301 190 341 210 geç
+G 350 186 377 204 31
+G 384 185 470 204 Aralık'a
+G 479 185 542 204 kadar
+G 551 185 685 210 güncelleyin.
+G 696 186 724 204 Bu
+G 735 185 792 210 işlem
+G 802 185 897 210 yalnızca
+G 905 185 972 210 birkaç
+line
+G 16 223 90 242 dakika
+G 98 224 160 242 sürer.
+line
+G 32 294 40 302 ・
+G 57 288 129 312 Hesap
+G 139 287 264 311 ayarlarınızı
+G 274 292 321 312 açın
+line
+G 32 332 40 340 «
+G 56 322 148 344 “Ödeme
+G 157 325 284 350 yöntemleri”
+G 294 325 405 344 bölümüne
+G 415 325 461 350 girin
+line
+D 32 370 40 378 ¢
+G 56 363 103 382 Yeni
+G 114 363 202 382 kartınızı
+G 213 363 291 388 ekleyin
+G 300 368 326 382 ve
+G 336 363 473 388 değişiklikleri
+G 483 363 584 388 kaydedin
+line
+G 16 427 140 446 Sorularınız
+G 150 427 185 452 için
+G 196 427 241 446 bize
+G 251 427 409 452 ulaşabilirsiniz.
+look Normal tr en de
+line
+G 17 17 163 40 Hesabınız
+G 174 17 271 47 askıya
+G 281 17 399 40 alınmak
+G 410 18 491 40 üzere
+line
+G 16 84 80 107 Sayın
+G 90 83 219 108 müşterimiz,
+line
+G 16 148 60 166 Son
+G 70 147 180 166 ödemeniz
+G 190 147 293 166 bankanız
+G 302 147 417 166 tarafından
+G 427 147 543 166 reddedildi.
+G 551 147 710 172 Aboneliğinizin
+G 721 147 819 171 kesintiye
+G 829 147 969 172 uğramaması
+G 981 147 1016 172 için
+line
+G 17 185 77 204 lütfen
+G 87 185 129 204 kart
+G 138 185 255 210 bilgilerinizi
+G 265 190 291 204 en
+G 301 190 341 210 geç
+G 350 186 377 204 31
+G 384 185 470 204 Aralık'a
+G 479 185 542 204 kadar
+G 551 185 685 210 güncelleyin.
+G 696 186 724 204 Bu
+G 735 185 792 210 işlem
+G 802 185 897 210 yalnızca
+G 905 185 972 210 birkaç
+line
+G 16 223 90 242 dakika
+G 98 224 160 242 sürer.
+line
+G 32 294 40 302 ¢
+G 57 288 129 312 Hesap
+G 139 287 264 311 ayarlarınızı
+G 274 292 321 312 açın
+line
+G 32 332 40 340 «
+G 56 322 148 344 “Ödeme
+G 157 325 284 350 yöntemleri”
+G 294 325 405 344 bölümüne
+G 415 325 461 350 girin
+line
+D 32 370 40 378 ¢
+G 56 363 103 382 Yeni
+G 114 363 202 382 kartınızı
+G 213 363 291 388 ekleyin
+G 300 368 326 382 ve
+G 336 363 473 388 değişiklikleri
+G 483 363 584 388 kaydedin
+line
+G 16 427 140 446 Sorularınız
+G 150 427 185 452 için
+G 196 427 241 446 bize
+G 251 427 409 452 ulaşabilirsiniz.
+unread 0
