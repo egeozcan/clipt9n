@@ -301,7 +301,7 @@ impl<'a> Unit<'a> {
 }
 
 /// Words with a capital.
-fn names(text: &str) -> Vec<&str> {
+pub(super) fn names(text: &str) -> Vec<&str> {
     let words = text.split(|c: char| !c.is_alphanumeric() || is_block(c));
     let names =
         words.filter(|word| word.starts_with(char::is_uppercase) && word.chars().count() > 1);
@@ -310,7 +310,7 @@ fn names(text: &str) -> Vec<&str> {
 
 /// Days of the week, months, times of the day and spans of time, each with
 /// its names in several languages. Some are left out because they are also
-/// other words: "May", "March", the French "hier", the German "Tag".
+/// other words: the French "hier", the German "Tag", and [`SPRING_MONTHS`].
 const DAYS: [&str; 27] = [
     "monday|montag|lundi|lunes|lunedi|pazartesi|maandag|星期一|周一|週一|月曜",
     "tuesday|dienstag|mardi|martes|martedi|sali|dinsdag|星期二|周二|週二|火曜",
@@ -339,6 +339,11 @@ const DAYS: [&str; 27] = [
     "week|weeks|weekly|woche|wochen|wochentlich|semaine|semaines|hafta|haftada|haftalik|semana|semanas|settimana|settimane|weken|周末|週末|每周|每週|毎週|一周|两周|兩週|三周|週間|上周|上週|先週|下周|下週|来週",
     "month|months|monthly|monat|monate|monats|monaten|monatlich|mois|ay|ayda|aylik|meses|mese|mesi|maand|个月|個月|か月|ヶ月|カ月|每月|毎月|先月|来月|月底|月末",
     "year|years|yearly|jahr|jahre|jahres|jahren|jahrlich|annee|annees|ans|yil|yilda|yillik|anos|anni|jaar|年",
+];
+
+const SPRING_MONTHS: [&str; 2] = [
+    "march|marz|mars|marzo|marco|mart|maart",
+    "may|mai|mayo|maggio|maio|mayis|mei",
 ];
 
 /// Numbers in words and the digits for them. "One" is left out: it is also
@@ -385,13 +390,20 @@ const NUMBERS: [(&str, &str); 11] = [
 ];
 
 /// The days and spans of time in a text, the same in every language.
-fn days(text: &str) -> Vec<String> {
+pub(super) fn days(text: &str) -> Vec<String> {
     let days = named(text, &DAYS).into_iter().map(|day| day.to_string());
     days.collect()
 }
 
+/// March and May, and words that look the same. Of use only for two texts
+/// that say the same: a month is one in both.
+pub(super) fn spring_months(text: &str) -> Vec<String> {
+    let months = named(text, &SPRING_MONTHS).into_iter();
+    months.map(|month| month.to_string()).collect()
+}
+
 /// The numbers of a text, in digits or in words.
-fn numbers(text: &str) -> Vec<String> {
+pub(super) fn numbers(text: &str) -> Vec<String> {
     let words = NUMBERS.map(|(_, words)| words);
     let mut numbers = digits(text);
     numbers.extend(

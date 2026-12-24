@@ -385,23 +385,39 @@ replaced word ("addition" / "deletion"). One comparison takes 0.2 to 0.3 ms, so 
 
 Candidates are corrected sentences with the same language, label and template, an allowed service, no glossary conflict, and
 not the opposite. **The most similar wins; newest only breaks ties.** One example per sentence, 2 per request, 6 per job.
-Total weight ≤ 1.5 × the text, at least 240 and at most 480; none if part, context and examples exceed 4,800 (Ollama's
-default context).
+Total weight ≤ 1.5 × the text, at least 240 and at most 480; less if part, context and examples would exceed 4,800 (Ollama's
+default context). The most similar example stands last, next to the text; the context of the previous part comes after them.
 
-A reply is **suspicious** when one of these holds:
+A reply is **suspicious** when one of these holds. Rules 2 to 4 compare a sentence of the text only if it resembles the example:
 
-1. A word with a digit or capital is in the example's source and result and in the reply, but not in this source (any case).
+1. A number (also in words), weekday, month, time of day or name (a word with a capital) is in the example's source and result
+   and in the reply, but not in this source.
 2. The reply sentence equals the example's result although the sources differ.
 3. The reply differs from the example's result in fewer places than this source from the example's source: something that
    changed was not translated.
+4. The source has a word that the example's source hasn't, but the reply has none that the example's result hasn't; or the
+   other way round. That also sees the example's statement in another order.
 
 Then the part is asked once more **without examples, and that reply is used**. There is no warning, because a suspicion can
 be wrong ("help desk" is rightly "Support"). A second request that checked-translations makes for its own reasons goes
 without examples too. There is never more than one per part. **If the second request after a suspicious reply fails, that is
 an ordinary failure with Retry;** the suspicious reply is never delivered.
 
-In 18 constructed replies with a copied name, number, weekday or lost negation, rules 1–2 catch 8, all three 15. Rule 3 also
-fires on 8–17 % of correct real translations; that costs a plain request and the example's help.
+| Constructed replies, for examples that 5.4 lets through | Caught |
+|---|---|
+| Opposites the lists didn't know (33 by someone else, 30 own), copied word for word | 33 of 33, 30 of 30 |
+| 55 own pairs in which another word, and often a name, number or day, was replaced; the new details filled in, the rest copied | 52; e.g. "Our partners in Lyon honoured / in Porto breached the contract" → "Unsere Partner in Porto hielten sich an den Vertrag" gets through |
+| 18 with a copied name, number, weekday or lost denial | 17; without rule 4: 15 |
+| The same 63 opposites, the example's **meaning** in other words | **9** |
+| The same 55 pairs in other words | 27 |
+
+| Right replies | Asked again |
+|---|---|
+| for these 118 pairs | 14 |
+| 3,835 human translations of similar strings, 8 directions | 12.6 % (6–18 %; without rule 4 10.5 %); that costs a plain request and the example's help |
+
+**So a service that repeats an example is caught, one that repeats its statement in its own words mostly isn't.** No rule on
+words can see that. How often a service does it is what 5.7 measures, before anything is switched on.
 
 ### 5.6 Glossary suggestions
 
@@ -496,7 +512,8 @@ pub fn wanted_height(ctx: &Context, model: &ResultModel, source: bool) -> f32;  
 ### 6.2 Memory
 
 ```rust
-// src/memory/{mod,store,similar,segment,words,opposite,opposite_words,secret,learn,suggest,suggest_words,send}.rs
+// src/memory/{mod,store,similar,segment,words,opposite,opposite_words,secret,learn,suggest,suggest_words,choose,suspect,
+//             send}.rs
 pub enum Kind { Whole, Sentence }
 pub struct Entry { pub kind: Kind, pub corrected: bool, pub source: String, pub target: String, pub lang: Option<String>,
                    pub code: String, pub label: String, pub template: String, pub connection: ConnectionId,
@@ -517,9 +534,15 @@ impl Memory {
     pub fn delete_all(&self) -> Result<(), MemoryError>;
     pub fn suggestions(&self, glossary: &Glossary) -> Vec<Suggestion>;
 }
-/// Asked before every request; checks switch, permission and that the entry still exists.
-pub struct ExampleSource { memory: Arc<Memory>, ids: Vec<i64>, to: Recipient }
-impl ExampleSource { pub fn for_part(&self, part: &str) -> Vec<Example>; }                  // also counts "sent"
+/// Pure: which entries go along. `similar` is found once per part, for all rows of the picker.
+impl choose::Job<'_> {
+    pub fn for_part(&self, similar: &Similar, context: usize, most: usize, get: impl Fn(i64) -> Option<&Entry>) -> Vec<i64>;
+    pub fn for_text(&self, parts: &[Similar], get: impl Fn(i64) -> Option<&Entry>) -> Vec<i64>;   // what the user is told
+}
+pub fn suspect::is_suspicious(source: &str, reply: &str, examples: &[Example]) -> bool;
+/// Asked before every request; checks switch, permission and that the entry still exists, and counts "sent".
+/// `context` is the weight of the end of the previous part, which goes along too.
+pub trait ExampleSource: Send + Sync { fn for_part(&self, part: &str, context: usize) -> Vec<Example>; }
 pub enum MemoryState { Off, Opening, On(Arc<Memory>), Paused(PauseReason) }                 // in ClipApp
 ```
 
@@ -528,7 +551,8 @@ pub enum MemoryState { Off, Opening, On(Arc<Memory>), Paused(PauseReason) }     
 - Entries are decrypted once into memory with an n-gram map; a sentence visits about 17,000 postings at 2,000 entries.
 - **Sending:** `ChatRequest.earlier` becomes `&'a [(&'a str, &'a str)]`: examples, then the end of the previous part, then
   the text, as user and assistant turns. No template changes. `Job` gains `examples: Vec<i64>`. Only the picker path calls
-  the builder `Translator::with_examples(ExampleSource)`; `run` keeps its signature.
+  the builder `Translator::with_examples(&dyn ExampleSource)`; `run` keeps its signature. If the provider itself waits
+  out a rate limit, it sends the request it has: an entry deleted in those seconds still goes out with it.
 
 ### 6.3 File, lock, key
 
@@ -628,7 +652,7 @@ Each step compiles, lints and passes on its own. *Checked* = types needed from c
 | B4 | Review: question, `Remember`, storing with key mark; `Saved` in the picker | `Finding`, `check()` |
 | B5 | Glossary suggestions | none |
 | B6 | `earlier` as a slice; the rules of 5.5; `tests/examples_benefit.rs`. **The user runs it** | `ChatRequest.earlier` |
-| B7 | Unless B6 failed: second switch, `ExampleSource`, marks, the rules of 5.5 in `run` | `Translator::run` with its second attempt, `ChatRequest.earlier` |
+| B7 | Unless B6 failed: second switch, an `ExampleSource` on the memory, marks | `Translator::run` with its second attempt, `ChatRequest.earlier` |
 | B8 | README, with the sentence "It has not been measured whether examples improve translations."; CHANGELOG, TESTING.md | none |
 
 After B5 the memory can ship without sending.

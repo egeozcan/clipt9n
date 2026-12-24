@@ -10,6 +10,7 @@
 //!   why [`Entry`] and [`Suggestion`] leave theirs out when they are
 //!   formatted for debugging.
 
+pub mod choose;
 #[cfg(test)]
 mod corpus;
 pub mod learn;
@@ -20,6 +21,7 @@ pub mod segment;
 pub mod similar;
 pub mod suggest;
 mod suggest_words;
+pub mod suspect;
 mod words;
 
 use serde::{Deserialize, Serialize};
@@ -156,6 +158,19 @@ impl std::fmt::Debug for Suggestion {
             .field("code", &self.code)
             .field("corrections", &self.corrections)
             .finish_non_exhaustive()
+    }
+}
+
+/// A corrected sentence as it goes along with a request.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Example {
+    pub source: String,
+    pub target: String,
+}
+
+impl std::fmt::Debug for Example {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Example").finish_non_exhaustive()
     }
 }
 

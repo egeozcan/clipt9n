@@ -15,21 +15,22 @@ pub const SENTENCE: RangeInclusive<usize> = 12..=400;
 /// them, each once.
 pub fn lookups(text: &str) -> Vec<&str> {
     let mut seen = std::collections::HashSet::new();
-    let mut found = Vec::new();
+    let mut found = parts(text);
+    found.retain(|part| SENTENCE.contains(&weight(part)) && seen.insert(*part));
+    found
+}
+
+/// The lines of a text, each followed by its sentences if there are several.
+pub(super) fn parts(text: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
     for line in lines(text) {
+        parts.push(line);
         let sentences = sentences(line);
-        let parts = if sentences.len() > 1 {
-            sentences
-        } else {
-            Vec::new()
-        };
-        for part in std::iter::once(line).chain(parts) {
-            if SENTENCE.contains(&weight(part)) && seen.insert(part) {
-                found.push(part);
-            }
+        if sentences.len() > 1 {
+            parts.extend(sentences);
         }
     }
-    found
+    parts
 }
 
 /// The parts of a source with their translations: sentences where they can

@@ -5,7 +5,7 @@
 pub(super) const FUNCTION: &[&str] = &[
     "the|a|an|of|to|in|on|at|by|is|are|be|was|were|been|and|or|as|it|for|s|t|if|so|has|had|do|does|did",
     "der|die|das|dem|den|des|ein|eine|einen|einem|einer|eines|im|in|am|an|auf|zu|zum|zur|von|vom|bei|ist",
-    "sind|war|waren|und|oder|als|es|fur|mit|um|bis|aus|sie|er",
+    "sind|war|waren|hat|hatte|hatten|und|oder|als|es|fur|mit|um|bis|aus|sie|er",
     "le|la|les|l|un|une|du|de|d|des|au|aux|en|et|ou|est|sont|a|ete|se|s|sur|par|pour|que|qui|qu|il|elle",
     "ve|bir|bu|da|de|ki|mi|mu|ile|o",
     "el|los|las|una|uno|del|al|y|es|con|por|para|lo|su",
