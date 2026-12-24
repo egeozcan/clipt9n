@@ -27,10 +27,11 @@ pub struct SizeConfirmModel {
     pub destination: String,
     /// The result will be reviewed before it's copied.
     pub review: bool,
-    /// The action was asked to replace the selection.
-    pub replaces: bool,
     /// The source is selected text (vs. the clipboard).
     pub selection: bool,
+    /// The Replace shortcut asked, but this window took the focus from the
+    /// selection, so nothing is replaced.
+    pub replace: bool,
     /// Over the size threshold (the "Large …" banner). A retry whose
     /// origin changed asks even when it isn't.
     pub large: bool,
@@ -102,9 +103,17 @@ pub fn result_line(review: bool) -> &'static str {
     }
 }
 
-/// The same for a selection that was to be replaced: with this window
-/// open, the focus isn't there any more.
-const NOT_REPLACED: &str = "The selection stays as it is. The result is copied to your clipboard";
+fn result_text(model: &SizeConfirmModel) -> String {
+    let line = match (model.replace, model.review) {
+        (true, false) => "The result is copied to your clipboard",
+        (_, review) => result_line(review),
+    };
+    if model.replace {
+        format!("The selection stays as it is. {line}")
+    } else {
+        line.to_string()
+    }
+}
 
 /// What the last frame of confirmation `confirm_id` measured.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -274,18 +283,15 @@ fn body(ui: &mut egui::Ui, model: &SizeConfirmModel) -> bool {
         // The window size and Send both follow this; settle next frame.
         ui.ctx().request_repaint();
     }
-    let result = if model.replaces && !model.review {
-        NOT_REPLACED
-    } else {
-        result_line(model.review)
-    };
     ui.scope_builder(
         UiBuilder::new()
             .max_rect(line.shrink2(vec2(space::L, 0.0)))
             .layout(Layout::right_to_left(Align::Center)),
         |ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
-            ui.add(egui::Label::new(text::small(result).color(p.ink_3)).selectable(false));
+            ui.add(
+                egui::Label::new(text::small(result_text(model)).color(p.ink_3)).selectable(false),
+            );
             widgets::icon(
                 ui,
                 if model.review { Icon::Eye } else { Icon::Copy },
@@ -366,6 +372,17 @@ mod tests {
             result_line(true),
             "You'll review the result before it's copied"
         );
+        assert_eq!(result_text(&m), result_line(false));
+        m.replace = true;
+        assert_eq!(
+            result_text(&m),
+            "The selection stays as it is. The result is copied to your clipboard"
+        );
+        m.review = true;
+        assert_eq!(
+            result_text(&m),
+            "The selection stays as it is. You'll review the result before it's copied"
+        );
     }
 
     #[test]
@@ -377,8 +394,8 @@ mod tests {
             action_label: "Translate to English".into(),
             destination: "api.anthropic.com".into(),
             review: false,
-            replaces: false,
             selection: false,
+            replace: false,
             large: true,
             origin_change: None,
             confirm_id: 0,
