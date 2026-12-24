@@ -87,6 +87,7 @@ fn migrated_views_use_focus_ring_wrappers() {
         "held.rs",
         "tray_modal.rs",
         "history.rs",
+        "memory.rs",
         "setup.rs",
         "settings.rs",
         "actions.rs",

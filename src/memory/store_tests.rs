@@ -16,7 +16,7 @@ use super::*;
 use crate::glossary::Glossary;
 
 /// Longer than any healthy wait.
-const LONG: Duration = Duration::from_secs(60);
+pub(crate) const LONG: Duration = Duration::from_secs(60);
 
 /// Keys in a folder, so that a second process has them too.
 pub(crate) struct Keys {
@@ -34,7 +34,12 @@ impl Keys {
         })
     }
 
-    fn ids(&self) -> Vec<String> {
+    /// How often the app asked for something.
+    pub(crate) fn calls(&self) -> usize {
+        self.calls.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn ids(&self) -> Vec<String> {
         let files = std::fs::read_dir(&self.dir).unwrap();
         let names = files.map(|file| file.unwrap().file_name().into_string().unwrap());
         let mut ids: Vec<_> = names.filter(|name| name != "locked").collect();
@@ -193,7 +198,7 @@ fn off_means_no_file_and_no_keychain() {
     let folder = Folder::new();
     assert_eq!(folder.off(), 0);
     assert!(!folder.path.exists());
-    assert_eq!(folder.keys.calls.load(Ordering::SeqCst), 0);
+    assert_eq!(folder.keys.calls(), 0);
 }
 
 #[test]
@@ -221,9 +226,9 @@ fn turned_off_it_keeps_the_entries_and_leaves_the_keychain_alone() {
     assert!(memory.is_empty(), "and nothing is taken");
     assert_eq!(events.recv_timeout(LONG), Ok(Event::Off { stored: 3 }));
 
-    let calls = folder.keys.calls.load(Ordering::SeqCst);
+    let calls = folder.keys.calls();
     assert_eq!(folder.off(), 3);
-    assert_eq!(folder.keys.calls.load(Ordering::SeqCst), calls);
+    assert_eq!(folder.keys.calls(), calls);
 
     let (memory, _) = folder.turn_on();
     assert_eq!(memory.len(), 3);
@@ -432,6 +437,21 @@ fn a_locked_keychain_only_pauses() {
 }
 
 #[test]
+fn a_memory_without_its_keychain_can_be_turned_off() {
+    let folder = Folder::with(contract());
+    folder.keys.lock();
+    assert!(folder.open().is_err());
+    assert_eq!(Memory::turn_off_closed(&folder.path), Ok(3));
+    let calls = folder.keys.calls();
+    assert_eq!(folder.off(), 3);
+    assert_eq!(folder.keys.calls(), calls, "no more questions");
+    folder.keys.unlock();
+    let (memory, _) = folder.turn_on();
+    assert_eq!(memory.len(), 3);
+    close(&memory);
+}
+
+#[test]
 fn without_its_key_only_a_new_file_helps() {
     let folder = Folder::with(contract());
     let id = folder.keys.ids().remove(0);
@@ -571,13 +591,9 @@ fn delete_all_deletes_also_when_the_keychain_is_locked() {
     folder.keys.unlock();
     assert_eq!(folder.off(), 0);
     assert!(folder.keys.ids().is_empty(), "it does at the next start");
-    let calls = folder.keys.calls.load(Ordering::SeqCst);
+    let calls = folder.keys.calls();
     assert_eq!(folder.off(), 0);
-    assert_eq!(
-        folder.keys.calls.load(Ordering::SeqCst),
-        calls,
-        "and then no more"
-    );
+    assert_eq!(folder.keys.calls(), calls, "and then no more");
 }
 
 #[test]

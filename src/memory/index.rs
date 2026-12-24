@@ -60,6 +60,7 @@ pub(super) struct Index {
     hasher: RandomState,
     next_id: i64,
     closed: bool,
+    revision: u64,
 }
 
 impl Index {
@@ -198,7 +199,12 @@ impl Index {
         gone
     }
 
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
     pub fn clear(&mut self) {
+        self.revision += 1;
         self.entries.clear();
         self.asked.clear();
     }
@@ -221,6 +227,7 @@ impl Index {
     }
 
     fn put(&mut self, id: i64, entry: Arc<Entry>) {
+        self.revision += 1;
         let question = self.hasher.hash_one(Question::of(&entry).parts());
         self.asked.entry(question).or_default().push(id);
         self.entries.insert(id, entry);
@@ -228,6 +235,7 @@ impl Index {
 
     fn take(&mut self, id: i64) -> Option<Arc<Entry>> {
         let entry = self.entries.remove(&id)?;
+        self.revision += 1;
         let question = self.hasher.hash_one(Question::of(&entry).parts());
         if let Some(ids) = self.asked.get_mut(&question) {
             ids.retain(|other| *other != id);

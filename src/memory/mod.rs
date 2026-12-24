@@ -23,7 +23,7 @@ mod index;
 mod keys;
 mod store;
 #[cfg(test)]
-mod store_tests;
+pub(crate) mod store_tests;
 
 pub use handle::{Event, Memory, Notify, Opened};
 pub use keys::{KeyStore, Keychain};

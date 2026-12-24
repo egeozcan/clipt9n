@@ -213,6 +213,7 @@ impl super::ClipApp {
         // Native close (window chrome) hides the editor rather than
         // quitting the app, and on a dirty form asks first (B12).
         let close_requested = self.take_native_close(ctx);
+        model.memory = self.memory.status();
         let mut outcome = crate::ui::settings::draw(ui, &mut model);
         if close_requested && outcome.is_none() && !model.confirm_discard {
             outcome = crate::ui::settings::request_close(&mut model);
@@ -290,6 +291,10 @@ impl super::ClipApp {
                         model.selected = at;
                     }
                 }
+            }
+            Some(SettingsOutcome::OpenMemory) => {
+                drop(model);
+                self.summon_memory(ctx);
             }
             Some(SettingsOutcome::OpenConfigFile) => {
                 self.dispatch_open_config();

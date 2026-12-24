@@ -192,15 +192,20 @@ translations are still stored.` · `Delete all…`.
 |---|---|
 | Other services | only when needed: `Made with another service or API key. Not sent to api.openai.com unless you tick it:` `☐ api.anthropic.com (30)` `☐ api.openai.com, earlier API key (8)` |
 | Glossary suggestions | `Vorgang → case, German to English, 3 corrections` · `Add to glossary…` · `Dismiss` |
-| List and detail | search, newest first, `Corrected` / `Confirmed`; source, result, `Stored 12 December · Sent 3 times, last on 20 December to api.anthropic.com` |
-| Footer | `Delete all…` · `Delete` (`Deleted · Undo` for 6 seconds) · `Close` |
+| List and detail | search, newest first, a text before its sentences, `Corrected` / `Confirmed` / `Sentence`; result, source, `stored 2 d ago · used 1 h ago`, with B7 also `Sent 3 times, last 5 h ago to api.anthropic.com`. Relative times as in History: the app has no calendar of the user |
+| Footer | `Delete all…` · `Delete` · `Close`. For 6 seconds `Deleted · Undo` stands in the place of `Delete all…` |
+| Keys | as in History. The list is one stop for Tab, whatever its length; the arrow keys move in it |
 
 | State | Text |
 |---|---|
 | Empty | `Nothing stored yet. Texts you copy from Review appear here.` |
 | Another copy is running | `Paused: another clipt9n is using it.` · `Try again` |
 | Keychain locked or missing | `Paused: the system's keychain can't be read. Translating works as usual, without memory.` · `Try again` |
-| Key gone, or file damaged | `The stored translations can't be read any more.` · `Delete all and start again` |
+| Key gone, or file damaged | `The stored translations can't be read any more.` · `Delete all and start again`, which asks first |
+| File of a later version | `Paused: a newer version of clipt9n stored these translations. Update clipt9n to use them.` |
+| File can't be read or written | `Paused: its file can't be read or written. Translating works as usual, without memory.` · `Try again` |
+
+The switch also works while it is paused, without the keychain: otherwise a lost keychain would be asked for at every start.
 
 History's "Clear all" question adds `Your translation memory (124) is separate and is kept.` When History is turned off in
 Settings while memory is on, a line there says `Translation memory is still on (124 stored).` · `Open…`
@@ -476,7 +481,7 @@ impl Memory {
 /// Asked before every request; checks switch, permission and that the entry still exists.
 pub struct ExampleSource { memory: Arc<Memory>, ids: Vec<i64>, to: Recipient }
 impl ExampleSource { pub fn for_part(&self, part: &str) -> Vec<Example>; }                  // also counts "sent"
-pub enum MemoryState { Off, Opening, On(Arc<Memory>), Paused(MemoryError) }                 // in ClipApp
+pub enum MemoryState { Off { stored: usize }, Opening, On(Arc<Memory>), Paused(MemoryError) }  // in ClipApp
 ```
 
 - **A change counts from the click on;** the thread that owns the file writes it afterwards, in the same order. So a

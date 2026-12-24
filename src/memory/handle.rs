@@ -97,6 +97,12 @@ impl Memory {
         Store::start_again(path, keys).map(|loaded| Self::start(loaded, now, notify))
     }
 
+    /// Turn a memory off that couldn't be opened. Returns how many entries are
+    /// still stored.
+    pub fn turn_off_closed(path: &Path) -> Result<usize, MemoryError> {
+        Store::turn_off_closed(path)
+    }
+
     /// Delete what is still stored while the memory is off.
     pub fn delete_while_off(path: &Path, keys: &dyn KeyStore) -> Result<(), MemoryError> {
         Store::delete_while_off(path, keys)
@@ -156,6 +162,11 @@ impl Memory {
         let index = self.index();
         let all = index.entries().iter().rev();
         all.map(|(id, entry)| (*id, Arc::clone(entry))).collect()
+    }
+
+    /// Another number whenever [`Self::entries`] has something else to say.
+    pub fn revision(&self) -> u64 {
+        self.index().revision()
     }
 
     pub fn len(&self) -> usize {

@@ -27,6 +27,9 @@ mod keys;
 mod late_focus;
 #[cfg(test)]
 mod long_text_tests;
+mod memory;
+#[cfg(test)]
+mod memory_tests;
 mod prompt;
 mod providers;
 mod pure;
@@ -161,6 +164,11 @@ enum AppState {
     ShowingHistory {
         model: crate::ui::history::HistoryModel,
     },
+    /// The Translation memory window is open. What it shows is the app's;
+    /// the model holds the search and the selection.
+    ShowingMemory {
+        model: crate::ui::memory::MemoryModel,
+    },
     /// Structured glossary editor is open. The model holds a working
     /// copy of the entries; nothing reaches `self.glossary` or disk
     /// until Save validates and writes.
@@ -210,6 +218,7 @@ impl AppState {
             AppState::Settings { model } => model.has_modal(),
             AppState::SetupWizard { model } => model.has_modal(),
             AppState::ShowingHistory { model } => model.has_modal(),
+            AppState::ShowingMemory { model } => model.has_modal(),
             AppState::ConfirmingQuit { .. } | AppState::ConfirmingTrayHide { .. } => true,
             _ => false,
         }
@@ -225,6 +234,7 @@ impl AppState {
             AppState::TranslatingInline { .. } => "translating_inline",
             AppState::ShowingResult { .. } => "showing_result",
             AppState::ShowingHistory { .. } => "showing_history",
+            AppState::ShowingMemory { .. } => "showing_memory",
             AppState::ShowingGlossary { .. } => "showing_glossary",
             AppState::ShowingTemplates { .. } => "showing_templates",
             AppState::SetupWizard { .. } => "setup_wizard",
@@ -562,6 +572,8 @@ pub struct ClipApp {
     /// A History delete the store refused while the viewer was open, with
     /// the error: the viewer puts the row back and shows the reason.
     history_failed_delete: Option<(history::PendingDelete, String)>,
+    /// The translation memory. Off, it is no more than the word "off".
+    memory: memory::AppMemory,
     /// The hotkeys registered at startup — what is live until relaunch,
     /// whatever later Settings saves put in `cfg` (restart notices).
     startup_hotkeys: crate::config::HotkeyConfig,
@@ -615,6 +627,8 @@ impl ClipApp {
         let config_dir = cfg_path.parent().map(PathBuf::from).unwrap_or_default();
         let actions_stamp = crate::actions::stamp(&config_dir);
         let loaded = crate::actions::Actions::load(&config_dir, &cfg);
+        let keychain = std::sync::Arc::new(crate::memory::Keychain);
+        let memory = memory::AppMemory::new(&cfg_path, keychain, &cc.egui_ctx);
 
         Self {
             prompt_model: crate::ui::prompt::PromptModel::default(),
@@ -700,6 +714,7 @@ impl ClipApp {
             applied_theme,
             history_pending_delete: None,
             history_failed_delete: None,
+            memory,
             startup_hotkeys: cfg_hotkeys,
             action_hotkeys: Default::default(),
         }
@@ -955,6 +970,7 @@ fn owns_previous_app(state: &AppState) -> bool {
         state,
         AppState::TranslatingInline { .. }
             | AppState::ShowingHistory { .. }
+            | AppState::ShowingMemory { .. }
             | AppState::ShowingGlossary { .. }
             | AppState::ShowingTemplates { .. }
             | AppState::SetupWizard { .. }
@@ -999,6 +1015,7 @@ impl eframe::App for ClipApp {
         // Blur first: a completion drained below must already see a
         // hidden job's `previous_app_pid` cleared (plan §5).
         self.handle_focus_change(ctx);
+        self.drain_memory();
         self.drain_channels(ctx);
         self.drain_tray_events(ctx);
         self.register_some_hotkeys(ctx);
@@ -1078,6 +1095,7 @@ impl ClipApp {
         self.key_arming.typing.set_in_field(in_field);
         self.last_focus = match &self.app_state {
             AppState::ShowingHistory { model } => keys::FocusKind::History(model.focus),
+            AppState::ShowingMemory { model } => keys::FocusKind::History(model.focus),
             AppState::Showing
                 if crate::ui::prompt::searchable(&self.prompt_model)
                     && !self.prompt_model.clipboard_text.is_empty() =>
@@ -1156,6 +1174,7 @@ impl ClipApp {
                 self.update_translating(ui, gen, job, started_at, visible, retry_of);
             }
             AppState::ShowingHistory { model } => self.update_showing_history(ui, model),
+            AppState::ShowingMemory { model } => self.update_showing_memory(ui, model),
             AppState::ShowingGlossary { model } => self.update_showing_glossary(ui, model),
             AppState::ShowingTemplates { model } => self.update_showing_templates(ui, model),
             AppState::SetupWizard { model } => self.update_setup_wizard(ui, model),
@@ -1202,7 +1221,10 @@ mod focus_dismiss_tests {
         let history = AppState::ShowingHistory {
             model: crate::ui::history::HistoryModel::default(),
         };
-        for state in [&setup, &settings, &glossary, &templates, &history] {
+        let memory = AppState::ShowingMemory {
+            model: crate::ui::memory::MemoryModel::default(),
+        };
+        for state in [&setup, &settings, &glossary, &templates, &history, &memory] {
             assert_eq!(blur_action(state), BlurAction::Stay, "{}", state.label());
         }
         assert_eq!(

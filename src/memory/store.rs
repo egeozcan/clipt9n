@@ -247,6 +247,20 @@ impl Store {
         count(&self.conn)
     }
 
+    /// Turn it off when it couldn't be opened, which needs no key: otherwise
+    /// a lost keychain would be asked for at every start.
+    pub fn turn_off_closed(path: &Path) -> Result<usize, MemoryError> {
+        if !exists(path)? {
+            return Ok(0);
+        }
+        let conn = connect(path, false)?;
+        if version(&conn)? == 0 {
+            return Ok(0);
+        }
+        set(&conn, "remember", "0").map_err(failed)?;
+        count(&conn)
+    }
+
     /// Delete every entry and the key. A backup of the file can then only be
     /// read by somebody who also has a backup of the keychain.
     ///

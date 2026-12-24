@@ -37,6 +37,8 @@ pub struct HistoryModel {
     pub deleted_count: usize,
     /// `[history] confirm_clear`: ask before Clear all.
     pub ask_before_clear: bool,
+    /// How many translations the memory has: Clear all doesn't touch them.
+    pub in_memory: usize,
     /// Set true once on first paint after a corruption-state open;
     /// the viewer renders a one-shot warning banner and the App
     /// flips it false on the next frame so the toast doesn't loop.
@@ -274,14 +276,23 @@ fn delete_gesture(
     model: &mut HistoryModel,
     multi_click: bool,
 ) -> Option<HistoryOutcome> {
-    let now = ctx.input(|i| i.time);
-    let window = DELETE_GESTURE_WINDOW.max(ctx.options(|o| o.input_options.max_double_click_delay));
-    let repeat = multi_click || model.last_delete_at.is_some_and(|t| now - t < window);
-    model.last_delete_at = Some(now);
-    if repeat {
+    if repeats_gesture(ctx, &mut model.last_delete_at, multi_click) {
         return None;
     }
     selected_entry(model).map(|e| HistoryOutcome::Delete(e.id))
+}
+
+/// Whether an activation of Delete belongs to the one at `last`.
+pub(super) fn repeats_gesture(
+    ctx: &egui::Context,
+    last: &mut Option<f64>,
+    multi_click: bool,
+) -> bool {
+    let now = ctx.input(|i| i.time);
+    let window = DELETE_GESTURE_WINDOW.max(ctx.options(|o| o.input_options.max_double_click_delay));
+    let repeat = multi_click || last.is_some_and(|t| now - t < window);
+    *last = Some(now);
+    repeat
 }
 
 /// Keep the selection on a visible row: if filtering hid it (or nothing
@@ -431,7 +442,7 @@ fn matches_lc(entry: &HistoryEntry, q_lc: &str) -> bool {
 /// Height of one list row.
 pub const ROW_HEIGHT: f32 = 40.0;
 /// The list never takes more than this share of the body height.
-const LIST_SHARE: f32 = 0.55;
+pub(super) const LIST_SHARE: f32 = 0.55;
 /// Width of the action-pill column, so sources line up.
 const PILL_COLUMN: f32 = 84.0;
 
@@ -650,29 +661,50 @@ fn body(
 }
 
 /// Padding inside the list card (selection fills sit inside it).
-const LIST_PAD: f32 = 4.0;
+pub(super) const LIST_PAD: f32 = 4.0;
 
-/// One full-width 40px row: action pill, one-line source, relative time.
-/// Selection = `accent_soft` fill + 3px `accent_text` left bar; focus =
-/// the shared ring.
 fn row(ui: &mut egui::Ui, e: &HistoryEntry, selected: bool) -> Response {
+    list_row(ui, selected, Sense::click(), || RowText {
+        pill: pair_label(e),
+        text: e.source.as_ref().map(|s| one_line(s.as_str())),
+        time: ago_label(e.created_at, None),
+    })
+}
+
+/// What a row of the list says.
+pub(super) struct RowText {
+    pub pill: String,
+    /// `None`: it wasn't stored.
+    pub text: Option<String>,
+    pub time: String,
+}
+
+/// One full-width 40px row: pill, one line of text, relative time.
+/// Selection = `accent_soft` fill + 3px `accent_text` left bar; focus =
+/// the shared ring. `say` is asked only for a row that is in view or read
+/// out: the list can have thousands.
+pub(super) fn list_row(
+    ui: &mut egui::Ui,
+    selected: bool,
+    sense: Sense,
+    say: impl Fn() -> RowText,
+) -> Response {
     let p = theme::palette(ui);
     let w = ui.available_width();
-    let (rect, resp) = ui.allocate_exact_size(vec2(w, ROW_HEIGHT), Sense::click());
-    let pill_text = pair_label(e);
-    let time = ago_label(e.created_at, None);
-    let source = e.source.as_ref().map(|s| one_line(s.as_str()));
-    let name = format!(
-        "{pill_text}, {}, {time}",
-        source.as_deref().unwrap_or("text not stored")
-    );
-    resp.widget_info(|| WidgetInfo::selected(Role::ListBoxOption, true, selected, &name));
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, ROW_HEIGHT), sense);
+    resp.widget_info(|| {
+        let RowText { pill, text, time } = say();
+        let text = text.as_deref().unwrap_or("text not stored");
+        let name = format!("{pill}, {text}, {time}");
+        WidgetInfo::selected(Role::ListBoxOption, true, selected, name)
+    });
     // egui maps `selected` to "toggled"; list options announce selection.
     ui.ctx()
         .accesskit_node_builder(resp.id, |node| node.set_selected(selected));
     if !ui.is_rect_visible(rect) {
         return resp;
     }
+    let RowText { pill, text, time } = say();
     let painter = ui.painter();
     let base = p.surface;
     let fill = if selected {
@@ -691,9 +723,9 @@ fn row(ui: &mut egui::Ui, e: &HistoryEntry, selected: bool) -> Response {
         painter.rect_filled(bar, 2, p.accent_text);
     }
 
-    // Action pill.
+    // Pill.
     let pill_font = theme::strong_font(ui.ctx(), size::CAPTION);
-    let pill_galley = painter.layout_no_wrap(pill_text, pill_font, p.ink_2);
+    let pill_galley = painter.layout_no_wrap(pill, pill_font, p.ink_2);
     let pill_rect = Rect::from_min_size(
         pos2(rect.left() + space::M, rect.center().y - 10.0),
         vec2(pill_galley.size().x + 2.0 * space::S, 20.0),
@@ -714,10 +746,10 @@ fn row(ui: &mut egui::Ui, e: &HistoryEntry, selected: bool) -> Response {
     let time_left = time_pos.x;
     painter.galley(time_pos.round(), time_galley, p.ink_3);
 
-    // One-line source, truncated with an ellipsis.
+    // One line of text, truncated with an ellipsis.
     let x = (rect.left() + space::M + PILL_COLUMN).max(pill_rect.right() + space::M);
     let max_w = (time_left - space::L - x).max(10.0);
-    let (text, color) = match source {
+    let (text, color) = match text {
         Some(s) => (s, if selected { p.ink } else { p.ink_2 }),
         None => ("Text not stored".to_string(), p.ink_3),
     };
@@ -740,7 +772,7 @@ fn row(ui: &mut egui::Ui, e: &HistoryEntry, selected: bool) -> Response {
 }
 
 /// First line of `s`, whitespace-collapsed, capped for layout.
-fn one_line(s: &str) -> String {
+pub(super) fn one_line(s: &str) -> String {
     truncate_for_row(&s.split_whitespace().collect::<Vec<_>>().join(" "), 200)
 }
 
@@ -827,7 +859,7 @@ fn detail(ui: &mut egui::Ui, e: &HistoryEntry, height: f32, outcome: &mut Option
         });
 }
 
-fn section_label(ui: &mut egui::Ui, title: &str) {
+pub(super) fn section_label(ui: &mut egui::Ui, title: &str) {
     let p = theme::palette(ui);
     ui.add(egui::Label::new(text::caption_strong(title).color(p.ink_3)).selectable(false));
 }
@@ -1140,11 +1172,17 @@ fn draw_modals(
 ) {
     if model.confirm_clear {
         let n = model.entries.len();
-        let body = if n == 1 {
+        let mut body = if n == 1 {
             "1 entry will be permanently removed. The encryption key stays in place.".to_string()
         } else {
             format!("{n} entries will be permanently removed. The encryption key stays in place.")
         };
+        if model.in_memory > 0 {
+            let kept = model.in_memory;
+            body.push_str(&format!(
+                " Your translation memory ({kept}) is separate and is kept."
+            ));
+        }
         match widgets::confirm_modal(
             ctx,
             egui::Id::unique("clipt9n.history.clear_all"),
