@@ -81,7 +81,7 @@ name = "Kundenmail DE"
 does = "translate"        # translate, fix_grammar, rewrite, instruction or ask
 language = "German, friendly, formal address"
 code = "de"               # for the glossary and history
-output = "replace"        # copy, review or replace
+output = "replace"        # copy, review or replace (not with ask)
 hotkey = { modifier = "cmd", option = true, shift = true, key = "K" }
 
 [[action]]

@@ -365,6 +365,26 @@ fn replacing_the_selection_needs_a_shortcut() {
     ));
 }
 
+/// The window that asks for the instruction has the focus by then.
+#[test]
+fn an_action_that_asks_never_offers_to_replace() {
+    const NOTE: &str = "Its result is copied. Only an action with a saved instruction can \
+                        replace the selection.";
+    let toml = "[[action]]\nid = \"custom\"\noutput = \"replace\"\n\
+                hotkey = { modifier = \"cmd\", shift = true, key = \"K\" }\n";
+    let mut page = page(&[(FILE, toml)]);
+    assert!(page.has(NOTE), "also on the closed row");
+    page.model.lock().unwrap().actions.open_row(0);
+    page.harness.run();
+    assert!(page.has("Needs a saved instruction"));
+    assert!(page.has("Copies the result to the clipboard."));
+    page.click("Replace the selection");
+    assert!(!page.dirty());
+    page.click("Copy");
+    assert!(!page.has(NOTE));
+    assert_eq!(page.list().rows[0].ok().unwrap().output, Output::Copy);
+}
+
 /// The language of a standard action is config.toml's, not the list's.
 #[test]
 fn a_standard_language_is_edited_in_the_config() {

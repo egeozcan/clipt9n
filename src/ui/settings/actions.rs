@@ -1182,8 +1182,14 @@ fn draw_fields(
 /// Where the result goes.
 fn draw_result(ui: &mut egui::Ui, f: Form, entry: &mut Entry) {
     let p = theme::palette(ui);
-    let has_shortcut = entry.usable_hotkey().is_some();
-    let help = match entry.output {
+    let no_replace = if !entry.can_replace() {
+        Some("Needs a saved instruction")
+    } else if entry.usable_hotkey().is_none() {
+        Some("Needs a shortcut")
+    } else {
+        None
+    };
+    let help = match entry.result() {
         Output::Copy => "Copies the result to the clipboard.",
         Output::Review => "Shows the result first. Good for checking a new action.",
         Output::Replace => {
@@ -1198,19 +1204,18 @@ fn draw_result(ui: &mut egui::Ui, f: Form, entry: &mut Entry) {
                 (Output::Review, "Open in Review"),
                 (Output::Replace, "Replace the selection"),
             ] {
-                let enabled = output != Output::Replace || has_shortcut;
+                let missing = no_replace.filter(|_| output == Output::Replace);
                 ui.horizontal(|ui| {
                     ui.set_min_height(theme::control_height(ui.ctx()) - 4.0);
-                    let radio = egui::RadioButton::new(entry.output == output, label);
-                    let resp = ui.add_enabled(enabled, radio);
+                    let radio = egui::RadioButton::new(entry.result() == output, label);
+                    let resp = ui.add_enabled(missing.is_none(), radio);
                     widgets::focus_ring(ui, &resp);
                     if resp.clicked() {
                         entry.output = output;
                     }
-                    if !enabled {
+                    if let Some(missing) = missing {
                         ui.add(
-                            egui::Label::new(text::small("Needs a shortcut").color(p.ink_3))
-                                .selectable(false),
+                            egui::Label::new(text::small(missing).color(p.ink_3)).selectable(false),
                         );
                     }
                 });

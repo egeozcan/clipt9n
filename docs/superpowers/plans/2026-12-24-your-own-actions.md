@@ -105,6 +105,10 @@ text: `Replaces the selection when you use the shortcut. From the picker, the re
 shortcut`. Removing the shortcut sets the result back to Copy, announced as `Result is now Copy`. A file that says
 `replace` without a usable shortcut copies.
 
+An action that asks for its instruction (Custom… and `does = "ask"`) can't replace: its window takes the focus from
+the selection. The choice is disabled with `Needs a saved instruction`. A file that says `replace` for one copies, and
+its row says so: `Its result is copied. Only an action with a saved instruction can replace the selection.`
+
 Shift and "Review before copying" still force Review in the picker. Results flagged by the checks go to Review or Held
 work, whatever the output says.
 

@@ -396,9 +396,30 @@ impl Entry {
         }
     }
 
+    /// Whether its result can replace the selection. The window that asks
+    /// for an instruction takes the focus from it.
+    pub fn can_replace(&self) -> bool {
+        self.kind() != Does::Ask
+    }
+
+    /// Where the result goes, whatever the file says.
+    pub fn result(&self) -> Output {
+        match self.output {
+            Output::Replace if !self.can_replace() => Output::Copy,
+            output => output,
+        }
+    }
+
     /// What the file says that has no effect on this action.
     pub fn notes(&self) -> Vec<String> {
         let mut notes = Vec::new();
+        if self.result() != self.output {
+            notes.push(
+                "Its result is copied. Only an action with a saved instruction can replace the \
+                 selection."
+                    .into(),
+            );
+        }
         let unread_hotkey = self.extra.contains_key("hotkey");
         let unknown: Vec<&str> = self
             .extra
@@ -879,7 +900,7 @@ impl Actions {
             } else {
                 given(&entry.name).map(String::from)
             },
-            output: entry.output,
+            output: entry.result(),
             cfg: Arc::new(effective),
         })
     }
@@ -923,7 +944,7 @@ impl Actions {
             tag: tag.to_string(),
             translate: kind == Does::Translate,
             asks: kind == Does::Ask,
-            review: entry.output == Output::Review,
+            review: entry.result() == Output::Review,
             destination: prepared
                 .as_ref()
                 .ok()
@@ -2117,6 +2138,30 @@ id = "x"
         let twice = parse("[[action]]\nid = \"rewrite\"\n[[action]]\nid = \"rewrite\"\n");
         assert!(twice.rows[0].ok().is_some(), "the first one works");
         assert_eq!(why(&twice, 1), "The id \"rewrite\" is used twice.");
+    }
+
+    #[test]
+    fn an_action_that_asks_copies_instead_of_replacing() {
+        let cfg = Config::default();
+        for toml in [
+            "[[action]]\nid = \"custom\"\noutput = \"replace\"\n",
+            "[[action]]\nid = \"mine\"\nname = \"Mine\"\ndoes = \"ask\"\noutput = \"replace\"\n",
+        ] {
+            let actions = parse(toml);
+            let entry = actions.rows[0].ok().unwrap();
+            assert_eq!(
+                entry.notes(),
+                [
+                    "Its result is copied. Only an action with a saved instruction can replace \
+                      the selection."
+                ]
+            );
+            let prepared = actions.prepare(&entry.id, &cfg).unwrap();
+            assert_eq!(prepared.output, Output::Copy);
+            assert!(actions.to_toml().unwrap().contains("\"replace\""), "kept");
+        }
+        let actions = parse("[[action]]\nid = \"rewrite\"\noutput = \"replace\"\n");
+        assert_eq!(actions.rows[0].ok().unwrap().result(), Output::Replace);
     }
 
     #[test]
