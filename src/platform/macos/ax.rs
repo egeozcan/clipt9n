@@ -104,7 +104,9 @@ impl Cf {
     /// # Safety
     /// `object` is null, or a reference that the caller hands over.
     unsafe fn owned(object: CFTypeRef) -> Option<Self> {
-        (!object.is_null()).then_some(Self(object))
+        // Lazily: a `Cf` made for nothing would release nothing, which ends
+        // the program.
+        (!object.is_null()).then(|| Self(object))
     }
 
     fn is(&self, type_id: usize) -> bool {
@@ -184,10 +186,14 @@ impl Cf {
         // SAFETY: `self.0` is an array.
         let count = unsafe { CFArrayGetCount(self.0) };
         (0..count)
-            // SAFETY: the index is inside the array, which holds objects
-            // (accessibility has no other arrays). It keeps its own
-            // reference, so `Cf` needs another one.
-            .map(|at| unsafe { Cf::owned(CFRetain(CFArrayGetValueAtIndex(self.0, at))) })
+            .map(|at| {
+                // SAFETY: the index is inside the array.
+                let item = unsafe { CFArrayGetValueAtIndex(self.0, at) };
+                // SAFETY: the array holds objects (accessibility has no
+                // other arrays). It keeps its own reference, so `Cf` needs
+                // another one.
+                (!item.is_null()).then(|| Cf(unsafe { CFRetain(item) }))
+            })
             .collect()
     }
 }
@@ -572,6 +578,12 @@ mod tests {
             );
         }
         assert!(Cf::range(usize::MAX, 1).is_none());
+    }
+
+    #[test]
+    fn an_answer_without_a_value_is_no_object() {
+        // SAFETY: null is allowed.
+        assert!(unsafe { Cf::owned(null()) }.is_none());
     }
 
     #[test]
