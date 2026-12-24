@@ -337,6 +337,7 @@ fn main() -> anyhow::Result<()> {
                 accessibility_revoked,
                 hotkey_in_use,
             );
+            app.attach_hotkeys(Box::new(manager));
             app.install_glossary_reload(glossary_reload_tx);
             if glossary_malformed_at_startup {
                 app.set_glossary_malformed(true);
@@ -405,7 +406,6 @@ fn main() -> anyhow::Result<()> {
     )
     .map_err(|e| anyhow::anyhow!("eframe: {e}"))?;
 
-    drop(manager);
     Ok(())
 }
 

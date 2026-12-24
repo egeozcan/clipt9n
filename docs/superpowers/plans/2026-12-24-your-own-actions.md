@@ -112,7 +112,7 @@ work, whatever the output says.
 
 | Case | What happens |
 |---|---|
-| Nothing selected, protected field, keys still held | Notification `No selected text read` with the reason. The clipboard is never used instead. |
+| Nothing selected, protected field, keys still held | Notification `No selected text read` with the reason (until native-selection lands, today's `No selected text copied`). The clipboard is never used instead. |
 | Only the last highlighted text is known (X11, native-selection §5.4) | The picker opens with that text, labelled `Last highlighted text`, and the focus on this action. Nothing is sent unseen. |
 | Selection over `[ui] confirm_size_threshold` | Straight to the size question for this action, with its destination. For Replace its result line is native-selection's: `The selection stays as it is. The result is copied to your clipboard`. |
 | A request is running | Its progress window is shown. Nothing new is sent. |
@@ -339,23 +339,28 @@ provider changes neither what the shortcut does nor where it sends.
 
 ```rust
 pub trait HotkeyRegistrar { fn register(&mut self, k: HotKey) -> Result<(), String>; fn unregister(&mut self, k: HotKey); }
-pub enum Refusal { UsedBy(String), FreeAfterRestart, System }
+pub enum Refusal { UsedBy(NamedBinding), FreeAfterRestart, System }
 pub struct Taken { pub live: Vec<NamedBinding>, pub saved: Vec<NamedBinding> }     // startup_hotkeys, cfg.hotkey
-pub struct Reconcile { pub drop: Vec<HotKey>, pub add: Vec<(HotKey, String)>, pub refused: Vec<(String, Refusal)> }
-pub fn reconcile(live: &[(HotKey, String)], wanted: &Actions, taken: &Taken) -> Reconcile;
+pub struct Wanted { pub row: usize, pub binding: NamedBinding, pub refusal: Option<Refusal> }
+pub fn wanted(list: &Actions, cfg: &Config, taken: &Taken) -> Vec<Wanted>;          // also what Settings shows
+pub struct Reconcile { pub drop: Vec<HotKey>, pub keep: Vec<(HotKey, String)>, pub add: Vec<(HotKey, String)> }
+pub fn reconcile(live: &[(HotKey, String)], list: &Actions, cfg: &Config, taken: &Taken) -> Reconcile;
 ```
 
 - `main.rs` registers the existing shortcuts first, as today, then hands the manager to the app (`attach_hotkeys(Box<dyn
-  HotkeyRegistrar>)`, like `attach_tray`). Actions follow in list order through the existing `register_binding`, each on
-  its own: one failure affects nothing else and is shown at that action.
+  HotkeyRegistrar>)`, like `attach_tray`). Actions follow in list order, each on its own: one failure affects nothing
+  else and is shown at that action. At the start they are registered in passes of the window loop, for at most 100 ms
+  each: on X11 forty shortcuts took 2.1 s, and the picker's shortcut has to work meanwhile. After a save or an edit of
+  the file all are registered at once.
 - An action shortcut equal to an existing one is not registered, so the existing one always wins (0.2.0 may have
   assigned the same keys).
 - The four existing shortcuts change only at a restart (`startup_hotkeys`). So both the live and the saved ones count as
   taken; one that is live but no longer saved gives `FreeAfterRestart`, not "used by another app".
-- `apply_settings` returns the refusals of the system. If there are any, Settings doesn't close: it is filled again from
-  what was just saved and opens that action. At the start they set the existing `hotkey_in_use` (amber tray warning); it
-  goes away with the last refusal.
-- On Save, removed and changed ones are unregistered first, then new ones registered, so two actions can swap.
+- The refusals of the system stay with the registered shortcuts. If there are any after a save that changed the list or
+  the shortcuts, Settings doesn't close: it is filled again from what was just saved and opens that action. The tray
+  shows the existing `hotkey_in_use` warning (amber) until the last refusal is gone.
+- On Save, removed ones are unregistered first, then new ones registered. Keys that only change their action stay
+  registered, so two actions can swap.
 - `HotkeyAction` gains `Action(u32)`: the id of the registered shortcut (global-hotkey derives it from the keys), never
   a position in the list. It is looked up after the reload; if that dropped the shortcut, nothing runs. `ActionHotkey {
   modifier, option, shift, key }`: letter A–Z and base modifier as today; Option or Shift is required.
@@ -366,7 +371,7 @@ pub fn reconcile(live: &[(HotKey, String)], wanted: &Actions, taken: &Taken) -> 
 |---|---|
 | macOS | Reports a clash with an app that holds the keys exclusively. A clash with a system shortcut can go unnoticed. |
 | Windows | Reports clashes with other registered shortcuts. |
-| X11 | Reports clashes. The library handles one registration per 50 ms, so ten shortcuts add half a second at start. |
+| X11 | Reports clashes. The library handles one registration per 50 ms, so they are registered while the window loop runs. |
 | Wayland | No shortcuts, as today, but registering can report success: the library returns `Ok` when its thread has ended, and XWayland accepts the grab. So `Platform::selection_automation()` decides; if unsupported, nothing is registered and no warning is set. |
 
 Running one: `replace` calls native-selection's Replace capture and `start_translation_inline`; the others use the
@@ -631,4 +636,4 @@ selection capture, `replace` uses today's `start_translation_inline`, and there 
 | A letter typed by habit starts a search | only with more than nine actions; Esc clears; nothing is sent |
 | A variable named for an action gets another address's key later | blocked while the main connection uses it for another address; beyond that it is the user's own setting outside clipt9n |
 | Two files saved together | order, restore and crash case in §3.7, each with a test |
-| X11 start slows down with many shortcuts | measured in step 8; if more than 1 s, action shortcuts are registered after the window loop starts |
+| X11 start slows down with many shortcuts | measured: 0.5 s for ten, 2.1 s for forty; they are registered in short passes after the window loop starts |

@@ -62,6 +62,12 @@ pub fn inline_result_ready_for_manual_paste() -> Result<(), TranslateError> {
     show("Inline result copied", INLINE_MANUAL_PASTE_BODY, 4000)
 }
 
+/// The shortcut of an action that can't run now. `why` names the action
+/// and the way out.
+pub fn action_not_run(why: &str) -> Result<(), TranslateError> {
+    show("Nothing was sent", why, 4000)
+}
+
 /// Show a notification when inline replacement failed because slot is not inlineable.
 pub fn inline_replace_not_inlineable(
     slot: u8,

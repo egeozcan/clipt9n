@@ -992,6 +992,85 @@ pub fn native_combo_with(
     }
 }
 
+/// An enabled shortcut and what it is called, for telling which ones use
+/// the same keys.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NamedBinding {
+    pub name: String,
+    /// The combination as the user wrote it.
+    pub display: String,
+    /// `None`: the modifier is unknown, so nothing is registered.
+    pub native: Option<NativeCombo>,
+}
+
+impl NamedBinding {
+    pub fn same_keys(&self, other: &Self) -> bool {
+        match (&self.native, &other.native) {
+            (Some(a), Some(b)) => a == b,
+            _ => self.display.eq_ignore_ascii_case(&other.display),
+        }
+    }
+}
+
+/// Two shortcuts that resolve to the same keys.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HotkeyConflict {
+    pub first: NamedBinding,
+    pub second: NamedBinding,
+}
+
+impl std::fmt::Display for HotkeyConflict {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Self { first, second } = self;
+        write!(
+            f,
+            "{} and {} both use {}",
+            first.name, second.name, first.display
+        )?;
+        if !first.display.eq_ignore_ascii_case(&second.display) {
+            write!(f, " ({} is the same keys on this system)", second.display)?;
+        }
+        Ok(())
+    }
+}
+
+/// Names of the shortcuts in `[hotkey]`, in the order of the Hotkeys page.
+pub const HOTKEY_NAMES: [&str; 4] = ["Prompt", "History", "Selection", "Replace"];
+
+impl HotkeyConfig {
+    /// The enabled shortcuts.
+    pub fn bindings(&self) -> Vec<NamedBinding> {
+        self.bindings_with(Modifier::resolve_native)
+    }
+
+    fn bindings_with(&self, resolve: impl Fn(Modifier) -> NativeModifier) -> Vec<NamedBinding> {
+        let (h, s, r) = (&self.history, &self.selection, &self.replace);
+        let all = [
+            (
+                self.enabled,
+                &self.modifier,
+                self.option,
+                self.shift,
+                &self.key,
+            ),
+            (h.enabled, &h.modifier, h.option, h.shift, &h.key),
+            (s.enabled, &s.modifier, s.option, s.shift, &s.key),
+            (r.enabled, &r.modifier, r.option, r.shift, &r.key),
+        ];
+        HOTKEY_NAMES
+            .iter()
+            .zip(all)
+            .filter(|(_, (enabled, ..))| *enabled)
+            .map(|(name, (_, modifier, option, shift, key))| NamedBinding {
+                name: (*name).into(),
+                display: hotkey_combo_display(modifier, option, shift, key),
+                native: Modifier::parse(modifier)
+                    .map(|m| native_combo_with(resolve(m), option, shift, key)),
+            })
+            .collect()
+    }
+}
+
 /// Enabled hotkeys that resolve to the same physical combination.
 /// Returned as human-readable pairs ("Prompt and History both use
 /// Cmd+Option+T"); the OS would otherwise silently refuse the second
@@ -1006,73 +1085,24 @@ pub fn hotkey_conflicts_with(
     cfg: &Config,
     resolve: impl Fn(Modifier) -> NativeModifier,
 ) -> Vec<String> {
-    let h = &cfg.hotkey;
-    let bindings: [(&str, bool, &str, bool, bool, &str); 4] = [
-        ("Prompt", h.enabled, &h.modifier, h.option, h.shift, &h.key),
-        (
-            "History",
-            h.history.enabled,
-            &h.history.modifier,
-            h.history.option,
-            h.history.shift,
-            &h.history.key,
-        ),
-        (
-            "Selection",
-            h.selection.enabled,
-            &h.selection.modifier,
-            h.selection.option,
-            h.selection.shift,
-            &h.selection.key,
-        ),
-        (
-            "Replace",
-            h.replace.enabled,
-            &h.replace.modifier,
-            h.replace.option,
-            h.replace.shift,
-            &h.replace.key,
-        ),
-    ];
-    let combos: Vec<(&str, bool, String, Option<NativeCombo>)> = bindings
+    conflicting_pairs(&cfg.hotkey.bindings_with(resolve))
         .iter()
-        .map(|&(name, on, modifier, option, shift, key)| {
-            let native = Modifier::parse(modifier)
-                .map(|m| native_combo_with(resolve(m), option, shift, key));
-            (
-                name,
-                on,
-                hotkey_combo_display(modifier, option, shift, key),
-                native,
-            )
-        })
-        .collect();
-    let mut conflicts = Vec::new();
-    for i in 0..combos.len() {
-        for j in (i + 1)..combos.len() {
-            let (a_name, a_on, a_combo, a_native) = &combos[i];
-            let (b_name, b_on, b_combo, b_native) = &combos[j];
-            if !(*a_on && *b_on) {
-                continue;
-            }
-            let same = match (a_native, b_native) {
-                (Some(a), Some(b)) => a == b,
-                _ => a_combo.eq_ignore_ascii_case(b_combo),
-            };
-            if !same {
-                continue;
-            }
-            if a_combo.eq_ignore_ascii_case(b_combo) {
-                conflicts.push(format!("{a_name} and {b_name} both use {a_combo}"));
-            } else {
-                conflicts.push(format!(
-                    "{a_name} and {b_name} both use {a_combo} ({b_combo} is the same keys \
-                     on this system)"
-                ));
-            }
+        .map(HotkeyConflict::to_string)
+        .collect()
+}
+
+/// Every pair of `bindings` that uses the same keys.
+pub fn conflicting_pairs(bindings: &[NamedBinding]) -> Vec<HotkeyConflict> {
+    let mut pairs = Vec::new();
+    for (i, first) in bindings.iter().enumerate() {
+        for second in bindings[i + 1..].iter().filter(|b| b.same_keys(first)) {
+            pairs.push(HotkeyConflict {
+                first: first.clone(),
+                second: second.clone(),
+            });
         }
     }
-    conflicts
+    pairs
 }
 
 /// Hotkeys whose key name the app cannot register.

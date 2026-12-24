@@ -451,6 +451,7 @@ impl super::ClipApp {
             // Destination stated up front, for fresh sends and retries.
             destination: job.origin.clone(),
             review: job.review,
+            replaces: job.replaces,
             selection: self.prompt_model.source_kind == prompt::SourceKind::Selection,
             large: pure::requires_size_confirm(&job.source_text, &self.cfg),
             origin_change: retry_origin_change(&job, retry_of.as_deref()),

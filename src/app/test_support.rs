@@ -356,6 +356,7 @@ pub(super) fn test_app(glossary_path: PathBuf) -> super::ClipApp {
         history: None,
         history_disabled: Arc::new(std::sync::atomic::AtomicBool::new(true)),
         startup_hotkeys: crate::config::HotkeyConfig::default(),
+        action_hotkeys: Default::default(),
         history_warned: std::sync::atomic::AtomicBool::new(false),
         secrets: Box::new(crate::secrets::EnvSecrets::new("CLIPT9N_TEST_KEY")),
         tray: None,

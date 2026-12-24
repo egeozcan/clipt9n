@@ -88,31 +88,29 @@ impl super::ClipApp {
         custom_draft: Option<crate::ui::custom_prompt::CustomPromptModel>,
         retry_of: Option<Box<HeldWork>>,
     ) {
-        if let Some(last) = self.last_translation_at {
-            if last.elapsed() < MIN_TRANSLATION_INTERVAL {
-                // Rate-limited: give back whatever the caller handed over
-                // rather than losing a draft or a held Problem, and say
-                // why nothing was sent. The activation was already
-                // consumed (`ClipApp::execute`): a held key can't send
-                // on a repeat once the cooldown has passed.
-                tracing::info!("dispatch rate-limited");
-                let notice = Some(TOO_FAST.to_string());
-                if let Some(mut model) = custom_draft {
-                    model.notice = notice;
-                    self.app_state = super::AppState::EnteringCustom { model };
-                } else if let Some(item) = retry_of {
-                    self.app_state = super::AppState::ShowingProblem {
-                        item: *item,
-                        status: notice,
-                    };
-                } else {
-                    self.prompt_model.notice = notice;
-                    if matches!(self.app_state, super::AppState::Idle) {
-                        self.app_state = super::AppState::Showing;
-                    }
+        if self.sent_just_now() {
+            // Rate-limited: give back whatever the caller handed over
+            // rather than losing a draft or a held Problem, and say
+            // why nothing was sent. The activation was already
+            // consumed (`ClipApp::execute`): a held key can't send
+            // on a repeat once the cooldown has passed.
+            tracing::info!("dispatch rate-limited");
+            let notice = Some(TOO_FAST.to_string());
+            if let Some(mut model) = custom_draft {
+                model.notice = notice;
+                self.app_state = super::AppState::EnteringCustom { model };
+            } else if let Some(item) = retry_of {
+                self.app_state = super::AppState::ShowingProblem {
+                    item: *item,
+                    status: notice,
+                };
+            } else {
+                self.prompt_model.notice = notice;
+                if matches!(self.app_state, super::AppState::Idle) {
+                    self.app_state = super::AppState::Showing;
                 }
-                return;
             }
+            return;
         }
         self.last_translation_at = Some(std::time::Instant::now());
 
@@ -122,20 +120,36 @@ impl super::ClipApp {
         let origin_changed =
             super::prompt::retry_origin_change(&job, retry_of.as_deref()).is_some();
         if pure::requires_size_confirm(&job.source_text, &self.cfg) || origin_changed {
-            let preview = crate::ui::size_confirm::format_preview(&job.source_text);
-            let char_count = job.source_text.chars().count();
-            // A new confirmation: its preview starts scrolled to the top.
-            self.size_confirm_seq = self.size_confirm_seq.wrapping_add(1);
-            self.app_state = super::AppState::ConfirmingSize {
-                job,
-                char_count,
-                preview,
-                custom_draft,
-                retry_of,
-            };
+            self.confirm_size(job, custom_draft, retry_of);
             return;
         }
         self.start_translation(ctx, job, retry_of);
+    }
+
+    /// Whether a request started less than [`MIN_TRANSLATION_INTERVAL`] ago.
+    pub(super) fn sent_just_now(&self) -> bool {
+        self.last_translation_at
+            .is_some_and(|last| last.elapsed() < MIN_TRANSLATION_INTERVAL)
+    }
+
+    /// Ask before `job` is sent.
+    pub(super) fn confirm_size(
+        &mut self,
+        job: Job,
+        custom_draft: Option<crate::ui::custom_prompt::CustomPromptModel>,
+        retry_of: Option<Box<HeldWork>>,
+    ) {
+        let preview = crate::ui::size_confirm::format_preview(&job.source_text);
+        let char_count = job.source_text.chars().count();
+        // A new confirmation: its preview starts scrolled to the top.
+        self.size_confirm_seq = self.size_confirm_seq.wrapping_add(1);
+        self.app_state = super::AppState::ConfirmingSize {
+            job,
+            char_count,
+            preview,
+            custom_draft,
+            retry_of,
+        };
     }
 
     pub(super) fn start_translation(
@@ -143,6 +157,18 @@ impl super::ClipApp {
         ctx: &egui::Context,
         job: Job,
         retry_of: Option<Box<HeldWork>>,
+    ) {
+        self.start_job(ctx, job, retry_of, true);
+    }
+
+    /// Send `job`. Without `visible` it runs in the background, as if its
+    /// progress window had been left.
+    pub(super) fn start_job(
+        &mut self,
+        ctx: &egui::Context,
+        job: Job,
+        retry_of: Option<Box<HeldWork>>,
+        visible: bool,
     ) {
         // B19: what was used last is recorded only here, when a send is
         // actually dispatched — never on pick, never for a cancelled
@@ -160,7 +186,7 @@ impl super::ClipApp {
             gen,
             job: job.clone(),
             started_at: std::time::Instant::now(),
-            visible: true,
+            visible,
             retry_of,
         };
         ctx.request_repaint();

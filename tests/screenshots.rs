@@ -530,11 +530,24 @@ fn render_transient_windows() {
         action_label: "Translate to English".into(),
         destination: "api.anthropic.com".into(),
         review: false,
+        replaces: false,
         selection: false,
         large: true,
         origin_change: None,
         confirm_id: 0,
     };
+    let replace = ui::size_confirm::SizeConfirmModel {
+        replaces: true,
+        selection: true,
+        ..sm.clone()
+    };
+    shoot_themed(
+        "06b_size_confirm_replace",
+        Vec2::new(520.0, 340.0),
+        move |ui| {
+            let _ = ui::size_confirm::draw(ui, &replace);
+        },
+    );
     shoot_themed("06_size_confirm", Vec2::new(520.0, 340.0), move |ui| {
         let _ = ui::size_confirm::draw(ui, &sm);
     });
@@ -913,6 +926,28 @@ fn render_actions_page() {
     shoot_settings_after("31d_actions_connection_list", page(&broken, Some(5)), |h| {
         h.get_by_label("Edit the OpenAI connection").click();
     });
+    let with_keys = actions_toml(11)
+        .replace(
+            "language = \"German, formal\"\n",
+            "language = \"German, formal\"\noutput = \"replace\"\n\
+             hotkey = { modifier = \"cmd\", option = true, shift = true, key = \"K\" }\n",
+        )
+        .replace(
+            "output = \"review\"\n",
+            "output = \"review\"\n\
+             hotkey = { modifier = \"cmd\", option = true, shift = true, key = \"K\" }\n",
+        );
+    let mut keys = page(&with_keys, Some(8));
+    shoot("32_actions_shortcut", keys.clone());
+    let own = keys.actions.list().entry("own-8").unwrap();
+    keys.actions.refused = vec![own.usable_hotkey().unwrap().native().unwrap()];
+    keys.actions.open_refused("own-8");
+    shoot("32b_actions_shortcut_refused", keys.clone());
+    keys.actions.open_row(9);
+    shoot("32c_actions_shortcut_clash", keys.clone());
+    keys.actions.no_shortcuts = true;
+    keys.actions.open_row(10);
+    shoot("32d_actions_shortcut_wayland", keys);
     let mut repair = page(&actions_toml(8), None);
     let openai = repair.actions.list().connection("openai").unwrap();
     let failed = clipt9n::config::ConnectionId::new(openai, &openai.api_key.source);

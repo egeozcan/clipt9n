@@ -754,3 +754,210 @@ fn base_prompts_open_after_unsaved_changes_were_asked_about() {
     page.click("Discard");
     assert_eq!(*page.outcome.lock().unwrap(), open);
 }
+
+// --- shortcuts ---
+
+/// The user's own action with `hotkey`, and Rewrite.
+fn with_shortcut(hotkey: &str) -> String {
+    format!(
+        "[[action]]\nid = \"mail-de\"\nname = \"Kundenmail DE\"\ndoes = \"translate\"\n\
+         language = \"German\"\nhotkey = {hotkey}\n[[action]]\nid = \"rewrite\"\n"
+    )
+}
+
+const CMD_K: &str = "{ modifier = \"cmd\", option = true, shift = true, key = \"K\" }";
+
+#[test]
+fn a_shortcut_starts_with_the_usual_keys_and_asks_for_a_letter() {
+    let mut page = page(&[]);
+    page.row("Rewrite", 7);
+    assert!(page.has("Runs this action on the selected text, without the picker."));
+    assert!(page.has("Needs a shortcut"));
+    page.choose("Shortcut", "Cmd");
+    assert_eq!(page.focused(), "Shortcut letter");
+    assert!(page.has("The shortcut needs a letter, A–Z."));
+    assert!(page.has("Needs a shortcut"), "there is none yet");
+    assert!(!page.enabled("Save"));
+
+    page.type_text("k");
+    let shortcut = page.list().entry("rewrite").unwrap().hotkey.clone();
+    assert_eq!(shortcut.unwrap().display(), "Cmd+Option+Shift+K");
+    assert!(page.enabled("Save"));
+    assert!(page.has("Sends the selected text to api.anthropic.com right away."));
+    let spoken = if cfg!(target_os = "macos") {
+        "Command+Option+Shift+K"
+    } else {
+        "Control+Alt+Shift+K"
+    };
+    assert!(page.has(&format!("Rewrite, shortcut {spoken}, position 7 of 8")));
+    // Another letter takes its place.
+    page.type_text("j");
+    let shortcut = page.list().entry("rewrite").unwrap().hotkey.clone();
+    assert_eq!(shortcut.unwrap().key, "J");
+
+    // One more key than a letter and a modifier.
+    page.click("Option");
+    assert!(page.enabled("Save"));
+    page.click("Shift");
+    assert!(page.has("The shortcut needs Option (Alt) or Shift as well."));
+    assert!(!page.enabled("Save"));
+    page.click("Hotkeys");
+    assert!(page.has("Rewrite: The shortcut needs Option (Alt) or Shift as well."));
+}
+
+/// Without a shortcut nothing could be replaced.
+#[test]
+fn removing_the_shortcut_sets_the_result_back_to_copy() {
+    let toml = with_shortcut(CMD_K).replace("[[action]]\nid = \"rewrite\"", "output = \"replace\"");
+    let mut page = page(&[(FILE, &toml)]);
+    let row = page.harness.get_by_label_contains("Kundenmail DE, ");
+    row.click();
+    page.harness.run();
+    assert!(!page.has("Needs a shortcut"));
+    page.choose("Shortcut", "None");
+    let entry = page.list().entry("mail-de").unwrap().clone();
+    assert_eq!((entry.output, entry.hotkey), (Output::Copy, None));
+    assert!(page.says("Result is now Copy"));
+    assert!(page.has("Needs a shortcut"));
+}
+
+#[test]
+fn a_shortcut_that_is_taken_names_both_and_blocks_save() {
+    let mut page = page(&[(FILE, &with_shortcut(CMD_K))]);
+    page.click("Rewrite, position 2 of 2");
+    page.choose("Shortcut", "Cmd");
+    page.type_text("K");
+    let taken = "Rewrite and Kundenmail DE both use Cmd+Option+Shift+K.";
+    assert!(page.has(taken));
+    assert!(!page.enabled("Save"));
+    page.type_text("Y");
+    assert!(page.enabled("Save"));
+
+    // Taken by one of the four, on the other page.
+    page.click("Hotkeys");
+    page.model.lock().unwrap().cfg.hotkey.history = {
+        let mut history = Config::default().hotkey.history;
+        history.enabled = true;
+        history.modifier = "cmd".into();
+        (history.option, history.shift) = (true, true);
+        history.key = "Y".into();
+        history
+    };
+    page.harness.run();
+    assert!(page.has("Rewrite and History both use Cmd+Option+Shift+Y."));
+    assert!(!page.enabled("Save"));
+}
+
+/// A clash that is in the files already stops only what has to do with it.
+#[test]
+fn a_clash_in_the_files_blocks_no_other_setting() {
+    let mut page = page(&[(FILE, &with_shortcut(CMD_K))]);
+    {
+        let mut model = page.model.lock().unwrap();
+        model.cfg.hotkey.history.enabled = true;
+        model.cfg.hotkey.history.modifier = "cmd".into();
+        model.cfg.hotkey.history.option = true;
+        model.cfg.hotkey.history.shift = true;
+        model.cfg.hotkey.history.key = "K".into();
+        model.original = model.cfg.clone();
+    }
+    page.harness.run();
+    let clash = "Kundenmail DE and History both use Cmd+Option+Shift+K.";
+    assert!(page.has(clash));
+    page.model.lock().unwrap().cfg.ui.theme = "dark".into();
+    page.harness.run();
+    assert!(page.enabled("Save"));
+    page.model.lock().unwrap().cfg.hotkey.history.option = false;
+    page.harness.run();
+    assert!(page.enabled("Save"));
+    assert!(
+        page.has(
+            "Cmd+Option+Shift+K is free after a restart. Until then this action works in the \
+             picker only."
+        ),
+        "still registered"
+    );
+}
+
+#[test]
+fn a_shortcut_refused_by_the_system_is_said_where_it_can_be_changed() {
+    let mut page = page(&[(FILE, &with_shortcut(CMD_K))]);
+    let why = "Cmd+Option+Shift+K is used by another app. This action works in the picker only.";
+    {
+        let mut model = page.model.lock().unwrap();
+        let entry = model.actions.list().entry("mail-de").unwrap().clone();
+        model.actions.refused = vec![entry.usable_hotkey().unwrap().native().unwrap()];
+    }
+    page.harness.run();
+    assert!(page.has(why), "in the closed row");
+
+    page.model.lock().unwrap().actions.open_refused("mail-de");
+    page.harness.run();
+    assert_eq!(page.focused(), "Shortcut");
+    assert!(page.has(&format!("Saved. {why}")));
+    page.click("Shortcut letter");
+    page.type_text("J");
+    assert!(!page.has(why) && !page.has(&format!("Saved. {why}")));
+    page.type_text("K");
+    assert!(page.has(&format!("Saved. {why}")), "as it is in the file");
+    page.fill("Name", "Mail");
+    assert!(page.has(why), "not saved any more");
+}
+
+/// The reason Settings is still open has to be on the screen.
+#[test]
+fn a_refused_shortcut_is_scrolled_into_view_with_its_message() {
+    let mut page = page(&[(FILE, &with_shortcut(CMD_K))]);
+    {
+        let mut model = page.model.lock().unwrap();
+        let entry = model.actions.list().entry("mail-de").unwrap().clone();
+        model.actions.refused = vec![entry.usable_hotkey().unwrap().native().unwrap()];
+        model.actions.open_refused("mail-de");
+    }
+    page.harness.set_size(egui::vec2(480.0, 420.0));
+    page.harness.run();
+    let below = page.harness.get_by_label("Save").rect().top();
+    let note = page.harness.get_by_label_contains("Saved. ").rect();
+    let field = page
+        .harness
+        .get_by_role_and_label(Role::ComboBox, "Shortcut")
+        .rect();
+    assert!(field.top() > 72.0, "below the page's title: {field}");
+    assert!(note.bottom() < below, "above the footer: {note}");
+}
+
+#[test]
+fn a_shortcut_that_is_invalid_in_the_file_is_kept_and_named() {
+    let f5 = CMD_K.replace("\"K\"", "\"F5\"");
+    let mut page = page(&[(FILE, &with_shortcut(&f5))]);
+    assert!(page.has("The shortcut key \"F5\" is not a single letter A–Z."));
+    page.click("Rewrite, position 2 of 2");
+    page.fill("Name", "Clearer");
+    assert!(page.enabled("Save"));
+
+    let unread = page_with_unread_shortcut();
+    let mut page = unread;
+    page.click("Kundenmail DE, position 1 of 2");
+    page.choose("Shortcut", "Ctrl");
+    page.type_text("K");
+    assert!(page.enabled("Save"));
+    let text = page.list().to_toml().unwrap();
+    assert_eq!(text.matches("hotkey").count(), 1, "{text}");
+}
+
+fn page_with_unread_shortcut() -> Rig {
+    page(&[(FILE, &with_shortcut("\"cmd+k\""))])
+}
+
+/// There the desktop's own settings run it.
+#[test]
+fn a_wayland_session_gets_the_command_instead() {
+    let mut page = page(&[]);
+    page.model.lock().unwrap().actions.no_shortcuts = true;
+    page.click("Add action");
+    page.click("Shorten");
+    assert!(page.has(
+        "Shortcuts don't work in Wayland sessions. In your desktop's keyboard settings, add one \
+         that runs: clipt9n --action shorten"
+    ));
+}

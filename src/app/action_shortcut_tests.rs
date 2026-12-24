@@ -1,0 +1,589 @@
+//! The shortcuts of the user's own actions: which ones are registered
+//! while the list changes, and what a press does in every state of the
+//! app. The system's side is a list in memory.
+
+use std::sync::{Arc, Mutex};
+
+use global_hotkey::hotkey::HotKey;
+
+use super::action_tests::{app_on_file, ctx, Fixture, Sent, TEXT};
+use super::channels::HotkeyAction;
+use super::flow_tests::{frame, just_now, key_event};
+use super::golden_tests::settle;
+use super::held::HeldKind;
+use super::AppState;
+use crate::actions::Actions;
+use crate::desktop_io::PasteDisposition;
+use crate::hotkeys::HotkeyRegistrar;
+use crate::platform::SelectionAutomation;
+use crate::state::State;
+use crate::tray::{TrayStatus, WarnReason};
+use crate::ui::settings::{SettingsModel, SettingsTab};
+use crate::ui::size_confirm::SizeConfirmOutcome;
+
+const SELECTED: &str = "Guten Tag";
+
+/// What the system knows, by the letter of each shortcut.
+#[derive(Default)]
+struct System {
+    registered: Vec<HotKey>,
+    /// Held by another app.
+    foreign: String,
+    /// Every registration that was tried.
+    tried: usize,
+}
+
+struct FakeRegistrar(Arc<Mutex<System>>);
+
+fn letter(hotkey: &HotKey) -> String {
+    hotkey.key.to_string().trim_start_matches("Key").to_string()
+}
+
+impl HotkeyRegistrar for FakeRegistrar {
+    fn register(&mut self, hotkey: HotKey) -> Result<(), String> {
+        let mut system = self.0.lock().unwrap();
+        system.tried += 1;
+        assert!(
+            !system.registered.contains(&hotkey),
+            "{hotkey} is registered already"
+        );
+        if system.foreign.contains(&letter(&hotkey)) {
+            return Err("already registered".into());
+        }
+        system.registered.push(hotkey);
+        Ok(())
+    }
+
+    fn unregister(&mut self, hotkey: HotKey) {
+        let mut system = self.0.lock().unwrap();
+        let before = system.registered.len();
+        system.registered.retain(|k| *k != hotkey);
+        assert_eq!(system.registered.len() + 1, before, "{hotkey} wasn't there");
+    }
+}
+
+fn hotkey(letter: &str) -> String {
+    format!("hotkey = {{ modifier = \"cmd\", option = true, shift = true, key = \"{letter}\" }}\n")
+}
+
+/// An own action `mail` on the letter K, with more keys, and Rewrite.
+fn mail(more: &str) -> String {
+    format!(
+        "[[action]]\nid = \"mail\"\nname = \"Mail\"\ndoes = \"instruction\"\n\
+         instruction = \"Shorten it.\"\n{}{more}[[action]]\nid = \"rewrite\"\n",
+        hotkey("K")
+    )
+}
+
+/// Three actions on these letters.
+fn three(letters: [&str; 3]) -> String {
+    let ids = ["fix_grammar", "rewrite", "slot_1"];
+    ids.iter()
+        .zip(letters)
+        .map(|(id, l)| format!("[[action]]\nid = \"{id}\"\n{}", hotkey(l)))
+        .collect()
+}
+
+/// An app with this list, registered with a system where other apps hold
+/// the letters `foreign`.
+fn app(actions: &str, foreign: &str) -> (Fixture, Arc<Mutex<System>>) {
+    let mut f = app_on_file(actions);
+    let system = Arc::new(Mutex::new(System {
+        foreign: foreign.into(),
+        ..System::default()
+    }));
+    let registrar = Box::new(FakeRegistrar(Arc::clone(&system)));
+    f.app
+        .attach_hotkeys_in(registrar, SelectionAutomation::Supported);
+    assert!(f.app.register_waiting(None));
+    f.desktop.lock().unwrap().selection = Some(SELECTED.into());
+    (f, system)
+}
+
+fn letters(system: &Arc<Mutex<System>>) -> String {
+    let system = system.lock().unwrap();
+    let mut letters: Vec<String> = system.registered.iter().map(letter).collect();
+    letters.sort_unstable();
+    letters.concat()
+}
+
+impl Fixture {
+    /// Press the only registered shortcut, long after the last request.
+    fn press_shortcut(&mut self) {
+        self.app.last_translation_at = None;
+        self.press_again();
+    }
+
+    fn press_again(&mut self) {
+        let id = self.app.action_hotkeys.ids()[0];
+        self.app.on_hotkey(&ctx(), HotkeyAction::Action(id));
+    }
+
+    fn texts(&self) -> Vec<String> {
+        self.sent()
+            .into_iter()
+            .map(|sent: Sent| sent.text)
+            .collect()
+    }
+
+    fn clipboard(&self) -> Option<String> {
+        self.desktop.lock().unwrap().text.clone()
+    }
+
+    fn pastes(&self) -> usize {
+        self.desktop.lock().unwrap().pastes
+    }
+
+    fn state(&self) -> &'static str {
+        self.app.app_state.label()
+    }
+}
+
+// --- what a press does ---
+
+#[test]
+fn copy_works_in_the_background_and_copies() {
+    let (mut f, _) = app(&mail(""), "");
+    f.press_shortcut();
+    assert!(matches!(
+        f.app.app_state,
+        AppState::Translating { visible: false, .. }
+    ));
+    assert_eq!(f.app.last_sent_visible, None, "no window");
+    assert_eq!(f.clipboard().as_deref(), Some(TEXT), "as it was before");
+    settle(&mut f.app);
+    assert_eq!(f.texts(), [SELECTED]);
+    assert_eq!(f.clipboard().as_deref(), Some("done by main"));
+    assert_eq!(f.pastes(), 0);
+    assert!(matches!(f.app.app_state, AppState::Idle));
+    assert!(f.app.held.is_empty());
+    assert!(f.app.activated_pids.is_empty(), "the focus never moved");
+    assert_eq!(State::load(&f.app.state_path).last_action, None);
+}
+
+#[test]
+fn review_shows_the_progress_and_then_the_result() {
+    let (mut f, _) = app(&mail("output = \"review\"\n"), "");
+    f.press_shortcut();
+    assert!(matches!(
+        f.app.app_state,
+        AppState::Translating { visible: true, .. }
+    ));
+    assert_eq!(f.app.last_sent_visible, Some(true));
+    settle(&mut f.app);
+    assert!(matches!(f.app.app_state, AppState::ShowingResult { .. }));
+    assert_eq!(f.clipboard().as_deref(), Some(TEXT), "nothing copied yet");
+}
+
+#[test]
+fn replace_puts_the_result_in_the_place_of_the_selection() {
+    let (mut f, _) = app(&mail("output = \"replace\"\n"), "");
+    f.press_shortcut();
+    assert!(matches!(
+        f.app.app_state,
+        AppState::TranslatingInline { visible: false, .. }
+    ));
+    settle(&mut f.app);
+    assert_eq!(f.texts(), [SELECTED]);
+    assert_eq!(f.clipboard().as_deref(), Some("done by main"));
+    assert_eq!(f.pastes(), 1);
+
+    // Where pasting isn't possible the result is copied.
+    f.desktop.lock().unwrap().disposition = PasteDisposition::Unsupported;
+    f.press_shortcut();
+    settle(&mut f.app);
+    assert_eq!(f.clipboard().as_deref(), Some("done by main"));
+    assert_eq!(f.pastes(), 1, "no second one");
+    assert!(matches!(f.app.app_state, AppState::Idle));
+}
+
+#[test]
+fn an_action_that_asks_opens_its_window_with_the_selection() {
+    let ask = format!("[[action]]\nid = \"custom\"\n{}", hotkey("K"));
+    let (mut f, _) = app(&ask, "");
+    f.press_shortcut();
+    let AppState::EnteringCustom { model } = &mut f.app.app_state else {
+        panic!("{}", f.state());
+    };
+    assert_eq!(model.clipboard_text, SELECTED);
+    assert_eq!(f.app.last_sent_visible, Some(true));
+    assert!(f.sent().is_empty());
+
+    // The letter of the shortcut, held a moment too long.
+    let ctx = ctx();
+    let k = |pressed| key_event(egui::Key::K, pressed, egui::Modifiers::NONE);
+    for _ in 0..3 {
+        let held = vec![k(true), egui::Event::Text("k".into())];
+        frame(&mut f.app, &ctx, held);
+    }
+    frame(&mut f.app, &ctx, vec![k(false)]);
+    let typed = vec![k(true), egui::Event::Text("k".into()), k(false)];
+    frame(&mut f.app, &ctx, typed);
+    let AppState::EnteringCustom { model } = &f.app.app_state else {
+        panic!("{}", f.state());
+    };
+    assert_eq!(model.instruction, "k", "typed once");
+}
+
+/// Whatever is on the clipboard was not asked for.
+#[test]
+fn nothing_selected_sends_nothing_at_all() {
+    for output in ["", "output = \"review\"\n", "output = \"replace\"\n"] {
+        let (mut f, _) = app(&mail(output), "");
+        f.desktop.lock().unwrap().selection = None;
+        f.press_shortcut();
+        assert!(f.sent().is_empty(), "{output}");
+        assert!(matches!(f.app.app_state, AppState::Idle), "{}", f.state());
+        assert_eq!(f.clipboard().as_deref(), Some(TEXT));
+    }
+}
+
+/// A picture on the clipboard couldn't be put back.
+#[test]
+fn a_clipboard_that_cannot_be_restored_is_left_alone() {
+    let (mut f, _) = app(&mail(""), "");
+    f.desktop.lock().unwrap().plain = Some(false);
+    f.press_shortcut();
+    assert!(f.sent().is_empty());
+    assert!(matches!(f.app.app_state, AppState::Idle));
+    assert_eq!(f.clipboard().as_deref(), Some(TEXT));
+}
+
+#[test]
+fn a_long_selection_is_asked_about_first() {
+    let threshold = crate::config::Config::default().ui.confirm_size_threshold;
+    assert_eq!(threshold, 2_000);
+    for (output, state) in [
+        ("", "translating"),
+        ("output = \"review\"\n", "translating"),
+        ("output = \"replace\"\n", "translating_inline"),
+    ] {
+        let (mut f, _) = app(&mail(output), "");
+        f.desktop.lock().unwrap().selection = Some("ä".repeat(2_000));
+        f.press_shortcut();
+        assert_eq!(f.state(), state, "2,000 characters: {output}");
+        settle(&mut f.app);
+        assert_eq!(f.sent().len(), 1);
+        f.app.app_state = AppState::Idle;
+        let pastes = f.pastes();
+
+        f.desktop.lock().unwrap().selection = Some("ä".repeat(2_001));
+        f.press_shortcut();
+        let AppState::ConfirmingSize {
+            job, char_count, ..
+        } = &f.app.app_state
+        else {
+            panic!("{}: {output}", f.state());
+        };
+        assert_eq!(*char_count, 2_001);
+        assert_eq!(job.origin, "https://api.anthropic.com");
+        assert_eq!(job.replaces, output.contains("replace"));
+        assert_eq!(f.app.last_sent_visible, Some(true));
+        assert_eq!(f.sent().len(), 1, "nothing before the answer");
+
+        f.app
+            .apply_size_confirm(&ctx(), SizeConfirmOutcome::Confirm);
+        settle(&mut f.app);
+        assert_eq!(f.sent().len(), 2);
+        assert_eq!(f.pastes(), pastes, "the selection stays as it is");
+        let reviewed = matches!(f.app.app_state, AppState::ShowingResult { .. });
+        assert_eq!(reviewed, output.contains("review"));
+        if !reviewed {
+            assert_eq!(f.clipboard().as_deref(), Some("done by main"));
+        }
+    }
+}
+
+#[test]
+fn a_long_selection_that_is_not_sent_leaves_everything_as_it_was() {
+    let (mut f, _) = app(&mail("output = \"replace\"\n"), "");
+    f.desktop.lock().unwrap().selection = Some("x".repeat(3_000));
+    f.press_shortcut();
+    f.app.apply_size_confirm(&ctx(), SizeConfirmOutcome::Cancel);
+    assert!(matches!(f.app.app_state, AppState::Idle));
+    assert!(f.sent().is_empty() && f.app.held.is_empty());
+    assert_eq!(f.clipboard().as_deref(), Some(TEXT));
+}
+
+#[test]
+fn a_running_request_is_shown_and_nothing_new_is_sent() {
+    for output in ["", "output = \"replace\"\n"] {
+        let (mut f, _) = app(&mail(output), "");
+        f.press_shortcut();
+        let copies = f.desktop.lock().unwrap().restores;
+        f.press_shortcut();
+        assert!(matches!(
+            f.app.app_state,
+            AppState::Translating { visible: true, .. }
+                | AppState::TranslatingInline { visible: true, .. }
+        ));
+        assert_eq!(f.desktop.lock().unwrap().restores, copies, "not read again");
+        settle(&mut f.app);
+        assert_eq!(f.sent().len(), 1);
+    }
+}
+
+#[test]
+fn an_open_window_stays_as_it_is() {
+    let (mut f, _) = app(&mail(""), "");
+    f.app.on_hotkey(&ctx(), HotkeyAction::Prompt);
+    f.press_shortcut();
+    assert!(matches!(f.app.app_state, AppState::Showing));
+
+    let model = Box::new(f.app.build_settings_model());
+    f.app.app_state = AppState::Settings { model };
+    f.press_shortcut();
+    assert!(matches!(f.app.app_state, AppState::Settings { .. }));
+    assert!(f.sent().is_empty());
+    assert_eq!(f.desktop.lock().unwrap().restores, 0, "nothing was copied");
+}
+
+/// A shortcut hit twice: the second press neither reads the selection
+/// again nor opens the progress window of the first.
+#[test]
+fn a_second_press_right_after_the_first_is_ignored() {
+    let (mut f, _) = app(&mail(""), "");
+    f.press_shortcut();
+    f.app.last_translation_at = Some(just_now());
+    f.press_again();
+    assert!(matches!(
+        f.app.app_state,
+        AppState::Translating { visible: false, .. }
+    ));
+    settle(&mut f.app);
+    f.app.last_translation_at = Some(just_now());
+    f.press_again();
+    assert!(matches!(f.app.app_state, AppState::Idle), "{}", f.state());
+    assert_eq!(f.sent().len(), 1);
+    assert_eq!(f.desktop.lock().unwrap().restores, 1);
+}
+
+#[test]
+fn a_copy_made_meanwhile_is_not_overwritten() {
+    for output in ["", "output = \"replace\"\n"] {
+        let (mut f, _) = app(&mail(output), "");
+        f.press_shortcut();
+        f.desktop.lock().unwrap().external_copy("newer");
+        settle(&mut f.app);
+        assert_eq!(f.clipboard().as_deref(), Some("newer"));
+        assert_eq!(f.pastes(), 0);
+        let held = f.app.held.last().expect("the result is kept");
+        assert!(matches!(&held.kind, HeldKind::Result { text, .. } if text == "done by main"));
+    }
+}
+
+/// The same rule as in the picker: no other connection steps in.
+#[test]
+fn an_action_that_cannot_run_reads_nothing() {
+    let (mut f, system) = app(&mail("provider = \"gemini\"\n"), "");
+    assert_eq!(letters(&system), "K");
+    f.press_shortcut();
+    assert!(f.sent().is_empty());
+    assert_eq!(f.desktop.lock().unwrap().restores, 0);
+    assert!(matches!(f.app.app_state, AppState::Idle));
+}
+
+#[test]
+fn a_missing_key_keeps_the_selection_for_later() {
+    std::env::remove_var("CLIPT9N_SHORTCUT_NO_KEY");
+    let connection = "provider = \"openai\"\noutput = \"replace\"\n";
+    let list = format!(
+        "{}[[connection]]\ntype = \"openai\"\n[connection.api_key]\nsource = \"env\"\n\
+         env_var = \"CLIPT9N_SHORTCUT_NO_KEY\"\n",
+        mail(connection)
+    );
+    let (mut f, _) = app(&list, "");
+    f.press_shortcut();
+    settle(&mut f.app);
+    assert!(f.sent().is_empty());
+    let held = f.app.held.last().expect("the text is kept");
+    assert_eq!(held.job.source_text, SELECTED);
+    assert_eq!(held.job.origin, "https://api.openai.com");
+}
+
+// --- which shortcuts are registered ---
+
+#[test]
+fn a_hand_edit_moves_the_shortcuts_along() {
+    let (mut f, system) = app(&three(["K", "L", "M"]), "");
+    assert_eq!(letters(&system), "KLM");
+    let pressed = f.app.action_hotkeys.ids()[0];
+
+    f.write(&(three(["N", "L", "M"]) + "# longer\n"));
+    // Read when it is pressed; the shortcut is gone then.
+    f.app.on_hotkey(&ctx(), HotkeyAction::Action(pressed));
+    assert!(f.sent().is_empty(), "no other action runs instead");
+    assert_eq!(f.desktop.lock().unwrap().restores, 0);
+    assert_eq!(letters(&system), "LMN");
+    assert_eq!(system.lock().unwrap().tried, 4, "only the new one");
+
+    // A list that can't be read leaves everything as it was.
+    f.write("[[action]\n");
+    f.app.refresh_actions();
+    assert_eq!(letters(&system), "LMN");
+}
+
+#[test]
+fn a_shortcut_of_another_app_turns_the_tray_amber_until_it_is_gone() {
+    let warn = TrayStatus::Warn(WarnReason::HotkeyInUse);
+    let (mut f, system) = app(&three(["K", "L", "M"]), "L");
+    f.app.set_glossary_malformed(false);
+    assert_eq!(letters(&system), "KM", "the others work");
+    assert_eq!(f.app.compute_tray_status(), warn);
+
+    f.write(&(three(["K", "N", "M"]) + "# longer\n"));
+    f.app.refresh_actions();
+    assert_eq!(f.app.compute_tray_status(), TrayStatus::Ready);
+}
+
+/// X11 takes its time for each, so the start doesn't wait for them.
+#[test]
+fn at_the_start_shortcuts_are_registered_bit_by_bit() {
+    let mut f = app_on_file(&three(["K", "L", "M"]));
+    let system = Arc::new(Mutex::new(System::default()));
+    f.app.attach_hotkeys_in(
+        Box::new(FakeRegistrar(Arc::clone(&system))),
+        SelectionAutomation::Supported,
+    );
+    assert_eq!(letters(&system), "");
+    let slice = Some(std::time::Duration::ZERO);
+    assert!(!f.app.register_waiting(slice));
+    assert_eq!(letters(&system), "K", "in the order of the list");
+    assert!(!f.app.register_waiting(slice));
+
+    // The list changes before all are there.
+    f.write(&(three(["N", "L", "M"]) + "# longer\n"));
+    f.app.refresh_actions();
+    assert_eq!(letters(&system), "LMN");
+    assert!(f.app.register_waiting(slice));
+    assert_eq!(system.lock().unwrap().tried, 4);
+}
+
+#[test]
+fn settings_that_opened_before_the_shortcuts_were_tried_hear_of_a_refusal() {
+    let mut f = app_on_file(&three(["K", "L", "M"]));
+    let system = System {
+        foreign: "L".into(),
+        ..System::default()
+    };
+    f.app.attach_hotkeys_in(
+        Box::new(FakeRegistrar(Arc::new(Mutex::new(system)))),
+        SelectionAutomation::Supported,
+    );
+    let model = Box::new(f.app.build_settings_model());
+    assert!(model.actions.refused.is_empty());
+    f.app.app_state = AppState::Settings { model };
+    f.app.register_some_hotkeys(&ctx());
+    let AppState::Settings { model } = &f.app.app_state else {
+        panic!("{}", f.state());
+    };
+    assert_eq!(model.actions.refused.len(), 1);
+}
+
+/// Registering one can report success there.
+#[test]
+fn a_session_without_shortcuts_registers_none_and_warns_of_nothing() {
+    let mut f = app_on_file(&mail(""));
+    f.app.set_glossary_malformed(false);
+    let system = Arc::new(Mutex::new(System::default()));
+    f.app.attach_hotkeys_in(
+        Box::new(FakeRegistrar(Arc::clone(&system))),
+        SelectionAutomation::Unsupported("Wayland"),
+    );
+    assert!(f.app.register_waiting(None));
+    assert_eq!(system.lock().unwrap().tried, 0);
+    assert_eq!(f.app.compute_tray_status(), TrayStatus::Ready);
+    assert!(f.app.build_settings_model().actions.no_shortcuts);
+}
+
+// --- Save in Settings ---
+
+impl Fixture {
+    fn settings_with(&self, list: &str) -> Box<SettingsModel> {
+        let mut model = Box::new(self.app.build_settings_model());
+        let list = Actions::parse(list, self.dir.path(), &model.cfg).unwrap();
+        model.actions.set_list(list);
+        model
+    }
+
+    fn save_and_look(&mut self, model: Box<SettingsModel>) -> Option<Box<SettingsModel>> {
+        std::env::set_var("CLIPT9N_SHORTCUT_MAIN_KEY", "k");
+        self.app.save_settings(&ctx(), model, None);
+        match std::mem::replace(&mut self.app.app_state, AppState::Idle) {
+            AppState::Settings { model } => {
+                assert_eq!(model.err_msg, "");
+                Some(model)
+            }
+            _ => None,
+        }
+    }
+}
+
+#[test]
+fn save_applies_shortcuts_at_once_and_two_can_swap() {
+    let (mut f, system) = app(&three(["K", "L", "M"]), "");
+    let model = f.settings_with(&three(["L", "K", "N"]));
+    assert!(f.save_and_look(model).is_none(), "closed");
+    assert_eq!(letters(&system), "KLN");
+    let action = |f: &Fixture, l: &str| {
+        let system = system.lock().unwrap();
+        let hotkey = system.registered.iter().find(|k| letter(k) == l).unwrap();
+        f.app.action_hotkeys.action(hotkey.id()).map(String::from)
+    };
+    assert_eq!(action(&f, "L").as_deref(), Some("fix_grammar"));
+    assert_eq!(action(&f, "K").as_deref(), Some("rewrite"));
+}
+
+#[test]
+fn a_refused_shortcut_keeps_settings_open_with_everything_saved() {
+    let (mut f, system) = app(&three(["K", "L", "M"]), "X");
+    let model = f.settings_with(&three(["K", "X", "M"]));
+    let model = f.save_and_look(model).expect("Settings stays open");
+    assert_eq!(model.tab, SettingsTab::Actions);
+    assert!(!crate::ui::settings::settings_dirty(&model), "it is saved");
+    assert!(model.actions.is_open(1));
+    assert_eq!(model.actions.refused.len(), 1);
+    assert_eq!(letters(&system), "KM");
+    let file = std::fs::read_to_string(f.dir.path().join("actions.toml")).unwrap();
+    assert!(file.contains("\"X\""), "{file}");
+
+    // Nothing to do with shortcuts: not asked about again.
+    let mut model = Box::new(f.app.build_settings_model());
+    model.cfg.provider.api_key.source = "env".into();
+    model.cfg.provider.api_key.env_var = "CLIPT9N_SHORTCUT_MAIN_KEY".into();
+    model.key_storage = crate::ui::settings::KeyStorage::Env;
+    assert!(f.save_and_look(model).is_none());
+
+    let model = f.settings_with(&three(["K", "Y", "M"]));
+    assert!(f.save_and_look(model).is_none());
+    assert_eq!(letters(&system), "KMY");
+}
+
+/// The four of config.toml change at the next start only, so both the old
+/// and the new keys are off limits.
+#[test]
+fn a_shortcut_given_up_on_the_hotkeys_page_is_free_after_a_restart() {
+    let (mut f, system) = app(&three(["K", "L", "M"]), "");
+    let mut model = Box::new(f.app.build_settings_model());
+    model.cfg.provider.api_key.source = "env".into();
+    model.cfg.provider.api_key.env_var = "CLIPT9N_SHORTCUT_MAIN_KEY".into();
+    model.key_storage = crate::ui::settings::KeyStorage::Env;
+    model.cfg.hotkey.replace = crate::config::Config::default().hotkey.replace;
+    model.cfg.hotkey.replace.enabled = true;
+    model.cfg.hotkey.replace.modifier = "cmd".into();
+    model.cfg.hotkey.replace.option = true;
+    model.cfg.hotkey.replace.shift = true;
+    model.cfg.hotkey.replace.key = "L".into();
+    let hotkeys = model.cfg.hotkey.clone();
+    assert!(f.save_and_look(model).is_none());
+    assert_eq!(letters(&system), "KM", "kept free for it");
+
+    f.app.startup_hotkeys = hotkeys;
+    let mut model = Box::new(f.app.build_settings_model());
+    model.cfg.hotkey.replace.enabled = false;
+    assert!(
+        f.save_and_look(model).is_none(),
+        "not a refusal of the system"
+    );
+    assert_eq!(letters(&system), "KM", "still held by Replace");
+}

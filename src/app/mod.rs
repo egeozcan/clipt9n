@@ -3,11 +3,14 @@
 //! prompt-window state machine. All UI is paint-only (`src/ui/prompt.rs`);
 //! input handling lives in the sub-modules.
 
+mod action_hotkeys;
 #[cfg(test)]
 mod action_key_tests;
 mod action_list;
 #[cfg(test)]
 mod action_settings_tests;
+#[cfg(test)]
+mod action_shortcut_tests;
 #[cfg(test)]
 mod action_tests;
 pub(crate) mod atomic;
@@ -508,6 +511,8 @@ pub struct ClipApp {
     /// The hotkeys registered at startup — what is live until relaunch,
     /// whatever later Settings saves put in `cfg` (restart notices).
     startup_hotkeys: crate::config::HotkeyConfig,
+    /// The shortcuts of the actions. These follow the list at once.
+    action_hotkeys: action_hotkeys::ActionHotkeys,
 }
 
 impl ClipApp {
@@ -629,6 +634,7 @@ impl ClipApp {
             history_pending_delete: None,
             history_failed_delete: None,
             startup_hotkeys: cfg_hotkeys,
+            action_hotkeys: Default::default(),
         }
     }
 
@@ -740,21 +746,9 @@ impl ClipApp {
                 self.dispatch_translate(ctx, &run, request);
             }
             pure::Intent::EnterCustom => {
-                self.app_state = AppState::EnteringCustom {
-                    model: prompt_custom::CustomPromptModel {
-                        clipboard_text: self.prompt_model.clipboard_text.clone(),
-                        instruction: String::new(),
-                        focus_textarea_next_frame: true,
-                        // Checkbox value, or on when Shift was held.
-                        review: std::mem::take(&mut self.pending_preview),
-                        destination: held::origin_of(&run.cfg),
-                        notice: None,
-                        // A new entry: nothing from an earlier one is
-                        // recalled, not even through Undo.
-                        session: Default::default(),
-                        run: Some(Box::new(run)),
-                    },
-                };
+                // Checkbox value, or on when Shift was held.
+                let review = std::mem::take(&mut self.pending_preview);
+                self.enter_custom(run, review);
                 tracing::info!(position, "entering custom prompt mode");
             }
         }
@@ -920,6 +914,7 @@ impl eframe::App for ClipApp {
         self.handle_focus_change(ctx);
         self.drain_channels(ctx);
         self.drain_tray_events(ctx);
+        self.register_some_hotkeys(ctx);
         self.forget_previous_app_if_replaced();
         // Refresh even when the window remains hidden. Tray actions (notably
         // glossary reload) must update their status in this same cycle.

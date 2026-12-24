@@ -17,15 +17,18 @@ pub(super) enum HotkeyAction {
     History,
     Selection,
     Replace,
+    /// The shortcut of an action, by the id of the registration.
+    Action(u32),
     Unknown(u32),
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct HotkeyIds {
     prompt: Option<u32>,
     history: Option<u32>,
     selection: Option<u32>,
     replace: Option<u32>,
+    actions: Vec<u32>,
 }
 
 fn drain_hotkey_actions(
@@ -45,6 +48,8 @@ fn drain_hotkey_actions(
             HotkeyAction::Selection
         } else if ids.replace == Some(event.id) {
             HotkeyAction::Replace
+        } else if ids.actions.contains(&event.id) {
+            HotkeyAction::Action(event.id)
         } else {
             HotkeyAction::Unknown(event.id)
         };
@@ -62,6 +67,7 @@ impl super::ClipApp {
             history: self.history_hotkey_id,
             selection: self.selection_hotkey_id,
             replace: self.replace_hotkey_id,
+            actions: self.action_hotkeys.ids(),
         };
         for action in drain_hotkey_actions(&self.hotkey_rx, ids) {
             self.on_hotkey(ctx, action);
@@ -95,6 +101,7 @@ impl super::ClipApp {
                     self.replace_selection_inline(ctx);
                 }
             }
+            HotkeyAction::Action(hotkey) => self.run_action_shortcut(ctx, hotkey),
             HotkeyAction::Unknown(event_id) => {
                 tracing::debug!(event_id, "ignoring hotkey event from unregistered ID");
             }
@@ -115,6 +122,14 @@ impl super::ClipApp {
             HotkeyAction::Prompt => &shortcuts.key,
             HotkeyAction::History => &shortcuts.history.key,
             HotkeyAction::Selection => &shortcuts.selection.key,
+            HotkeyAction::Action(hotkey) => {
+                let id = self.action_hotkeys.action(hotkey);
+                let entry = id.and_then(|id| self.actions.entry(id));
+                match entry.and_then(|entry| entry.usable_hotkey()) {
+                    Some(shortcut) => &shortcut.key,
+                    None => return,
+                }
+            }
             HotkeyAction::Replace | HotkeyAction::Unknown(_) => return,
         };
         if let Some(key) = egui::Key::from_name(&letter.to_ascii_uppercase()) {
@@ -388,10 +403,35 @@ mod tests {
                 history: Some(11),
                 selection: Some(12),
                 replace: Some(13),
+                actions: vec![14],
             },
         );
 
         assert_eq!(actions, vec![HotkeyAction::Prompt]);
+    }
+
+    #[test]
+    fn the_shortcut_of_an_action_is_told_from_the_others() {
+        let (tx, rx) = crossbeam_channel::unbounded();
+        for id in [14, 11, 15] {
+            let state = HotKeyState::Pressed;
+            tx.send(GlobalHotKeyEvent { id, state }).unwrap();
+        }
+        let ids = HotkeyIds {
+            prompt: None,
+            history: Some(11),
+            selection: None,
+            replace: None,
+            actions: vec![13, 14],
+        };
+        assert_eq!(
+            drain_hotkey_actions(&rx, ids),
+            [
+                HotkeyAction::Action(14),
+                HotkeyAction::History,
+                HotkeyAction::Unknown(15),
+            ]
+        );
     }
 
     #[test]

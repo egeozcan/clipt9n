@@ -166,22 +166,29 @@ impl ActionHotkey {
 
     /// Why this combination can't be used as an action's shortcut.
     pub fn problem(&self) -> Option<String> {
+        if self.key.is_empty() {
+            return Some("The shortcut needs a letter, A–Z.".into());
+        }
         if !crate::config::hotkey_key_is_supported(&self.key) {
             return Some(format!(
                 "The shortcut key \"{}\" is not a single letter A–Z.",
                 self.key
             ));
         }
-        if crate::config::Modifier::parse(&self.modifier).is_none() {
-            return Some(format!(
+        // One modifier and a letter belong to the app that has the focus.
+        match crate::config::Modifier::parse(&self.modifier) {
+            None => Some(format!(
                 "The shortcut modifier \"{}\" is not one of cmd, ctrl, alt or super.",
                 self.modifier
-            ));
+            )),
+            Some(crate::config::Modifier::Alt) if !self.shift => {
+                Some("The shortcut needs Shift as well.".into())
+            }
+            Some(_) if !self.option && !self.shift => {
+                Some("The shortcut needs Option (Alt) or Shift as well.".into())
+            }
+            Some(_) => None,
         }
-        if !self.option && !self.shift {
-            return Some("The shortcut needs Option (Alt) or Shift as well.".into());
-        }
-        None
     }
 
     /// The keys this registers as on this system.
@@ -307,6 +314,22 @@ impl Entry {
     /// The shortcut, if it is one that can be registered.
     pub fn usable_hotkey(&self) -> Option<&ActionHotkey> {
         self.hotkey.as_ref().filter(|h| h.problem().is_none())
+    }
+
+    /// The usable shortcut, for comparing it with others.
+    pub fn binding(&self, cfg: &Config) -> Option<crate::config::NamedBinding> {
+        let hotkey = self.usable_hotkey()?;
+        Some(crate::config::NamedBinding {
+            name: self.display_name(cfg),
+            display: hotkey.display(),
+            native: hotkey.native(),
+        })
+    }
+
+    /// Set or remove the shortcut, also one in the file that can't be read.
+    pub fn set_hotkey(&mut self, hotkey: Option<ActionHotkey>) {
+        self.extra.remove("hotkey");
+        self.hotkey = hotkey;
     }
 
     /// The same action as one of the user's own, without an id and without
@@ -1952,6 +1975,10 @@ id = "x"
         );
         assert!(actions.to_toml().unwrap().contains("cmd+k"), "kept");
 
+        let mut entry = entry.clone();
+        entry.set_hotkey(None);
+        assert!(entry.extra.is_empty(), "nothing is left of it");
+
         let key = |modifier: &str, option, shift, key: &str| ActionHotkey {
             modifier: modifier.into(),
             option,
@@ -1964,6 +1991,9 @@ id = "x"
             key("cmd", false, false, "K"),
             key("cmd", true, true, "F5"),
             key("hyper", true, true, "K"),
+            // Option is Alt, so this is one modifier.
+            key("alt", true, false, "K"),
+            key("cmd", true, true, ""),
         ] {
             assert!(bad.problem().is_some(), "{bad:?}");
         }

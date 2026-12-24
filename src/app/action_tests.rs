@@ -27,7 +27,7 @@ pub(super) struct Sent {
     pub(super) model: String,
     pub(super) key: String,
     system: String,
-    text: String,
+    pub(super) text: String,
 }
 
 type Log = Arc<Mutex<Vec<Sent>>>;

@@ -49,6 +49,7 @@ impl super::ClipApp {
         tracing::info!(rows = loaded.actions.rows.len(), "actions loaded");
         self.actions = loaded.actions;
         self.actions_problem = loaded.problem;
+        self.sync_action_hotkeys();
     }
 
     /// The main connection changed: which keys an action may use depends
@@ -74,6 +75,8 @@ impl super::ClipApp {
                 form.keys_of = list;
             }
         }
+        form.refused = self.action_hotkeys.refused_combos();
+        form.no_shortcuts = self.action_hotkeys.unsupported();
         form.backup_note = std::fs::read(self.actions_path())
             .ok()
             .and_then(|bytes| atomic::planned_backup(&self.actions_path(), &bytes))

@@ -43,6 +43,7 @@ pub(super) fn job(source: &str, review: bool) -> Job {
         action_id: "slot_1".into(),
         cfg: Arc::default(),
         remember: true,
+        replaces: false,
     }
 }
 
@@ -1739,7 +1740,7 @@ fn enter(pressed: bool) -> egui::Event {
 
 /// A last request that stays inside the cooldown however long the frames
 /// of the test take: a time ahead of now has zero elapsed.
-fn just_now() -> std::time::Instant {
+pub(super) fn just_now() -> std::time::Instant {
     std::time::Instant::now() + std::time::Duration::from_secs(600)
 }
 

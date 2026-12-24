@@ -22,7 +22,7 @@ use egui::{
 };
 use zeroize::Zeroizing;
 
-use crate::config::{hotkey_combo_display, Config};
+use crate::config::{conflicting_pairs, hotkey_combo_display, Config, HOTKEY_NAMES};
 use crate::ui::theme::{self, space, text, Palette, RADIUS_CARD, RADIUS_CONTROL};
 use crate::ui::widgets::{self, ConfirmOutcome, Icon, Kind, Tone};
 
@@ -564,13 +564,19 @@ fn save_enabled_with_file_storage(
         && (!provider_origin_changed(model) || model.provider_origin_change_confirmed)
 }
 
+/// Whether the list has to be in order before Save: it is written, or the
+/// shortcuts it shares the keyboard with are.
+fn actions_checked(model: &SettingsModel) -> bool {
+    model.actions.dirty() || model.cfg.hotkey != model.original.hotkey
+}
+
 /// Whether Save should be clickable. Blocked only by things the editor
 /// can detect locally; provider/key errors surface after the attempt.
 pub fn save_enabled(model: &SettingsModel) -> bool {
     // A part that isn't written can't block the other one.
     let config_ok = !config_dirty(model)
         || save_enabled_with_file_storage(model, crate::platform::secure_file_storage_supported());
-    let actions_ok = !model.actions.dirty()
+    let actions_ok = !actions_checked(model)
         || model
             .actions
             .first_problem(&model.config_as_saved())
@@ -815,9 +821,7 @@ fn draw_content(
     .flatten()
     .collect();
     // Why Save is off, unless the row that says so is open on this page.
-    let incomplete = model
-        .actions
-        .dirty()
+    let incomplete = actions_checked(model)
         .then(|| model.config_as_saved())
         .and_then(|cfg| match model.tab {
             SettingsTab::Actions => model.actions.problem_out_of_sight(&cfg),
@@ -1560,9 +1564,6 @@ pub fn env_var_is_set(var: &str) -> bool {
     !var.is_empty() && std::env::var(var).is_ok_and(|v| !v.trim().is_empty())
 }
 
-/// The four hotkey cards in display order.
-const HOTKEY_NAMES: [&str; 4] = ["Prompt", "History", "Selection", "Replace"];
-
 /// Conflict and unsupported-key messages, attributed to one card each:
 /// a conflict shows on the *second* hotkey of the pair (the one that
 /// collides with an earlier card), an unsupported key on its own card.
@@ -1574,13 +1575,8 @@ fn card_problems(cfg: &Config) -> [Vec<String>; 4] {
             out[i].push(problem);
         }
     }
-    for conflict in hotkey_conflicts(cfg) {
-        let second = conflict
-            .split(" and ")
-            .nth(1)
-            .and_then(|rest| rest.split(" both use").next())
-            .and_then(index);
-        if let Some(i) = second {
+    for conflict in conflicting_pairs(&cfg.hotkey.bindings()) {
+        if let Some(i) = index(&conflict.second.name) {
             out[i].push(format!("Conflict: {conflict}"));
         }
     }

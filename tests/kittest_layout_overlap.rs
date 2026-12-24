@@ -262,6 +262,7 @@ fn other_transient_views_never_overlap() {
             action_label: "Translate to English".into(),
             destination: "api.anthropic.com".into(),
             review: true,
+            replaces: false,
             selection: true,
             large: true,
             origin_change,
@@ -403,6 +404,7 @@ fn editor_windows_controls_never_overlap() {
                 [[action]]\nid = \"custom\"\n\
                 [[action]]\nid = \"a\"\nname = \"Kundenmail\"\ndoes = \"translate\"\n\
                 language = \"German\"\nprovider = \"openai\"\n\
+                hotkey = { modifier = \"cmd\", option = true, shift = true, key = \"K\" }\n\
                 [[action]]\nid = \"b\"\nname = \"Bullet points\"\ndoes = \"instruction\"\n\
                 instruction = \"Summarize the text.\"\noutput = \"review\"\n\
                 [[action]]\nid = \"c\"\ndoes = \"sing\"\n\
@@ -422,6 +424,8 @@ fn editor_windows_controls_never_overlap() {
         let loaded = clipt9n::actions::Actions::load(dir.path(), &m.cfg);
         m.actions = ui::settings::ActionsForm::new(loaded);
         m.actions.open_row(row);
+        let mail = m.actions.list().entry("a").unwrap().usable_hotkey();
+        m.actions.refused = vec![mail.unwrap().native().unwrap()];
         if row == 5 {
             let banner = "There is no API key for api.openai.com yet.".to_string();
             assert!(m.actions.repair(&failed, banner, true));

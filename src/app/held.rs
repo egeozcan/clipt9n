@@ -72,6 +72,9 @@ pub(super) struct Job {
     pub(super) cfg: Arc<Config>,
     /// Whether sending makes this the last used action.
     pub(super) remember: bool,
+    /// It was to replace the selection: said when it is asked about, since
+    /// the result is copied then.
+    pub(super) replaces: bool,
 }
 
 /// What a job sends, and what the windows call it.
@@ -116,6 +119,7 @@ impl Job {
             cfg: Arc::clone(&run.cfg),
             // An action that asks is never a repeatable default.
             remember: !matches!(run.intent, Intent::EnterCustom),
+            replaces: false,
         }
     }
 
