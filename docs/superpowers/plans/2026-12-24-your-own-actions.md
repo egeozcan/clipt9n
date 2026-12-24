@@ -61,9 +61,14 @@ was let go, but 170 to 280 ms at the first opening. What is typed in between is 
 match may be another action with another provider. So if the focus came more than 120 ms after the shortcut (counted
 from its release if that came first; if it came after the focus, nothing is lost) and the first letter within 250 ms of
 the focus, Enter only selects the first match, the footer says `selects the first`, and the next Enter runs it
-(`late_focus.rs`). Otherwise one Enter, as in the table. A slow later opening counts too: at 130 ms, `t` of `tr` was lost
-and the first match for `r` ran. Not covered: if every letter is lost, nothing was searched, and Enter runs the row that
-has the focus, as it does without typing.
+(`late_focus.rs`). A slow later opening counts too: at 130 ms, `t` of `tr` was lost and the first match for `r` ran.
+
+If every letter is lost, nothing was searched, and Enter would run the row that has the focus. So after such a late focus,
+Enter or Space on a row does nothing within 250 ms of the focus, in a list without the search field too (there a `↓` can be
+lost). The row stays selected and the next Enter runs it. This means that the first opening after a start may need a second
+Enter if the first one comes within about half a second, also from someone who typed nothing: the window can't tell the
+two apart, and a wrong action may send the text to another provider. Digits and clicks always run at once. In every other
+case one Enter does it, as in the table.
 
 Nothing runs without Enter, a digit or a click, not even a single remaining match. Matching ignores case and accents and
 looks at name and language code: start of name, start of a word, anywhere. `↓` moves into the list. `Cmd/Ctrl+F` focuses

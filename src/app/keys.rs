@@ -256,6 +256,53 @@ impl KeyArming {
         self.filter_at(events, now);
     }
 
+    /// Take Enter and Space away from the picker's focused row as long as
+    /// keys pressed before them may be lost: "tr" and Enter, of which only
+    /// Enter arrives, must not run it. The next Enter does.
+    pub(crate) fn hold_back_blind_keys(&mut self, focus: FocusKind, events: &mut Vec<Event>) {
+        let now = self.now();
+        if !self.late_focus.typed_blind(now) {
+            return;
+        }
+        let searchable = matches!(focus, FocusKind::Picker { .. });
+        let mut in_field = matches!(
+            focus,
+            FocusKind::Picker {
+                field_focused: true,
+                ..
+            }
+        );
+        let (mut dropped, mut enter) = (false, false);
+        events.retain(|event| {
+            let after_dropped = std::mem::take(&mut dropped);
+            match event {
+                Event::Text(_) if after_dropped => return false,
+                // A letter goes to the field, and Enter with it.
+                Event::Text(text) => in_field |= searchable && !text.trim().is_empty(),
+                Event::Key {
+                    key: key @ (Key::Enter | Key::Space),
+                    physical_key,
+                    pressed: true,
+                    ..
+                } if !in_field => {
+                    // Not if its release came in the same batch.
+                    let id = key_id(*key, *physical_key);
+                    if self.down.contains_key(&id) {
+                        self.disarmed.insert(id);
+                    }
+                    enter |= *key == Key::Enter;
+                    dropped = true;
+                    return false;
+                }
+                _ => {}
+            }
+            true
+        });
+        if enter {
+            self.late_focus.settled();
+        }
+    }
+
     /// Now, on the clock of the frames.
     #[cfg(not(test))]
     pub(super) fn now(&self) -> Instant {

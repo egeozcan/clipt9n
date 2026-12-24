@@ -682,6 +682,10 @@ impl ClipApp {
         if self.app_state.has_modal() {
             keys::strip_window_shortcuts(&mut raw_input.events);
         }
+        if matches!(self.app_state, AppState::Showing) {
+            self.key_arming
+                .hold_back_blind_keys(self.last_focus, &mut raw_input.events);
+        }
         let routed = keys::route_keys(
             self.app_state.label(),
             self.last_focus,

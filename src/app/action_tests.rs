@@ -822,6 +822,97 @@ fn enter_only_selects_when_letters_can_be_missing() {
     }
 }
 
+/// All that was typed is lost, only Enter arrives: it would run the row
+/// that has the focus.
+#[test]
+fn enter_only_selects_when_all_letters_can_be_missing() {
+    use egui::Key::{Enter, Num2, Space};
+    // With and without a search field. Frames as above.
+    for rows in [14, 5] {
+        for (to_focus, to_key, key, runs) in [
+            (13, 1, Enter, false),
+            (13, 14, Enter, false),
+            (13, 1, Space, false),
+            (13, 20, Enter, true),
+            (3, 1, Enter, true),
+            (3, 1, Space, true),
+            (13, 1, Num2, true),
+        ] {
+            let mut f = app_on_file(&own(rows));
+            let (system, events) = crossbeam_channel::unbounded();
+            f.app.hotkey_rx = events;
+            f.app.prompt_hotkey_id = Some(7);
+            let ctx = ctx();
+            f.reports(&system, HotKeyState::Pressed);
+            f.app.drain_channels(&ctx);
+            f.reports(&system, HotKeyState::Released);
+            for i in 0..to_focus + to_key {
+                let focus = (i == to_focus).then_some(egui::Event::WindowFocused(true));
+                frame(&mut f.app, &ctx, Vec::from_iter(focus));
+            }
+            let case = format!("{rows} rows, {key:?} {to_key} frames after {to_focus}");
+            let event = |key, pressed| key_event(key, pressed, egui::Modifiers::NONE);
+            // Held down, with its repeats.
+            for _ in 0..30 {
+                frame(&mut f.app, &ctx, vec![event(key, true)]);
+            }
+            frame(&mut f.app, &ctx, vec![event(key, false)]);
+            let shows = matches!(f.app.app_state, AppState::Showing);
+            assert_eq!(shows, !runs, "{case}");
+            if !runs {
+                assert_eq!(f.sent().len(), 0, "{case}");
+                assert_eq!(f.app.picker_focus, Some(1), "{case}");
+                f.press(&ctx, Enter);
+            }
+            settle(&mut f.app);
+            assert_eq!(f.sent().len(), 1, "{case}");
+            let ran = if key == Num2 { "Do 2." } else { "Do 1." };
+            assert_eq!(f.last_done(), ran, "{case}");
+        }
+    }
+}
+
+/// In a slow frame the press and the release arrive together.
+#[test]
+fn an_enter_that_only_selected_does_not_block_the_next_one() {
+    let mut f = app_on_file(&own(14));
+    let ctx = ctx();
+    f.open_picker(&ctx);
+    let now = f.app.key_arming.now();
+    let late_focus = &mut f.app.key_arming.late_focus;
+    late_focus.shortcut_pressed(now - std::time::Duration::from_millis(300));
+    let tap = [true, false].map(|p| key_event(egui::Key::Enter, p, egui::Modifiers::NONE));
+    let mut first = vec![egui::Event::WindowFocused(true)];
+    first.extend(tap.clone());
+    frame(&mut f.app, &ctx, first);
+    assert!(matches!(f.app.app_state, AppState::Showing));
+    frame(&mut f.app, &ctx, tap.to_vec());
+    settle(&mut f.app);
+    assert_eq!(f.sent().len(), 1);
+}
+
+/// "fix gr", of which " gr" arrives: the space runs nothing, and what the
+/// rest finds is only selected.
+#[test]
+fn a_space_after_lost_letters_runs_nothing() {
+    let mut f = app_on_file(&own(14));
+    let ctx = ctx();
+    f.open_picker(&ctx);
+    let now = f.app.key_arming.now();
+    let late_focus = &mut f.app.key_arming.late_focus;
+    late_focus.shortcut_pressed(now - std::time::Duration::from_millis(300));
+    late_focus.window_focused(true, now);
+    frame(&mut f.app, &ctx, types(egui::Key::Space, " "));
+    frame(&mut f.app, &ctx, types(egui::Key::W, "w"));
+    assert_eq!(f.app.picker_search.query, "w");
+    f.press(&ctx, egui::Key::Enter);
+    assert!(matches!(f.app.app_state, AppState::Showing));
+    assert_eq!(f.sent().len(), 0);
+    f.press(&ctx, egui::Key::Enter);
+    settle(&mut f.app);
+    assert_eq!(f.sent().len(), 1);
+}
+
 /// Whoever goes on typing after that has seen the list.
 #[test]
 fn enter_selects_only_once_and_not_while_held() {
