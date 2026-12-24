@@ -183,7 +183,7 @@ text, for a message (§3.3) and for the progress window:
 | System | What is in front | Opening without the focus |
 |---|---|---|
 | macOS | the app, not its window: a change between two windows of one app isn't seen | no activation, the window comes to the front |
-| Windows | the window | no activation; Windows doesn't give the focus to an app that didn't get the last input |
+| Windows | the window | shown with `SW_SHOWNA` before winit's `SW_SHOW`, which activates a window, but not one that is visible already |
 | X11 | `_NET_ACTIVE_WINDOW` | `_NET_WM_USER_TIME` 0 before the window is shown; a window manager may ignore it |
 | Wayland | nobody tells | the desktop alone decides. Only the dead keyboard protects |
 
@@ -544,13 +544,14 @@ output)` is a pure function with the cases of §2.4 as its tests. On Linux the c
 
 **Windows**
 
-- **`unsafe` is limited to two functions:** `copy_screen() -> Option<Rgb>` (`BitBlt` of the virtual screen into memory) and
+- **`unsafe` is limited to two functions,** besides single calls without pointers: `copy_screen() -> Option<Rgb>` (`BitBlt` of the virtual screen into memory) and
   `select_area(&Rgb, cancelled, deadline) -> Result<(Area, scale), _>` (the overlay with its window procedure inside; the
   scale is that of the monitor under the middle of the area). Everything after that is §5.5.
 - The overlay is a topmost tool window showing the copy, dimmed, with the chosen area bright and a cross cursor. Double
   buffered; coordinates are physical pixels (winit makes the process per-monitor DPI aware). Esc or right click cancels; a
   50 ms timer also checks Esc with `GetAsyncKeyState` in case the window did not get focus, and closes it after 2 min.
-  Areas under 8×8 px count as a click: the overlay stays. All handles are owned by RAII types and gone before recognition.
+  Areas under 8×8 px count as a click: the overlay stays. At the end the focus goes back to the window that had it, unless that is
+  invisible, like the one behind the menu of the tray icon. All handles are owned by RAII types and gone before recognition.
 - `Windows.Media.Ocr`, on a thread of `run_apart`, so that Cancel and the time limit work there too. The `windows` crate
   enters the multithreaded apartment by itself. `CoIncrementMTAUsage` keeps it, because other threads of the app come and go in it. `installed()` is
   `AvailableRecognizerLanguages`; the limit for §5.5 is `MaxImageDimension()`. Windows reports no confidence →

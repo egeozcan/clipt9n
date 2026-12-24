@@ -164,7 +164,8 @@ jobs:
         run: |
           grep -o "WINDOWS: \(RAN\|SKIPPED\|the clipboard\).*" test.log
           if grep -q "WINDOWS: SKIPPED" test.log; then exit 1; fi
-          for what in "the keystrokes" "the console" "the control's id" "UI Automation"; do
+          for what in "the keystrokes" "the console" "the control's id" "UI Automation" \
+            "the window without the focus"; do
             grep -q "WINDOWS: RAN $what" test.log || { echo "didn't run: $what"; exit 1; }
           done
           grep -q "control_tests::a_selection_in_another_process_is_read_replaced_and_undone ... ok" test.log

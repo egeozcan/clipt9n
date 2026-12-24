@@ -439,8 +439,8 @@ impl super::ClipApp {
         } else if had_focus {
             self.dismiss_to_idle(ctx);
         } else {
-            // The user's app has the focus: it kept it, or the overlay gave it
-            // back.
+            // The focus isn't ours to give back: the user's app kept it, or
+            // the overlay has seen to it.
             self.previous_app_pid = None;
             self.app_state = AppState::Idle;
         }

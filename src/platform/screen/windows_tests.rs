@@ -145,84 +145,115 @@ fn class_in_front() -> String {
     String::from_utf16_lossy(&name[..len as usize])
 }
 
-/// Closing a window lets Windows choose the next one, and it prefers one that
-/// is always on top: a video in a small window would get what the user types.
-#[test]
-fn the_focus_goes_back_to_where_it_was() {
-    let _alone = alone();
-    // SAFETY: a class of the system, no pointers but the constant names; the
-    // windows belong to this thread, which destroys them.
-    let window = |style| unsafe {
-        let window = CreateWindowExW(
-            style,
-            w!("STATIC"),
-            w!("clipt9n test"),
-            WS_OVERLAPPEDWINDOW | WS_VISIBLE,
-            30,
-            30,
-            200,
-            150,
-            null_mut(),
-            null_mut(),
-            null_mut(),
-            null(),
-        );
+/// A window of this thread.
+struct Other(HWND);
+
+impl Other {
+    fn new(more: WINDOW_EX_STYLE, shown: WINDOW_STYLE) -> Self {
+        // SAFETY: a class of the system, no pointers but the constant names.
+        let window = unsafe {
+            CreateWindowExW(
+                more,
+                w!("STATIC"),
+                w!("clipt9n test"),
+                WS_OVERLAPPEDWINDOW | shown,
+                30,
+                30,
+                200,
+                150,
+                null_mut(),
+                null_mut(),
+                null_mut(),
+                null(),
+            )
+        };
         assert!(!window.is_null());
-        window
-    };
-    let users = window(0);
-    let on_top = window(WS_EX_TOPMOST);
-    // The overlay's thread waits for this one to take part in the change.
-    let answer = || {
-        let mut message = MSG::default();
-        // SAFETY: only writes to `message`.
-        unsafe {
-            while PeekMessageW(&mut message, null_mut(), 0, 0, PM_REMOVE) != 0 {
-                DispatchMessageW(&message);
-            }
-            GetForegroundWindow()
-        }
-    };
-    // Windows gives the foreground only to a program that had the last input.
-    // In the app that is the click or the shortcut that starts the overlay;
-    // here it is a mouse that moves by nothing.
-    let input = INPUT {
-        r#type: INPUT_MOUSE,
-        ..Default::default()
-    };
-    let start = Instant::now();
-    while answer() != users {
-        let front = class_in_front();
-        assert!(start.elapsed() < LONG, "{front} stays in front");
-        // SAFETY: one input, which outlives the call, and a window of this
-        // thread.
-        unsafe {
-            SendInput(1, &input, size_of::<INPUT>() as i32);
-            SetForegroundWindow(users);
-        }
-        std::thread::sleep(Duration::from_millis(50));
+        Self(window)
     }
 
+    /// Windows gives the foreground only to a program that had the last input.
+    /// In the app that is the click or the shortcut that starts the overlay;
+    /// here it is a mouse that moves by nothing.
+    fn come_forward(&self) {
+        let input = INPUT {
+            r#type: INPUT_MOUSE,
+            ..Default::default()
+        };
+        let start = Instant::now();
+        while in_front() != self.0 {
+            let front = class_in_front();
+            assert!(start.elapsed() < LONG, "{front} stays in front");
+            // SAFETY: one input, which outlives the call, and a window of this
+            // thread.
+            unsafe {
+                SendInput(1, &input, size_of::<INPUT>() as i32);
+                SetForegroundWindow(self.0);
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+
+impl Drop for Other {
+    fn drop(&mut self) {
+        // SAFETY: a window of this thread.
+        unsafe { DestroyWindow(self.0) };
+    }
+}
+
+/// The overlay's thread waits for the one with the other windows to take part
+/// in the change, so this answers what they are asked.
+fn in_front() -> HWND {
+    let mut message = MSG::default();
+    // SAFETY: only writes to `message`.
+    unsafe {
+        while PeekMessageW(&mut message, null_mut(), 0, 0, PM_REMOVE) != 0 {
+            DispatchMessageW(&message);
+        }
+        GetForegroundWindow()
+    }
+}
+
+/// The overlay opens, takes the focus and is cancelled.
+fn open_and_cancel() {
     let cancelled = AtomicBool::new(false);
     std::thread::scope(|scope| {
         let choice = scope.spawn(|| select_area(&colours(), &cancelled, Instant::now() + LONG));
         until(|| {
             // SAFETY: as in `Shown::new`.
             let overlay = unsafe { FindWindowW(CLASS, null()) };
-            (!overlay.is_null() && answer() == overlay).then_some(())
+            (!overlay.is_null() && in_front() == overlay).then_some(())
         });
         cancelled.store(true, Ordering::Release);
         until(|| {
-            answer();
+            in_front();
             choice.is_finished().then_some(())
         });
     });
-    until(|| (answer() == users).then_some(()));
-    // SAFETY: windows of this thread.
-    unsafe {
-        DestroyWindow(on_top);
-        DestroyWindow(users);
-    }
+}
+
+/// Closing a window lets Windows choose the next one, and it prefers one that
+/// is always on top: a video in a small window would get what the user types.
+#[test]
+fn the_focus_goes_back_to_where_it_was() {
+    let _alone = alone();
+    let users = Other::new(0, WS_VISIBLE);
+    let _on_top = Other::new(WS_EX_TOPMOST, WS_VISIBLE);
+    users.come_forward();
+    open_and_cancel();
+    until(|| (in_front() == users.0).then_some(()));
+}
+
+/// The menu of the tray icon gives the focus to such a window.
+#[test]
+fn the_focus_does_not_go_back_to_an_invisible_window() {
+    let _alone = alone();
+    let _users = Other::new(0, WS_VISIBLE);
+    let invisible = Other::new(0, 0);
+    invisible.come_forward();
+    open_and_cancel();
+    // SAFETY: takes any window, also none.
+    until(|| (unsafe { IsWindowVisible(in_front()) } != 0).then_some(()));
 }
 
 /// The colour of the screen where the overlay has its point `x`, `y`.

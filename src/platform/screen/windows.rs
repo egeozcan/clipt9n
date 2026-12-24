@@ -212,7 +212,7 @@ fn select_area(
         is_open: Cell<bool>,
         cancelled: &'a AtomicBool,
         deadline: Instant,
-        /// The window that had the focus before.
+        /// The window that had the focus before, null if it can't be seen.
         user: HWND,
         /// Hold the copy of the screen as it is and dimmed.
         bright: HDC,
@@ -501,7 +501,11 @@ fn select_area(
             is_open: Cell::new(true),
             cancelled,
             deadline,
-            user: GetForegroundWindow(),
+            // While the menu of the tray icon is open, an invisible window has
+            // the focus. What is typed into that one goes nowhere.
+            user: Some(GetForegroundWindow())
+                .filter(|&window| IsWindowVisible(window) != 0)
+                .unwrap_or(null_mut()),
             bright,
             dimmed,
             frame,

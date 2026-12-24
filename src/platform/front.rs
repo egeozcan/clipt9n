@@ -36,19 +36,46 @@ pub fn all_keys_are_up() -> bool {
 }
 
 /// Our own window.
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
 pub struct OurWindow;
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
 impl OurWindow {
     pub fn of(_: &eframe::CreationContext<'_>) -> Self {
         Self
     }
 
-    /// Whether it gets the focus when it is shown next. Windows and macOS
-    /// don't move the focus from an app that is in use just because another
-    /// one shows a window.
+    /// Whether it gets the focus when it is shown next. macOS doesn't move the
+    /// focus from an app that is in use just because another one shows a
+    /// window.
     pub fn wants_focus(&self, _wants: bool) {}
+}
+
+/// Our own window.
+#[cfg(windows)]
+pub struct OurWindow(pub(super) Option<std::num::NonZeroIsize>);
+
+#[cfg(windows)]
+impl OurWindow {
+    pub fn of(app: &eframe::CreationContext<'_>) -> Self {
+        use raw_window_handle::{HasWindowHandle as _, RawWindowHandle};
+        Self(match app.window_handle().map(|handle| handle.as_raw()) {
+            Ok(RawWindowHandle::Win32(handle)) => Some(handle.hwnd),
+            _ => None,
+        })
+    }
+
+    /// Whether it gets the focus when it is shown next. The window library
+    /// shows it with `SW_SHOW`, which asks for the focus, but not if the
+    /// window can already be seen. So without the focus it is shown here.
+    pub fn wants_focus(&self, wants: bool) {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_SHOWNA};
+        if let (Some(window), false) = (self.0, wants) {
+            // SAFETY: our window lives as long as the app, and its thread is
+            // the one that calls this.
+            unsafe { ShowWindow(window.get() as _, SW_SHOWNA) };
+        }
+    }
 }
 
 #[cfg(target_os = "linux")]
