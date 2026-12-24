@@ -639,7 +639,6 @@ impl ClipApp {
             applied_theme,
             history_pending_delete: None,
             history_failed_delete: None,
-            // No shortcut starts it, so there are no keys to wait for.
             screen: screen::ScreenState::new(std::sync::Arc::new(
                 crate::screen_text::SystemScreenReader::new(|| {
                     use crate::platform::Platform as _;
