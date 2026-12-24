@@ -366,12 +366,11 @@ impl super::ClipApp {
         } else {
             self.held_button_label()
         };
-        let caution = self.key_rest.as_ref().and_then(KeyRest::says);
-        if caution.is_some() && caution != self.prompt_model.caution {
-            // The newer of the two is shown.
+        self.prompt_model.caution = self.key_rest.as_ref().and_then(KeyRest::says);
+        if self.key_rest.as_ref().is_some_and(KeyRest::has_typed) {
+            // What is said about that is newer.
             self.prompt_model.notice = None;
         }
-        self.prompt_model.caution = caution;
         let mut focused_slot = None;
         // One command per pass; the picker's keys come routed out of the
         // input while it has the search field.
@@ -381,8 +380,7 @@ impl super::ClipApp {
         });
         // With letters missing, the first match may not be what was meant.
         let missing = self.key_arming.late_focus.letters_may_be_missing();
-        let typing = self.key_rest.as_ref().is_some_and(KeyRest::is_typing);
-        self.picker_search.enter_selects = missing || typing;
+        self.picker_search.enter_selects = missing;
         let key = match key {
             Some(PickerKey::RunFirst { .. }) if missing => {
                 self.key_arming.late_focus.settled();
@@ -447,10 +445,7 @@ impl super::ClipApp {
         // that keeps the picker (a rate-limited pick, the Review toggle),
         // so a held key can't send on a later repeat.
         let outcome = outcome.filter(|_| self.execute(ctx));
-        // The search has taken its Enter out of the input.
-        let enter = matches!(key, Some(PickerKey::RunFirst { .. }))
-            || ctx.input(|i| i.key_pressed(Key::Enter));
-        let outcome = outcome.filter(|outcome| self.is_meant(ctx, *outcome, enter));
+        let outcome = outcome.filter(|outcome| self.is_meant(*outcome));
         match outcome {
             Some(prompt::PromptOutcome::Pick(n)) => {
                 // dispatch() may transition to any of the new states; restore
@@ -498,28 +493,12 @@ impl super::ClipApp {
         }
     }
 
-    /// Whether what was done in the picker counts. While the user may be
-    /// typing for another app, a key only chooses, see [`KeyRest`].
-    fn is_meant(
-        &mut self,
-        ctx: &egui::Context,
-        outcome: prompt::PromptOutcome,
-        enter: bool,
-    ) -> bool {
-        use prompt::PromptOutcome::{Cancel, ClearSearch, Pick, SetReview};
-        let Some(rest) = &mut self.key_rest else {
-            return true;
-        };
-        if matches!(outcome, Cancel | ClearSearch | SetReview(_)) || rest.runs(outcome, enter) {
-            return true;
-        }
-        if let Pick(slot) = outcome {
-            self.picker_focus = Some(slot);
-            self.initial_focus_pending = true;
-        }
-        // To say so.
-        ctx.request_repaint();
-        false
+    /// Whether what was done in the picker counts: not while the user may be
+    /// typing for another app, see [`KeyRest`].
+    fn is_meant(&self, outcome: prompt::PromptOutcome) -> bool {
+        use prompt::PromptOutcome::{Cancel, ClearSearch, SetReview};
+        matches!(outcome, Cancel | ClearSearch | SetReview(_))
+            || self.key_rest.as_ref().is_none_or(KeyRest::runs)
     }
 
     pub(super) fn update_entering_custom(

@@ -744,14 +744,14 @@ impl ClipApp {
             AppState::Showing | AppState::ReadingScreen { .. }
         );
         self.key_rest = self.key_rest.take().filter(|_| picker);
-        let reader = &self.screen.reader;
-        let rests = self.key_rest.as_mut().is_some_and(|rest| {
-            rest.goes_on(raw_input, self.last_focus, now, &|| reader.keys_released())
-        });
+        if let Some(rest) = &mut self.key_rest {
+            let reader = &self.screen.reader;
+            rest.follow(raw_input, self.last_focus, now, &|| reader.keys_released());
+        }
         // It has to see what goes up in any case.
         self.key_arming.filter_at(&mut raw_input.events, now);
-        if rests {
-            raw_input.events.retain(|event| !keys::is_keyboard(event));
+        if let Some(rest) = &self.key_rest {
+            raw_input.events.retain(|event| !rest.drops(event));
         }
         if raw_input.events.iter().any(keys::is_click) {
             // The user is in this window now.

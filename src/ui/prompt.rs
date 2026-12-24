@@ -112,22 +112,21 @@ pub struct PromptModel {
 /// typing for another app.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Caution {
-    /// Nothing yet.
+    /// Nothing but moving the selection, and what was typed did nothing.
     Ignored,
-    /// The next one only chooses its action.
+    /// The same, but the search field has taken what was typed, or another app.
     Choose,
-    /// One has done that. Enter doesn't work at once.
-    Chosen,
-    Confirm,
+    /// Enter works, the digits don't.
+    OnlyEnter,
 }
 
 impl Caution {
-    pub fn text(self) -> &'static str {
+    /// The line at the top. The hints at the bottom say the rest.
+    pub fn text(self) -> Option<&'static str> {
         match self {
-            Caution::Ignored => "Typing is ignored for a moment.",
-            Caution::Choose => "Pick an action, then press Enter.",
-            Caution::Chosen => "Wait a moment, then press Enter.",
-            Caution::Confirm => "Press Enter to run.",
+            Caution::Ignored => Some("Typing was ignored. Choose with ↑ ↓ or the mouse."),
+            Caution::Choose => Some("Choose with ↑ ↓ or the mouse."),
+            Caution::OnlyEnter => None,
         }
     }
 }
@@ -924,7 +923,7 @@ fn draw_empty(
     focus_target: Option<u8>,
     out: &mut Option<PromptOutcome>,
 ) {
-    header(ui, model.caution.map(Caution::text), held_label, out);
+    header(ui, model.caution.and_then(Caution::text), held_label, out);
     let notice = model.notice.as_deref();
     let sel = &cfg.hotkey.selection;
     let body = match &model.empty_hint {
@@ -988,11 +987,7 @@ fn hints(
     search: &Search,
     in_field: bool,
 ) -> Vec<(String, &'static str)> {
-    // The user may be typing for another app: no key sends at once.
-    let only_chooses = !matches!(model.caution, None | Some(Caution::Ignored));
-    let send = if only_chooses {
-        "choose"
-    } else if should_warn_large_paste(&model.clipboard_text, cfg) {
+    let send = if should_warn_large_paste(&model.clipboard_text, cfg) {
         "send (you'll confirm first)"
     } else {
         "send now"
@@ -1019,8 +1014,11 @@ fn hints(
     if search.enter_again {
         return vec![hint("Enter", "again to run"), esc];
     }
+    if matches!(model.caution, Some(Caution::Ignored | Caution::Choose)) {
+        return vec![hint("↑ ↓", "choose"), esc];
+    }
     let blocked = |at: usize| list.rows[shown[at]].blocked.is_some();
-    let send = if digits == 1 && blocked(0) && !only_chooses {
+    let send = if digits == 1 && blocked(0) {
         "shows why not"
     } else {
         send
@@ -1040,8 +1038,7 @@ fn hints(
             (up_to(digits - 1), send),
             Some((digits.to_string(), opens_editor)),
         ),
-        asks if asks.len() == digits && !only_chooses => ((up_to(digits), opens_editor), None),
-        _ if only_chooses => ((up_to(digits), send), None),
+        asks if asks.len() == digits => ((up_to(digits), opens_editor), None),
         _ => ((up_to(digits), "run now"), None),
     };
     let mut hints = vec![first];
@@ -1054,7 +1051,6 @@ fn hints(
         (true, true) => hints.push(hint("Enter", "runs the first")),
         // There is nothing to run for an empty field.
         (true, false) => {}
-        (false, _) if only_chooses => hints.push(hint("Enter", "runs it")),
         (false, _) => hints.push(hint("Enter", "sends focused")),
     }
     let review = hint("Shift", "hold to review");
@@ -1065,7 +1061,11 @@ fn hints(
     } else {
         [review, esc]
     });
-    hints.extend(editor);
+    if model.caution == Some(Caution::OnlyEnter) {
+        hints.remove(0);
+    } else {
+        hints.extend(editor);
+    }
     hints
 }
 
@@ -1082,7 +1082,7 @@ fn draw_full(
 ) {
     // A status (e.g. a rate-limited pick) replaces the subtitle; the
     // notice banner is the empty state's.
-    let caution = model.caution.map(Caution::text);
+    let caution = model.caution.and_then(Caution::text);
     let notice = model.notice.as_deref().or(caution);
     let notice = notice.or(model.list_notice.as_deref());
     header(ui, notice, held_label, out);
@@ -2231,8 +2231,8 @@ fn draw_tiny(
             .layout(Layout::left_to_right(Align::Center)),
         |ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
-            if let Some(caution) = model.caution {
-                ui.add(egui::Label::new(text::small(caution.text())).selectable(false));
+            if let Some(caution) = model.caution.and_then(Caution::text) {
+                ui.add(egui::Label::new(text::small(caution)).selectable(false));
                 return;
             }
             widgets::kbd(ui, "Up");
@@ -2467,6 +2467,25 @@ mod tests {
             short(&[true, false, false]),
             (("1–3".into(), "run now"), close)
         );
+    }
+
+    #[test]
+    fn hints_name_only_keys_that_work() {
+        let cfg = Config::default();
+        let keys = |caution| -> Vec<String> {
+            let model = PromptModel {
+                caution,
+                ..PromptModel::default()
+            };
+            let list = List::new(&cfg, &model);
+            let hints = hints(&cfg, &model, &list, &Search::default(), false);
+            hints.into_iter().map(|(keys, _)| keys).collect()
+        };
+        assert_eq!(keys(None), ["1–7", "Enter", "Shift", "Esc", "8"]);
+        for typing in [Caution::Ignored, Caution::Choose] {
+            assert_eq!(keys(Some(typing)), ["↑ ↓", "Esc"]);
+        }
+        assert_eq!(keys(Some(Caution::OnlyEnter)), ["Enter", "Shift", "Esc"]);
     }
 
     #[test]

@@ -90,7 +90,7 @@ impl Test {
             std::thread::sleep(Duration::from_millis(1));
         }
         if self.app.key_rest.as_ref().is_some_and(KeyRest::is_typing) {
-            self.look_for(Duration::from_millis(1500));
+            self.look_for(Duration::from_millis(600));
             assert_eq!(self.caution(), Some(Caution::Choose));
         } else {
             self.look();
@@ -100,7 +100,11 @@ impl Test {
     /// The user looks at the window that opened, without touching a key.
     fn look(&mut self) {
         self.look_for(Duration::from_millis(600));
-        assert_eq!(self.caution(), None, "the keyboard is dead");
+        let caution = self.caution();
+        assert!(
+            matches!(caution, None | Some(Caution::OnlyEnter)),
+            "the keyboard is dead"
+        );
     }
 
     fn look_for(&mut self, time: Duration) {
@@ -169,6 +173,9 @@ impl Test {
     }
 
     fn press(&mut self, key: egui::Key) {
+        if key.name().parse::<u8>().is_ok() {
+            return self.types(key.name());
+        }
         for pressed in [true, false] {
             let event = key_event(key, pressed, egui::Modifiers::NONE);
             frame(&mut self.app, &self.window, vec![event]);
@@ -651,17 +658,15 @@ fn what_is_typed_for_another_app_sends_nothing() {
                 }
             }
             t.assert_text(TEXT);
-            // Now the user looks at it. The first digit chooses.
-            t.look_for(Duration::from_millis(1500));
-            assert_eq!(t.caution(), Some(Caution::Choose));
-            t.press(egui::Key::Num3);
+            // Now the user looks at it, and moves the selection.
+            t.look_for(Duration::from_millis(600));
+            assert!(t.app.key_rest.as_ref().is_some_and(KeyRest::is_typing));
+            t.press(egui::Key::Enter);
             t.assert_text(TEXT);
-            assert_eq!(t.app.picker_focus, Some(3));
-            t.look_for(Duration::from_millis(1000));
-            assert_eq!(t.caution(), Some(Caution::Confirm));
+            t.move_down();
             t.press(egui::Key::Enter);
             assert_eq!(t.sent(), TEXT);
-            assert_eq!(t.app.state.last_slot, Some(3));
+            assert_eq!(t.app.state.last_slot, Some(2));
         }
     }
 }
@@ -669,12 +674,8 @@ fn what_is_typed_for_another_app_sends_nothing() {
 /// An open picker, and a letter that was typed there after the first look.
 fn typed_into_the_picker() -> Test {
     let mut t = Test::with_text(TEXT);
-    for batch in typing("a") {
-        frame(&mut t.app, &t.window, batch);
-    }
+    t.types("a");
     assert_eq!(t.caution(), Some(Caution::Ignored));
-    t.look_for(Duration::from_millis(1500));
-    assert_eq!(t.caution(), Some(Caution::Choose));
     t
 }
 
@@ -683,28 +684,56 @@ fn after_a_letter_the_picker_says_what_the_keys_do() {
     let mut t = typed_into_the_picker();
     let says = |t: &mut Test, caution: Caution| {
         assert_eq!(t.caution(), Some(caution));
-        assert_eq!(t.read_out(), [caution.text()]);
+        assert_eq!(t.read_out(), Vec::from_iter(caution.text()));
     };
-    says(&mut t, Caution::Choose);
-    // The focused row is chosen by Enter as well, and by the arrows.
-    t.press(egui::Key::ArrowDown);
-    t.press(egui::Key::Enter);
-    t.assert_text(TEXT);
-    says(&mut t, Caution::Chosen);
-    // Impatient: nothing runs, and it starts again.
-    t.press(egui::Key::Enter);
+    let row = t.app.picker_focus;
+    for key in ["enter", "enter", "3", " ", "enter", "5", "enter"] {
+        says(&mut t, Caution::Ignored);
+        t.look_for(Duration::from_secs(3));
+        match key {
+            "enter" => t.press(egui::Key::Enter),
+            text => t.types(text),
+        }
+        t.assert_text(TEXT);
+        assert_eq!(t.app.picker_focus, row, "{key} has chosen another row");
+    }
+    t.move_down();
+    says(&mut t, Caution::OnlyEnter);
+    // Any text takes that back, a digit as well.
+    t.press(egui::Key::Num1);
     t.assert_text(TEXT);
     says(&mut t, Caution::Ignored);
-    t.look_for(Duration::from_millis(1500));
-    t.press(egui::Key::Space);
-    t.look_for(Duration::from_millis(1000));
-    says(&mut t, Caution::Confirm);
-    // No other key confirms.
-    t.press(egui::Key::Space);
-    t.look_for(Duration::from_millis(1000));
+    t.look_for(Duration::from_secs(3));
+    t.press(egui::Key::Enter);
     t.assert_text(TEXT);
+    t.move_down();
     t.press(egui::Key::Enter);
     assert_eq!(t.sent(), TEXT);
+}
+
+/// What a message goes on or ends with after a break.
+#[test]
+fn the_first_key_can_be_a_sign_or_a_correction() {
+    for many in [false, true] {
+        for first in [".", ",", ")", "?", " ", "0", "backspace", "delete"] {
+            let mut t = if many {
+                Test::with_many_actions(TEXT)
+            } else {
+                Test::with_text(TEXT)
+            };
+            match first {
+                "backspace" => t.press(egui::Key::Backspace),
+                "delete" => t.press(egui::Key::Delete),
+                text => t.types(text),
+            }
+            for rest in [" see", "", "", " 5", ""] {
+                t.look_for(Duration::from_millis(1700));
+                t.types(rest);
+                t.press(egui::Key::Enter);
+                t.assert_text(TEXT);
+            }
+        }
+    }
 }
 
 impl Test {
@@ -730,6 +759,13 @@ impl Test {
             frame(&mut self.app, &self.window, batch);
         }
     }
+
+    /// The user looks for a moment, and then moves the selection.
+    fn move_down(&mut self) {
+        self.look_for(Duration::from_millis(500));
+        self.press(egui::Key::ArrowDown);
+        assert_eq!(self.caution(), Some(Caution::OnlyEnter));
+    }
 }
 
 fn own_action(name: &str) -> String {
@@ -740,22 +776,18 @@ fn own_action(name: &str) -> String {
 }
 
 #[test]
-fn letters_search_in_a_screen_text_but_the_first_enter_only_chooses() {
+fn letters_search_in_a_screen_text_and_an_arrow_key_chooses() {
     let mut t = Test::with_many_actions(TEXT);
     t.types("kund");
     assert_eq!(t.app.picker_search.query, "kund");
     assert_eq!(t.caution(), Some(Caution::Choose));
-    t.press(egui::Key::Enter);
-    t.assert_text(TEXT);
+    for _ in 0..3 {
+        t.press(egui::Key::Enter);
+        t.assert_text(TEXT);
+        t.look_for(Duration::from_secs(2));
+    }
+    t.move_down();
     assert_eq!(t.app.picker_focus, Some(13));
-    assert_eq!(t.caution(), Some(Caution::Chosen));
-    // Too soon, and then again.
-    t.press(egui::Key::Enter);
-    t.look_for(Duration::from_millis(1500));
-    t.press(egui::Key::Enter);
-    t.assert_text(TEXT);
-    t.look_for(Duration::from_millis(1000));
-    assert_eq!(t.caution(), Some(Caution::Confirm));
     t.press(egui::Key::Enter);
     assert_eq!(t.sent(), TEXT);
     assert_eq!(t.app.state.last_action.as_deref(), Some("Kundenmail"));
@@ -763,15 +795,16 @@ fn letters_search_in_a_screen_text_but_the_first_enter_only_chooses() {
     // More letters take the choice back, and so does Esc.
     for undo in ["o", "esc"] {
         let mut t = Test::with_many_actions(TEXT);
-        t.types("o2");
-        assert_eq!(t.app.picker_focus, Some(2));
-        t.look_for(Duration::from_millis(1000));
+        t.types("o");
+        t.move_down();
         if undo == "esc" {
             t.press(egui::Key::Escape);
             assert_eq!(t.app.picker_search.query, "");
+            t.types("2");
         } else {
             t.types(undo);
         }
+        t.look_for(Duration::from_secs(2));
         t.press(egui::Key::Enter);
         t.assert_text(TEXT);
     }
@@ -822,12 +855,11 @@ fn the_shortcut_that_started_a_reading_asks_for_no_second_enter() {
     }
     let focus = egui::Event::WindowFocused(true);
     frame(&mut t.app, &t.window, vec![focus]);
-    t.types("o");
-    t.look_for(Duration::from_millis(1500));
+    t.look();
     t.types("kund");
     t.press(egui::Key::Enter);
     assert!(!t.app.picker_search.enter_again);
-    t.look_for(Duration::from_millis(1000));
+    t.move_down();
     t.press(egui::Key::Enter);
     assert_eq!(t.sent(), TEXT);
 }
@@ -835,21 +867,27 @@ fn the_shortcut_that_started_a_reading_asks_for_no_second_enter() {
 #[test]
 fn why_an_action_cannot_run_is_not_hidden_by_the_caution() {
     let mut t = Test::new();
-    t.write_actions("[[action]]\nid = \"nothing\"\ndoes = \"instruction\"\n");
+    let empty = |id: &str| format!("[[action]]\nid = \"{id}\"\ndoes = \"instruction\"\n");
+    t.write_actions(&(empty("nothing") + &empty("nothing_2")));
     t.next(Ok(read_of(TEXT)));
     t.app.translate_from_screen(&ctx(BEHIND), true);
     t.wait();
-    t.types("a");
-    t.look_for(Duration::from_millis(1500));
     t.press(egui::Key::Num1);
-    assert_eq!(t.app.prompt_model.notice, None);
-    t.look_for(Duration::from_millis(1000));
+    let why = t.app.prompt_model.notice.clone().expect("the reason");
+    assert_eq!(t.read_out(), [why]);
+    // It hasn't run, so what comes now can be the rest of a sentence.
+    t.look_for(Duration::from_millis(600));
+    t.press(egui::Key::Enter);
+    t.assert_text(TEXT);
+    t.types("a");
+    assert_eq!(t.read_out(), [Caution::Ignored.text().unwrap()]);
+    t.move_down();
     t.press(egui::Key::Enter);
     let why = t.app.prompt_model.notice.clone().expect("the reason");
     assert_eq!(t.read_out(), [why]);
     // What is said after that is newer.
     t.types("a");
-    assert_eq!(t.read_out(), [Caution::Ignored.text()]);
+    assert_eq!(t.read_out(), [Caution::Ignored.text().unwrap()]);
 }
 
 #[test]
@@ -874,6 +912,7 @@ fn a_click_or_the_picker_shortcut_ends_the_caution() {
 
     // Esc closes it as always.
     let mut t = typed_into_the_picker();
+    t.look_for(Duration::from_millis(600));
     t.press(egui::Key::Escape);
     assert_eq!(t.state(), "idle");
 }
@@ -892,6 +931,7 @@ fn who_typed_while_the_reading_went_on_is_known() {
         t.step(ReadStep::Done(Ok(read_of(TEXT))), start);
         t.look_for(Duration::from_millis(1500));
         t.press(egui::Key::Num1);
+        t.look_for(Duration::from_millis(1500));
         if typed {
             t.assert_text(TEXT);
             // A reading later nobody types.
@@ -947,13 +987,16 @@ fn the_first_digit_after_a_short_look_sends() {
 }
 
 #[test]
-fn a_click_works_at_once() {
+fn a_click_works_unless_it_was_meant_for_what_is_covered_now() {
     let mut t = Test::new();
     t.app.translate_from_screen(&ctx(BEHIND), true);
     let start = Instant::now();
     t.captured(start);
     t.step(ReadStep::Done(Ok(read_of(TEXT))), start);
+    t.click("Edit text");
+    t.assert_text(TEXT);
     assert!(t.app.key_rest.is_some());
+    t.app.key_arming.let_pass(Duration::from_millis(300));
     t.click("Edit text");
     assert_eq!(t.state(), "editing_source");
     // And the user can type where they clicked.
@@ -1454,12 +1497,14 @@ fn finish(t: &mut Test) {
     t.app.handle_translation_done(outcome, &ctx(IN_FRONT));
 }
 
-/// A picture that was copied is a copy, an emptied clipboard isn't.
+/// A picture that was copied is a copy, an emptied clipboard isn't, nor one
+/// that was emptied by copying nothing.
 #[test]
 fn only_an_emptied_clipboard_takes_the_result_all_the_same() {
-    for (non_text, copied) in [
-        (ClipboardPrint::Empty, true),
-        (ClipboardPrint::Other(7), false),
+    for (text, non_text, copied) in [
+        (None, ClipboardPrint::Empty, true),
+        (Some(String::new()), ClipboardPrint::Empty, true),
+        (None, ClipboardPrint::Other(7), false),
     ] {
         for revision in [None, Some(1)] {
             let mut t = Test::new();
@@ -1468,7 +1513,7 @@ fn only_an_emptied_clipboard_takes_the_result_all_the_same() {
             t.app.translate_from_screen(&ctx(BEHIND), true);
             t.wait();
             let mut desktop = t.desktop.lock().unwrap();
-            desktop.text = None;
+            desktop.text = text.clone();
             desktop.non_text = Some(non_text.clone());
             desktop.revision = revision.map(|n| n + 1);
             drop(desktop);

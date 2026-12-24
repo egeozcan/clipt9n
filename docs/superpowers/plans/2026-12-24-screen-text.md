@@ -182,29 +182,28 @@ text, for a message (§3.3) and for the progress window:
   arrived for 500 ms in the focused window. On X11 and Windows, which tell whether a key is down, one that is held without
   repeating extends this to 1 s; on macOS a key starts to repeat within the 500 ms, unless the user has chosen a longer delay. A key
   that goes down in the window says that it has the focus, should the news of that be missing.
-- *Whoever was typing chooses first and confirms with Enter.* No pause is long enough for somebody who types without looking and
-  stops to think. A letter means nothing in the picker, so it is the sign of typing; so are a space as the first key, two different
-  digits, an input method, copying or pasting (often the last thing before Enter), and a key that goes down in another app
-  between the end of the drag and the opening of the window.
-  After it the rest lasts 1.5 s, and from then on a key that would run something (digit, Enter, Space, a button) only chooses it and
-  moves the focus there. **Enter** runs it, but not before 1 s has passed. An Enter that comes sooner, and any other letter, start
-  this again. Esc closes the picker as always.
-- *With more than nine actions the picker has a search field.* Once the keyboard is awake, letters go there and don't start
-  another rest, but they count as typing: they take back what was chosen, the first Enter or digit after them only chooses, and
-  the footer says so (`Enter  selects the first`). The rule for a window that a shortcut opened too late (your-own-actions,
-  `Enter  again to run`) isn't at work in a picker that opened by itself, and this one isn't at work after a shortcut: there it
-  is about keys that got lost, here about keys that weren't meant.
+- *Who is typing runs nothing.* No pause is long enough for somebody who types without looking and stops to think, and no second
+  key either: "see you at 5" and Enter, a blank line, a second try. So there is one rule. Everything that writes something is
+  typing, and so are Backspace, Delete, an input method, copying and pasting, and a key that goes down in another app between the
+  end of the drag and the opening of the window. The only exception is a digit as the very first key, once the keyboard is awake:
+  that is what somebody presses who has waited. What the key writes counts, so Shift+2 and the `é` of a French keyboard are typing.
+- *While somebody types, no key runs anything*, however long the pauses are and however often it comes. Only what hardly anybody
+  does by chance ends it: a click, or `↑`, `↓` or Tab after 500 ms without another key. (In a terminal, Tab and Enter, or `↑` and
+  Enter, follow right after typing.) That moves the selection, and then Enter runs it, until the next text. Digits don't work
+  any more in this window: only one that is the very first key does.
+- *With more than nine actions the picker has a search field.* Once the keyboard is awake, it takes what is typed. The rule is the
+  same: `↓` leads from the field to the first match, and then Enter runs it. The rule for a window that a shortcut opened too late
+  (your-own-actions, `Enter  again to run`) isn't at work in a picker that opened by itself, and this one isn't at work after a
+  shortcut: there it is about keys that got lost, here about keys that weren't meant.
+- *The picker says so* in the line beside its name, where nothing has to move for it, and to screen readers: `Typing was ignored.
+  Choose with ↑ ↓ or the mouse.`, or only the second sentence if the search field or another app has taken the text. The hints at
+  the bottom name only keys that work. Why an action didn't run stands in that line until something is typed.
+- *A click counts after 300 ms.* One that comes sooner was meant for what the window has just covered, and so is one within 300 ms
+  after that, for a double-click.
 
-  Any second key would not do: in "on 3 May at 5", "room 11" or "see you at 5" and Enter the second one comes from typing as
-  well. Simulated with people who look away for ten seconds, that sends up to every second text with digits. With Enter after a
-  second, what is left are people who type with two fingers and end a line as short as "5" a second later (2 to 6 % of such lines).
-- *The picker says so* in the line beside its name, where nothing has to move for it, and to screen readers: `Typing is ignored for
-  a moment.`, `Pick an action, then press Enter.`, `Wait a moment, then press Enter.`, `Press Enter to run.` Why an
-  action didn't run stands there instead, until the next key.
-
-Who just waits and presses a digit or Enter notices nothing of this. That is also its limit: a sentence that goes on with a
-digit after a break, with no key before it since the drag, looks the same. A click, the picker shortcut and the tray item end
-all of it at once.
+Who just waits and presses a digit or Enter, or moves the selection and presses Enter, notices nothing of this. That is also its
+limit: a sentence that goes on with a digit or Enter after a break, with no key before it since the drag, looks the same. A
+click, the picker shortcut and the tray item end all of it at once.
 
 | System | What is in front | Opening without the focus |
 |---|---|---|
@@ -796,8 +795,9 @@ There is no language setting, threshold, tool path or engine option: each would 
   this card only; clash with each of the four and with an action.
 - Flow tests with `FakeReader`: every row of §5.3 and §3.3; stale `gen`; copy during reading → result held; large text asks;
   permission text appears before any `read` call, and `read` is never called without a gesture; quit during a read cancels
-  it; the log contains neither text nor path. **Typing:** 800 people with four habits type texts with digits and Enter over a
-  picker that opens at any moment, and nothing runs; a digit after a short look does. **Blur:** recognised text, edited text and the size question survive it, a
+  it; the log contains neither text nor path. **Typing:** 20,000 people with different habits type words, signs, digits,
+  corrections, Tab and Enter once or twice, with pauses of 0.1 to 5 s, in a picker that opens at any moment, and nothing runs; a
+  digit or Enter after a short look does. **Blur:** recognised text, edited text and the size question survive it, a
   clipboard picker still closes; a new selection that is cancelled or fails keeps the old text. **Progress:** nothing at
   700 ms, window at 900 ms.
 - **One flow test per shortcut** (picker, tray › Translate clipboard, selection, Replace, action), each with a resting screen text

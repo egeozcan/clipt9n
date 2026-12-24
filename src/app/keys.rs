@@ -11,7 +11,7 @@
 //!   are dropped until its release. So a held Enter can't pick a slot,
 //!   then confirm the size dialog, then copy the review.
 //! - [`KeyRest`] swallows the whole keyboard in a window that opened by
-//!   itself, until the user has stopped typing, and then asks twice.
+//!   itself, and keeps who types on without looking from running anything.
 //! - [`route_keys`] hands window commands to the view that owns them
 //!   (History today), removing those events so stock widgets never
 //!   synthesize a click from them. Commands are queued with the view id
@@ -26,7 +26,7 @@ use std::time::{Duration, Instant};
 use egui::{Event, ImeEvent, Key};
 
 use crate::ui::history::{HistoryCommand, HistoryFocus};
-use crate::ui::prompt::{Caution, PromptOutcome};
+use crate::ui::prompt::Caution;
 
 /// Keys that can trigger a window command or a view change: activation
 /// keys, Esc (cancel / back / close), picker digits and the delete keys.
@@ -79,29 +79,26 @@ pub(crate) fn key_id(key: Key, physical_key: Option<Key>) -> Key {
 /// Silence after which the keyboard acts in a window that opened by itself.
 /// Nobody reads a text and decides in less.
 const QUIET: Duration = Duration::from_millis(500);
-/// The same for somebody who is typing, and pauses to think.
-const QUIET_WHILE_TYPING: Duration = Duration::from_millis(1500);
-/// How long an action stays chosen before Enter can run it: "5" and Enter also
-/// end many a message.
-const QUIET_WHEN_CHOSEN: Duration = Duration::from_secs(1);
 /// Longest usual delay before a held key starts to repeat.
 const REPEAT_DELAY: Duration = Duration::from_secs(1);
 /// How often to ask whether a key is still down.
 const STILL_DOWN: Duration = Duration::from_millis(50);
+/// A click that comes sooner was meant for what the window now covers.
+const COVERED: Duration = Duration::from_millis(300);
 
 /// A finished reading opens the picker while the user may be typing for
 /// another app, and in the picker a digit sends a text nobody has looked at.
-/// This stands between them until the user clicks, asks for the picker or runs
-/// an action.
+/// This stands between them until the user clicks or asks for the picker.
 ///
 /// At first the keyboard rests: every key is dropped until none has arrived for
 /// [`QUIET`] in the focused window. That is all for someone who just waits.
 ///
 /// But no pause is long enough for someone who types on without looking. So
-/// after a letter, or a space as the first key, the rest is longer, and then a
-/// key only chooses its action. Enter runs it, a second later. In a picker
-/// that has a search field, letters typed after the rest go there and don't
-/// start another one.
+/// all text is typing, and so are Backspace and Delete, except a digit that is
+/// the very first key. While the user types, no key runs anything, however
+/// often it comes. Only what nobody does by chance when they go on typing ends
+/// it: `↑`, `↓` or Tab after another rest. Then Enter works, until the next
+/// text. A search field takes what is typed, but that changes nothing else.
 ///
 /// [`KeyArming::late_focus`] is about the opposite: a window that a shortcut
 /// has opened, and that gets fewer keys than were meant for it. Only one of
@@ -109,25 +106,28 @@ const STILL_DOWN: Duration = Duration::from_millis(50);
 #[derive(Debug)]
 pub(crate) struct KeyRest {
     resting: bool,
-    /// The user types for another app, or did a moment ago.
     typing: bool,
-    /// What a key has chosen since.
-    chosen: Option<PromptOutcome>,
+    /// The search field takes what is typed, also during a rest.
+    finds: bool,
     /// Something was dropped.
-    dropped: bool,
-    /// A key other than Space has reached the window: the user is in it.
-    used: bool,
+    ignored: bool,
+    /// No key has gone down here yet.
+    untouched: bool,
+    /// The last batch has typed something.
+    typed: bool,
+    /// Its key can run something.
+    acts: bool,
     /// The first batch in the focused window, and the last one with a key.
     focused: Option<Instant>,
+    heard: Option<Instant>,
     /// A key went down here since the last news of the focus.
     pressed: bool,
-    heard: Option<Instant>,
     /// Keys that went down meanwhile.
     held: HashSet<Key>,
-    /// The first character that was dropped.
-    wrote: Option<char>,
     /// When the last batch arrived.
     last: Option<Instant>,
+    /// Clicks are dropped until then.
+    covered: Option<Instant>,
 }
 
 impl KeyRest {
@@ -136,15 +136,17 @@ impl KeyRest {
         Self {
             resting: true,
             typing,
-            chosen: None,
-            dropped: false,
-            used: false,
+            finds: false,
+            ignored: false,
+            untouched: !typing,
+            typed: false,
+            acts: false,
             focused: None,
-            pressed: false,
             heard: None,
+            pressed: false,
             held: HashSet::new(),
-            wrote: None,
             last: None,
+            covered: None,
         }
     }
 
@@ -152,31 +154,32 @@ impl KeyRest {
         self.typing
     }
 
-    /// Whether the keys of `input` are to be dropped. `keys_released` tells
-    /// whether all keys are up, as far as the system says so, for one that
-    /// went down before the window had the focus and hasn't repeated yet.
+    /// Take note of `input`. Afterwards [`Self::drops`] tells which of its
+    /// events are not for this window. `keys_released` tells whether all keys
+    /// are up, as far as the system says so, for one that went down before the
+    /// window had the focus and hasn't repeated yet.
     ///
-    /// Only a batch without keys ends the rest: after a slow frame, what was
+    /// Only a batch without keys ends a rest: after a slow frame, what was
     /// typed during it arrives late. So passes have to run, see
     /// [`Self::next_pass`].
-    pub(crate) fn goes_on(
+    pub(crate) fn follow(
         &mut self,
         input: &egui::RawInput,
         focus: FocusKind,
         now: Instant,
         keys_released: &dyn Fn() -> bool,
-    ) -> bool {
+    ) {
         self.last = Some(now);
-        let heard = input.events.iter().any(is_keyboard);
-        let (finds, mut in_search) = match focus {
-            FocusKind::Picker {
-                searching,
-                field_focused,
-            } => (true, searching || field_focused),
-            _ => (false, false),
-        };
-        let mut digit = false;
-        for event in &input.events {
+        (self.typed, self.acts) = (false, false);
+        let covered = *self.covered.get_or_insert(now + COVERED);
+        if now < covered && input.events.iter().any(is_mouse_press) {
+            // The second click of a double-click isn't for this window either.
+            self.covered = Some(now + COVERED);
+        }
+        let searchable = matches!(focus, FocusKind::Picker { .. });
+        let alone = input.events.iter().filter(|e| is_key_press(e)).count() == 1;
+        let mut events = input.events.iter().peekable();
+        while let Some(event) = events.next() {
             match event {
                 Event::WindowFocused(_) => {
                     // Nobody tells what goes up in another window.
@@ -188,6 +191,7 @@ impl KeyRest {
                     key,
                     physical_key,
                     pressed,
+                    modifiers,
                     ..
                 } => {
                     let id = key_id(*key, *physical_key);
@@ -195,54 +199,64 @@ impl KeyRest {
                         self.held.remove(&id);
                         continue;
                     }
-                    if self.held.insert(id) && self.resting {
-                        self.chosen = None;
-                        self.dropped = true;
-                    }
+                    self.held.insert(id);
                     self.pressed = true;
-                    self.used |= !self.resting && id != Key::Space;
-                    digit = is_digit(id);
-                }
-                // Some keyboards write "é" with the key for 2, which is a
-                // digit in the picker unless the user searches.
-                Event::Text(text)
-                    if !(digit && !in_search) && text.chars().any(char::is_alphabetic) =>
-                {
-                    self.type_on(finds);
-                    in_search |= finds && !self.resting;
-                }
-                // Hardly anybody starts with it here, but most who go on
-                // with a sentence do.
-                Event::Text(text) if text == " " && !self.typing && !self.used => {
-                    self.type_on(false);
-                }
-                Event::Text(text) if self.resting => {
-                    // Two different digits are an amount or a date.
-                    let wrote = text.chars().next();
-                    if self.wrote.is_some() && self.wrote != wrote {
-                        self.type_on(false);
+                    if !is_key_press(event) {
+                        continue;
                     }
-                    self.wrote = self.wrote.or(wrote);
+                    let first = std::mem::take(&mut self.untouched);
+                    self.ignored |= self.resting && !self.finds;
+                    match key {
+                        _ if digit_key(id).is_some() => {
+                            let writes = events.next_if(|next| is_digit(next)).is_some();
+                            if first && alone && writes && !self.resting {
+                                // What follows is typing, should it not run.
+                                (self.typing, self.acts) = (true, true);
+                            } else {
+                                self.type_on(searchable);
+                            }
+                        }
+                        Key::Space | Key::Backspace | Key::Delete => self.type_on(searchable),
+                        // In a terminal, `↑` often comes right after it.
+                        Key::Enter if self.typing => self.resting = true,
+                        Key::Enter => self.acts = !self.resting,
+                        _ if moves(*key, *modifiers) && !self.resting => {
+                            self.typing = false;
+                            self.ignored = false;
+                        }
+                        _ => {}
+                    }
                 }
+                Event::Text(_) => self.type_on(searchable),
                 Event::Ime(ImeEvent::Commit(text) | ImeEvent::Preedit { text, .. })
                     if !text.is_empty() =>
                 {
-                    self.type_on(finds);
+                    self.type_on(searchable);
                 }
-                // Nobody copies or pastes in a list, but it is often the last
-                // thing before Enter elsewhere.
-                Event::Copy | Event::Cut | Event::Paste(_) => self.type_on(finds),
+                // Nobody does that in a list, but it is often the last thing
+                // before Enter elsewhere.
+                Event::Copy | Event::Cut | Event::Paste(_) => self.type_on(searchable),
                 _ => {}
             }
         }
-        if !self.resting {
-            return false;
+        if self.resting {
+            let heard = input.events.iter().any(is_keyboard);
+            self.resting = self.rests_on(input.focused, heard, now, keys_released);
         }
+    }
+
+    fn rests_on(
+        &mut self,
+        focused: bool,
+        heard: bool,
+        now: Instant,
+        keys_released: &dyn Fn() -> bool,
+    ) -> bool {
         // Only the window with the focus is told that a key goes down. So this
         // says the same, should the news of the focus be missing: otherwise
         // the keyboard would rest for ever. A release doesn't, it can be made
         // up when the focus is lost.
-        if !input.focused && !self.pressed {
+        if !focused && !self.pressed {
             self.focused = None;
             return true;
         }
@@ -254,43 +268,43 @@ impl KeyRest {
         }
         let silence = now.saturating_duration_since(self.heard.unwrap_or(focused));
         let needed = if self.held.is_empty() {
-            self.quiet()
+            QUIET
         } else {
-            self.quiet().max(REPEAT_DELAY)
+            REPEAT_DELAY
         };
-        self.resting = silence < needed
-            || (now.saturating_duration_since(focused) < REPEAT_DELAY && !keys_released());
-        self.resting
+        silence < needed
+            || (now.saturating_duration_since(focused) < REPEAT_DELAY && !keys_released())
     }
 
-    /// `finds`: what was typed can go to a search field.
-    fn type_on(&mut self, finds: bool) {
-        self.typing = true;
-        self.chosen = None;
-        if !finds {
-            self.resting = true;
-            self.dropped = true;
-        }
-    }
-
-    fn quiet(&self) -> Duration {
-        match self.chosen {
-            Some(_) => QUIET_WHEN_CHOSEN,
-            None if self.typing => QUIET_WHILE_TYPING,
-            None => QUIET,
-        }
-    }
-
-    /// Whether a key runs `action` now. If not, it is chosen, and the next
-    /// Enter runs it.
-    pub(crate) fn runs(&mut self, action: PromptOutcome, enter: bool) -> bool {
-        if !self.typing || (enter && self.chosen == Some(action)) {
-            return true;
-        }
-        self.chosen = Some(action);
+    /// `searchable`: the picker has a search field.
+    fn type_on(&mut self, searchable: bool) {
+        (self.typing, self.typed) = (true, true);
+        (self.untouched, self.acts) = (false, false);
+        self.finds = searchable && (self.finds || !self.resting);
+        self.ignored = !self.finds;
         self.resting = true;
-        self.heard = self.last;
-        false
+    }
+
+    /// Whether `event`, of the last batch, is not for this window.
+    pub(crate) fn drops(&self, event: &Event) -> bool {
+        if is_mouse_press(event) {
+            return self.last < self.covered;
+        }
+        let for_field = match event {
+            Event::Key { key, modifiers, .. } => *key != Key::Enter && !moves(*key, *modifiers),
+            _ => true,
+        };
+        self.resting && is_keyboard(event) && !(self.finds && for_field)
+    }
+
+    /// Whether what a key has done in the picker counts.
+    pub(crate) fn runs(&self) -> bool {
+        self.acts || !self.typing
+    }
+
+    /// Whether the last batch has typed something.
+    pub(crate) fn has_typed(&self) -> bool {
+        self.typed
     }
 
     /// How long after the last batch the next pass has to run for the rest to
@@ -298,30 +312,70 @@ impl KeyRest {
     pub(crate) fn next_pass(&self) -> Option<Duration> {
         self.focused.filter(|_| self.resting)?;
         let silence = self.last?.saturating_duration_since(self.heard?);
-        Some(self.quiet().saturating_sub(silence).max(STILL_DOWN))
+        Some(QUIET.saturating_sub(silence).max(STILL_DOWN))
     }
 
     /// What the keys do now, if it isn't what they always do.
     pub(crate) fn says(&self) -> Option<Caution> {
-        match (self.chosen.is_some(), self.resting) {
-            (true, true) => Some(Caution::Chosen),
-            (true, false) => Some(Caution::Confirm),
-            (false, true) => (self.typing || self.dropped).then_some(Caution::Ignored),
-            (false, false) => self.typing.then_some(Caution::Choose),
+        if self.acts {
+            None
+        } else if self.ignored && (self.typing || self.resting) {
+            Some(Caution::Ignored)
+        } else if self.typing {
+            Some(Caution::Choose)
+        } else {
+            (!self.untouched && !self.resting).then_some(Caution::OnlyEnter)
         }
     }
 }
 
-fn is_digit(key: Key) -> bool {
-    (Key::Num0..=Key::Num9).contains(&key)
+/// A key that moves the selection.
+fn moves(key: Key, modifiers: egui::Modifiers) -> bool {
+    match key {
+        Key::ArrowUp | Key::ArrowDown => !modifiers.any(),
+        Key::Tab => !modifiers.any() || modifiers.shift_only(),
+        _ => false,
+    }
+}
+
+/// A key that goes down, unless it only changes what others do.
+fn is_key_press(event: &Event) -> bool {
+    let Event::Key {
+        key, pressed: true, ..
+    } = event
+    else {
+        return false;
+    };
+    !matches!(
+        key,
+        Key::ShiftLeft
+            | Key::ShiftRight
+            | Key::ControlLeft
+            | Key::ControlRight
+            | Key::AltLeft
+            | Key::AltRight
+            | Key::SuperLeft
+            | Key::SuperRight
+            | Key::CapsLock
+            | Key::NumLock
+    )
+}
+
+/// The text of a digit key. On many keyboards it is a letter or a sign, which
+/// a sentence can go on with.
+fn is_digit(event: &Event) -> bool {
+    matches!(event, Event::Text(text) if text.chars().all(char::is_numeric))
+}
+
+fn is_mouse_press(event: &Event) -> bool {
+    matches!(event, Event::PointerButton { pressed: true, .. })
 }
 
 /// A mouse button that goes down, or a click by assistive software.
 pub(crate) fn is_click(event: &Event) -> bool {
     match event {
-        Event::PointerButton { pressed, .. } => *pressed,
         Event::AccessKitActionRequest(request) => request.action == egui::accesskit::Action::Click,
-        _ => false,
+        event => is_mouse_press(event),
     }
 }
 
@@ -1677,7 +1731,16 @@ mod tests {
             };
             let released = self.released;
             let now = self.start + Duration::from_millis(ms);
-            self.rest.goes_on(&input, self.focus, now, &|| released)
+            self.rest.follow(&input, self.focus, now, &|| released);
+            self.rest.resting
+        }
+
+        /// The same for one key. Whether it runs the focused row, or the one
+        /// it stands for.
+        fn runs(&mut self, ms: u64, events: Vec<Event>) -> bool {
+            let down = events[0].clone();
+            self.at(ms, events);
+            !self.rest.drops(&down) && self.rest.runs()
         }
     }
 
@@ -1694,14 +1757,17 @@ mod tests {
         assert_eq!(rest.rest.says(), Some(Caution::Ignored));
         assert!(rest.at(600, vec![key(Key::ArrowDown, false)]));
         // A slow pass: what was pressed during it comes late, all at once.
-        assert!(rest.at(3000, digit(Key::Num3, "3")));
+        assert!(rest.at(3000, press(Key::Enter)));
         assert!(rest.at(3400, vec![]));
         assert!(!rest.at(3500, vec![]));
         assert_eq!(rest.rest.next_pass(), None);
-        assert_eq!(rest.rest.says(), None);
-        // Then a digit acts at once.
-        assert!(!rest.at(4000, digit(Key::Num3, "3")));
-        assert!(rest.rest.runs(PromptOutcome::Pick(3), false));
+        // A digit wouldn't be the first key any more.
+        assert_eq!(rest.rest.says(), Some(Caution::OnlyEnter));
+        assert!(rest.runs(4000, press(Key::Enter)));
+    }
+
+    fn press(k: Key) -> Vec<Event> {
+        vec![key(k, true), key(k, false)]
     }
 
     fn digit(k: Key, text: &str) -> Vec<Event> {
@@ -1712,184 +1778,269 @@ mod tests {
         digit(Key::A, text)
     }
 
+    /// A window that has been there for a while without a key.
+    fn quiet_window() -> Rest {
+        let mut rest = Rest::new();
+        assert!(rest.at(0, vec![]));
+        assert!(!rest.at(500, vec![]));
+        rest
+    }
+
     #[test]
-    fn letters_make_the_rest_longer() {
-        for typed in [
-            letter("a"),
-            vec![Event::Ime(ImeEvent::Commit("字".into()))],
-            // An amount.
-            [digit(Key::Num1, "1"), digit(Key::Num2, "2")].concat(),
-            digit(Key::Space, " "),
+    fn who_just_waits_runs_an_action_with_the_first_key() {
+        for first in [
+            digit(Key::Num3, "3"),
+            digit(Key::Num3, "٣"),
+            [vec![key(Key::ShiftLeft, true)], digit(Key::Num3, "3")].concat(),
+            press(Key::Enter),
         ] {
-            let mut rest = Rest::new();
-            assert!(rest.at(0, vec![]));
-            assert!(rest.at(300, typed.clone()));
-            assert!(rest.at(1700, vec![]), "{typed:?}");
-            assert_eq!(rest.rest.says(), Some(Caution::Ignored));
-            assert!(!rest.at(1800, vec![]), "{typed:?}");
-            assert_eq!(rest.rest.says(), Some(Caution::Choose));
-        }
-        for waiting in [
-            // The same one again, because nothing happened.
-            [digit(Key::Num3, "3"), digit(Key::Num3, "3")].concat(),
-            // On a French keyboard.
-            digit(Key::Num2, "é"),
-            // The end of an input method.
-            vec![Event::Ime(ImeEvent::Commit(String::new()))],
-        ] {
-            let mut rest = Rest::new();
-            assert!(rest.at(0, vec![]));
-            assert!(rest.at(300, waiting.clone()));
-            assert!(!rest.at(800, vec![]), "{waiting:?}");
+            let mut rest = quiet_window();
+            rest.at(600, first.clone());
+            assert!(!rest.rest.drops(&first[0]) && rest.rest.runs(), "{first:?}");
             assert_eq!(rest.rest.says(), None);
         }
-    }
-
-    /// After a break, a sentence goes on with a space.
-    #[test]
-    fn a_space_is_typing_unless_the_window_is_in_use() {
-        for (first, typing) in [(None, true), (Some(Key::ArrowDown), false)] {
-            let mut rest = Rest::new();
-            assert!(rest.at(0, vec![]));
-            assert!(!rest.at(500, vec![]));
-            if let Some(first) = first {
-                assert!(!rest.at(2000, vec![key(first, true), key(first, false)]));
-            }
-            assert_eq!(rest.at(3000, digit(Key::Space, " ")), typing);
-            assert_eq!(rest.rest.is_typing(), typing);
+        for moves in [Key::ArrowDown, Key::ArrowUp, Key::Tab] {
+            let mut rest = quiet_window();
+            assert!(!rest.at(600, press(moves)));
+            assert_eq!(rest.rest.says(), Some(Caution::OnlyEnter));
+            assert!(rest.runs(700, press(Key::Enter)), "{moves:?}");
         }
     }
 
     #[test]
-    fn whoever_was_typing_chooses_first_and_confirms_with_enter() {
-        use PromptOutcome::Pick;
-        // Typed before the window was there, into it, and long after.
-        for (known, at) in [(true, 0), (false, 100), (false, 10_000)] {
-            let mut rest = Rest::new();
-            rest.rest = KeyRest::new(known);
-            let mut now = 0;
-            let mut after = |rest: &mut Rest, ms, events| {
-                now += ms;
-                rest.at(now, events)
-            };
-            assert!(after(&mut rest, 0, vec![]));
-            if !known {
-                after(&mut rest, at, vec![]);
-                assert!(after(&mut rest, 0, letter("a")));
-            }
-            assert!(!after(&mut rest, 1500, vec![]));
+    fn everything_but_a_digit_as_the_first_key_is_typing() {
+        for first in [
+            letter("a"),
+            letter("."),
+            letter("0"),
+            digit(Key::Space, " "),
+            press(Key::Backspace),
+            press(Key::Delete),
+            // The keys of digits, on a German and on a French keyboard.
+            digit(Key::Num2, "\""),
+            digit(Key::Num2, "é"),
+            // One that starts an accent.
+            press(Key::Num2),
+            // An amount, or a message, in a slow pass.
+            [digit(Key::Num1, "1"), digit(Key::Num2, "2")].concat(),
+            [digit(Key::Num5, "5"), press(Key::Enter)].concat(),
+            // Without a key.
+            vec![Event::Text("5".into())],
+            vec![Event::Ime(ImeEvent::Commit("字".into()))],
+            vec![Event::Copy],
+            vec![Event::Cut],
+            vec![Event::Paste("5".into())],
+        ] {
+            let mut rest = quiet_window();
+            assert!(rest.at(2000, first.clone()), "{first:?}");
+            assert!(first.iter().all(|event| rest.rest.drops(event)));
+            assert!(!rest.rest.runs());
+            assert_eq!(rest.rest.says(), Some(Caution::Ignored));
+            assert_nothing_runs(&mut rest, 2000);
+        }
+        // Typed too soon, or before the window was there.
+        let mut rest = Rest::new();
+        assert!(rest.at(0, vec![]));
+        assert!(rest.at(300, digit(Key::Num5, "5")));
+        assert_nothing_runs(&mut rest, 300);
+        let mut rest = quiet_window();
+        rest.rest = KeyRest::new(true);
+        assert!(rest.at(1000, vec![]));
+        assert_eq!(
+            rest.rest.says(),
+            Some(Caution::Choose),
+            "nothing was ignored"
+        );
+        assert_nothing_runs(&mut rest, 1000);
+        // A digit that had no action, or one that couldn't run.
+        let mut rest = quiet_window();
+        assert!(rest.runs(1000, digit(Key::Num7, "7")));
+        assert_nothing_runs(&mut rest, 1000);
+        // The end of an input method.
+        let mut rest = quiet_window();
+        assert!(!rest.at(2000, vec![Event::Ime(ImeEvent::Commit(String::new()))]));
+        assert!(rest.runs(2100, digit(Key::Num3, "3")));
+    }
 
-            // No other key confirms: "3" and a space come from typing too.
-            for (action, enter) in [
-                (Pick(3), false),
-                (Pick(3), false),
-                (Pick(1), true),
-                (Pick(2), true),
+    /// After this no pause and no repetition makes a key run something.
+    fn assert_nothing_runs(rest: &mut Rest, mut now: u64) {
+        for pause in [100, 700, 1700, 10_000] {
+            for next in [
+                press(Key::Enter),
+                press(Key::Enter),
+                digit(Key::Num5, "5"),
+                press(Key::Enter),
+                digit(Key::Space, " "),
+                digit(Key::Num5, "5"),
+                digit(Key::Num5, "5"),
             ] {
-                assert!(!after(&mut rest, 0, vec![key(Key::Num3, true)]));
-                assert!(!rest.rest.runs(action, enter), "{action:?}");
-                assert_eq!(rest.rest.says(), Some(Caution::Chosen));
-                // That it goes up says nothing.
-                assert!(after(&mut rest, 80, vec![key(Key::Num3, false)]));
-                assert!(after(&mut rest, 900, vec![]));
-                assert!(!after(&mut rest, 100, vec![]));
-                assert_eq!(rest.rest.says(), Some(Caution::Confirm));
+                rest.at(now + pause / 2, vec![]);
+                now += pause;
+                assert!(!rest.runs(now, next.clone()), "{pause} ms, {next:?}");
             }
-            // Another letter starts it again, and so does Enter if it comes
-            // too soon.
-            assert!(after(&mut rest, 0, letter("a")));
-            assert!(!after(&mut rest, 1500, vec![]));
-            assert!(!rest.rest.runs(Pick(2), true));
-            assert!(after(&mut rest, 300, vec![key(Key::Enter, true)]));
-            assert!(after(&mut rest, 0, vec![key(Key::Enter, false)]));
-            assert!(after(&mut rest, 1400, vec![]));
-            assert!(!after(&mut rest, 100, vec![]));
-            assert_eq!(rest.rest.says(), Some(Caution::Choose));
-            assert!(!rest.rest.runs(Pick(2), true));
-            assert!(!after(&mut rest, 1000, vec![]));
-            assert!(rest.rest.runs(Pick(2), true));
+        }
+        // Until the selection is moved.
+        assert!(rest.at(now + 100, press(Key::ArrowDown)), "too soon");
+        assert!(!rest.runs(now + 200, press(Key::Enter)));
+        assert!(!rest.at(now + 700, vec![]));
+        assert!(rest.rest.is_typing());
+        assert!(!rest.at(now + 800, press(Key::ArrowDown)));
+        assert_eq!(rest.rest.says(), Some(Caution::OnlyEnter));
+        assert!(rest.runs(now + 900, press(Key::Enter)));
+        // And any text starts it again.
+        for text in [digit(Key::Num5, "5"), digit(Key::Space, " ")] {
+            assert!(!rest.at(now + 1500, vec![]));
+            assert!(!rest.at(now + 1600, press(Key::Tab)));
+            assert!(!rest.runs(now + 1700, text));
+            assert!(!rest.at(now + 2300, vec![]));
+            assert!(!rest.runs(now + 2400, press(Key::Enter)));
+            now += 1500;
         }
     }
 
-    /// Texts with everything that acts in the picker: digits, spaces, and
-    /// Enter, which is written as a line break here.
-    const TYPED: [&str; 4] = [
-        "could you send me the notes when you have a moment, thanks\n",
-        "the train leaves at 9 so we meet on 3 May at 5\nsee you at 5\n",
-        "i will be there in 10 minutes, please order 2 coffees\nroom 12 at 4\n",
-        "the parcel would arrive on 3 May at 5\n\nso 2 of us go\n",
-    ];
+    #[test]
+    fn a_search_field_takes_what_is_typed_and_runs_nothing_either() {
+        let mut rest = quiet_window();
+        rest.focus = FocusKind::Picker {
+            searching: false,
+            field_focused: false,
+        };
+        let passes = |rest: &mut Rest, ms, events: Vec<Event>| {
+            rest.at(ms, events.clone());
+            events.iter().all(|event| !rest.rest.drops(event))
+        };
+        assert!(passes(&mut rest, 1000, letter("a")));
+        assert_eq!(rest.rest.says(), Some(Caution::Choose));
+        // Its own keys, without a rest.
+        for (at, own) in [Key::Backspace, Key::ArrowLeft, Key::Home, Key::Escape]
+            .into_iter()
+            .enumerate()
+        {
+            assert!(passes(&mut rest, 1010 + at as u64, press(own)), "{own:?}");
+            assert_eq!(rest.rest.says(), Some(Caution::Choose));
+        }
+        assert!(passes(&mut rest, 1100, digit(Key::Space, " ")));
+        assert!(passes(&mut rest, 1200, digit(Key::Num5, "5")));
+        assert!(!rest.rest.runs());
+        // "cd pro", Tab, Enter.
+        assert!(rest.at(1300, press(Key::Tab)));
+        assert!(rest.rest.drops(&key(Key::Tab, true)));
+        assert!(!rest.runs(1400, press(Key::Enter)));
+        assert!(!rest.at(1900, vec![]));
+        assert!(!rest.at(2000, press(Key::ArrowDown)));
+        assert!(rest.runs(2100, press(Key::Enter)));
+        // What came too soon isn't for the field either.
+        let mut rest = Rest::new();
+        rest.focus = FocusKind::Picker {
+            searching: false,
+            field_focused: false,
+        };
+        assert!(rest.at(100, letter("a")));
+        assert!(rest.rest.drops(&letter("a")[0]));
+    }
 
-    /// People who type on without looking. Some stop to think, or look away
-    /// for ten seconds. The picker opens at any moment.
+    #[test]
+    fn a_click_that_comes_too_soon_is_not_for_this_window() {
+        let click = Event::PointerButton {
+            pos: egui::Pos2::ZERO,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        };
+        for (clicks, last_counts) in [
+            (&[0, 299][..], false),
+            (&[300], true),
+            // A double-click.
+            (&[250, 400], false),
+            (&[250, 551], true),
+        ] {
+            let mut rest = Rest::new();
+            rest.at(0, vec![]);
+            for (i, at) in clicks.iter().enumerate() {
+                rest.at(*at, vec![click.clone()]);
+                let counts = last_counts && i == clicks.len() - 1;
+                assert_eq!(rest.rest.drops(&click), !counts, "{clicks:?}");
+            }
+        }
+    }
+
+    /// People who type on without looking: words, signs, digits, mistakes, a
+    /// line sent once or twice, a list completed with Tab, and pauses anywhere.
+    /// The picker opens at any moment.
     #[test]
     fn who_types_on_without_looking_sends_nothing() {
         // Any numbers that are the same in every run.
         let mut state = 1u64;
-        let mut random = || {
+        let mut below = |n: usize| {
             state = state
                 .wrapping_mul(6_364_136_223_846_793_005)
                 .wrapping_add(1);
-            (state >> 33) as f64 / (1u64 << 31) as f64
+            (state >> 33) as usize % n
         };
-        for (pace, thinks, looks_away) in [
-            (60.0, 0.0, 0.0),
-            (160.0, 0.1, 0.0),
-            (180.0, 0.25, 0.0),
-            (200.0, 0.1, 0.12),
-        ] {
-            for run in 0..200 {
-                let opens = random() * 6000.0;
-                let mut rest: Option<Rest> = None;
-                let mut now = 0.0;
-                let mut last_pass = 0.0;
-                for c in TYPED[run % TYPED.len()].repeat(3).chars() {
-                    if now >= opens && rest.is_none() {
-                        let mut new = Rest::new();
-                        // Whoever typed since the drag is known to.
-                        new.rest = KeyRest::new(now > 0.0);
-                        new.at(now as u64, vec![]);
-                        rest = Some(new);
-                        last_pass = now;
-                    }
-                    if let Some(rest) = &mut rest {
-                        while let Some(next) = rest.rest.next_pass() {
-                            last_pass += next.as_millis() as f64;
-                            if last_pass >= now {
-                                break;
-                            }
-                            rest.at(last_pass as u64, vec![]);
-                        }
-                        last_pass = now;
-                        let text = c.to_string();
-                        let (events, acts) = match c {
-                            '\n' => (vec![key(Key::Enter, true)], Some(1)),
-                            ' ' => (digit(Key::Space, " "), Some(1)),
-                            '0'..='9' => (
-                                digit(Key::from_name(&text).unwrap(), &text),
-                                c.to_digit(10).map(|d| d as u8),
-                            ),
-                            _ => (letter(&text), None),
-                        };
-                        if !rest.at(now as u64, events) {
-                            let action = PromptOutcome::Pick(acts.expect("letters never act"));
-                            let runs = rest.rest.runs(action, c == '\n');
-                            assert!(!runs, "{pace} ms, run {run}, at {now}: {c:?}");
-                        }
-                    }
-                    // Log-normal, like the pauses between real keys.
-                    let normal = (-2.0 * random().max(1e-9).ln()).sqrt()
-                        * (std::f64::consts::TAU * random()).cos();
-                    now += pace * (0.35 * normal).exp();
-                    if c.is_whitespace() && random() < thinks {
-                        now += 600.0 + 600.0 * random();
-                    }
-                    if c.is_whitespace() && random() < looks_away {
-                        now += 10_000.0;
-                    }
+        let mut looks = 0;
+        for run in 0..20_000 {
+            let pace = [60, 160, 250, 400][run % 4];
+            let pauses = [4, 10, 40][run % 3];
+            let mut rest = quiet_window();
+            if run % 2 == 0 {
+                rest.focus = FocusKind::Picker {
+                    searching: false,
+                    field_focused: false,
+                };
+            }
+            let mut now = 600;
+            // What the window sees first may be a digit, or Enter, only of
+            // somebody who is known to type.
+            let mut known = run % 5 == 0;
+            if known {
+                rest = Rest::new();
+                rest.rest = KeyRest::new(true);
+                rest.at(0, vec![]);
+            }
+            let mut moved = false;
+            for _ in 0..60 {
+                let pause = if below(pauses) == 0 {
+                    100 + below(5000)
+                } else {
+                    pace / 2 + below(pace)
+                } as u64;
+                let looked = now + pause.min(500);
+                rest.at(looked, vec![]);
+                if !rest.rest.resting {
+                    looks += 1;
                 }
+                rest.at(now + pause, vec![]);
+                now += pause + 1;
+                let next = match below(40) {
+                    0..=19 => letter(["a", "e", "n", "s"][below(4)]),
+                    20..=25 => digit(Key::Space, " "),
+                    26..=28 => letter([".", ",", "?", ")"][below(4)]),
+                    29 | 30 => press([Key::Backspace, Key::Delete][below(2)]),
+                    // The first key on purpose, and the selection moved on
+                    // purpose, look the same.
+                    31..=33 if known => {
+                        let text = ["1", "2", "5"][below(3)];
+                        digit(Key::from_name(text).unwrap(), text)
+                    }
+                    34..=37 if known && !moved => press(Key::Enter),
+                    38 | 39 if known => press([Key::Tab, Key::ArrowUp][below(2)]),
+                    _ => letter("t"),
+                };
+                assert!(
+                    matches!(&next[0], Event::Key { key, .. } if moves(*key, Modifiers::NONE))
+                        || !rest.runs(now, next.clone()),
+                    "run {run} at {now}: {next:?}"
+                );
+                if matches!(&next[0], Event::Key { key, .. } if moves(*key, Modifiers::NONE)) {
+                    rest.at(now, next);
+                    moved = !rest.rest.is_typing();
+                } else {
+                    moved = false;
+                }
+                known = true;
             }
         }
+        assert!(looks > 100_000, "{looks}: the keyboard always rested");
     }
 
     #[test]
