@@ -35,6 +35,9 @@ pub struct SizeConfirmModel {
     /// Over the size threshold (the "Large …" banner). A retry whose
     /// origin changed asks even when it isn't.
     pub large: bool,
+    /// How many parts are sent, and how many the text has, if it is cut
+    /// into several. One that is finished already isn't sent again.
+    pub parts: Option<(usize, usize)>,
     /// A retry whose connection (provider, base URL or key) differs from
     /// the failed request's: `(previous, now)`, stated before Send.
     pub origin_change: Option<(String, String)>,
@@ -81,10 +84,15 @@ pub fn thousands(n: usize) -> String {
     out
 }
 
-/// Banner text ("Large clipboard — 4,560 characters").
+/// Banner text ("Large clipboard — 40,000 characters in 12 parts").
 pub fn banner_text(model: &SizeConfirmModel) -> String {
+    let parts = match model.parts {
+        Some((missing, parts)) if missing == parts => format!(" in {parts} parts"),
+        Some((missing, parts)) => format!(", {missing} of {parts} parts left"),
+        None => String::new(),
+    };
     format!(
-        "Large {} — {} characters",
+        "Large {} — {} characters{parts}",
         if model.selection {
             "selection"
         } else {
@@ -92,6 +100,24 @@ pub fn banner_text(model: &SizeConfirmModel) -> String {
         },
         thousands(model.char_count)
     )
+}
+
+/// The words around the destination: what is sent there, and in how many
+/// requests. There can be more of them, since a part is asked for again if
+/// its result looks damaged.
+fn sends(parts: Option<(usize, usize)>) -> (&'static str, String) {
+    match parts {
+        Some((missing, parts)) => {
+            let what = if missing == parts {
+                " sends this text to "
+            } else {
+                " sends the rest of this text to "
+            };
+            let s = if missing == 1 { "" } else { "s" };
+            (what, format!(" in at least {missing} request{s}."))
+        }
+        None => (" sends this text to ", ".".into()),
+    }
 }
 
 /// Result line under the actions.
@@ -220,19 +246,16 @@ fn body(ui: &mut egui::Ui, model: &SizeConfirmModel) -> bool {
                     // "**Translate to English** sends this text to **origin**."
                     let strong = theme::strong_font(ui.ctx(), size::BODY);
                     let plain = FontId::proportional(size::BODY);
+                    let (what, requests) = sends(model.parts);
                     let mut job = LayoutJob::default();
                     job.append(
                         &model.action_label,
                         0.0,
                         TextFormat::simple(strong.clone(), p.ink),
                     );
-                    job.append(
-                        " sends this text to ",
-                        0.0,
-                        TextFormat::simple(plain.clone(), p.ink_2),
-                    );
+                    job.append(what, 0.0, TextFormat::simple(plain.clone(), p.ink_2));
                     job.append(&model.destination, 0.0, TextFormat::simple(strong, p.ink));
-                    job.append(".", 0.0, TextFormat::simple(plain, p.ink_2));
+                    job.append(&requests, 0.0, TextFormat::simple(plain, p.ink_2));
                     job.wrap.max_width = ui.available_width();
                     dest_rect = ui.add(egui::Label::new(job).selectable(false)).rect;
                 });
@@ -369,6 +392,16 @@ mod tests {
         assert_eq!(banner_text(&m), "Large clipboard — 4,560 characters");
         m.selection = true;
         assert_eq!(banner_text(&m), "Large selection — 4,560 characters");
+        m.parts = Some((12, 12));
+        assert_eq!(
+            banner_text(&m),
+            "Large selection — 4,560 characters in 12 parts"
+        );
+        m.parts = Some((6, 12));
+        assert_eq!(
+            banner_text(&m),
+            "Large selection — 4,560 characters, 6 of 12 parts left"
+        );
         assert_eq!(result_line(false), "Result is copied to your clipboard");
         assert_eq!(
             result_line(true),
@@ -399,6 +432,7 @@ mod tests {
             replaces: false,
             selection: false,
             large: true,
+            parts: None,
             origin_change: None,
             confirm_id: 0,
         };

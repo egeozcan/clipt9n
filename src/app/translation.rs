@@ -19,14 +19,15 @@ use crate::desktop_io::DesktopTarget;
 use crate::error::TranslateError;
 use crate::history::store::NewEntry;
 use crate::llm::LlmProvider;
-use crate::translator::{Action, Translator};
+use crate::notify::Replacement;
+use crate::translator::{Action, PartCount, Translated, Translator};
 use crate::ui::result::{CLIPBOARD_CHANGED, COPY_FAILED};
 
 /// Outcome from a translation worker. Sent from the tokio runtime to the
 /// main thread via `result_tx` / `result_rx`.
 #[derive(Debug)]
 pub(super) struct TranslationOutcome {
-    pub(super) result: Result<String, TranslateError>,
+    pub(super) result: Result<Translated, TranslateError>,
     /// Dispatch-generation that produced this outcome. If `App.dispatch_gen`
     /// has advanced since dispatch, this outcome is stale (user cancelled).
     pub(super) gen: u64,
@@ -120,7 +121,13 @@ impl super::ClipApp {
         // stated before anything is resent.
         let origin_changed =
             super::prompt::retry_origin_change(&job, retry_of.as_deref()).is_some();
-        if pure::requires_size_confirm(&job.source_text, &self.cfg) || origin_changed {
+        let asks = pure::requires_size_confirm(&job.source_text, &self.cfg) || origin_changed;
+        // Cancelled when its last part had just come: nothing goes anywhere.
+        let is_done = job.finished_parts().is_some()
+            && self
+                .parts_to_send(&job, &job.cfg)
+                .is_some_and(|count| count.missing == 0);
+        if asks && !is_done {
             self.confirm_size(job, custom_draft, retry_of);
             return;
         }
@@ -140,8 +147,14 @@ impl super::ClipApp {
         custom_draft: Option<crate::ui::custom_prompt::CustomPromptModel>,
         retry_of: Option<Box<HeldWork>>,
     ) {
-        let preview = crate::ui::size_confirm::format_preview(&job.source_text);
+        let count = self.parts_to_send(&job, &job.cfg);
+        let from = count.map_or(0, |count| count.from);
+        let mut preview = crate::ui::size_confirm::format_preview(&job.source_text[from..]);
+        if from > 0 {
+            preview.insert(0, '…');
+        }
         let char_count = job.source_text.chars().count();
+        let parts = count.map(|count| (count.missing, count.parts));
         // A new confirmation: its preview starts scrolled to the top.
         self.size_confirm_seq = self.size_confirm_seq.wrapping_add(1);
         self.app_state = super::AppState::ConfirmingSize {
@@ -149,8 +162,21 @@ impl super::ClipApp {
             char_count,
             preview,
             custom_draft,
+            parts,
             retry_of,
         };
+    }
+
+    /// What of `job` will be sent with `cfg`, if it is cut into several
+    /// parts.
+    pub(super) fn parts_to_send(&self, job: &Job, cfg: &Config) -> Option<PartCount> {
+        // They are only counted, so the provider doesn't matter.
+        let provider = self.provider.as_ref()?;
+        let glossary = crate::glossary::Glossary::read_shared(&self.glossary);
+        let count = Translator::new(cfg, provider.as_ref(), &self.templates, &glossary)
+            .count_parts(&job.action, &job.source_text, &job.parts);
+        // The request will say what is wrong.
+        count.ok().filter(|count| count.parts > 1)
     }
 
     pub(super) fn start_translation(
@@ -225,6 +251,7 @@ impl super::ClipApp {
         let provider = self.provider_for(&job.cfg);
         let templates = self.templates.clone();
         let glossary = self.glossary.clone();
+        let quiet = self.quiet_terms.clone();
         let tx = self.result_tx.clone();
         let ctx_for_repaint = ctx.clone();
         let job_for_panic = job.clone();
@@ -238,7 +265,8 @@ impl super::ClipApp {
                     // next dispatch sees the new entries.
                     let g_snapshot = crate::glossary::Glossary::read_shared(&glossary).clone();
                     Translator::new(&job.cfg, provider.as_ref(), &templates, &g_snapshot)
-                        .execute(&job.action, &job.source_text)
+                        .with_quiet_terms(quiet)
+                        .run(&job.action, &job.source_text, &job.parts)
                         .await
                 }
                 Err(e) => Err(e),
@@ -288,8 +316,7 @@ impl super::ClipApp {
         let gen = self.dispatch_gen;
         self.app_state = super::AppState::TranslatingInline {
             gen,
-            action_label: job.action_label.clone(),
-            provider_model: super::prompt::provider_model(&job.cfg),
+            job: job.clone(),
             started_at: std::time::Instant::now(),
             target: target.clone(),
             visible: false,
@@ -303,6 +330,21 @@ impl super::ClipApp {
         outcome: TranslationOutcome,
         ctx: &egui::Context,
     ) {
+        // The question whether to quit has no job behind it any more. Its
+        // window is on screen, so the outcome is shown there.
+        if let super::AppState::ConfirmingQuit {
+            running: Some(job), ..
+        } = &mut self.app_state
+        {
+            if let super::AppState::Translating { gen, visible, .. }
+            | super::AppState::TranslatingInline { gen, visible, .. } = &mut **job
+            {
+                if *gen == outcome.gen {
+                    *visible = true;
+                    self.resume_job();
+                }
+            }
+        }
         // Stale outcome from a cancelled translation; drop silently.
         let (current_gen, inline_target, visible) = match &self.app_state {
             super::AppState::Translating { gen, visible, .. } => (Some(*gen), None, *visible),
@@ -337,20 +379,36 @@ impl super::ClipApp {
         self.app_state = super::AppState::Idle;
         let TranslationOutcome { result, job, .. } = outcome;
         match result {
-            Ok(text) => self.deliver_result(ctx, job, text, visible),
+            Ok(result) => self.deliver_result(ctx, job, result, visible),
             Err(e) => self.deliver_problem(ctx, job, &e, visible),
         }
     }
 
-    /// Successful picker-path result. Visible: Review (review mode, or a
-    /// changed clipboard, or a failed copy) or copy-and-hide. Hidden:
-    /// copy + notify when safe, otherwise hold + notify.
-    fn deliver_result(&mut self, ctx: &egui::Context, job: Job, text: String, visible: bool) {
-        tracing::info!(slot = job.slot, "translation complete");
-        let review = job.review;
-        if review {
-            let item = self.held_item(job, HeldKind::Result { text, reason: None });
-            self.present_or_hold(ctx, item, None, visible, "Result ready");
+    /// Successful picker-path result. Visible: Review (review mode, a text
+    /// that looks damaged, a changed clipboard, or a failed copy) or
+    /// copy-and-hide. Hidden: copy + notify when safe, otherwise hold +
+    /// notify.
+    fn deliver_result(&mut self, ctx: &egui::Context, job: Job, result: Translated, visible: bool) {
+        let Translated { text, findings } = result;
+        let damaged = !findings.is_empty();
+        tracing::info!(slot = job.slot, damaged, "translation complete");
+        if job.review || damaged {
+            // Copy is the user's decision then, and without Review they
+            // didn't expect to make one: say what it would replace.
+            let newer = !job.review && !self.clipboard_unchanged(&job.clipboard_mark);
+            let kind = HeldKind::Result {
+                text,
+                reason: None,
+                findings,
+            };
+            let summary = if damaged {
+                "Check the result"
+            } else {
+                "Result ready"
+            };
+            let item = self.held_item(job, kind);
+            let banner = newer.then_some(CLIPBOARD_CHANGED);
+            self.present_or_hold(ctx, item, banner, visible, summary);
             return;
         }
         match self.write_result_if_unchanged(&job.clipboard_mark, &text) {
@@ -363,7 +421,12 @@ impl super::ClipApp {
                 self.dismiss_to_idle(ctx);
             }
             Err(reason) => {
-                let item = self.held_item(job, HeldKind::Result { text, reason: None });
+                let kind = HeldKind::Result {
+                    text,
+                    reason: None,
+                    findings,
+                };
+                let item = self.held_item(job, kind);
                 self.present_or_hold(ctx, item, Some(reason), visible, "Result held");
             }
         }
@@ -416,7 +479,7 @@ impl super::ClipApp {
 
     /// Visible job: put the item on screen. Hidden job: hold it and send
     /// one notification — held work never steals focus.
-    fn present_or_hold(
+    pub(super) fn present_or_hold(
         &mut self,
         ctx: &egui::Context,
         item: HeldWork,
@@ -429,13 +492,7 @@ impl super::ClipApp {
             self.show_item(item, None);
             return;
         }
-        let body = match (&item.kind, banner) {
-            (_, Some(banner)) => format!("{} — {banner}", item.job.action_label),
-            (HeldKind::Problem { cause, .. }, None) => {
-                crate::notify::failure_body(&item.job.action_label, &cause.notification_category())
-            }
-            (HeldKind::Result { .. } | HeldKind::Original, None) => item.job.action_label.clone(),
-        };
+        let body = notification_body(&item, banner);
         self.hold(item);
         if let Err(e) = crate::notify::held_work(summary, &body) {
             tracing::warn!(error = %e, "notification failed");
@@ -455,9 +512,23 @@ impl super::ClipApp {
         self.dismiss_to_idle(ctx);
         let TranslationOutcome { result, job, .. } = outcome;
         match result {
-            Ok(translated) => {
+            Ok(Translated { text, findings }) => {
                 let slot = job.slot;
-                let outcome = self.deliver_replacement(job, translated, &target);
+                let outcome = if findings.is_empty() {
+                    self.deliver_replacement(job, text, &target)
+                } else {
+                    // Nobody would see the damage before it is in place, and
+                    // with it the only visible copy of the source is gone.
+                    let action = job.action_label.clone();
+                    let kind = HeldKind::Result {
+                        text,
+                        reason: None,
+                        findings,
+                    };
+                    let item = self.held_item(job, kind);
+                    self.hold(item);
+                    Replacement::Flagged { action }
+                };
                 tracing::info!(
                     slot,
                     outcome = outcome.name(),
@@ -471,43 +542,42 @@ impl super::ClipApp {
                 tracing::error!(category = %e.category(), "inline translation failed");
                 tracing::debug!(error = %e, "inline translation failure detail");
                 let cause = ProblemCause::from_error(&e);
-                if cause == ProblemCause::KeyRejected {
-                    // Repair-only: a Retry would need the old paste target,
-                    // and inline never re-pastes.
-                    let item = self.held_item(
-                        job,
-                        HeldKind::Problem {
-                            cause,
-                            repair_only: true,
-                        },
-                    );
-                    self.hold(item);
-                    if let Err(e) = crate::notify::held_work(
-                        "API key rejected",
-                        "API key rejected — open Settings",
-                    ) {
-                        tracing::warn!(error = %e, "notification failed");
-                    }
-                } else if cause == ProblemCause::KeyMissing {
-                    // Nothing was sent yet: with a key, Retry sends it, and
-                    // the result is copied.
-                    let item = self.held_item(
-                        job,
-                        HeldKind::Problem {
-                            cause,
-                            repair_only: false,
-                        },
-                    );
-                    self.hold(item);
+                let kept = job.finished_parts().is_some();
+                let key = matches!(cause, ProblemCause::KeyRejected | ProblemCause::KeyMissing);
+                if !key && !kept {
+                    // The text is still selected, and nothing is paid for.
                     if let Err(e) =
-                        crate::notify::held_work("No API key", "No API key yet — open Settings")
+                        crate::notify::request_failed(&job.action, &job.action_label, &e)
                     {
                         tracing::warn!(error = %e, "notification failed");
                     }
-                } else if let Err(notify_err) =
-                    crate::notify::request_failed(&job.action, &job.action_label, &e)
-                {
-                    tracing::warn!(error = %notify_err, "notification failed");
+                    return;
+                }
+                // Inline never re-pastes: a Retry copies its result. After a
+                // rejected key it needs a reason, which finished parts are.
+                let repair_only = cause == ProblemCause::KeyRejected && !kept;
+                let job = Job {
+                    replaces: true,
+                    ..job
+                };
+                let kind = HeldKind::Problem {
+                    cause: cause.clone(),
+                    repair_only,
+                };
+                let item = self.held_item(job, kind);
+                let (summary, body) = match cause {
+                    ProblemCause::KeyRejected => (
+                        "API key rejected",
+                        "API key rejected — open Settings".into(),
+                    ),
+                    ProblemCause::KeyMissing => {
+                        ("No API key", "No API key yet — open Settings".into())
+                    }
+                    _ => ("Request failed", notification_body(&item, None)),
+                };
+                self.hold(item);
+                if let Err(e) = crate::notify::held_work(summary, &body) {
+                    tracing::warn!(error = %e, "notification failed");
                 }
             }
         }
@@ -559,6 +629,32 @@ impl super::ClipApp {
                 );
             }
         });
+    }
+}
+
+/// What the notification about `item` says besides its title. It names the
+/// action, never the text.
+pub(super) fn notification_body(item: &HeldWork, banner: Option<&str>) -> String {
+    let label = &item.job.action_label;
+    match &item.kind {
+        HeldKind::Result { findings, .. } if !findings.is_empty() => {
+            crate::notify::check_body(label)
+        }
+        HeldKind::Problem { cause, .. } => {
+            let kept = item.job.finished_parts();
+            let kept = kept.map(|parts| format!("{parts} kept in Held work"));
+            match (cause, kept) {
+                (ProblemCause::Stopped, Some(kept)) => format!("{label} — {kept}"),
+                (cause, kept) => {
+                    let failed = crate::notify::failure_body(label, &cause.notification_category());
+                    kept.map_or(failed.clone(), |kept| format!("{failed}. {kept}."))
+                }
+            }
+        }
+        HeldKind::Result { .. } | HeldKind::Original => match banner {
+            Some(banner) => format!("{label} — {banner}"),
+            None => label.clone(),
+        },
     }
 }
 
