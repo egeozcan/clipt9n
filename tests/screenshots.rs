@@ -1156,7 +1156,7 @@ fn render_settings_glossary_templates() {
 
 /// The Review window with its tools, in every state.
 fn render_review() {
-    use ui::result::{Next, ResultModel, Tools};
+    use ui::result::{Changes, Next, ResultModel, Tools};
     let base = ResultModel {
         result_text: "I went to the office yesterday, and the meeting was cancelled because \
                       nobody came. Can we meet on Thursday instead?"
@@ -1175,8 +1175,56 @@ fn render_review() {
         tools: Some(tools),
         ..base.clone()
     };
+    let changes = |open, from: &str, to: &str| ResultModel {
+        result_text: to.into(),
+        source_text: from.into(),
+        source_char_count: from.chars().count(),
+        tools: Some(Tools {
+            changes: Some(Changes {
+                from: from.into(),
+                mostly_from: 0.8,
+                open,
+            }),
+            ..Default::default()
+        }),
+        ..base.clone()
+    };
+    let (wrong, right) = (base.source_text.as_str(), base.result_text.as_str());
     for (name, model) in [
         ("30_review_tools", base.clone()),
+        ("34_changes", changes(true, wrong, right)),
+        ("35_changes_off", changes(false, wrong, right)),
+        (
+            "36_changes_de",
+            changes(
+                true,
+                "Sehr geehrte Frau Müller,\nich habe gestern mit den Kunde gesprochen und er ist \
+                 einverstanden mit das Angebot. Bitte prüfen sie die Kunden Rechnung von letzter \
+                 woche.",
+                "Sehr geehrte Frau Müller,\n\nich habe gestern mit dem Kunden gesprochen, und er \
+                 ist mit dem Angebot einverstanden. Bitte prüfen Sie die Kundenrechnung von \
+                 letzter Woche.",
+            ),
+        ),
+        (
+            "37_changes_tr",
+            changes(
+                true,
+                "Yarın toplantıya gelemiyecem çünki arabam bozuldu, kusura bakmayın. Istanbul \
+                 ofisi kapali.",
+                "Yarın toplantıya gelemeyeceğim çünkü arabam bozuldu, kusura bakmayın. İstanbul \
+                 ofisi kapalı.",
+            ),
+        ),
+        ("38_changes_none", changes(true, right, right)),
+        (
+            "39_changes_mostly",
+            changes(
+                true,
+                "Just wanted to check whether you had a chance to look at the thing.",
+                "Have you been able to review our document?",
+            ),
+        ),
         (
             "31_review_edited",
             with(Tools {

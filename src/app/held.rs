@@ -494,7 +494,10 @@ impl super::ClipApp {
 
     /// Wrap a finished job as held work, reusing the id of the Problem it
     /// retried so a retry updates that item in place.
-    pub(super) fn held_item(&mut self, job: Job, kind: HeldKind) -> HeldWork {
+    pub(super) fn held_item(&mut self, job: Job, mut kind: HeldKind) -> HeldWork {
+        if let HeldKind::Result { text, draft, .. } = &mut kind {
+            *draft = Draft::new(&job.action, &job.source_text, text);
+        }
         let id = match job.held_id {
             Some(id) => id,
             None => self.next_held_id(),

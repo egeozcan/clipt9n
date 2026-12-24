@@ -4,12 +4,19 @@ use egui::{Event, Key};
 
 use super::held::{HeldKind, HeldWork};
 use super::AppState;
-use crate::ui::result::{self, Next, ResultModel, ResultOutcome, Tools};
+use crate::ui::result::{self, Changes, Next, ResultModel, ResultOutcome, Tools};
 use crate::ui::widgets;
 
 fn result_model(item: &HeldWork, banner: Option<String>) -> Option<ResultModel> {
     let tools = match &item.kind {
-        HeldKind::Result { draft, .. } => Some(Tools {
+        HeldKind::Result { text, draft, .. } => Some(Tools {
+            changes: draft
+                .compared_with(&item.job.source_text, text)
+                .map(|(from, limit)| Changes {
+                    from: from.to_string(),
+                    mostly_from: limit,
+                    open: draft.changes,
+                }),
             editing: draft.editing.then(|| draft.field_id()),
             version: draft.shown,
             edited_from: draft.edited_from(),
@@ -105,6 +112,10 @@ impl super::ClipApp {
                     self.copy_result(ctx, item);
                 }
             }
+            ResultOutcome::Changes(open) => self.change_draft(ctx, |draft, first| {
+                draft.close_editor(first);
+                draft.changes = open;
+            }),
             ResultOutcome::Edit(open) => self.change_draft(ctx, |draft, first| {
                 if open {
                     draft.editing = true;

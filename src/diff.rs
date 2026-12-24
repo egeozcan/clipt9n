@@ -62,29 +62,37 @@ pub fn diff<'a>(old: &'a str, new: &'a str) -> Diff<'a> {
     let mut changes = Vec::new();
     // Up to where both texts are in `changes`.
     let (mut old_at, mut new_at) = (0, 0);
-    for run in &runs {
-        let (old_from, new_from) = (start(&a, run.old, old), start(&b, run.new, new));
-        let same = &old[old_from..start(&a, run.old + run.len, old)];
+    let end = Run {
+        old: a.len(),
+        new: b.len(),
+        len: 0,
+    };
+    for run in runs.iter().chain([&end]) {
+        let (mut old_from, mut new_from) = (start(&a, run.old, old), start(&b, run.new, new));
+        let old_to = start(&a, run.old + run.len, old);
+        let new_to = start(&b, run.new + run.len, new);
         let changed = old_from > old_at || new_from > new_at;
-        let ends = old_from + same.len() == old.len() && new_from + same.len() == new.len();
+        let ends = old_to == old.len() && new_to == new.len();
         // "the cat" → "a dog" is one change, not two with a space between.
-        if changed && !ends && joins_changes(same) {
+        if changed && !ends && joins_changes(&old[old_from..old_to]) {
             continue;
         }
         if changed {
+            // Joined changes can end with the same space.
+            let (was, is) = (&old[old_at..old_from], &new[new_at..new_from]);
+            let same = was.chars().rev().zip(is.chars().rev());
+            let same = same.take_while(|(x, y)| x == y && x.is_whitespace());
+            let same: usize = same.map(|(space, _)| space.len_utf8()).sum();
+            (old_from, new_from) = (old_from - same, new_from - same);
             changes.push(Change::Replaced {
                 old: &old[old_at..old_from],
                 new: &new[new_at..new_from],
             });
         }
-        changes.push(Change::Same(same));
-        (old_at, new_at) = (old_from + same.len(), new_from + same.len());
-    }
-    if old_at < old.len() || new_at < new.len() {
-        changes.push(Change::Replaced {
-            old: &old[old_at..],
-            new: &new[new_at..],
-        });
+        if old_to > old_from {
+            changes.push(Change::Same(&old[old_from..old_to]));
+        }
+        (old_at, new_at) = (old_to, new_to);
     }
 
     Diff {
@@ -99,6 +107,12 @@ pub fn diff<'a>(old: &'a str, new: &'a str) -> Diff<'a> {
         },
         changes,
     }
+}
+
+/// A text without what the user can't see and a service never keeps: the
+/// kind of its line breaks, and blank space around it.
+pub fn tidy(text: &str) -> String {
+    text.trim().replace("\r\n", "\n")
 }
 
 /// Whether unchanged text between two changes makes them one. Not a line
@@ -604,6 +618,12 @@ mod tests {
                  einverstanden.",
             ),
             (
+                "Bitte prüfen sie die Kunden Rechnung von letzter woche.",
+                "Bitte prüfen Sie die Kundenrechnung von letzter Woche.",
+                "Bitte prüfen [-sie-]{+Sie+} die [-Kunden Rechnung-]{+Kundenrechnung+} von \
+                 letzter [-woche-]{+Woche+}.",
+            ),
+            (
                 "Yarın toplantıya gelemiyecem çünki arabam bozuldu.",
                 "Yarın toplantıya gelemeyeceğim çünkü arabam bozuldu.",
                 "Yarın toplantıya [-gelemiyecem çünki-]{+gelemeyeceğim çünkü+} arabam bozuldu.",
@@ -684,6 +704,12 @@ mod tests {
     }
 
     #[test]
+    fn line_breaks_of_windows_are_no_change() {
+        let tidied = tidy("First\r\nSecond\r\n");
+        assert_eq!(diff(&tidied, "First\nSecond").count, 0);
+    }
+
+    #[test]
     fn a_character_of_several_is_not_taken_apart() {
         let show = |old, new| marked(&diff(old, new));
         assert_eq!(
@@ -710,7 +736,7 @@ mod tests {
             say("Really.", "Really?"),
             "Really full stop replaced with question mark"
         );
-        assert_eq!(say("a  b", "a b"), "a space replaced with space b");
+        assert_eq!(say("a  b", "a b"), "a removed space b");
         assert_eq!(say("a b", "ab"), "“a b” replaced with “ab”");
         assert_eq!(say("one\ntwo", "one\n\ntwo"), "one added line break two");
         assert_eq!(

@@ -4,6 +4,8 @@
 //! discarded. Editing or replacing an older one makes a new version at the
 //! end; the ones between stay reachable.
 
+use crate::diff;
+use crate::translator::Action;
 use crate::ui::widgets::EditorSession;
 
 #[derive(Debug, Clone, Default)]
@@ -15,6 +17,11 @@ pub(super) struct Draft {
     pub(super) shown: usize,
     /// The version that was on screen before the user chose the shown one.
     left: Option<usize>,
+    /// The view that shows what was changed is on.
+    pub(super) changes: bool,
+    /// The first result can be compared with its source, and is rather a new
+    /// text if more than this share of the words changed.
+    source_limit: Option<f32>,
     /// The text is open for editing.
     pub(super) editing: bool,
     session: EditorSession,
@@ -29,13 +36,57 @@ pub(super) struct Version {
     pub(super) refined: bool,
 }
 
+/// If more than this share of the words changed, it is rather a new text.
+const NEW_TEXT: f32 = 0.5;
+/// The same for corrected grammar: in a short sentence with a few mistakes,
+/// two words of three change.
+const NEW_TEXT_GRAMMAR: f32 = 0.8;
+
 impl Draft {
-    /// The shown text; `first` is the first result.
-    pub(super) fn text<'a>(&'a self, first: &'a str) -> &'a str {
-        self.shown
+    /// The draft of a new result `first` of `action`. What was changed shows
+    /// at once where that is what the user wants to know.
+    pub(super) fn new(action: &Action, source: &str, first: &str) -> Self {
+        let (limit, opens) = match action {
+            Action::Translate { .. } => return Self::default(),
+            Action::FixGrammar => (NEW_TEXT_GRAMMAR, true),
+            Action::Rewrite => (NEW_TEXT, true),
+            // It may answer a question: then there is nothing to compare.
+            Action::Custom { .. } => (NEW_TEXT, false),
+        };
+        let share = diff::diff(&diff::tidy(source), &diff::tidy(first)).share;
+        let within = share <= limit;
+        Self {
+            changes: opens && within,
+            source_limit: (opens || within).then_some(limit),
+            ..Self::default()
+        }
+    }
+
+    /// What the shown text is compared with: a refined one with the version
+    /// it was made from, others with the source, if there is a point to it.
+    /// With it, the share of changed words that makes it rather a new text.
+    pub(super) fn compared_with<'a>(
+        &'a self,
+        source: &'a str,
+        first: &'a str,
+    ) -> Option<(&'a str, f32)> {
+        let written = self.edited_from().checked_sub(1);
+        match written.and_then(|at| self.newer.get(at)) {
+            Some(refined) => Some((self.version(refined.made_from, first), NEW_TEXT)),
+            None => self.source_limit.map(|limit| (source, limit)),
+        }
+    }
+
+    fn version<'a>(&'a self, version: usize, first: &'a str) -> &'a str {
+        version
             .checked_sub(1)
             .and_then(|at| self.newer.get(at))
             .map_or(first, |version| &version.text)
+    }
+
+    /// The shown text; `first` is the first result.
+    pub(super) fn text<'a>(&'a self, first: &'a str) -> &'a str {
+        self.version(self.shown, first)
     }
 
     /// Whether typing changes the shown version itself: it is the newest,
@@ -142,6 +193,55 @@ mod tests {
 
     fn texts(draft: &Draft) -> Vec<&str> {
         draft.newer.iter().map(|v| v.text.as_str()).collect()
+    }
+
+    #[test]
+    fn what_was_changed_shows_at_once_where_it_is_the_question() {
+        let custom = Action::Custom {
+            instruction: "…".into(),
+        };
+        let translate = Action::Translate {
+            code: "en".into(),
+            label: None,
+        };
+        let light = ("I has went to the office.", "I went to the office.");
+        let short = ("Its you're turn know.", "It's your turn now.");
+        let new = ("What is the capital of France?", "Paris.");
+        for (action, (source, first), opens, offered) in [
+            (&Action::FixGrammar, light, true, true),
+            (&Action::FixGrammar, short, true, true),
+            (&Action::FixGrammar, new, false, true),
+            (&Action::Rewrite, light, true, true),
+            (&Action::Rewrite, short, false, true),
+            (&custom, light, false, true),
+            (&custom, new, false, false),
+            (&translate, light, false, false),
+        ] {
+            let draft = Draft::new(action, source, first);
+            let case = format!("{action:?} {source}");
+            assert_eq!(draft.changes, opens, "{case}");
+            let compared = draft.compared_with(source, first);
+            assert_eq!(compared.is_some(), offered, "{case}");
+            assert!(compared.is_none_or(|(with, _)| with == source));
+        }
+    }
+
+    /// A refined text and its edits against the text it was made from.
+    #[test]
+    fn a_refined_text_is_compared_with_the_one_before() {
+        let mut draft = Draft::new(&Action::FixGrammar, "a source", FIRST);
+        let with = |draft: &Draft| {
+            let compared = draft.compared_with("a source", FIRST);
+            compared.map(|(with, _)| with.to_string()).unwrap()
+        };
+        draft.edit(FIRST, "edited");
+        assert_eq!(with(&draft), "a source");
+        draft.push("shorter".into(), true);
+        assert_eq!(with(&draft), "edited");
+        draft.edit(FIRST, "shorter, edited");
+        assert_eq!(with(&draft), "edited");
+        draft.show(0);
+        assert_eq!(with(&draft), "a source");
     }
 
     #[test]

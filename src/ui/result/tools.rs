@@ -3,13 +3,15 @@
 
 use egui::{vec2, Context, Event, Id, Key, Modifiers, Popup, Response, Ui};
 
-use super::ResultOutcome;
+use super::{Changes, ResultOutcome};
 use crate::ui::theme::{self, space};
 use crate::ui::widgets::{self, Icon, Tool};
 
 /// What can be done with the result besides copying it.
 #[derive(Debug, Clone, Default)]
 pub struct Tools {
+    /// What the text can be compared with.
+    pub changes: Option<Changes>,
     /// The text is open in the field with this id.
     pub editing: Option<Id>,
     /// The version of the text on screen, counted from 0.
@@ -47,16 +49,35 @@ fn button_id(name: &str) -> Id {
 }
 
 impl Tools {
+    /// The comparison, if it is on screen. The editor hides it.
+    pub(super) fn open_changes(&self) -> Option<&Changes> {
+        self.changes
+            .as_ref()
+            .filter(|changes| changes.open && self.editing.is_none())
+    }
+
     fn entries(&self) -> Vec<Entry> {
         let editing = self.editing.is_some();
-        let mut out = vec![Entry {
+        let mut out = Vec::new();
+        if self.changes.is_some() {
+            let open = self.open_changes().is_some();
+            out.push(Entry {
+                id: button_id("changes"),
+                label: "Changes",
+                letter: Some('C'),
+                selected: Some(open),
+                does: ResultOutcome::Changes(!open),
+                icon: None,
+            });
+        }
+        out.push(Entry {
             id: button_id("edit"),
             label: "Edit",
             letter: Some('E'),
             selected: Some(editing),
             does: ResultOutcome::Edit(!editing),
             icon: None,
-        }];
+        });
         if let Some(next) = self.next {
             out.push(Entry {
                 id: button_id("next"),
@@ -196,6 +217,7 @@ fn typed_letter(events: &[Event]) -> Option<char> {
         };
         let letter = match key {
             Key::B => 'B',
+            Key::C => 'C',
             Key::E => 'E',
             _ => return None,
         };

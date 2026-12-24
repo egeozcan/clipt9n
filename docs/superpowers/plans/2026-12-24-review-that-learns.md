@@ -59,9 +59,10 @@ For Fix grammar, Rewrite and Custom (against the source) and after a refinement 
 - **Text can't be selected here,** because Cmd+C would also copy the struck-out words ("has went"), and egui can't leave
   them out. Parts are copied with `Changes` off, as today.
 - Screen readers get one text: `4 changes. I removed “has” went to the office and the meeting “were” replaced with “was”
-  cancelled …`.
+  cancelled …`. Changed punctuation is named (`added comma`), because readers pass over it.
 - Opens by default for Fix grammar when at most 80 % of the words changed, for Rewrite 50 %. Short corrected sentences
-  reach 67 %. Custom opens without it and has the toggle up to 50 %.
+  reach 67 %. Custom opens without it and has the toggle up to 50 %. After a refinement the new text shows first, with the
+  toggle. The kind of line breaks and blank space around the text are no change.
 
 ### 2.3 Editing and refining
 
@@ -379,7 +380,8 @@ a key in the keychain. Every pair is translated with and without the example and
 pub enum Change<'a> { Same(&'a str), Replaced { old: &'a str, new: &'a str } }  // one side may be empty
 pub struct Diff<'a> { pub changes: Vec<Change<'a>>, pub count: usize, pub share: f32 }
 pub fn diff<'a>(old: &'a str, new: &'a str) -> Diff<'a>;
-pub fn spoken(diff: &Diff<'_>) -> String;
+pub fn tidy(text: &str) -> String;           // Windows line breaks and blank space around the text are no change
+pub fn spoken(diff: &Diff<'_>) -> String;    // without the heading, which the view puts before it
 
 // src/app/held.rs: HeldKind::Result gains `draft: Draft`
 #[derive(Default, Clone)]

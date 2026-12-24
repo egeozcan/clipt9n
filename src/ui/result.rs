@@ -9,10 +9,12 @@
 //! (secondary) and **Copy** (primary). Enter = Copy, Esc = Later — Esc is
 //! never destructive; only Discard drops a result.
 
+mod changes;
 mod tools;
 
 use egui::{Context, Id, Stroke};
 
+pub use changes::Changes;
 pub use tools::{Next, Tools};
 
 use crate::ui::theme::{self, size, space, text, RADIUS_CARD};
@@ -60,6 +62,8 @@ pub enum ResultOutcome {
     Later,
     /// Explicitly drop the result.
     Discard,
+    /// Show what was changed, or only the text.
+    Changes(bool),
     /// Open or close the editor.
     Edit(bool),
     /// Show another version of the text, counted from 0.
@@ -308,6 +312,7 @@ fn card(ui: &mut egui::Ui, model: &mut ResultModel, height: f32) {
     let p = theme::palette(ui);
     let width = ui.available_width();
     let editor = model.tools.as_ref().and_then(|tools| tools.editing);
+    let changes = model.tools.as_ref().and_then(Tools::open_changes);
     let place = model.tools.as_ref().map_or(0, |tools| tools.edited_from);
     let shown = egui::Frame::new()
         .fill(if editor.is_some() {
@@ -330,13 +335,19 @@ fn card(ui: &mut egui::Ui, model: &mut ResultModel, height: f32) {
             ui.set_width(width - 2.0 * space::M - 2.0);
             let height = height - CARD_FRAME;
             egui::ScrollArea::vertical()
-                .id_salt(("clipt9n.review.result", model.item_id, place))
+                .id_salt((
+                    "clipt9n.review.result",
+                    model.item_id,
+                    place,
+                    changes.is_some(),
+                ))
                 .max_height(height)
                 .min_scrolled_height(height)
                 .auto_shrink([false, false])
-                .show(ui, |ui| match editor {
-                    Some(id) => edit(ui, &mut model.result_text, id, height),
-                    None => {
+                .show(ui, |ui| match (editor, changes) {
+                    (Some(id), _) => edit(ui, &mut model.result_text, id, height),
+                    (None, Some(changes)) => changes.draw(ui, &model.result_text),
+                    (None, None) => {
                         ui.add(
                             egui::Label::new(text::reading(&model.result_text).color(p.ink))
                                 .wrap()

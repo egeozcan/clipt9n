@@ -27,8 +27,12 @@ struct Review {
 
 impl Review {
     fn of(result: &str) -> Self {
+        Self::of_job(job("Hallo", true), result)
+    }
+
+    fn of_job(job: super::held::Job, result: &str) -> Self {
         let (dir, mut app, desktop) = new_app();
-        translating(&mut app, job("Hallo", true), true);
+        translating(&mut app, job, true);
         finish(&mut app, Ok(result.into()));
         let mut review = Self {
             _dir: dir,
@@ -115,6 +119,25 @@ impl Review {
 
     fn editing(&self) -> bool {
         self.item().is_edited_now()
+    }
+
+    /// Whether what was changed is on screen instead of the text.
+    fn shows_changes(&self) -> bool {
+        matches!(&self.item().kind, HeldKind::Result { draft, .. } if draft.changes)
+    }
+
+    /// What a screen reader finds in the window.
+    fn labels(&mut self) -> Vec<String> {
+        self.ctx.enable_accesskit();
+        let mut input = egui::RawInput::default();
+        self.app.preprocess_input(&mut input);
+        let mut output = self.ctx.run_ui(input, |ui| self.app.render(ui));
+        output.textures_delta.clear();
+        let nodes = output.platform_output.accesskit_update.unwrap().nodes;
+        nodes
+            .iter()
+            .filter_map(|(_, node)| node.label().or(node.value()).map(String::from))
+            .collect()
     }
 
     fn copied(&self) -> Vec<String> {
@@ -514,6 +537,105 @@ fn going_back_by_enter_on_the_button_never_copies() {
     let focused = frame_focus(&mut review.app, &review.ctx, vec![]);
     assert_eq!(focused.as_deref(), Some("Previous version"));
     assert!(review.copied().is_empty());
+}
+
+// ---------------------------------------------------------------------
+// Changes
+// ---------------------------------------------------------------------
+
+const WRONG: &str = "I has went to the office.";
+const RIGHT: &str = "I went to the office.";
+
+fn grammar(source: &str) -> super::held::Job {
+    super::held::Job {
+        action: crate::translator::Action::FixGrammar,
+        action_label: "Fix grammar".into(),
+        ..job(source, true)
+    }
+}
+
+/// What was corrected is on screen, and Enter copies the result without the
+/// words that are struck out.
+#[test]
+fn enter_copies_the_result_from_the_changes() {
+    let spoken = "1 change. I removed “has” went to the office.".to_string();
+    let mut review = Review::of_job(grammar(WRONG), RIGHT);
+    assert!(review.shows_changes());
+    let labels = review.labels();
+    assert!(labels.contains(&spoken), "{labels:?}");
+    review.press(Key::Enter, "");
+    assert_eq!(review.copied(), [RIGHT]);
+
+    // The letter switches to the text and back.
+    let mut review = Review::of_job(grammar(WRONG), RIGHT);
+    review.letter('c');
+    assert!(!review.shows_changes());
+    let labels = review.labels();
+    assert!(labels.iter().any(|label| label == RIGHT), "{labels:?}");
+    review.letter('c');
+    assert!(review.labels().contains(&spoken));
+}
+
+/// Ctrl+C copies selected text, and here there is none.
+#[test]
+fn copying_a_selection_of_the_changes_copies_nothing() {
+    let mut review = Review::of_job(grammar(WRONG), RIGHT);
+    let drag = |review: &mut Review| {
+        let at = |x: f32, y: f32| egui::pos2(x, y);
+        let button = |pos, pressed| Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        review.frame(vec![Event::PointerMoved(at(40.0, 105.0))]);
+        review.frame(vec![button(at(40.0, 105.0), true)]);
+        review.frame(vec![Event::PointerMoved(at(400.0, 160.0))]);
+        review.frame(vec![button(at(400.0, 160.0), false)]);
+        let input = egui::RawInput {
+            events: vec![Event::Copy],
+            ..Default::default()
+        };
+        let mut output = review.ctx.run_ui(input, |ui| review.app.render(ui));
+        output.textures_delta.clear();
+        output.platform_output.commands.iter().any(
+            |command| matches!(command, egui::OutputCommand::CopyText(text) if !text.is_empty()),
+        )
+    };
+    assert!(!drag(&mut review));
+    review.letter('c');
+    assert!(drag(&mut review), "the text itself can be selected");
+    review.letter('c');
+    assert!(!drag(&mut review), "and its selection doesn't stay");
+}
+
+/// The editor opens on the text, and the changes come back with the edits.
+#[test]
+fn editing_from_the_changes() {
+    let mut review = Review::of_job(grammar(WRONG), RIGHT);
+    review.letter('e');
+    assert!(review.editing());
+    review.write("c");
+    assert_eq!(review.text(), format!("c{RIGHT}"), "C is typed");
+    review.escape();
+    assert!(review.shows_changes());
+    let labels = review.labels();
+    let spoken = "1 change. “I has” replaced with “cI” went to the office.";
+    assert!(labels.iter().any(|label| label == spoken), "{labels:?}");
+
+    // The button closes the editor as well.
+    review.letter('e');
+    review.click("Changes");
+    assert!(!review.editing() && review.shows_changes());
+}
+
+#[test]
+fn a_translation_has_no_changes_to_show() {
+    let mut review = Review::of("Hello");
+    review.letter('c');
+    assert!(!review.shows_changes());
+    let labels = review.labels();
+    assert!(!labels.iter().any(|label| label == "Changes"), "{labels:?}");
 }
 
 // ---------------------------------------------------------------------
