@@ -19,6 +19,7 @@ fn alone() -> MutexGuard<'static, ()> {
     ONE.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+#[track_caller]
 fn until<T>(mut found: impl FnMut() -> Option<T>) -> T {
     let start = Instant::now();
     loop {
@@ -133,6 +134,70 @@ fn everything_that_should_close_it_does() {
 
     let ended = select_area(&colours(), &AtomicBool::new(false), Instant::now());
     assert_eq!(ended, Err(ScreenTextError::Cancelled));
+}
+
+/// Closing a window lets Windows choose the next one, and it prefers one that
+/// is always on top: a video in a small window would get what the user types.
+#[test]
+fn the_focus_goes_back_to_where_it_was() {
+    let _alone = alone();
+    // SAFETY: a class of the system, no pointers but the constant names; the
+    // windows belong to this thread, which destroys them.
+    let window = |style| unsafe {
+        let window = CreateWindowExW(
+            style,
+            w!("STATIC"),
+            w!("clipt9n test"),
+            WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+            30,
+            30,
+            200,
+            150,
+            null_mut(),
+            null_mut(),
+            null_mut(),
+            null(),
+        );
+        assert!(!window.is_null());
+        window
+    };
+    let users = window(0);
+    let on_top = window(WS_EX_TOPMOST);
+    // The overlay's thread waits for this one to take part in the change.
+    let answer = || {
+        let mut message = MSG::default();
+        // SAFETY: only writes to `message`.
+        unsafe {
+            while PeekMessageW(&mut message, null_mut(), 0, 0, PM_REMOVE) != 0 {
+                DispatchMessageW(&message);
+            }
+            GetForegroundWindow()
+        }
+    };
+    // SAFETY: a window of this thread.
+    unsafe { SetForegroundWindow(users) };
+    until(|| (answer() == users).then_some(()));
+
+    let cancelled = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        let choice = scope.spawn(|| select_area(&colours(), &cancelled, Instant::now() + LONG));
+        until(|| {
+            // SAFETY: as in `Shown::new`.
+            let overlay = unsafe { FindWindowW(CLASS, null()) };
+            (!overlay.is_null() && answer() == overlay).then_some(())
+        });
+        cancelled.store(true, Ordering::Release);
+        until(|| {
+            answer();
+            choice.is_finished().then_some(())
+        });
+    });
+    until(|| (answer() == users).then_some(()));
+    // SAFETY: windows of this thread.
+    unsafe {
+        DestroyWindow(on_top);
+        DestroyWindow(users);
+    }
 }
 
 /// The colour of the screen where the overlay has its point `x`, `y`.

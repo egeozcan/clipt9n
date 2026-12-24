@@ -208,6 +208,8 @@ fn select_area(
         is_open: Cell<bool>,
         cancelled: &'a AtomicBool,
         deadline: Instant,
+        /// The window that had the focus before.
+        user: HWND,
         /// Hold the copy of the screen as it is and dimmed.
         bright: HDC,
         dimmed: HDC,
@@ -241,6 +243,11 @@ fn select_area(
             let end = |area: Option<Area>| {
                 if overlay.result.get().is_none() {
                     overlay.result.set(Some(area));
+                    // Windows would choose the next window by itself, and
+                    // prefers one that is always on top.
+                    if GetForegroundWindow() == window && !overlay.user.is_null() {
+                        SetForegroundWindow(overlay.user);
+                    }
                     DestroyWindow(window);
                 }
             };
@@ -490,6 +497,7 @@ fn select_area(
             is_open: Cell::new(true),
             cancelled,
             deadline,
+            user: GetForegroundWindow(),
             bright,
             dimmed,
             frame,

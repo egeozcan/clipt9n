@@ -23,7 +23,7 @@ use super::{pure, AppState};
 use crate::platform::screen::SYSTEM;
 use crate::screen_text::{
     languages, ReadControl, ReadRequest, ScreenAccess, ScreenAction, ScreenProblem, ScreenReader,
-    ScreenText, ScreenTextError, Stage,
+    ScreenText, ScreenTextError, Stage, System,
 };
 use crate::ui::prompt::{PromptModel, SourceKind};
 use crate::ui::screen_text::{draw_editor, SourceEditModel};
@@ -32,8 +32,11 @@ use crate::ui::widgets;
 /// Most texts are read before this; a window that only flashes helps nobody.
 pub(super) const PROGRESS_AFTER: Duration = Duration::from_millis(800);
 /// Our window and the tray menu need a moment to leave the screen, or they
-/// would be in the picture.
-const SETTLE: Duration = Duration::from_millis(200);
+/// would be in the picture. Windows fades the clicked entry of a menu out.
+const SETTLE: Duration = Duration::from_millis(match SYSTEM {
+    System::Windows => 400,
+    System::Linux | System::MacOs => 200,
+});
 /// How long quitting waits for the capture tool and its temporary file.
 const QUIT_WAIT: Duration = Duration::from_secs(1);
 
@@ -359,7 +362,8 @@ impl super::ClipApp {
         } else if had_focus {
             self.dismiss_to_idle(ctx);
         } else {
-            // The focus never left the user's app.
+            // The user's app has the focus: it kept it, or the overlay gave it
+            // back.
             self.previous_app_pid = None;
             self.app_state = AppState::Idle;
         }

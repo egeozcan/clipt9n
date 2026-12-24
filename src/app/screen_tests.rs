@@ -15,7 +15,7 @@ use super::{AppState, ClipApp};
 use crate::desktop_io::ClipboardPrint;
 use crate::platform::screen::SYSTEM;
 use crate::screen_text::{
-    Install, ScreenAction, ScreenProblem, ScreenText, ScreenTextError, Stage,
+    Install, ScreenAction, ScreenProblem, ScreenText, ScreenTextError, Stage, System,
 };
 use crate::ui::prompt::SourceKind;
 use crate::ui::result::CLIPBOARD_CHANGED;
@@ -239,7 +239,9 @@ fn the_request_names_the_languages_and_what_to_wait_for() {
     assert!(shortcut.from_shortcut);
     assert_eq!(shortcut.settle, Duration::ZERO, "no window was open");
     assert!(!button.from_shortcut);
-    assert_eq!(button.settle, Duration::from_millis(200));
+    // The menu of the tray fades out on Windows.
+    let settle = if SYSTEM == System::Windows { 400 } else { 200 };
+    assert_eq!(button.settle, Duration::from_millis(settle));
     assert_eq!(shortcut.preferred[..3], ["en", "de", "tr"], "each once");
 }
 
