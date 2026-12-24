@@ -2,7 +2,7 @@ name: build
 
 on:
   push:
-    branches: [main]
+    branches: [main, claude/elegant-hamilton-vn8zqg]
     tags: ["v*.*.*"]
   pull_request:
     branches: [main]
