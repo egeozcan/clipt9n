@@ -13,6 +13,8 @@ pub(super) struct EditorRead {
     pub(super) err_msg: String,
     /// config.toml doesn't parse: the recovery banner to open with.
     pub(super) broken: Option<crate::ui::conflict::FileConflict>,
+    /// Saving drops comments from this file; its copy will have this name.
+    pub(super) backup: Option<String>,
 }
 
 impl super::ClipApp {
@@ -64,6 +66,7 @@ impl super::ClipApp {
             baseline,
             err_msg,
             broken,
+            backup,
         } = self.read_config_for_editor();
         let keychain_available = crate::secrets::keychain_probe(&cfg.provider.api_key.service);
         let has_stored_key = crate::secrets::resolve(&cfg.provider.api_key)
@@ -90,6 +93,8 @@ impl super::ClipApp {
             origin_anchor: Some(self.cfg.clone()),
             running: Some(self.running_state()),
             conflict: broken,
+            backup_note: backup
+                .map(|copy| crate::ui::settings::backup_note(&self.config_label(), &copy)),
             ..Default::default()
         }
     }
@@ -130,15 +135,18 @@ impl super::ClipApp {
     /// its explicit "Replace with these settings".
     pub(super) fn read_config_for_editor(&self) -> EditorRead {
         let path = self.config_path();
-        let ok = |cfg, baseline| EditorRead {
+        let ok = |cfg, baseline, backup| EditorRead {
             cfg,
             baseline,
             err_msg: String::new(),
             broken: None,
+            backup,
         };
         match super::atomic::read_with_baseline(path) {
-            Ok((None, baseline)) => ok(self.cfg.clone(), baseline),
+            Ok((None, baseline)) => ok(self.cfg.clone(), baseline, None),
             Ok((Some(bytes), baseline)) => {
+                let backup = super::atomic::planned_backup(path, &bytes)
+                    .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()));
                 // Strict, like `Config::load`: invalid UTF-8 is a broken
                 // file (recovery banner), never silently replaced by U+FFFD
                 // and written back damaged by the next Save.
@@ -154,7 +162,7 @@ impl super::ClipApp {
                         crate::config::Config::from_toml_str(&text, path).map_err(|e| e.to_string())
                     });
                 match parsed {
-                    Ok(cfg) => ok(cfg, baseline),
+                    Ok(cfg) => ok(cfg, baseline, backup),
                     Err(e) => EditorRead {
                         cfg: self.cfg.clone(),
                         baseline: FileBaseline::of_bytes(b"\0unparsed", None),
@@ -164,6 +172,7 @@ impl super::ClipApp {
                             self.config_label(),
                             e,
                         )),
+                        backup: None,
                     },
                 }
             }
@@ -173,6 +182,7 @@ impl super::ClipApp {
                 baseline: FileBaseline::of_bytes(b"\0unreadable", None),
                 err_msg: format!("reading {}: {e}", path.display()),
                 broken: None,
+                backup: None,
             },
         }
     }
@@ -387,6 +397,8 @@ impl super::ClipApp {
         if let Some(baseline) = committer.store().committed_baseline() {
             model.baseline = baseline;
         }
+        // What was just written has nothing a rewrite could drop.
+        model.backup_note = None;
         let new_cfg = committed.config;
 
         if let Some((path, glossary)) = new_glossary {
@@ -724,6 +736,23 @@ mod baseline_tests {
                 .confirm_size_threshold,
             20
         );
+    }
+
+    #[test]
+    fn saving_over_comments_says_so_and_keeps_a_copy() {
+        let (dir, mut app, path) = app_with_config("CLIPT9N_SETTINGS_COMMENTS_KEY");
+        let text = std::fs::read_to_string(&path).unwrap() + "# keep me\n";
+        std::fs::write(&path, &text).unwrap();
+        let mut model = app.build_settings_model();
+        assert_eq!(
+            model.backup_note.as_deref(),
+            Some("config.toml has comments. Saving keeps a copy as config.toml.bak.")
+        );
+        model.cfg.ui.confirm_size_threshold = 10;
+        app.apply_settings(&mut model).unwrap();
+        let copy = dir.path().join("config.toml.bak");
+        assert_eq!(std::fs::read_to_string(copy).unwrap(), text);
+        assert_eq!(app.build_settings_model().backup_note, None);
     }
 
     #[test]

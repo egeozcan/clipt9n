@@ -8,6 +8,8 @@ mod channels;
 #[cfg(test)]
 mod flow_tests;
 mod glossary;
+#[cfg(test)]
+mod golden_tests;
 mod held;
 mod history;
 mod keys;

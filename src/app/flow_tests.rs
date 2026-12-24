@@ -1708,7 +1708,7 @@ fn windows_attribution_accepts_the_foreground_apps_copy() {
 // hook body, then a real UI pass)
 // ---------------------------------------------------------------------
 
-fn key_event(key: egui::Key, pressed: bool, modifiers: egui::Modifiers) -> egui::Event {
+pub(super) fn key_event(key: egui::Key, pressed: bool, modifiers: egui::Modifiers) -> egui::Event {
     egui::Event::Key {
         key,
         physical_key: None,
@@ -1723,7 +1723,7 @@ fn enter(pressed: bool) -> egui::Event {
 }
 
 /// One frame: `raw_input_hook`'s body, then the UI pass.
-fn frame(app: &mut ClipApp, ctx: &egui::Context, events: Vec<egui::Event>) {
+pub(super) fn frame(app: &mut ClipApp, ctx: &egui::Context, events: Vec<egui::Event>) {
     let mut input = egui::RawInput {
         events,
         ..Default::default()

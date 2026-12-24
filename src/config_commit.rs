@@ -4,7 +4,9 @@ use std::path::{Path, PathBuf};
 
 use zeroize::Zeroizing;
 
-use crate::app::atomic::{commit, read_with_baseline, CommitError, CommitOp, FileBaseline};
+use crate::app::atomic::{
+    backup, backup_if_lossy, commit, read_with_baseline, CommitError, CommitOp, FileBaseline,
+};
 use crate::config::Config;
 use crate::error::TranslateError;
 use crate::platform::Platform;
@@ -120,6 +122,25 @@ impl DiskAtomicConfig {
         *self.committed.lock().unwrap_or_else(|p| p.into_inner())
     }
 
+    /// The file is written from parsed values, which drops comments; a
+    /// file that isn't a valid config is dropped whole ("Replace with
+    /// these settings"). Its exact bytes are kept first.
+    fn keep_what_a_rewrite_drops(&self, bytes: &[u8]) -> Result<(), TranslateError> {
+        let readable = std::str::from_utf8(bytes)
+            .is_ok_and(|text| Config::from_toml_str(text, &self.path).is_ok());
+        let kept = if readable {
+            backup_if_lossy(&self.path, bytes)
+        } else {
+            backup(&self.path, bytes).map(Some)
+        };
+        kept.map(|_| ()).map_err(|e| {
+            TranslateError::Config(format!(
+                "nothing was saved: keeping a copy of {} failed ({e})",
+                self.path.display()
+            ))
+        })
+    }
+
     fn replace_with_platform<P: Platform + ?Sized>(
         &self,
         candidate: &Config,
@@ -139,6 +160,9 @@ impl DiskAtomicConfig {
             return Err(TranslateError::FileConflict(
                 self.path.display().to_string(),
             ));
+        }
+        if let Some(bytes) = previous.as_deref() {
+            self.keep_what_a_rewrite_drops(bytes)?;
         }
         let committed = commit(
             &self.path,
@@ -583,6 +607,62 @@ mod tests {
             1,
             "temporary file should be renamed, not left behind"
         );
+    }
+
+    const COMMENTED: &str = "# work account\n[provider]\ntype = \"anthropic\"\n";
+
+    #[test]
+    fn comments_are_kept_in_a_backup_before_the_rewrite() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, COMMENTED).unwrap();
+        DiskAtomicConfig::new(&path).replace(&candidate()).unwrap();
+        assert_eq!(Config::load(&path).unwrap().provider.kind, "openai");
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("config.toml.bak")).unwrap(),
+            COMMENTED
+        );
+        // The rewritten file has none: the next save adds no copy.
+        DiskAtomicConfig::new(&path).replace(&candidate()).unwrap();
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+    }
+
+    /// Valid TOML that isn't a valid config is replaced whole, so it is
+    /// kept too, comments or not.
+    #[test]
+    fn a_file_that_is_not_a_config_is_kept_before_it_is_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let unknown = "[provider]\ntype = \"anthropic\"\nmodle = \"x\"\n";
+        std::fs::write(&path, unknown).unwrap();
+        DiskAtomicConfig::new(&path).replace(&candidate()).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("config.toml.bak")).unwrap(),
+            unknown
+        );
+    }
+
+    #[test]
+    fn a_backup_that_fails_stops_the_save() {
+        let dir = tempfile::tempdir().unwrap();
+        // A name so long that "<name>.bak" is refused by the filesystem.
+        let path = dir.path().join(format!("{}.toml", "c".repeat(248)));
+        std::fs::write(&path, COMMENTED).unwrap();
+        let store = DiskAtomicConfig::new(&path);
+        let error = store.replace(&candidate()).unwrap_err();
+        assert!(error.to_string().contains("nothing was saved"), "{error}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), COMMENTED);
+        assert!(store.committed_baseline().is_none());
+    }
+
+    #[test]
+    fn a_refused_save_leaves_no_backup() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, COMMENTED).unwrap();
+        let store = DiskAtomicConfig::guarded(&path, FileBaseline::absent());
+        assert!(store.replace(&candidate()).is_err());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
     #[test]

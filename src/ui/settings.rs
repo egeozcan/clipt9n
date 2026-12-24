@@ -139,6 +139,9 @@ pub struct SettingsModel {
     /// silently reverting edits made in a text editor meanwhile
     /// (`app::atomic`).
     pub baseline: crate::app::atomic::FileBaseline,
+    /// The file has comments, which Save can't keep: what is said about the
+    /// copy it leaves ([`backup_note`]). `None` → nothing is lost.
+    pub backup_note: Option<String>,
     /// Set when Save found config.toml changed on disk.
     pub conflict: Option<crate::ui::conflict::FileConflict>,
     /// "Discard unsaved changes?" is up (Esc / Cancel / native close on a
@@ -211,6 +214,11 @@ impl SettingsModel {
                 .as_ref()
                 .is_some_and(|bound| *bound == self.draft_connection())
     }
+}
+
+/// Said above the footer before a save that drops the file's comments.
+pub fn backup_note(file: &str, copy: &str) -> String {
+    format!("{file} has comments. Saving keeps a copy as {copy}.")
 }
 
 /// Bind a typed key to the connection it was typed for, and clear it
@@ -716,7 +724,9 @@ fn draw_content(
     let mx = if narrow { space::L } else { space::XL } as i8;
     let id = egui::Id::unique("clipt9n.settings.body");
     let restart = restart_required(model);
-    let has_messages = !model.err_msg.is_empty() || !restart.is_empty();
+    // Only while there is something to save.
+    let backup_note = model.backup_note.clone().filter(|_| dirty);
+    let has_messages = !model.err_msg.is_empty() || !restart.is_empty() || backup_note.is_some();
     let messages_margin = Margin {
         left: mx,
         right: mx,
@@ -733,6 +743,13 @@ fn draw_content(
                 ui,
                 Tone::Warn,
                 &format!("Takes effect on next launch: {}.", restart.join(", ")),
+            );
+        }
+        if let Some(note) = &backup_note {
+            ui.add(
+                egui::Label::new(text::small(note).color(p.ink_3))
+                    .wrap()
+                    .selectable(false),
             );
         }
     };

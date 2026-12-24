@@ -426,3 +426,18 @@ fn switching_key_storage_re_masks_the_key_field() {
     assert_eq!(m.key_storage, KeyStorage::Env, "fixture: storage switched");
     assert!(!m.show_key, "re-masked");
 }
+
+/// A save rewrites config.toml without its comments: said next to Save,
+/// once there is something to save.
+#[test]
+fn a_dirty_form_says_that_comments_go_to_a_copy() {
+    let note = "config.toml has comments. Saving keeps a copy as config.toml.bak.";
+    let mut m = model_on(SettingsTab::Appearance);
+    m.backup_note = Some(note.into());
+    let (mut harness, model, _) = harness_for(m);
+    harness.run();
+    assert!(!label_exists(&harness, note));
+    model.lock().unwrap().cfg.ui.theme = "light".into();
+    harness.run();
+    assert!(label_exists(&harness, note));
+}
