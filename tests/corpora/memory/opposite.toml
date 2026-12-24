@@ -5,6 +5,18 @@
 [opposite]
 en = [
   [
+    "The fountain stays on during the night.",
+    "The fountain stays off during the night.",
+  ],
+  [
+    "Is the freezer in the garage still on or did somebody pull the plug?",
+    "Is the freezer in the garage still off or did somebody pull the plug?",
+  ],
+  [
+    "The alarm was on when we came back from the cinema.",
+    "The alarm was off when we came back from the cinema.",
+  ],
+  [
     "Children under six may travel without a ticket.",
     "Children under six may not travel without a ticket.",
   ],
@@ -2458,6 +2470,14 @@ ja = [
 # Useful examples for each other.
 [same]
 en = [
+  [
+    "The spare key is on the shelf in the garage.",
+    "The spare key is on the hook in the garage.",
+  ],
+  [
+    "Put the lid on the pot before you leave.",
+    "Put the lid on the pan before you leave.",
+  ],
   [
     "We couldn't find your reservation for Saturday evening.",
     "We could not find your reservation for Sunday evening.",

@@ -7,7 +7,10 @@
 # - `{Monday/Friday}`: the corrected sentence has the first, the one to
 #   translate the second.
 # - The words one of which has to be in a translation, and after `!` those
-#   none of which may be. `*` stands for any letters.
+#   none of which may be, except as part of the first: "peu raide" may be
+#   there although "raide" may not. `*` stands for any letters.
+# - A translation from Turkish can leave out whose bicycle it is. That is
+#   right too, so there only the wrong words count.
 
 # The corrected wording fits here too.
 [wording]
@@ -705,13 +708,13 @@ en-fr = [
    "éreint*|descend*|démoli*|critiqu*|assassin* ! salué|loué|encensé"],
   ["The gardener {planted/uprooted} the old rose bushes last week.",
    "Le jardinier a planté les vieux rosiers la semaine dernière.",
-   "arrach*|déracin* ! planté"],
+   "arrach*|déracin*|déterr* ! planté"],
   ["The students were {bored/thrilled} by the talk about volcanoes.",
    "La conférence sur les volcans a ennuyé les élèves.",
    "ravi*|passionn*|enthousias*|enchant*|emball*|captiv* ! ennuy*"],
   ["The mountain path is {steep/gentle} on the northern side.",
    "Le sentier de montagne est raide sur le versant nord.",
-   "doux|douce|faible*|modéré* ! raide*|escarpé*|abrupt*"],
+   "doux|douce|faible*|modéré*|peu escarpé|peu raide|peu pentu ! raide*|escarpé*|abrupt*"],
   ["After the show the {magician/sound engineer} paid for the broken mirror.",
    "Après le spectacle, le magicien a payé le miroir cassé.",
    "son|sonoris* ! magicien*"],
@@ -899,19 +902,19 @@ de-tr = [
 tr-de = [
   ["Tamir edilen {bisikletiniz/bisikletin} dünden beri istasyonun arkasındaki atölyede duruyor.",
    "Ihr repariertes Fahrrad steht seit gestern in der Werkstatt hinter dem Bahnhof.",
-   "du|dich|dir|dein* ! sie|ihnen|ihr*"],
+   "! sie|ihnen|ihr*"],
   ["Yeni {anahtarını/anahtarınızı} yarın sabah zemin kattaki kapıcıdan {alabilirsin/alabilirsiniz}.",
    "Du kannst deinen neuen Schlüssel morgen früh beim Hausmeister im Erdgeschoss abholen.",
    "sie|ihnen|ihr* ! du|dich|dir|dein*"],
   ["Bahçe mobilyalarının olduğu {paketiniz/paketin} dün akşamdan beri depoda bekliyor.",
    "Ihr Paket mit den Gartenmöbeln wartet seit gestern Abend im Lager.",
-   "du|dich|dir|dein* ! sie|ihnen|ihr*"],
+   "! sie|ihnen|ihr*"],
   ["Arabayı pazar akşamına kadar okulun bahçesinde {bırakabilirsin/bırakabilirsiniz}.",
    "Du kannst das Auto bis Sonntagabend auf dem Schulhof stehen lassen.",
    "sie|ihnen|ihr* ! du|dich|dir|dein*"],
   ["Pastane cumartesi günkü doğum günü için {pastanızı/pastanı} hazırladı.",
    "Die Konditorei hat Ihre Torte für den Geburtstag am Samstag vorbereitet.",
-   "du|dich|dir|dein* ! sie|ihnen|ihr*"],
+   "! sie|ihnen|ihr*"],
   ["Çarşamba akşamki yüzme kursunda {senin/sizin} için hâlâ bir yer var.",
    "Im Schwimmkurs am Mittwochabend ist noch ein Platz für dich frei.",
    "sie|ihnen|ihr* ! du|dich|dir|dein*"],

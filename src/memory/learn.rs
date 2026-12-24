@@ -308,10 +308,12 @@ pub(super) fn names(text: &str) -> Vec<&str> {
     names.collect()
 }
 
-/// Days of the week, months, times of the day and spans of time, each with
-/// its names in several languages. Some are left out because they are also
-/// other words: the French "hier", the German "Tag", and [`SPRING_MONTHS`].
-const DAYS: [&str; 27] = [
+/// Days of the week, months, times of the day, spans of time and seasons,
+/// each with its names in several languages. Some are left out because they
+/// are also other words: the French "hier" and "été", the German "Tag", the
+/// American "fall", and [`SPRING_MONTHS`]. "Spring" stands with the space
+/// after it, because the German "springt" is no season.
+const DAYS: [&str; 31] = [
     "monday|montag|lundi|lunes|lunedi|pazartesi|maandag|星期一|周一|週一|月曜",
     "tuesday|dienstag|mardi|martes|martedi|sali|dinsdag|星期二|周二|週二|火曜",
     "wednesday|mittwoch|mercredi|miercoles|mercoledi|carsamba|woensdag|星期三|周三|週三|水曜",
@@ -339,6 +341,10 @@ const DAYS: [&str; 27] = [
     "week|weeks|weekly|woche|wochen|wochentlich|semaine|semaines|hafta|haftada|haftalik|semana|semanas|settimana|settimane|weken|周末|週末|每周|每週|毎週|一周|两周|兩週|三周|週間|上周|上週|先週|下周|下週|来週",
     "month|months|monthly|monat|monate|monats|monaten|monatlich|mois|ay|ayda|aylik|meses|mese|mesi|maand|个月|個月|か月|ヶ月|カ月|每月|毎月|先月|来月|月底|月末",
     "year|years|yearly|jahr|jahre|jahres|jahren|jahrlich|annee|annees|ans|yil|yilda|yillik|anos|anni|jaar|年",
+    "spring |fruhling|fruhjahr|printemps|primavera|ilkbahar|voorjaar|春天|春季",
+    "summer|sommer|verano|verao|zomer|夏天|夏季",
+    "autumn|herbst|automne|otono|autunno|outono|sonbahar|herfst|najaar|秋天|秋季",
+    "winter|hiver|invierno|inverno|kisin|冬天|冬季",
 ];
 
 const SPRING_MONTHS: [&str; 2] = [
@@ -351,7 +357,7 @@ const SPRING_MONTHS: [&str; 2] = [
 const NUMBERS: [(&str, &str); 11] = [
     (
         "2",
-        "two|twice|zwei|zweimal|deux|dos|dois|duas|iki|twee|两|兩|二",
+        "two|twice|zwei|zweimal|zweite|deux|deuxieme|dos|dois|duas|iki|ikinci|twee|tweede|两|兩|二",
     ),
     (
         "3",

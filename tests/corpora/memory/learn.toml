@@ -655,6 +655,27 @@ source = "Bitte bestellen Sie sieben Lampen für die Halle."
 offered = "Please order seven lamps for the hall."
 copied = "Please order nine lamps for the hall."
 
+[[content]]
+why = "another season"
+language = "en"
+source = "Der Radweg am Kanal wird im Frühling erneuert."
+offered = "The cycle path along the canal will be renewed in spring."
+copied = "The cycle path along the canal will be renewed in autumn."
+
+[[content]]
+why = "another season"
+language = "fr"
+source = "The boathouse gets a new roof in winter."
+offered = "Le hangar à bateaux recevra un nouveau toit en hiver."
+copied = "Le hangar à bateaux recevra un nouveau toit au printemps."
+
+[[content]]
+why = "another floor"
+language = "de"
+source = "The lost property office is on the ground floor."
+offered = "Das Fundbüro ist im Erdgeschoss."
+copied = "Das Fundbüro ist im zweiten Stock."
+
 # Something else was written, and is learned all the same: no rule sees it.
 
 [[unseen]]

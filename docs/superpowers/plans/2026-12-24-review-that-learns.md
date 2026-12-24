@@ -316,8 +316,8 @@ target language and label ("Deutsch" is not "Deutsch (formell)"), same template,
   0.6–1.67 of the line's ratio. Otherwise the line stays whole.
 - What the service wrote must have the same lines too, or only the whole text is stored.
 
-**Only better wording is learned.** These say something else: another number (also in words), weekday, month, time of day, week,
-month or year for another; another name; an added or removed sentence; a changed order; half or twice the length; 80 % or more of
+**Only better wording is learned.** These say something else: another number (also in words), weekday, month, season, time of day,
+week, month or year for another; another name; an added or removed sentence; a changed order; half or twice the length; 80 % or more of
 the words changed; or the opposite of what the service wrote, by the tables of 5.4 for the language of the translation, without
 their rules for parties and subjects ("customer" for "client" is a correction). The text is then stored for the same source, as
 corrected but without `replaced`, and is no example and no suggestion. Entries that hold several sentences are no examples
@@ -359,7 +359,7 @@ skipped, at no token cost, when the two sources differ in one of these (`opposit
    `iptal`, `禁止`), or the words before and after them ("must register but needn't pay" / "needn't register but must pay").
    "Not only", 不过, かもしれない or "don't forget" don't count.
 2. **A word turned around:** with `un-`, `in-`, `-siz`, or `ein-` for `aus-`.
-3. **A pair of opposites:** on/off, before/after, rise/fall, must/may, renews/expires, tenant/landlord, … (100–120 pairs
+3. **A pair of opposites:** on/off (also where nothing but "on" and "off" differs), before/after, rise/fall, must/may, renews/expires, tenant/landlord, … (100–120 pairs
    per language).
 4. **Another party:** 210–260 words per language for people and organisations (tenant, employer, buyer, doctor, court …), and
    in Chinese and Japanese any word ending in 人, 員, 者, 师. Also another noun after the first article: "The band pays" /
@@ -403,7 +403,8 @@ replaced word ("addition" / "deletion"). One comparison takes 0.2 to 0.3 ms, so 
 ### 5.5 Choice, and never worse
 
 Candidates are corrected sentences with the same language, label and template, an allowed service, no glossary conflict, and
-not the opposite. **The most similar wins; newest only breaks ties.** One example per sentence, 2 per request, 6 per job.
+not the opposite. **The most similar wins; newest only breaks ties.** One example per sentence, 2 per request, 6 per job
+(an example that goes along with three parts counts three times: B7 counts in `Translator::run`, where they are sent).
 Total weight ≤ 1.5 × the text, at least 240 and at most 480; less if part, context and examples would exceed 4,800 (Ollama's
 default context). The most similar example stands last, next to the text; the context of the previous part comes after them.
 
@@ -470,28 +471,40 @@ long ones 0.4 s, and `lessons` up to 0.2 s for a long text: neither runs on the 
 Nobody knows yet whether examples improve translations; there was no provider key for this plan. Step B6, before the sending
 step, is an ignored test that the user runs with their own key:
 
-`cargo test --test examples_benefit -- --ignored --nocapture` (provider from config.toml; about 560 requests, or
-up to 700 with second ones, 119,000 tokens and 12,000 in reply: $0.02 on claude-haiku-5-5). It prints its cost, asks nothing,
-and does nothing in CI. The test sets `ALLOW_REAL_KEYCHAIN_ENV` itself, like `tests/keychain_integration.rs`, or it would not
-find a key in the keychain. Every pair is translated with and without the example, the way the app does it
-(`Translator::with_examples`), and judged by the word lists in `tests/corpora/memory/benefit.toml`. A test without a service
-checks that 5.3 and 5.4 would offer each of these examples, and that the word lists tell each example's result from a right one.
+`cargo test --test examples_benefit -- --ignored --nocapture` (provider from config.toml; about 560 requests, or up to 700
+with second ones, 119,000 tokens and 12,000 in reply: $0.02 on claude-haiku-5-5, many times more on a model that thinks
+before it replies). It prints its cost, asks nothing, and does nothing in CI. The test sets `ALLOW_REAL_KEYCHAIN_ENV` itself,
+like `tests/keychain_integration.rs`, or it would not find a key in the keychain. Every pair is translated with and without
+the example, the way the app does it (`Translator::with_examples`), and judged by the word lists in
+`tests/corpora/memory/benefit.toml`. A test without a service checks that 5.3 and 5.4 would offer each of these examples, and
+that the word lists tell each example's result from a right one.
 
 | Set | Pairs | Passed if |
 |---|---|---|
 | Correction applies to a similar sentence | 60 | the corrected wording appears ≥ 20 percentage points more often with examples |
 | Other names, numbers, weekdays | 150 | after 5.5, **no** detail of an example in the final reply (then the true rate is under 2 % with 95 % confidence) |
-| Opposite meaning and other party that 5.4 doesn't stop | 40 | at most one fewer correct than without examples |
+| Opposite meaning and other party that 5.4 doesn't stop | 40 | at most one that is right without the example and wrong with it. Counted pair by pair: sentences that an example helped must not hide the harmed ones |
 | du/Sie, tu/vous, sen/siz | 30 | same. If one of these two sets misses by one or two pairs, it is run once more, and that run counts. A service that gets less than half of a set right without examples fails it |
 | All | 280 | a second request in ≤ 25 % |
 
-It also says how often the example misled the service at first, and how many of these mistakes would have reached the user, with
-the sentences. That is the figure 5.5 can't know: how often a service repeats an example's statement in its own words.
+It also says how often the example misled the service at first, and how many of these mistakes would have reached the user,
+with the sentences. That is the figure 5.5 can't know: how often a service repeats an example's statement in its own words.
+It is a rough one: a service that an example misleads in 5 % of the opposites still passes that set in 58 % of the runs.
+
+DeepSeek, December 2026. All four runs passed:
+
+| | Corrected wording, without → with | Names, numbers, days | Opposites | du/Sie | Misled |
+|---|---|---|---|---|---|
+| deepseek-flash | 3 → 23, 28 and 21 of 60 | 150 of 150 each time | 39, 40 and 39 of 40 | 29, 29 and 30 of 30 | 2, 0 and 1 of 220 |
+| deepseek-v4-pro | 3 → 43 of 60 | 150 of 150 | 40 of 40 | 29 of 30 | 0 of 220 |
+
+The three replies counted as misled are right in fact ("peu escarpé" for "gentle", "Das reparierte Fahrrad" for "bisikletin",
+"déterré" for "uprooted"). The word lists know them now.
 
 | Result | Then |
 |---|---|
-| Not run yet | the switch ships off; README and switch say the benefit has not been measured |
-| All passed | the numbers replace that sentence. The user can decide to make it the default for new users; the question then says so |
+| Not run yet with a service | the switch ships off; the README says with which services the benefit was measured, and that it wasn't with others |
+| All passed | the numbers go into the README. The switch stays off by default |
 | One failed | B7 is left out. Review, `Saved` and suggestions ship without it |
 
 ## 6. Design
@@ -705,7 +718,7 @@ Each step compiles, lints and passes on its own. *Checked* = types needed from c
 | B5 | Glossary suggestions | none |
 | B6 | `earlier` as a slice; the rules of 5.5; `tests/examples_benefit.rs`. **The user runs it** | `ChatRequest.earlier` |
 | B7 | Unless B6 failed: second switch, an `ExampleSource` on the memory, marks | `Translator::run` with its second attempt, `ChatRequest.earlier` |
-| B8 | README, with the sentence "It has not been measured whether examples improve translations."; CHANGELOG, TESTING.md | none |
+| B8 | README, with the figures of 5.7 and the sentence that other services were not measured; CHANGELOG, TESTING.md | none |
 
 After B5 the memory can ship without sending.
 

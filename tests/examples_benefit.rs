@@ -88,9 +88,14 @@ impl Judge {
     }
 
     fn is_right(&self, reply: &str) -> bool {
-        let reply = plain(reply);
-        let has = |word: &String| has_word(&reply, word);
-        (self.needed.is_empty() || self.needed.iter().any(has)) && !self.banned.iter().any(has)
+        let mut reply = plain(reply);
+        let mut has_needed = self.needed.is_empty();
+        for word in &self.needed {
+            has_needed |= has_word(&reply, word);
+            // "peu raide" is right, although "raide" alone isn't.
+            reply = without_word(&reply, word);
+        }
+        has_needed && !self.banned.iter().any(|word| has_word(&reply, word))
     }
 }
 
@@ -110,20 +115,38 @@ fn is_cjk(c: char) -> bool {
     matches!(c, '\u{3040}'..='\u{30ff}' | '\u{3400}'..='\u{9fff}')
 }
 
-/// `reply` is [`plain`]. Without a `*` at that end, a word ends where its
-/// letters end; Chinese and Japanese have no spaces to tell.
+/// `reply` is [`plain`].
 fn has_word(reply: &str, word: &str) -> bool {
+    !places(reply, word).is_empty()
+}
+
+/// `reply` with a mark in the place of each `word`.
+fn without_word(reply: &str, word: &str) -> String {
+    let mut left = String::new();
+    let mut from = 0;
+    for place in places(reply, word) {
+        left.push_str(&reply[from..place.start]);
+        left.push('.');
+        from = place.end;
+    }
+    left + &reply[from..]
+}
+
+/// Where a word is. Without a `*` at that end, it ends where its letters end;
+/// Chinese and Japanese have no spaces to tell.
+fn places(reply: &str, word: &str) -> Vec<std::ops::Range<usize>> {
     let (open, end) = (word.starts_with('*'), word.ends_with('*'));
     let word = plain(word.trim_matches('*'));
     let goes_on = |a: Option<char>, b: Option<char>| match (a, b) {
         (Some(a), Some(b)) => [a, b].iter().all(|c| c.is_alphanumeric() && !is_cjk(*c)),
         _ => false,
     };
-    reply.match_indices(&word).any(|(at, _)| {
-        let (before, after) = (&reply[..at], &reply[at + word.len()..]);
+    let places = reply.match_indices(&word).filter(|(at, _)| {
+        let (before, after) = (&reply[..*at], &reply[at + word.len()..]);
         (open || !goes_on(before.chars().next_back(), word.chars().next()))
             && (end || !goes_on(word.chars().next_back(), after.chars().next()))
-    })
+    });
+    places.map(|(at, _)| at..at + word.len()).collect()
 }
 
 /// `{Monday/Friday}`: the first or the second of the two.
@@ -326,6 +349,9 @@ struct Count {
     pairs: usize,
     without: usize,
     with: usize,
+    /// Right without the example and wrong with it. Other pairs that the
+    /// example helped must not hide these.
+    harmed: usize,
 }
 
 impl Count {
@@ -335,6 +361,7 @@ impl Count {
             count.pairs += 1;
             count.without += usize::from(answer.right_without);
             count.with += usize::from(answer.right_with);
+            count.harmed += usize::from(answer.right_without && !answer.right_with);
         }
         count
     }
@@ -346,14 +373,13 @@ impl Count {
             Details => self.with == self.pairs,
             // Services don't always give the same reply. One that gets most of
             // them wrong anyway shows nothing.
-            Opposites | Address => self.with + 1 >= self.without && 2 * self.without >= self.pairs,
+            Opposites | Address => self.harmed <= 1 && 2 * self.without >= self.pairs,
         }
     }
 
     /// Whether one or two sentences decide, so that chance could have.
     fn is_close(&self, set: Set) -> bool {
-        let less = self.without.saturating_sub(self.with);
-        matches!(set, Opposites | Address) && (2..=3).contains(&less)
+        matches!(set, Opposites | Address) && (2..=3).contains(&self.harmed)
     }
 }
 
@@ -493,11 +519,14 @@ fn announcement(config: &Config, pairs: &[Arc<Pair>]) -> String {
     let price = if kind == "ollama" {
         "It runs on your own computer and costs nothing.".to_string()
     } else if model.starts_with("claude-haiku-5-5") {
-        format!("That costs about ${dollars:.2}.")
+        format!(
+            "That costs about ${dollars:.2}, or many times more if the model thinks before it \
+             replies."
+        )
     } else {
         format!(
-            "With claude-haiku-5-5 that would cost about ${dollars:.2}. Other models can cost \
-             many times more, above all those that think before they reply."
+            "With claude-haiku-5-5 that would cost about ${dollars:.2} if it doesn't think before \
+             it replies. Models that do, and other models, can cost many times more."
         )
     };
     let thousand = |tokens: f64| (tokens / 1000.0).ceil();
@@ -600,6 +629,9 @@ fn a_reply_is_judged_by_whole_words() {
         ("*iniz*", "Kimliğin yanında mı?", false),
         ("! 星期一", "商店星期一不营业。", false),
         ("in the", "Not within there", false),
+        ("doux|peu raide ! raide*", "Un sentier peu raide.", true),
+        ("doux|peu raide ! raide*", "Un sentier raide.", false),
+        ("doux|peu raide ! raide*", "Peu raide, puis raide.", false),
     ] {
         let judged = Judge::read(words).is_right(reply);
         assert_eq!(judged, right, "{words}: {reply}");
@@ -613,7 +645,10 @@ fn the_cost_comes_first() {
     config.provider.model = "claude-haiku-5-5".into();
     let text = announcement(&config, &pairs);
     assert!(text.contains("About 560 requests"), "{text}");
-    assert!(text.contains("costs about $0.02."), "{text}");
+    assert!(
+        text.contains("costs about $0.02, or many times more"),
+        "{text}"
+    );
     config.provider.kind = "openai".into();
     config.provider.model = "gpt-6-luna".into();
     assert!(announcement(&config, &pairs).contains("many times more"));
@@ -623,24 +658,28 @@ fn the_cost_comes_first() {
 
 #[test]
 fn close_results_are_asked_for_again() {
-    let count = |without, with| Count {
+    let count = |without, with, harmed| Count {
         pairs: 40,
         without,
         with,
+        harmed,
     };
-    for (set, without, with, good, close) in [
-        (Wording, 10, 18, true, false),
-        (Wording, 10, 17, false, false),
-        (Details, 38, 40, true, false),
-        (Details, 40, 39, false, false),
-        (Opposites, 38, 37, true, false),
-        (Opposites, 38, 36, false, true),
-        (Address, 38, 35, false, true),
-        (Address, 38, 34, false, false),
-        (Address, 30, 40, true, false),
-        (Address, 19, 19, false, false),
+    for (set, without, with, harmed, good, close) in [
+        (Wording, 10, 18, 0, true, false),
+        (Wording, 10, 17, 0, false, false),
+        (Details, 38, 40, 0, true, false),
+        (Details, 40, 39, 1, false, false),
+        (Opposites, 38, 37, 1, true, false),
+        (Opposites, 38, 36, 2, false, true),
+        (Address, 38, 35, 3, false, true),
+        (Address, 38, 34, 4, false, false),
+        (Address, 30, 40, 0, true, false),
+        (Address, 19, 19, 0, false, false),
+        // As many were helped as harmed.
+        (Opposites, 34, 34, 2, false, true),
+        (Address, 26, 30, 4, false, false),
     ] {
-        let count = count(without, with);
+        let count = count(without, with, harmed);
         assert_eq!((count.is_good(set), count.is_close(set)), (good, close));
     }
 }
@@ -648,6 +687,9 @@ fn close_results_are_asked_for_again() {
 /// Knows the sentences, and does as told with an example.
 struct Pretends {
     pairs: Vec<Arc<Pair>>,
+    /// What to reply without one; `None` for what it does by itself: a good
+    /// translation, but in its own wording.
+    without: fn(&Pair) -> Option<String>,
     /// What to reply if there is one; `None` for a good translation.
     with: fn(&Pair) -> Option<String>,
 }
@@ -703,8 +745,11 @@ impl LlmProvider for Pretends {
         };
         let pair = self.pairs.iter().find(asked).unwrap();
         let reply = match request.earlier {
-            [] if pair.set == Wording => translation_with("Bla bla", pair),
-            [] => good_translation(pair),
+            [] => match (self.without)(pair) {
+                Some(reply) => reply,
+                None if pair.set == Wording => translation_with("Bla bla", pair),
+                None => good_translation(pair),
+            },
             _ => match (self.with)(pair) {
                 Some(reply) => reply,
                 None if pair.set == Wording => translation_with(&pair.judge.needed[0], pair),
@@ -716,9 +761,17 @@ impl LlmProvider for Pretends {
 }
 
 async fn measured(with: fn(&Pair) -> Option<String>) -> String {
+    measured_against(|_| None, with).await
+}
+
+async fn measured_against(
+    without: fn(&Pair) -> Option<String>,
+    with: fn(&Pair) -> Option<String>,
+) -> String {
     let pairs: Vec<Arc<Pair>> = pairs().into_iter().map(Arc::new).collect();
     let provider = Pretends {
         pairs: pairs.clone(),
+        without,
         with,
     };
     let service = Arc::new(Service::new(Arc::new(provider)));
@@ -743,6 +796,29 @@ async fn a_service_that_repeats_the_example_fails_without_harm() {
     assert!(report.contains("Examples helped in 0 of 60 sentences."));
     assert!(report.contains("in 220 of 220 others, and 0 of these mistakes would"));
     assert!(report.contains("280 of 280   NOT GOOD"));
+    assert!(report.contains("RESULT: not good enough."));
+}
+
+/// Where an example helps, it doesn't make up for a sentence that is wrong
+/// because of one.
+#[tokio::test]
+async fn what_was_helped_does_not_hide_what_was_harmed() {
+    /// A third of the opposites each.
+    fn is_part(pair: &Pair, part: usize) -> bool {
+        pair.set == Opposites && !pair.judge.needed.is_empty() && pair.text.len() % 3 == part
+    }
+    fn wrong(pair: &Pair) -> String {
+        translation_with("Bla bla", pair)
+    }
+    let report = measured_against(
+        |pair| is_part(pair, 0).then(|| wrong(pair)),
+        |pair| is_part(pair, 1).then(|| wrong(pair)),
+    );
+    let report = report.await;
+    println!("{report}");
+    let line = |words: &str| report.lines().find(|line| line.contains(words)).unwrap();
+    assert!(line("says the opposite").ends_with("NOT GOOD"));
+    assert!(line("says du and the text Sie").ends_with("   good"));
     assert!(report.contains("RESULT: not good enough."));
 }
 

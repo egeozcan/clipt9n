@@ -53,6 +53,15 @@ fn are_opposite(language: &str, table: &Language, a: &Words, b: &Words) -> bool 
         || has_other_side(table.pairs, a, b)
         || has_other_persons(table, a, b)
         || are_exchanged(a, b)
+        || is_only_switched(a, b)
+}
+
+/// "The heating stays on during the holidays", or off. "On" mostly means
+/// something else, so this counts only if nothing else is different. No other
+/// language of the tables has the two words.
+fn is_only_switched(a: &Words, b: &Words) -> bool {
+    let on = |words: &Words| words.replace("_off_", "_on_");
+    a.text != b.text && on(a) == on(b)
 }
 
 /// The words of a text as the tables have them, with a `.` as a word for
