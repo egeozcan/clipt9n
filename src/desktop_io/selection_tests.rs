@@ -1237,6 +1237,18 @@ fn a_selection_with_more_than_text_is_never_replaced() {
 }
 
 #[test]
+fn a_clipboard_that_was_never_used_is_as_good_as_any() {
+    let desk = desk();
+    desk.revision.set(0);
+    let snapshot = desk.capture(CapturePurpose::Replace).unwrap();
+    assert_eq!(snapshot.selected_text, SOURCE);
+    assert_eq!(*desk.clipboard.borrow(), "mine", "put back");
+
+    desk.revision.set(0);
+    assert_eq!(desk.check(&snapshot.target), SelectionCheck::Same);
+}
+
+#[test]
 fn a_rich_clipboard_is_put_back_through_the_platform() {
     let desk = desk();
     desk.plain.set(false);

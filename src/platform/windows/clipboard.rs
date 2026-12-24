@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use windows_sys::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL};
+use windows_sys::Win32::Foundation::{GetLastError, GlobalFree, SetLastError, HANDLE, HGLOBAL};
 use windows_sys::Win32::System::DataExchange::{
     CloseClipboard, CountClipboardFormats, EmptyClipboard, EnumClipboardFormats, GetClipboardData,
     GetClipboardFormatNameW, GetClipboardOwner, GetClipboardSequenceNumber, OpenClipboard,
@@ -15,6 +15,18 @@ use windows_sys::Win32::System::Memory::{
 use super::wide_null_terminated;
 use crate::platform::formats::{windows_format, WindowsFormat, MAX_BYTES};
 use crate::platform::RichClipboard;
+
+/// Goes up with every change of the clipboard. 0: nothing has been copied yet
+/// since the user signed in. It is also 0 if this process has no access to
+/// the clipboard, but then with an error: `None`.
+pub(super) fn sequence_number() -> Option<u32> {
+    // SAFETY: no arguments, no preconditions; reads a counter.
+    unsafe {
+        SetLastError(0);
+        let number = GetClipboardSequenceNumber();
+        (number != 0 || GetLastError() == 0).then_some(number)
+    }
+}
 
 /// The clipboard, open. No other program can use it meanwhile.
 pub(super) struct Open(());
@@ -121,11 +133,10 @@ pub(super) fn snapshot() -> Option<(RichClipboard, i64)> {
         if GetClipboardOwner() != owner {
             return None;
         }
-        (saved, GetClipboardSequenceNumber())
+        (saved, sequence_number()?)
     };
-    // SAFETY: as above. The clipboard is closed again.
-    let unchanged = revision != 0 && unsafe { GetClipboardSequenceNumber() } == revision;
-    unchanged.then_some((saved, i64::from(revision)))
+    // The clipboard is closed again.
+    (sequence_number() == Some(revision)).then_some((saved, i64::from(revision)))
 }
 
 fn save_all(open: &Open) -> Option<RichClipboard> {
