@@ -68,7 +68,46 @@ pub(super) const BREAKS: &[&str] = &[
     "습니다|입니다|합니다|됩니다|주세요|하세요|니다|세요",
 ];
 
-/// Signs that belong to a term inside it, but not at its ends.
+/// Small words that aren't a part of the term beside them: articles, "is",
+/// "and". A preposition can be one: "in stock".
+pub(super) const OUTSIDE: &[&str] = &[
+    "the|a|an|is|are|be|was|were|been|and|or|has|had|s",
+    "der|die|das|dem|den|des|ein|eine|einen|einem|einer|eines|ist|sind|war|waren|hat|hatte|hatten|und|oder",
+    "le|la|les|l|un|une|du|de|d|et|ou|est|sont|ete|que|qui|il|elle|ve|bir|da|ki",
+    "el|los|las|una|uno|del|y|es|gli|i|lo|e|ed|sono|che|os|as|o|um|uma|het|een|zijn|и|jest|sa",
+];
+
+/// Words of which two forms have too little in common to see it.
+pub(super) const IRREGULAR: &[&str] = &[
+    "person|people",
+    "man|men",
+    "woman|women",
+    "child|children",
+    "foot|feet",
+    "tooth|teeth",
+    "life|lives",
+    "wife|wives",
+    "knife|knives",
+];
+
+/// Signs that are mostly words of their own beside a term, but can also be
+/// a part of it.
 pub(super) const ENDS: &str =
     "请請在和与與把被对對不这這那个個要会會已将將为為从從到于於并並或也都就还還又\
                                은는이가을를의에도로과와";
+
+/// Further ones, at the beginning or the end of a Chinese term.
+pub(super) const CHINESE_ENDS: &str = "给給向让讓是有跟由及";
+
+/// Chinese words that begin with such a sign. "不" and "会" aren't here:
+/// before a term they always belong to it.
+pub(super) const CHINESE_WORDS: &[&str] = &[
+    "被保|被告|对账|對帳|對賬|对照|對照|个人|個人|到期|到岸|从业|從業|就业|就業|并购|併購|还款|還款",
+    "在线|在線|和解|与会|與會|请求|請求|请假|請假|要求|将来|將來|有限|有效|向导|嚮導|给付|給付",
+];
+
+/// Hiragana that may end the word before a Japanese term, or begin the one
+/// after it: particles and endings of adjectives and verbs. With another one
+/// beside it a term is a part of a word, as "物客" of "買い物客".
+pub(super) const BEFORE_JAPANESE: &str = "のをはがにでともへやかなたるらう";
+pub(super) const AFTER_JAPANESE: &str = "のをはがにでともへやかなだよね";

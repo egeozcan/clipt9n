@@ -483,12 +483,23 @@ the glossary has changed, before the user needs it; a result that is out of date
 2. **Exactly one source term** (≥ 4 letters, 2 characters for CJK) in all three, and in no stored entry without the new
    wording. Several words are one term if they always stand together. A shared short word or character ("new", 新) counts as
    a second one: the correction may belong to it.
-3. The translations share no other word either.
+3. The translations share no other word either. Small words that belong to a term count, too: with the same one beside the term
+   or its translation everywhere ("in stock"), it may be a part of something longer. Articles, forms of "to be", "and" and the
+   like don't.
 4. The term is not on the **stop list**: greetings, thanks, please, modals, pronouns, "soon" and the like in 13
    languages. Articles and prepositions are passed over.
-5. Neighbouring words with a common stem join the target; the shortest form wins.
-6. Not in the glossary, not dismissed: endings and capitals make no difference. Only pairs of two-letter languages, as the
-   glossary has no others (not `en-GB`).
+5. Neighbouring words with a common stem join the target. The shortest form of the term wins, with the translation from a text
+   that has this form ("Verträge → agreements"). A capital that only the beginning of a sentence gives goes, but not in German.
+6. **Nothing is cut out of a word**, nor out of a run of Chinese, Japanese or Korean signs: what the texts share must be a word
+   there by its neighbours, or there is no suggestion (被保险人, not 保险人). None for Thai, Lao, Khmer and Burmese, which don't
+   mark where a word ends.
+7. Source and translation both deny something or neither does ("abgelehnt" is not "approved").
+8. Not in the glossary, not dismissed: endings and capitals make no difference. Nor if the glossary translates a part of the
+   term in another way: with `Vertrag → contract`, no `neuer Vertrag → new agreement`. Only pairs of two-letter languages, as
+   the glossary has no others (not `en-GB`), and in languages without spaces only what the glossary would find.
+
+The order in which the texts were stored makes no difference. In doubt there is no suggestion: a missed one costs nothing, a
+wrong one spoils the translations after it.
 
 `cart → Warenkorb`, `客户 → client` and `資料 → documents` stay; `could → Kannst du`, `thank → Danke` and `dear → Liebe` don't.
 Long German words are no key: "Mietvertrag" says nothing about "Vertrag".
@@ -498,7 +509,15 @@ Long German words are no key: "Mietvertrag" says nothing about "Vertrag".
 | 20 real terms, 15 language pairs | 17 |
 | 26 that are no terms (style, tone, names, adjectives) | 6: one wrong (`iyi olur → great`, fixed), five true to the corrections but of no use (`Mr Baker → Kollege Baker`) |
 
-`tests/corpora/memory/suggest.toml` holds these and the earlier sets. With 2,000 entries it takes 0.1 s, with
+Aimed cases found wrong terms after that, so rules 3 and 5 to 8 are stricter now:
+
+| Sets | Suggested before | Suggested now |
+|---|---|---|
+| 80 everyday corrections | 48 | 48, two of them whole words now |
+| 83 aimed at the rules | 53, about 30 of them wrong or cut | 30, none wrong; some are inflected, as in the texts |
+| 25 written after this change | – | 12, all true to the corrections; 4 terms missed |
+
+`tests/corpora/memory/suggest.toml` and `suggest_more.toml` hold all but the last sets. With 2,000 entries it takes 0.1 s, with
 long ones 0.4 s, and `lessons` up to 0.2 s for a long text: neither runs on the UI thread.
 
 ### 5.7 Does it help? Measured before anything is sent
