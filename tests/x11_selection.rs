@@ -889,7 +889,19 @@ fn a_shortcut_on_the_copy_keys_is_known_as_our_own() {
         key(&keyboard, event, code);
     }
     assert_eq!(next(), (copy.id(), false));
-    manager.unregister(copy).unwrap();
+
+    // The next test needs these keys, and the library gives them back some
+    // time after it was told to.
+    drop(manager);
+    let root = keyboard.setup().roots[0].root;
+    let (now, all, control) = (GrabMode::ASYNC, false, ModMask::CONTROL);
+    until("the shortcut is given up", || {
+        let grab = keyboard.grab_key(all, root, control, KEY_C, now, now);
+        grab.unwrap().check().is_ok()
+    });
+    let free = keyboard.ungrab_key(KEY_C, root, control);
+    free.unwrap().check().unwrap();
+    assert!(capture(&mut system(), CapturePurpose::Replace).is_ok());
 }
 
 #[test]
