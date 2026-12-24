@@ -122,6 +122,7 @@ pub struct MemoryModel {
     scroll_to_selected: bool,
     focus_selected_row: bool,
     last_delete_at: Option<f64>,
+    bar: BarState,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -159,9 +160,11 @@ impl MemoryModel {
         }
     }
 
+    /// Go to an entry, also with the focus.
     pub fn select(&mut self, id: i64) {
         self.selected = Some(id);
         self.scroll_to_selected = true;
+        self.focus_selected_row = true;
         self.keep_selection_in_view();
     }
 
@@ -354,11 +357,16 @@ pub fn draw(ui: &mut egui::Ui, model: &mut MemoryModel) -> Option<MemoryOutcome>
     let delete_hint = [("Backspace", "delete")];
     let hints: &[widgets::Hint<'_>] = if in_list { &delete_hint } else { &[] };
     let mut clicked = None;
+    if model.deleted == 0 && model.bar.undo_has_focus {
+        // Undo is gone, and the focus was on it.
+        model.focus_selected_row = true;
+    }
     let bar = Bar {
         can_delete: model.selected().is_some(),
         can_delete_all: model.status.stored() > 0,
         deleted: model.deleted,
     };
+    let mut bar_state = std::mem::take(&mut model.bar);
     widgets::transient_window(ui, |ui| {
         widgets::with_footer(
             ui,
@@ -381,11 +389,13 @@ pub fn draw(ui: &mut egui::Ui, model: &mut MemoryModel) -> Option<MemoryOutcome>
                                     ui.min_rect().top() + viewport.height() - space::L - space::M;
                                 body(ui, model, bottom, &mut outcome, &mut focus);
                             });
+                        widgets::reveal_keyboard_focus(ui);
                     });
             },
-            |ui| clicked = bar.show(ui),
+            |ui| clicked = bar.show(ui, &mut bar_state),
         );
     });
+    model.bar = bar_state;
     match clicked {
         Some(Click::Delete { multi }) => outcome = delete_gesture(ctx, model, multi).or(outcome),
         Some(Click::DeleteAll) => model.question = Some(Question::DeleteAll),
@@ -631,7 +641,7 @@ fn detail(ui: &mut egui::Ui, id: i64, entry: &Entry, height: f32) {
     let what = match (entry.kind, entry.corrected) {
         (EntryKind::Sentence, _) => "Corrected sentence",
         (EntryKind::Whole, true) => "Corrected",
-        (EntryKind::Whole, false) => "Confirmed",
+        (EntryKind::Whole, false) => "Confirmed, copied without changes",
     };
     let into = match &entry.lang {
         Some(lang) => format!("{} → {}", lang.to_uppercase(), entry.label),
@@ -652,12 +662,29 @@ fn detail(ui: &mut egui::Ui, id: i64, entry: &Entry, height: f32) {
         .corner_radius(RADIUS_CARD)
         .inner_margin(egui::Margin::symmetric(space::L as i8, space::M as i8))
         .show(ui, |ui| {
+            // A stop for Tab, where the arrow keys and their neighbours move
+            // the text.
+            let rect =
+                egui::Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), inner));
+            let stop = egui::Id::unique("clipt9n.memory.detail.keys");
+            let keys = ui.interact(rect, stop, Sense::focusable_noninteractive());
+            keys.widget_info(|| WidgetInfo::labeled(Role::ScrollView, true, "Result and source"));
+            let by = if keys.has_focus() {
+                widgets::scrolled_by_keys(ui.ctx(), stop, inner)
+            } else {
+                0.0
+            };
+            widgets::focus_ring(ui, &keys);
             egui::ScrollArea::vertical()
                 .id_salt(("clipt9n.memory.detail", id))
+                .animated(false)
                 .max_height(inner)
                 .min_scrolled_height(inner)
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
+                    if by != 0.0 {
+                        ui.scroll_with_delta(vec2(0.0, by));
+                    }
                     ui.spacing_mut().item_spacing.y = space::XS;
                     ui.add(egui::Label::new(text::caption(about).color(p.ink_3)).wrap());
                     for (title, words, ink) in [
@@ -688,9 +715,34 @@ enum Click {
     Close,
 }
 
+/// What the footer keeps from one pass to the next.
+#[derive(Debug, Default, Clone)]
+struct BarState {
+    undo_has_focus: bool,
+    delete_has_focus: bool,
+    /// Undo was there in the last pass.
+    had_undo: bool,
+    /// Until then, "Delete all…" ignores the click that was meant for Undo.
+    quiet_until: f64,
+}
+
+/// How long after Undo is gone.
+const QUIET: f64 = 1.5;
+
+/// The same control in every pass, whatever comes and goes beside it: the
+/// focus stays on it.
+fn fixed<R>(ui: &mut egui::Ui, name: &str, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let id = egui::Id::unique(("clipt9n.memory.footer", name));
+    let place = egui::UiBuilder::new().scope_id(id);
+    ui.scope_builder(place, add).inner
+}
+
 impl Bar {
-    fn show(&self, ui: &mut egui::Ui) -> Option<Click> {
+    fn show(&self, ui: &mut egui::Ui, state: &mut BarState) -> Option<Click> {
         let mut click = None;
+        let now = ui.input(|i| i.time);
+        let had_undo = std::mem::replace(&mut state.had_undo, self.deleted > 0);
+        state.undo_has_focus = false;
         if self.deleted > 0 {
             let said = match self.deleted {
                 1 => "Deleted ·".to_owned(),
@@ -702,25 +754,51 @@ impl Bar {
             ui.ctx().accesskit_node_builder(said.id, |node| {
                 node.set_live(egui::accesskit::Live::Polite);
             });
-            if widgets::button(ui, Kind::Ghost, "Undo", None).clicked() {
+            let undo = fixed(ui, "undo", |ui| {
+                widgets::button(ui, Kind::Ghost, "Undo", None)
+            });
+            if std::mem::take(&mut state.delete_has_focus) && !self.can_delete {
+                // Nothing is left for Delete.
+                undo.request_focus();
+            }
+            state.undo_has_focus = undo.has_focus();
+            if undo.clicked() {
                 click = Some(Click::Undo);
             }
         } else {
-            let all = ui.add_enabled_ui(self.can_delete_all, |ui| {
-                widgets::button(ui, Kind::DangerGhost, "Delete all…", None)
+            if had_undo {
+                state.quiet_until = now + QUIET;
+            }
+            let wait = state.quiet_until - now;
+            if wait > 0.0 {
+                let wait = std::time::Duration::from_secs_f64(wait);
+                ui.ctx().request_repaint_after(wait);
+            }
+            let can_delete_all = self.can_delete_all && wait <= 0.0;
+            let all = fixed(ui, "delete all", |ui| {
+                let button =
+                    |ui: &mut egui::Ui| widgets::button(ui, Kind::DangerGhost, "Delete all…", None);
+                ui.add_enabled_ui(can_delete_all, button).inner
             });
-            if all.inner.clicked() {
+            if all.clicked() {
                 click = Some(Click::DeleteAll);
             }
         }
-        let delete = ui.add_enabled_ui(self.can_delete, |ui| {
-            widgets::button(ui, Kind::DangerGhost, "Delete", Some(Icon::Trash))
+        let delete = fixed(ui, "delete", |ui| {
+            let button = |ui: &mut egui::Ui| {
+                widgets::button(ui, Kind::DangerGhost, "Delete", Some(Icon::Trash))
+            };
+            ui.add_enabled_ui(self.can_delete, button).inner
         });
-        if delete.inner.clicked() {
-            let multi = delete.inner.double_clicked() || delete.inner.triple_clicked();
+        state.delete_has_focus = delete.has_focus();
+        if delete.clicked() {
+            let multi = delete.double_clicked() || delete.triple_clicked();
             click = Some(Click::Delete { multi });
         }
-        if widgets::button(ui, Kind::Secondary, "Close", None).clicked() {
+        let close = fixed(ui, "close", |ui| {
+            widgets::button(ui, Kind::Secondary, "Close", None)
+        });
+        if close.clicked() {
             click = Some(Click::Close);
         }
         click

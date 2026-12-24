@@ -105,9 +105,12 @@ pub enum HistoryFocus {
 
 /// A keyboard command the router took out of the input before widgets
 /// ran (plan §4.6 / keyboard precedence).
+/// Rows that Page Up and Page Down move: about what is in view.
+const PAGE: i32 = 6;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HistoryCommand {
-    /// ↑ (−1) / ↓ (+1).
+    /// ↑ (−1) / ↓ (+1), [`PAGE`] rows, or all the way.
     Move(i32),
     /// ↵
     CopyResult,
@@ -152,6 +155,8 @@ pub enum HistoryOutcome {
 /// - A modal owns everything; IME preedit owns everything.
 /// - ↑/↓ (no Shift — Shift+arrows select text) select, from search, the
 ///   list or nothing.
+/// - Page Up/Down, Home and End do the same from the list or nothing; in
+///   search they belong to the text.
 /// - ↵ / ⇧↵ copy from search, the list or nothing; a focused button keeps
 ///   Enter/Space for itself.
 /// - Space on a focused row is swallowed (the row is already selected).
@@ -190,6 +195,16 @@ pub fn route_keys(
                 } else {
                     HistoryCommand::Move(1)
                 })
+            }
+            Key::PageUp | Key::PageDown | Key::Home | Key::End
+                if free && focus != HistoryFocus::Search && !modifiers.any() =>
+            {
+                Some(HistoryCommand::Move(match key {
+                    Key::PageUp => -PAGE,
+                    Key::PageDown => PAGE,
+                    Key::Home => i32::MIN,
+                    _ => i32::MAX,
+                }))
             }
             Key::Enter if free && !modifiers.command && !modifiers.alt => {
                 Some(if modifiers.shift {
@@ -771,9 +786,13 @@ pub(super) fn list_row(
     resp
 }
 
-/// First line of `s`, whitespace-collapsed, capped for layout.
+/// First line of `s`, whitespace-collapsed, capped for layout. Reads no more
+/// than that: with a screen reader every row is asked for in every pass.
 pub(super) fn one_line(s: &str) -> String {
-    truncate_for_row(&s.split_whitespace().collect::<Vec<_>>().join(" "), 200)
+    const MOST: usize = 200;
+    let words = s.split_whitespace();
+    let line = words.flat_map(|word| std::iter::once(' ').chain(word.chars()));
+    truncate_for_row(&line.skip(1).take(MOST + 1).collect::<String>(), MOST)
 }
 
 /// Detail card: metadata line, **Result** first, then **Source** with a
@@ -1219,6 +1238,16 @@ fn truncate_for_row(s: &str, max_chars: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_row_is_the_beginning_of_the_text() {
+        assert_eq!(one_line("  One\n\ttwo \r\n three  "), "One two three");
+        assert_eq!(one_line(" \n "), "");
+        assert_eq!(one_line(&"é".repeat(200)), "é".repeat(200));
+        assert_eq!(one_line(&"é".repeat(201)), "é".repeat(200) + "…");
+        let line = one_line(&"ab ".repeat(1000));
+        assert_eq!(line, "ab ".repeat(66) + "ab…");
+    }
     use zeroize::Zeroizing;
 
     fn entry(

@@ -305,6 +305,23 @@ fn a_deleted_text_can_be_brought_back_for_a_few_seconds() {
 }
 
 #[test]
+fn the_focus_survives_deleting_and_undo() {
+    let texts = ["Eins", "Zwei", "Drei"].map(|text| corrected(text, "x"));
+    let mut rig = Rig::with(texts.into());
+    rig.open_window();
+    let focused = |rig: &mut Rig| frame_focus(&mut rig.app, &rig.ctx.clone(), vec![]);
+    rig.push("Delete");
+    rig.frame(vec![]);
+    assert_eq!(rig.sources(), ["Zwei", "Eins"]);
+    assert_eq!(focused(&mut rig).as_deref(), Some("Delete"));
+    rig.push("Undo");
+    rig.frame(vec![]);
+    assert_eq!(rig.memory().len(), 3);
+    let row = focused(&mut rig);
+    assert_eq!(row.as_deref(), Some("Corrected, Drei, just now"));
+}
+
+#[test]
 fn undo_ends_with_the_window() {
     let mut rig = Rig::with(contract());
     rig.open_window();

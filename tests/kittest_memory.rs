@@ -437,6 +437,136 @@ fn undo_is_offered_and_announced() {
     assert_eq!(rig.took(), [MemoryOutcome::Undo, MemoryOutcome::Undo]);
 }
 
+/// The name of what has the focus.
+fn focused(rig: &Rig) -> Option<String> {
+    let node = rig.window.query_by(|node| node.is_focused());
+    node.and_then(|node| node.accesskit_node().label())
+}
+
+impl Rig {
+    fn tab_to(&mut self, label: &str) {
+        for _ in 0..12 {
+            if focused(self).as_deref() == Some(label) {
+                return;
+            }
+            self.press(Key::Tab, Modifiers::NONE);
+        }
+        panic!("Tab doesn't reach {label}, but {:?}", focused(self));
+    }
+
+    fn set(&mut self, change: impl FnOnce(&mut MemoryModel)) {
+        change(&mut self.model.lock().unwrap());
+        self.window.run();
+    }
+}
+
+/// Undo comes and goes beside the other buttons.
+#[test]
+fn the_focus_stays_where_it_was_when_undo_comes_and_goes() {
+    let mut rig = Rig::new(stored(3));
+    for label in ["Delete", "Close"] {
+        rig.tab_to(label);
+        for deleted in [1, 2, 0] {
+            rig.set(|model| model.deleted = deleted);
+            assert_eq!(focused(&rig).as_deref(), Some(label), "{deleted}");
+        }
+    }
+    // Undo itself is gone: on with the list, not from the top.
+    rig.set(|model| model.deleted = 1);
+    rig.tab_to("Undo");
+    rig.set(|model| model.deleted = 0);
+    let row = focused(&rig).unwrap();
+    assert!(row.starts_with("Corrected, Text 3"), "{row}");
+    // Delete took the last one.
+    rig.tab_to("Delete");
+    rig.set(|model| {
+        model.set_entries(Vec::new());
+        model.status = Status::On { stored: 0 };
+        model.deleted = 1;
+    });
+    assert_eq!(focused(&rig).as_deref(), Some("Undo"));
+}
+
+/// Whoever aims at Undo a moment too late, or clicks it twice, doesn't mean
+/// what stands there then.
+#[test]
+fn delete_all_takes_no_click_that_was_meant_for_undo() {
+    let mut rig = Rig::new(stored(3));
+    assert!(enabled(&rig, "Delete all…"));
+    rig.set(|model| model.deleted = 1);
+    rig.set(|model| model.deleted = 0);
+    assert!(!enabled(&rig, "Delete all…"));
+    rig.click("Delete all…");
+    assert!(!rig.model.lock().unwrap().has_modal());
+    rig.window.run_steps(90);
+    assert!(enabled(&rig, "Delete all…"));
+    rig.click("Delete all…");
+    assert!(rig.model.lock().unwrap().has_modal());
+}
+
+#[test]
+fn a_long_result_is_read_with_the_keyboard() {
+    let long: String = (1..=60).map(|n| format!("Line {n}\n")).collect();
+    for size in [Vec2::new(720.0, 640.0), Vec2::new(480.0, 300.0)] {
+        let mut model = in_state(Status::On { stored: 2 });
+        model.set_entries(vec![
+            (2, whole("The end", &long, false)),
+            (1, whole("x", "y", true)),
+        ]);
+        let mut rig = Rig::sized(model, size);
+        rig.tab_to("Result and source");
+        let window = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+        let text = rig.window.get_by_label("Result and source").rect();
+        assert!(window.contains_rect(text), "{size:?} {text:?}");
+        let source = |rig: &Rig| {
+            rig.window
+                .get_by(|node| {
+                    node.role() == Role::Label && node.value().as_deref() == Some("The end")
+                })
+                .rect()
+        };
+        assert!(!text.intersects(source(&rig)), "{size:?}");
+        rig.press(Key::End, Modifiers::NONE);
+        assert!(text.contains_rect(source(&rig)), "{size:?}");
+        rig.press(Key::PageUp, Modifiers::NONE);
+        assert!(!text.contains_rect(source(&rig)), "{size:?}");
+        rig.press(Key::ArrowDown, Modifiers::NONE);
+        assert_eq!(rig.selected(), 2, "the arrows move the text here");
+        assert_eq!(focused(&rig).as_deref(), Some("Result and source"));
+    }
+}
+
+#[test]
+fn the_list_has_the_keys_for_long_ways() {
+    let mut rig = Rig::new(stored(30));
+    let steps = [
+        (Key::PageDown, 24),
+        (Key::End, 1),
+        (Key::PageUp, 7),
+        (Key::Home, 30),
+        (Key::PageUp, 30),
+    ];
+    for (key, selected) in steps {
+        rig.press(key, Modifiers::NONE);
+        assert_eq!(rig.selected(), selected, "{key:?}");
+    }
+    // In the search they belong to the text.
+    rig.press(Key::F, Modifiers::COMMAND);
+    rig.press(Key::End, Modifiers::NONE);
+    assert_eq!(rig.selected(), 30);
+}
+
+#[test]
+fn the_window_says_what_confirmed_means() {
+    let mut model = in_state(Status::On { stored: 1 });
+    model.set_entries(vec![(1, whole("Alt", "Old", false))]);
+    let rig = Rig::new(model);
+    let about = rig
+        .window
+        .query_by_label_contains("Confirmed, copied without changes · DE");
+    assert!(about.is_some());
+}
+
 /// Also in the smallest window at 125 %.
 #[test]
 fn everything_can_be_reached_in_a_small_window() {

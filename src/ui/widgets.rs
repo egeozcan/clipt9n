@@ -329,6 +329,31 @@ pub fn focus_and_reveal(ui: &Ui, resp: &Response) {
     ui.scroll_to_rect(resp.rect.expand(FOCUS_RING_OUTSET), None);
 }
 
+/// How far the keys of this pass move a text of `height` that has the focus as
+/// `id`. It keeps the arrow keys, which would move the focus otherwise.
+pub fn scrolled_by_keys(ctx: &Context, id: Id, height: f32) -> f32 {
+    let keep_arrows = egui::EventFilter {
+        vertical_arrows: true,
+        ..Default::default()
+    };
+    ctx.memory_mut(|memory| memory.set_focus_lock_filter(id, keep_arrows));
+    // A page keeps a row of the one before.
+    let row = 18.0;
+    let page = (height - row).max(row);
+    ctx.input(|input| {
+        let steps = [
+            (egui::Key::ArrowDown, -row),
+            (egui::Key::ArrowUp, row),
+            (egui::Key::PageDown, -page),
+            (egui::Key::PageUp, page),
+            (egui::Key::End, -1e6),
+            (egui::Key::Home, 1e6),
+        ];
+        let pressed = steps.iter().filter(|(key, _)| input.key_pressed(*key));
+        pressed.map(|(_, step)| step).sum()
+    })
+}
+
 /// Keyboard focus (Tab, Shift+Tab, arrows, assistive tech) that lands on a
 /// widget inside this scroll area's content scrolls it — focus ring
 /// included — into the area's visible viewport. Call it last inside every

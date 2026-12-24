@@ -202,9 +202,9 @@ translations are still stored.` · `Delete all…`.
 |---|---|
 | Other services | only when needed: `Made with another service or API key. Not sent to api.openai.com unless you tick it:` `☐ api.anthropic.com (30)` `☐ api.openai.com, earlier API key (8)` |
 | Glossary suggestions | `Vorgang → case, German to English, 3 corrections` · `Add to glossary…` · `Dismiss` |
-| List and detail | search, newest first, a text before its sentences, `Corrected` / `Confirmed` / `Sentence`; result, source, `stored 2 d ago · used 1 h ago`, with B7 also `Sent 3 times, last 5 h ago to api.anthropic.com`. Relative times as in History: the app has no calendar of the user |
-| Footer | `Delete all…` · `Delete` · `Close`. For 6 seconds `Deleted · Undo` stands in the place of `Delete all…` |
-| Keys | as in History. The list is one stop for Tab, whatever its length; the arrow keys move in it |
+| List and detail | search, newest first, a text before its sentences, `Corrected` / `Confirmed` (`Confirmed, copied without changes` in the detail) / `Sentence`; result, source, `stored 2 d ago · used 1 h ago`, with B7 also `Sent 3 times, last 5 h ago to api.anthropic.com`. Relative times as in History: the app has no calendar of the user |
+| Footer | `Delete all…` · `Delete` · `Close`. For 6 seconds `Deleted · Undo` stands in the place of `Delete all…`, which then ignores clicks for another 1.5 seconds: they were meant for Undo |
+| Keys | as in History, and Page Up/Down, Home and End in the list (in History too). The list is one stop for Tab, whatever its length; the arrow keys move in it. The text below is one more stop, where these keys move the text. The focus stays on its button when Undo comes or goes, and goes to the list when Undo is used or gone |
 
 | State | Text |
 |---|---|
