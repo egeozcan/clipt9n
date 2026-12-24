@@ -330,6 +330,17 @@ impl super::ClipApp {
             Command::Picker(key) => Some(key),
             Command::History(_) => None,
         });
+        // With letters missing, the first match may not be what was meant.
+        self.picker_search.enter_selects = self.key_arming.late_focus.letters_may_be_missing();
+        let key = match key {
+            Some(PickerKey::RunFirst { .. }) if self.picker_search.enter_selects => {
+                self.key_arming.late_focus.settled();
+                // This Enter, still held, doesn't run the row either.
+                let _ = self.execute(ctx);
+                Some(PickerKey::IntoList)
+            }
+            key => key,
+        };
         self.picker_search.into_list = key == Some(PickerKey::IntoList);
         let searched = !self.picker_search.query.is_empty();
         let click = prompt::draw_searching(
@@ -346,6 +357,7 @@ impl super::ClipApp {
         // again. Not while an input method composes, it needs the field.
         let composes = ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Ime(_))));
         if searched && self.picker_search.query.is_empty() && !composes {
+            self.key_arming.late_focus.settled();
             focused_slot = None;
             self.picker_focus = None;
             self.initial_focus_pending = true;
@@ -393,6 +405,7 @@ impl super::ClipApp {
             Some(prompt::PromptOutcome::ClearSearch) => {
                 self.app_state = AppState::Showing;
                 self.picker_search = prompt::Search::default();
+                self.key_arming.late_focus.settled();
                 // Back to the row it opened on.
                 self.picker_focus = None;
                 self.initial_focus_pending = true;

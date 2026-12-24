@@ -15,7 +15,7 @@ use super::held::HeldKind;
 use super::AppState;
 use crate::actions::Actions;
 use crate::desktop_io::{PasteDisposition, SelectionCheck};
-use crate::hotkeys::HotkeyRegistrar;
+use crate::hotkeys::{HotkeyEvent, HotkeyRegistrar};
 use crate::platform::SelectionRead;
 use crate::platform::{Gestures, NativeSelection, NativeWrite, NoWrite, SelectionAutomation};
 use crate::state::State;
@@ -706,7 +706,7 @@ fn private(output: &str) -> String {
 /// and V, and where their events go.
 struct Pressed {
     f: Fixture,
-    system: crossbeam_channel::Sender<GlobalHotKeyEvent>,
+    system: crossbeam_channel::Sender<HotkeyEvent>,
     k: u32,
     c: u32,
     v: u32,
@@ -734,7 +734,8 @@ impl Pressed {
 
     fn press(&mut self, id: u32) {
         let state = HotKeyState::Pressed;
-        self.system.send(GlobalHotKeyEvent { id, state }).unwrap();
+        let event = GlobalHotKeyEvent { id, state };
+        self.system.send(HotkeyEvent::now(event)).unwrap();
         self.f.app.drain_channels(&ctx());
     }
 

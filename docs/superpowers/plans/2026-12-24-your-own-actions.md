@@ -54,6 +54,13 @@ This plan builds on [checked-translations](2026-12-24-checked-translations.md) a
 Erasing the text does the same as Esc. The footer names what Enter does at the moment: `sends focused` on a row, `runs
 the first` in the field.
 
+One case needs a second Enter. The new window gets the keyboard only after it is drawn: 50 to 120 ms after the shortcut
+was let go, but 170 to 280 ms at the first opening. What is typed in between is lost: of `re` the search gets `e`, and its first
+match may be another action with another provider. So if the focus came more than 150 ms after the shortcut (counted
+from its release if that came first; if it came after the focus, nothing is lost) and the first letter within 250 ms of
+the focus, Enter only selects the first match, the footer says `selects the first`, and the next Enter runs it
+(`late_focus.rs`). Otherwise one Enter, as in the table.
+
 Nothing runs without Enter, a digit or a click, not even a single remaining match. Matching ignores case and accents and
 looks at name and language code: start of name, start of a word, anywhere. `↓` moves into the list. `Cmd/Ctrl+F` focuses
 the field too, for input methods that compose text. If the letter of the picker's shortcut is still held down, it

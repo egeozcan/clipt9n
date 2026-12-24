@@ -23,6 +23,7 @@ mod golden_tests;
 mod held;
 mod history;
 mod keys;
+mod late_focus;
 mod prompt;
 mod providers;
 mod pure;
@@ -42,12 +43,12 @@ use std::sync::mpsc;
 use crossbeam_channel::Receiver as CrossbeamReceiver;
 use eframe::CreationContext;
 use egui::ViewportCommand;
-use global_hotkey::GlobalHotKeyEvent;
 use tokio::runtime::Runtime;
 
 use crate::config::Config;
 use crate::desktop_io::{DesktopIo, DesktopTarget, SystemDesktopIo};
 use crate::error::TranslateError;
+use crate::hotkeys::HotkeyEvent;
 use crate::llm::LlmProvider;
 use crate::platform::Platform;
 use crate::secrets::Secrets;
@@ -297,9 +298,9 @@ pub struct ClipApp {
     glossary_malformed: std::sync::atomic::AtomicBool,
 
     runtime: Runtime,
-    hotkey_rx: CrossbeamReceiver<GlobalHotKeyEvent>,
+    hotkey_rx: CrossbeamReceiver<HotkeyEvent>,
     /// Taken from `hotkey_rx`, to be handled before what is still in it.
-    hotkey_backlog: std::collections::VecDeque<GlobalHotKeyEvent>,
+    hotkey_backlog: std::collections::VecDeque<HotkeyEvent>,
     result_tx: mpsc::Sender<translation::TranslationOutcome>,
     result_rx: mpsc::Receiver<translation::TranslationOutcome>,
 
@@ -546,7 +547,7 @@ impl ClipApp {
         secrets: Box<dyn Secrets>,
         cfg_path: PathBuf,
         state_path: PathBuf,
-        hotkey_rx: CrossbeamReceiver<GlobalHotKeyEvent>,
+        hotkey_rx: CrossbeamReceiver<HotkeyEvent>,
         prompt_hotkey_id: Option<u32>,
         history_hotkey_id: Option<u32>,
         selection_hotkey_id: Option<u32>,

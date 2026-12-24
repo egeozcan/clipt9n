@@ -119,6 +119,8 @@ pub struct Search {
     pub field_focused: bool,
     /// One-shot: focus the first row.
     pub into_list: bool,
+    /// Enter in the field focuses the first match instead of running it.
+    pub enter_selects: bool,
 }
 
 impl Search {
@@ -920,6 +922,7 @@ fn hints(
         hints.push(hint("Type", "to find"));
     }
     match (in_field, searching) {
+        (true, true) if search.enter_selects => hints.push(hint("Enter", "selects the first")),
         (true, true) => hints.push(hint("Enter", "runs the first")),
         // There is nothing to run for an empty field.
         (true, false) => {}

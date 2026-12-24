@@ -4,12 +4,14 @@
 
 use crate::platform::Platform;
 
-use global_hotkey::{GlobalHotKeyEvent, HotKeyState};
+use global_hotkey::HotKeyState;
 
 use super::pure;
 use super::AppState;
 use crate::error::TranslateError;
+use crate::hotkeys::HotkeyEvent;
 use std::path::PathBuf;
+use std::time::Instant;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum HotkeyAction {
@@ -68,17 +70,18 @@ impl super::ClipApp {
         }
     }
 
-    fn next_hotkey_event(&mut self) -> Option<GlobalHotKeyEvent> {
+    fn next_hotkey_event(&mut self) -> Option<HotkeyEvent> {
         let waiting = self.hotkey_backlog.pop_front();
         waiting.or_else(|| self.hotkey_rx.try_recv().ok())
     }
 
     /// Only a press starts something, so one physical key press runs at
     /// most one app action.
-    fn on_hotkey_event(&mut self, ctx: &egui::Context, event: GlobalHotKeyEvent) {
+    fn on_hotkey_event(&mut self, ctx: &egui::Context, HotkeyEvent { event, at }: HotkeyEvent) {
         if event.state != HotKeyState::Pressed {
-            return self.on_hotkey_released(event.id);
+            return self.on_hotkey_released(event.id, at);
         }
+        self.key_arming.late_focus.shortcut_pressed(at);
         let action = self.hotkey_ids().action(event.id);
         self.on_hotkey(ctx, action);
     }
@@ -87,15 +90,16 @@ impl super::ClipApp {
     /// what was typed after one is meant for the window.
     pub(super) fn drain_hotkey_releases(&mut self) {
         self.hotkey_backlog.extend(self.hotkey_rx.try_iter());
-        while let Some(event) = self
+        while let Some(HotkeyEvent { event, at }) = self
             .hotkey_backlog
-            .pop_front_if(|event| event.state == HotKeyState::Released)
+            .pop_front_if(|waiting| waiting.event.state == HotKeyState::Released)
         {
-            self.on_hotkey_released(event.id);
+            self.on_hotkey_released(event.id, at);
         }
     }
 
-    fn on_hotkey_released(&mut self, id: u32) {
+    fn on_hotkey_released(&mut self, id: u32, at: Instant) {
+        self.key_arming.late_focus.shortcut_released(at);
         if let Some(letter) = self.letter_of(self.hotkey_ids().action(id)) {
             self.key_arming.release_letter(letter);
         }
@@ -350,6 +354,7 @@ impl super::ClipApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use global_hotkey::GlobalHotKeyEvent;
     use std::sync::Arc;
 
     use super::super::test_support::{test_app, FakeDesktop, FakeDesktopIo};
@@ -439,7 +444,8 @@ mod tests {
         let captures = Arc::new(std::sync::Mutex::new(FakeDesktop::default()));
         app.desktop_io = Box::new(FakeDesktopIo(Arc::clone(&captures)));
         for state in [HotKeyState::Pressed, HotKeyState::Released] {
-            tx.send(GlobalHotKeyEvent { id: 10, state }).unwrap();
+            let event = GlobalHotKeyEvent { id: 10, state };
+            tx.send(HotkeyEvent::now(event)).unwrap();
         }
 
         app.drain_channels(&egui::Context::default());

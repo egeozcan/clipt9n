@@ -2,7 +2,7 @@ use clap::Parser;
 use clipt9n::app::ClipApp;
 use clipt9n::config::Config;
 use clipt9n::hotkeys::{
-    has_registration_warnings, register_binding, HotkeyBinding, RegistrationOutcome,
+    has_registration_warnings, register_binding, HotkeyBinding, HotkeyEvent, RegistrationOutcome,
 };
 use clipt9n::platform::{self, Platform};
 use clipt9n::secrets::Secrets;
@@ -221,7 +221,7 @@ fn main() -> anyhow::Result<()> {
     // Forward hotkey events into our own channel. The handler that fills
     // it is installed later, inside the eframe creator closure, because it
     // needs the egui context — see `install_hotkey_handler`.
-    let (hotkey_tx, hotkey_rx) = crossbeam_channel::unbounded::<GlobalHotKeyEvent>();
+    let (hotkey_tx, hotkey_rx) = crossbeam_channel::unbounded::<HotkeyEvent>();
 
     // M6: first-launch detection. If we have no key in keychain AND
     // the keychain is reachable, start in the setup wizard. Otherwise
@@ -434,20 +434,19 @@ fn main() -> anyhow::Result<()> {
 /// events, and it lets the event loop sleep until something real happens.
 /// Anything else that feeds a channel drained by `update()` must wake the
 /// context too, or it will hang until the next unrelated frame.
-fn install_hotkey_handler(
-    ctx: &eframe::egui::Context,
-    tx: crossbeam_channel::Sender<GlobalHotKeyEvent>,
-) {
+fn install_hotkey_handler(ctx: &eframe::egui::Context, tx: crossbeam_channel::Sender<HotkeyEvent>) {
     let ctx = ctx.clone();
     GlobalHotKeyEvent::set_event_handler(Some(move |ev: GlobalHotKeyEvent| {
         if ev.state == HotKeyState::Released {
             clipt9n::platform::current().note_released_keys();
         }
-        if clipt9n::desktop_io::may_be_own_keystroke(ev.id) {
+        // A release starts nothing, and it may be that of the user's key.
+        let pressed = ev.state == HotKeyState::Pressed;
+        if pressed && clipt9n::desktop_io::may_be_own_keystroke(ev.id) {
             tracing::debug!("ignoring a shortcut set off by a keystroke of our own");
             return;
         }
-        if tx.send(ev).is_ok() {
+        if tx.send(HotkeyEvent::now(ev)).is_ok() {
             ctx.request_repaint();
         }
     }));

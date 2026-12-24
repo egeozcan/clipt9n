@@ -12,6 +12,7 @@ use global_hotkey::{GlobalHotKeyEvent, HotKeyState};
 
 use super::AppState;
 use crate::desktop_io::SelectionCheck;
+use crate::hotkeys::HotkeyEvent;
 use crate::platform::{Gestures, NativeWrite, SelectionRead};
 
 struct NoopProvider;
@@ -81,7 +82,7 @@ pub(super) struct FakeDesktop {
     pub(super) captures: usize,
     /// The shortcut the system sees when the app next presses its copy or
     /// paste keys, while the user still holds modifiers.
-    pub(super) fires: Option<(crossbeam_channel::Sender<GlobalHotKeyEvent>, u32)>,
+    pub(super) fires: Option<(crossbeam_channel::Sender<HotkeyEvent>, u32)>,
     /// What the OS says is selected.
     pub(super) native: SelectionRead,
     pub(super) gestures: Gestures,
@@ -150,7 +151,8 @@ impl FakeDesktop {
                 return;
             }
             for state in [HotKeyState::Pressed, HotKeyState::Released] {
-                system.send(GlobalHotKeyEvent { id, state }).unwrap();
+                let event = GlobalHotKeyEvent { id, state };
+                system.send(HotkeyEvent::now(event)).unwrap();
             }
         }
     }

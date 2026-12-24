@@ -424,6 +424,10 @@ fn the_footer_says_what_enter_does_now() {
     assert!(has(&h, "close"), "Esc, also with the search field");
     type_text(&mut h, "own");
     assert!(has(&h, "runs the first") && !has(&h, "sends focused"));
+    state.lock().unwrap().search.enter_selects = true;
+    settle(&mut h);
+    assert!(has(&h, "selects the first") && !has(&h, "runs the first"));
+    state.lock().unwrap().search.enter_selects = false;
     state.lock().unwrap().search.into_list = true;
     settle(&mut h);
     assert_eq!(state.lock().unwrap().focused, Some(5));

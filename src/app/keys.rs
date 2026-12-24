@@ -98,6 +98,8 @@ pub(crate) struct KeyArming {
     /// The shortcut that opened the window: held a moment too long, its
     /// letter would type ([`Self::mute_letter`]).
     muted: Option<Muted>,
+    /// Whether letters typed right after a shortcut can be missing.
+    pub(super) late_focus: super::late_focus::LateFocus,
     /// A control (button, checkbox, row — not a text field) held focus at
     /// the end of the last pass: Enter/Space activate it.
     control_focused: bool,
@@ -171,10 +173,7 @@ impl KeyArming {
     /// ([`Self::release_letter`] if the window can't see that) or was silent
     /// for longer than [`REPEAT_GAP`].
     pub(crate) fn mute_letter(&mut self, letter: Key) {
-        #[cfg(not(test))]
-        let now = Instant::now();
-        #[cfg(test)]
-        let now = self.test_clock.unwrap_or_else(Instant::now);
+        let now = self.now();
         self.mute_letter_at(letter, now);
     }
 
@@ -257,6 +256,17 @@ impl KeyArming {
         self.filter_at(events, now);
     }
 
+    /// Now, on the clock of the frames.
+    #[cfg(not(test))]
+    pub(super) fn now(&self) -> Instant {
+        Instant::now()
+    }
+
+    #[cfg(test)]
+    pub(super) fn now(&mut self) -> Instant {
+        *self.test_clock.get_or_insert_with(Instant::now)
+    }
+
     /// 60 frames a second, whatever the machine does.
     #[cfg(test)]
     fn next_test_frame(&mut self) -> Instant {
@@ -297,9 +307,13 @@ impl KeyArming {
             let after_dropped = std::mem::take(&mut dropped);
             match &event {
                 Event::Text(_) if after_dropped => continue,
-                Event::Ime(ImeEvent::Preedit { text, .. }) => preedit = !text.is_empty(),
+                Event::Ime(ImeEvent::Preedit { text, .. }) => {
+                    preedit = !text.is_empty();
+                    self.late_focus.typed(now);
+                }
                 Event::Ime(ImeEvent::Commit(_)) => preedit = false,
                 Event::WindowFocused(focused) => {
+                    self.late_focus.window_focused(*focused, now);
                     if !focused {
                         preedit = false;
                     }
@@ -388,6 +402,7 @@ impl KeyArming {
                         continue;
                     }
                 }
+                Event::Text(_) => self.late_focus.typed(now),
                 _ => {}
             }
             kept.push(event);

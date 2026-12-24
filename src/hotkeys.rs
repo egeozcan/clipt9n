@@ -4,11 +4,30 @@
 //! actions follow the list while the app runs ([`reconcile`]).
 
 use std::fmt;
+use std::time::Instant;
 
 use global_hotkey::hotkey::{Code, HotKey, Modifiers};
+use global_hotkey::GlobalHotKeyEvent;
 
 use crate::actions::{ActionHotkey, Actions};
 use crate::config::{Config, HotkeyConflict, Modifier, NamedBinding, NativeCombo};
+
+/// A shortcut pressed or released, and when the system said so: the app may
+/// come to it only after reading a selection.
+#[derive(Debug, Clone, Copy)]
+pub struct HotkeyEvent {
+    pub event: GlobalHotKeyEvent,
+    pub at: Instant,
+}
+
+impl HotkeyEvent {
+    pub fn now(event: GlobalHotKeyEvent) -> Self {
+        Self {
+            event,
+            at: Instant::now(),
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy)]
 pub struct HotkeyBinding<'a> {
