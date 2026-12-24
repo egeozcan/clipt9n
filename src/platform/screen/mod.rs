@@ -9,15 +9,28 @@ mod linux;
 #[cfg(target_os = "linux")]
 use linux as system;
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "macos")]
+use macos as system;
+
+#[cfg(windows)]
 mod unavailable;
-#[cfg(not(target_os = "linux"))]
+#[cfg(windows)]
 use unavailable as system;
 
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 mod tool;
-#[cfg(all(target_os = "linux", test))]
+#[cfg(all(unix, test))]
 mod tool_tests;
+
+// Tested on every system.
+#[cfg(any(target_os = "macos", test))]
+mod apart;
+#[cfg(test)]
+mod live;
+#[cfg(any(target_os = "macos", test))]
+mod vision;
 
 pub use system::{
     access, open_language_settings, request_access, sweep, system_languages, Capture, TextEngine,

@@ -5,11 +5,7 @@ use crate::screen_text::{
     Engine, Grey, OcrLine, ReadControl, ScreenAccess, ScreenTextError, Stage, System,
 };
 
-pub const SYSTEM: System = if cfg!(windows) {
-    System::Windows
-} else {
-    System::MacOs
-};
+pub const SYSTEM: System = System::Windows;
 
 pub fn access() -> ScreenAccess {
     ScreenAccess::Allowed

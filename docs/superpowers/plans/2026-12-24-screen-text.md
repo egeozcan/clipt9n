@@ -280,6 +280,9 @@ src/screen_text/layout.rs      words with boxes → text (pure)
 src/screen_text/languages.rs   codes, names, ranking, install commands (pure)
 src/platform/screen/mod.rs     the only cfg switch
 src/platform/screen/tool.rs    run_tool(), ScratchPicture (Linux and macOS)
+src/platform/screen/apart.rs   run_apart(): a call that can't be interrupted, on a thread that can be left behind
+src/platform/screen/vision.rs  what screencapture and Vision answer (pure, tested on every system)
+src/platform/screen/live.rs    tests only: the pictures of the pages for the recogniser of the system
 src/platform/screen/{macos,windows,linux}.rs    capture and one Engine each
 src/app/screen.rs              state machine glue
 src/ui/screen_text.rs          progress window, text editor
@@ -473,11 +476,14 @@ function with the cases of §2.4 as its tests.
 - **Permission:** `CGPreflightScreenCaptureAccess()`. **Allow screen access…** calls `CGRequestScreenCaptureAccess()` and
   opens `x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture`. Both, because the
   system dialog appears only once per app and later calls do nothing visible.
+- The pixels per point come from the PNG (`pHYs`: 72 pixels per inch each), because the area can be on another display than
+  our window.
 - The preflight answer can stay "no" in the running process after the user allowed it. So once asked in this run,
   clipt9n tries anyway. If that fails, or finds no text while preflight still says no, the second permission text is shown.
 - **Recognise:** `VNRecognizeTextRequest`, accurate, language correction on, automatic language detection on.
   `installed()` is what `supportedRecognitionLanguages` returns on this Mac, never a list in our code: Turkish is missing in
-  older versions. `recognitionLanguages` = `preferred` limited to that. `minimumTextHeight` = 8 px / image height: the default
+  older versions. `recognitionLanguages` = all of them in the order of §5.4 step 1: with automatic detection a language
+  that nobody has set must be possible too. `minimumTextHeight` = 8 px / image height: the default
   of 1/32 would drop normal text in a tall area. Everything runs inside one autorelease pool on the worker; a stuck
   call is abandoned at the time limit, not joined.
 - Confidence comes in steps (0.3, 0.5, 1.0) and 0.5 is common for correct short strings: < 0.5 → `Doubtful`, else `Good`.
@@ -683,7 +689,7 @@ needs the packages of `screen-text-linux`, or leaves out `--test screen_text_x11
 | Where | What |
 |---|---|
 | `screen-text-linux` (Xvfb, `CLIPT9N_DESKTOP_TESTS=1`, `maim`, `tesseract` with eng, deu, tur, jpn; `tests/screen_text_x11.rs` draws the windows and moves the pointer through `x11rb`, a dev-dependency) | `ScratchPicture`: modes, `take`, drop on panic, sweep ignores foreign folders and symlinks. `run_tool`: cancel, timeout, pipe held open by a grandchild, output limit. End to end: window with known text → drag → expected text; Esc; no text; shortcut held for 2 s; missing tools via an empty `PATH`. **Under load:** with two busy threads per core, three pictures of the fixtures are read within a generous limit (with four threads of Tesseract they don't finish in a minute). Every test says `X11: RAN` or `X11: SKIPPED`; the job fails if one was skipped |
-| `test-macos`, separate step `--ignored vision_` | prints macOS version and `supportedRecognitionLanguages`. Reads five PNG fixtures (< 20 KB each): English prose, German two columns, Turkish, Japanese, dark chat. Turkish: exact text if listed, else `not_installed`. Prints box height / font size for §5.8. First `continue-on-error`; made blocking after it has passed on `main` |
+| `test-macos`, separate step `--ignored vision_` | prints macOS version and `supportedRecognitionLanguages`. Reads five PNG fixtures (15–25 KB each): English prose in two columns, a German letter, Turkish, Japanese, a dark chat (no page is German in two columns). Turkish: exact text if listed, else `not_installed`. Prints box height / font size and how far boxes reach below the line, for §5.8, into the job summary. First `continue-on-error`; made blocking after it has passed on `main` |
 | `test-windows` (`platform::` is already in its filter) | overlay opens on a real desktop, takes posted mouse messages, returns the area, Esc cancels, no handles leak over 50 runs. A step before it tries `Add-WindowsCapability -Online -Name Language.OCR~~~en-US~0.0.1.0` (may fail). The test then prints `Windows OCR: read the fixture` or `Windows OCR: NOT RUN, no language installed` and the step writes that line into the job summary |
 
 ### 9.3 Existing tests

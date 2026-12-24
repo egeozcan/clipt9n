@@ -63,6 +63,13 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 # libappindicator, needs a running GTK main loop, which eframe doesn't have.
 tray-icon = { version = "0.28", default-features = false, features = ["ksni"] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# Typed bindings for the text recogniser: a wrong selector or argument type
+# doesn't compile, where a call through objc_msgSend would crash.
+objc2 = { version = "0.6", default-features = false, features = ["std"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSData", "NSDictionary", "NSError", "NSLocale", "NSString"] }
+objc2-vision = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "VNObservation", "VNRecognizeTextRequest", "VNRequest", "VNRequestHandler", "VNTypes"] }
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 

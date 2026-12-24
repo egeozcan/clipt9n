@@ -12,7 +12,7 @@
 pub mod languages;
 pub mod layout;
 #[cfg(test)]
-mod page_tests;
+pub(crate) mod page_tests;
 pub mod picture;
 pub mod read;
 mod system;

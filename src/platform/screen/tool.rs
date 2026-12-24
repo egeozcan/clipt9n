@@ -21,6 +21,8 @@ const LATE_OUTPUT: Duration = Duration::from_millis(200);
 
 pub(super) struct Output {
     pub status: ExitStatus,
+    // `screencapture` can only write a file.
+    #[cfg_attr(all(target_os = "macos", not(test)), expect(dead_code))]
     pub stdout: Vec<u8>,
     /// Only to be matched, never logged: it can contain paths and text.
     pub stderr: String,
@@ -219,4 +221,22 @@ pub(super) fn decode_png(png: &[u8]) -> Option<crate::screen_text::Grey> {
         px: rgb.into_raw(),
     };
     crop(&rgb, Area { x: 0, y: 0, w, h })
+}
+
+/// Grey picture → PNG, fast rather than small: it only goes to the text
+/// recogniser of the system.
+#[cfg(target_os = "macos")]
+pub(super) fn encode_png(picture: &crate::screen_text::Grey) -> Option<Vec<u8>> {
+    use image::codecs::png::{CompressionType, FilterType, PngEncoder};
+    use image::ImageEncoder;
+    let mut png = Vec::new();
+    PngEncoder::new_with_quality(&mut png, CompressionType::Fast, FilterType::Up)
+        .write_image(
+            &picture.px,
+            picture.w.try_into().ok()?,
+            picture.h.try_into().ok()?,
+            image::ExtendedColorType::L8,
+        )
+        .ok()?;
+    Some(png)
 }

@@ -15,7 +15,7 @@ use super::{OcrLine, OcrWord, Quality, Rect, ScreenText, ScreenTextError};
 /// The languages of the computer that recorded the pages.
 const INSTALLED: [&str; 4] = ["en", "de", "tr", "ja"];
 
-fn fixtures() -> PathBuf {
+pub(crate) fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/screen")
 }
 
@@ -102,7 +102,7 @@ impl Eyes for Recorded<'_> {
 }
 
 /// `G 12.5 14 60 25.5 Word`
-fn word_from(row: &str) -> OcrWord {
+pub(crate) fn word_from(row: &str) -> OcrWord {
     let fields: Vec<&str> = row.splitn(6, ' ').collect();
     let at = |i: usize| fields[i].parse::<f32>().unwrap();
     OcrWord {
@@ -213,8 +213,11 @@ impl Eyes for Recorder<'_> {
     }
 }
 
-/// Pages whose picture is kept too.
-const PICTURES: [&str; 5] = ["chat", "dialog", "sheet", "darkmail", "board"];
+/// Pages whose picture is kept too: five for `picture.rs`, and with `chat` five
+/// for the text recognisers of macOS and Windows.
+const PICTURES: [&str; 9] = [
+    "chat", "dialog", "sheet", "darkmail", "board", "paper", "de", "trnews", "jnews",
+];
 
 /// Not a test: records the pages anew. Called by the script with the folder of
 /// the screenshots.

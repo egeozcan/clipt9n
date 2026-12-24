@@ -57,7 +57,16 @@ fn writes_its_id_and_waits(file: &Path) -> Command {
 
 fn is_running(id_file: &Path) -> bool {
     let id = std::fs::read_to_string(id_file).unwrap();
-    Path::new("/proc").join(id.trim()).exists()
+    let asked = Command::new("kill").args(["-0", id.trim()]).output();
+    asked.unwrap().status.success()
+}
+
+#[test]
+fn a_running_program_is_seen() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = dir.path().join("id");
+    std::fs::write(&id, std::process::id().to_string()).unwrap();
+    assert!(is_running(&id));
 }
 
 #[test]

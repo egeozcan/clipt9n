@@ -80,6 +80,15 @@ jobs:
           toolchain: 1.97.1
       - name: cargo test
         run: cargo test --locked --all-features
+      - name: Vision reads the pictures of the test pages
+        shell: bash # with pipefail, unlike the default
+        timeout-minutes: 10
+        # Until it has passed on main: nobody has seen its answers yet.
+        continue-on-error: true
+        run: |
+          cargo test --locked --all-features --lib -- \
+            --ignored --nocapture vision_ 2>&1 | tee vision.log
+          grep "^VISION: " vision.log | tee -a "$GITHUB_STEP_SUMMARY"
 
   screen-text-linux:
     name: read text from the screen (Linux, X11)

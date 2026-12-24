@@ -11,7 +11,7 @@ Nimbus Sans, C059 and Noto Sans CJK.
 | `pages/` | the pages |
 | `words/` | what Tesseract 5.3.4 (`eng`, `deu`, `tur`, `jpn`) answered to every look at their pictures, at 1x and 2x: quality (`G`ood, `D`oubtful, `B`ad), left, top, right, bottom, word; and how many letters no word covered |
 | `text/` | what clipt9n makes of it: the notes in brackets, then the text. Checked by eye. Mistakes that are known stay in these files, so that every change is seen |
-| `pictures/` | five of the pictures in grey at 1x, with the fonts Liberation Sans and Inter, both under the SIL Open Font License |
+| `pictures/` | nine of the pictures in grey at 1x, for tests that need the pixels: `picture.rs`, and the text recognisers of macOS and Windows. Fonts: Liberation Sans, Liberation Serif, Inter and Noto Sans CJK, all under the SIL Open Font License |
 
 The tests in `src/screen_text` use them.
 
