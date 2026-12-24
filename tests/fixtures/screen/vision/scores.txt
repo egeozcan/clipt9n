@@ -1,0 +1,17 @@
+board@1 100.0 51.5 # blocks side by side are read row by row
+chat@1 96.3 96.3
+cols@2 100.0 100.0
+darkmail@2 100.0 100.0
+de@1 98.5 98.5
+dialog@2 100.0 100.0
+el@1 0.0 0.0
+fahrplan@1 100.0 100.0
+jnews@2 100.0 100.0
+menu@1 90.0 90.0
+nested@2 100.0 97.9
+news@1 100.0 100.0
+paper@1 100.0 100.0
+paper@2 100.0 100.0
+settings@1 97.9 95.7
+table@1 100.0 100.0
+trnews@1 24.2 24.2

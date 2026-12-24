@@ -1,0 +1,24 @@
+look Normal en de fr it es pt zh ko ja ru uk th vi ar
+whole
+G 6 8.4 247.19998 24 Ihre Bestellung wurde versandt
+whole
+G 7.2000046 40.8 153.59999 55.199997 Sehr geehrte Frau Yildiz,
+whole
+G 7.199999 72 524.4 86.5 vielen Dank für Ihre Bestellung vom 19. Dezember. Wir haben die Ware heute an den Pa-
+whole
+G 4.2750053 90 527.4 109 ketdienst übergeben; die Zustellung dauert üblicherweise zwei bis drei Werktage. Größere
+whole
+G 7.2000065 111.5 207.6 125 Artikel werden getrennt verschickt.
+whole
+G 10.800001 141.5 178.8 157.2 • Schreibtischlampe „Höhe"
+whole
+G 175.15463 141.44147 229.24536 157.35852 ', 2 Stück
+whole
+G 10.800003 158.4 212.4 176.5 • Übergangsstück für Steckdosen
+whole
+G 7.199999 193 417.6 207.6 Rückfragen? Schreiben Sie uns oder rufen Sie uns an: 030 23125 617.
+whole
+G 7.200001 225.5 147.59999 237.6 Mit freundlichen Grüßen
+whole
+G 4.800001 241 175.2 257 Ihr Team vom Lichthaus Köln
+unread 0

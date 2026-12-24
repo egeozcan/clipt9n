@@ -15,10 +15,11 @@ Nimbus Sans, C059 and Noto Sans CJK.
 | `text/` | what clipt9n makes of it: the notes in brackets, then the text. Checked by eye. Mistakes that are known stay in these files, so that every change is seen |
 | `truth.txt` | what stands on every page, in the order in which it is read |
 | `scores.txt` | how much of that is in `text/`, and how much in the right order, in percent. After a `#` stands why text is lost or out of order without a note. A page may not get worse |
-| `pictures/` | nine of the pictures in grey at 1x, for tests that need the pixels: `picture.rs`, and the text recognisers of macOS and Windows. Fonts: Liberation Sans, Liberation Serif, Inter and Noto Sans CJK, all under the SIL Open Font License |
+| `vision/`, `windows/` | `words/`, `text/` and `scores.txt` for 17 of the pictures, as the recognisers of macOS 15 and of Windows Server 2025 (English, German, Turkish) read them on GitHub's computers in December 2026. Vision gives a box per line, so its rows are marked `whole`; Windows doesn't tell how sure it is (`U`) |
+| `pictures/` | nine of the pictures in grey at 1x and two at 2x, for tests that need the pixels: `picture.rs`, and the text recognisers of macOS and Windows. Fonts: Liberation Sans, Liberation Serif, Inter and Noto Sans CJK, all under the SIL Open Font License |
 
 The tests in `src/screen_text` use them.
 
 `scripts/record-screen-fixtures.sh` makes `words/`, `text/`, `scores.txt` and `pictures/` again. After a change to the
-layout alone, `CLIPT9N_UPDATE_SCREEN_TEXTS=1 cargo test --lib page_tests` writes `text/` and `scores.txt`. Read the
-difference before you commit it.
+layout alone, `CLIPT9N_UPDATE_SCREEN_TEXTS=1 cargo test --lib page_tests` writes every `text/` and `scores.txt`. Read
+the difference before you commit it.

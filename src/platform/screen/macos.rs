@@ -231,8 +231,6 @@ fn found_in(line: &VNRecognizedTextObservation) -> Option<Found> {
     let best = line.topCandidates(1).firstObject()?;
     // SAFETY: reads a property of an observation that Vision has finished.
     let area = unsafe { line.boundingBox() };
-    #[cfg(test)]
-    record(line, &best);
     Some(Found {
         text: best.string().to_string(),
         confidence: best.confidence(),
@@ -241,50 +239,6 @@ fn found_in(line: &VNRecognizedTextObservation) -> Option<Found> {
         width: area.size.width,
         height: area.size.height,
     })
-}
-
-#[cfg(test)]
-fn record(line: &VNRecognizedTextObservation, best: &objc2_vision::VNRecognizedText) {
-    use objc2_foundation::NSRange;
-    use objc2_vision::VNRectangleObservation;
-    use std::fmt::Write as _;
-    let mut out = crate::screen_text::page_tests::RAW.lock().unwrap();
-    let corners = unsafe {
-        [
-            line.topLeft(),
-            line.topRight(),
-            line.bottomRight(),
-            line.bottomLeft(),
-        ]
-    };
-    write!(out, "raw {}", best.confidence()).unwrap();
-    for at in corners {
-        write!(out, " {:.5} {:.5}", at.x, at.y).unwrap();
-    }
-    writeln!(out).unwrap();
-    let text = best.string().to_string();
-    let mut at = 0;
-    for word in text.split(' ') {
-        let length = word.encode_utf16().count();
-        if length > 0 {
-            let range = NSRange::new(at, length);
-            let area: Result<Retained<VNRectangleObservation>, Retained<NSError>> =
-                unsafe { objc2::msg_send![best, boundingBoxForRange: range, error: _] };
-            match area {
-                Ok(area) => {
-                    let area = unsafe { area.boundingBox() };
-                    writeln!(
-                        out,
-                        "word {:.5} {:.5} {:.5} {:.5} {word}",
-                        area.origin.x, area.origin.y, area.size.width, area.size.height
-                    )
-                    .unwrap();
-                }
-                Err(_) => writeln!(out, "word none {word}").unwrap(),
-            }
-        }
-        at += length + 1;
-    }
 }
 
 #[cfg(test)]
@@ -317,38 +271,37 @@ mod tests {
         let mut wrong = Vec::new();
         for (page, language, enough) in [
             ("paper", "en", 0.95),
+            ("paper@2", "en", 0.95),
             ("de", "de", 0.95),
             // A single wrong letter makes another word of it.
             ("trnews", "tr", 1.0),
             ("jnews", "ja", 0.9),
             ("chat", "en", 0.95),
+            ("chat@2", "en", 0.95),
         ] {
             let start = Instant::now();
             let read = live::read_picture(page, &PREFERRED, &mut engine);
             let took = start.elapsed().as_millis();
+            // The text of these pages is invented.
+            let text = read.as_ref().map_or("", |read| read.text.as_str());
+            let expected = live::expected(page);
+            let alike = live::alike(&expected, text);
+            let exactly = live::alike_to_the_sign(&expected, text);
+            println!(
+                "VISION: {page}: {alike:.3} alike, {exactly:.3} with signs and line breaks, \
+                 {took} ms, {read:?}"
+            );
             let can_read = engine.installed().unwrap().iter().any(|c| c == language);
-            let (fine, alike) = match &read {
-                Ok(read) if can_read => {
-                    let alike = live::alike(&live::expected(page), &read.text);
-                    (alike >= enough && read.not_installed.is_none(), alike)
-                }
-                Ok(read) => (read.not_installed.as_deref() == Some(language), 0.0),
-                Err(_) => (false, 0.0),
+            let not_installed = read.as_ref().ok().and_then(|r| r.not_installed.as_deref());
+            let fine = if can_read {
+                alike >= enough && exactly >= enough - 0.05 && not_installed.is_none()
+            } else {
+                println!("VISION: {page}: can't be read here:\n{text}\n");
+                not_installed == Some(language)
             };
-            println!("VISION: {page}: {alike:.3} alike, {took} ms, {read:?}");
             if !fine {
                 wrong.push(page);
-                // The text of these pages is invented.
-                let text = read.map(|read| read.text).unwrap_or_default();
                 println!("VISION: {page} is wrong:\n{text}\n");
-            }
-        }
-        for (page, font_size) in [("paper", 12.5), ("trnews", 14.0)] {
-            if let Some((height, below)) = live::line_boxes(page, font_size, &mut engine) {
-                println!(
-                    "VISION: {page}: boxes are {height:.2} font sizes high and reach {below:.2} \
-                     below the line; layout.rs has 1.2 and 0.26"
-                );
             }
         }
         assert!(wrong.is_empty(), "{wrong:?}");

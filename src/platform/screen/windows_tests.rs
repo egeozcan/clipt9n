@@ -295,10 +295,15 @@ fn the_recogniser_reads_the_pictures_it_has_a_language_for() {
             continue;
         }
         let read = live::read_picture(page, &[language], &mut engine).unwrap();
-        let alike = live::alike(&live::expected(page), &read.text);
-        println!("Windows OCR: read the fixture {page}, {alike:.3} alike, {read:?}");
+        let expected = live::expected(page);
+        let alike = live::alike(&expected, &read.text);
+        let exactly = live::alike_to_the_sign(&expected, &read.text);
+        println!(
+            "Windows OCR: read the fixture {page}, {alike:.3} alike, {exactly:.3} with signs \
+             and line breaks, {read:?}"
+        );
         // The text of these pages is invented.
-        assert!(alike > 0.9, "{page}:\n{}", read.text);
+        assert!(alike > 0.9 && exactly > 0.85, "{page}:\n{}", read.text);
         any = true;
     }
     if !any {

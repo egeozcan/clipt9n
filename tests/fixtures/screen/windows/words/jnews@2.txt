@@ -1,0 +1,14 @@
+look Normal en
+line
+U 135 137 148 160 <
+U 243 137 278 161 -fco
+line
+U 156 201 210 227 hRiD
+unread 103
+look Local en
+line
+U 135 137 148 160 <
+U 243 137 278 161 -fco
+line
+U 156 201 210 227 hRiD
+unread 103

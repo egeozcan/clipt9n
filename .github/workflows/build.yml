@@ -82,11 +82,8 @@ jobs:
         run: cargo test --locked --all-features
       - name: Vision reads the pictures of the test pages
         shell: bash # with pipefail, unlike the default
-        timeout-minutes: 20
-        # Until it has passed on main: nobody has seen its answers yet.
-        continue-on-error: true
+        timeout-minutes: 10
         run: |
-          cargo test --locked --all-features --lib -- --ignored --nocapture zz_boxes
           cargo test --locked --all-features --lib -- \
             --ignored --nocapture vision_ 2>&1 | tee vision.log
           grep "^VISION: " vision.log | tee -a "$GITHUB_STEP_SUMMARY"
@@ -106,7 +103,12 @@ jobs:
           sudo apt-get install -y xvfb xauth maim \
             tesseract-ocr tesseract-ocr-deu tesseract-ocr-tur tesseract-ocr-jpn
       - name: tools and temporary files
-        run: cargo test --locked --all-features --lib screen
+        shell: bash
+        run: |
+          cargo test --locked --all-features --lib screen 2>&1 | tee tools.log
+          # Not if the tests have got other names.
+          grep -qE "^test platform::screen::.* ok$" tools.log
+          grep -qE "^test screen_text::.* ok$" tools.log
       - name: drag over windows on an X server of its own
         shell: bash # with pipefail, unlike the default
         timeout-minutes: 20
@@ -135,30 +137,23 @@ jobs:
           toolchain: 1.97.1
       # Not every image can install it. The test says whether it had a language.
       - name: install the English text recogniser
+        id: recogniser
         shell: pwsh
         timeout-minutes: 10
         continue-on-error: true
         run: Add-WindowsCapability -Online -Name "Language.OCR~~~en-US~0.0.1.0"
-      - name: install more recognisers
-        shell: pwsh
-        timeout-minutes: 30
-        continue-on-error: true
-        run: |
-          foreach ($tag in "de-DE", "tr-TR", "ja-JP") {
-            $since = Get-Date
-            Add-WindowsCapability -Online -Name "Language.OCR~~~$tag~0.0.1.0"
-            Write-Output "REC # $tag took $((Get-Date) - $since)"
-          }
-      - name: print the boxes
-        shell: bash
-        timeout-minutes: 25
-        continue-on-error: true
-        run: cargo test --locked --all-features --lib -- --ignored --nocapture zz_boxes
       - name: drag over the overlay and read the pictures
         shell: bash # with pipefail
         timeout-minutes: 40
+        env:
+          INSTALLED: ${{ steps.recogniser.outcome }}
         run: |
           cargo test --locked --all-features --lib -- --nocapture platform::screen:: 2>&1 \
             | tee test.log
           grep -oE "Windows (OCR|handles): .*" test.log | tee -a "$GITHUB_STEP_SUMMARY"
           grep -q "dragging_chooses_an_area_and_a_click_does_not ... ok" test.log
+          if [ "$INSTALLED" = success ]; then
+            grep -q "Windows OCR: read the fixture paper" test.log
+          else
+            echo "::warning::no text recogniser, so Windows OCR wasn't tested"
+          fi

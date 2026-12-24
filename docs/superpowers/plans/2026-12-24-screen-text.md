@@ -569,7 +569,7 @@ height and page. A line's sides are 0.4 em further in. Two lines count as the sa
 1. **Clean:** drop `Bad` words without a letter or digit. This removes icons read as symbols. At the very start and end of the text
    drop a lone `|` whose box is higher than 1.4 em: the side of a button (measured 1.5–2.5 em). A lower one stays, because
    Tesseract reads "I" as `|` ("| told you not to open that door"; 0.6–0.7 em, with a bad box up to 1.3) and the word would be
-   lost. Drop also a word of two or more characters that is more than twice as high as wide and as the font: icons or numbers
+   lost. Under 1.0 em and before a small letter it becomes "I". Drop also a word of two or more characters that is more than twice as high as wide and as the font: icons or numbers
    below each other. What it says is never right, and its box would join all the rows beside it.
 2. **Pieces and rows:** cut lines at gaps over 1.5 em. Pieces that share a height form a row. A row that leaves the first column
    empty and follows closely continues the row above (wrapped cells), unless it is as far away as the rows are from each other
@@ -704,7 +704,8 @@ There is no language setting, threshold, tool path or engine option: each would 
   In the repo: the HTML, Tesseract's word boxes for every look at 1x and 2x (one line per word, about 290 KB in all) and the
   expected text, checked by eye. The replay fails if another look is asked for than the recorded one. Known mistakes stay
   in the expected files, so a change is seen. Whether it is one for the better stands in `scores.txt`: the share of the page's
-  words (`truth.txt`) that is found, and in order. The test fails if either drops, and if under 95 % come without a note and
+  words (`truth.txt`) that is found, and in order. `vision` and `windows` hold the same for some pages, as macOS 15 and Windows
+  Server 2025 read them. The test fails if either drops, and if under 95 % come without a note and
   the file doesn't say why. No page from the web, no picture made by others, no font file: the pages name
   free fonts (Liberation, Noto CJK, DejaVu, Inter, Carlito …) that the recording computer has. Who made what is in the README there.
   `scripts/record-screen-fixtures.sh` renders and records them again; it is a development tool, CI only uses the recorded boxes.
@@ -758,8 +759,8 @@ because of its filter `platform::`.
 | Where | What |
 |---|---|
 | `screen-text-linux` (Xvfb, `CLIPT9N_DESKTOP_TESTS=1`, `maim`, `tesseract` with eng, deu, tur, jpn; `tests/screen_text_x11.rs` draws the windows and moves the pointer through `x11rb`, a dev-dependency) | `ScratchPicture`: modes, `take`, drop on panic, sweep ignores foreign folders and symlinks. `run_tool`: cancel, timeout, pipe held open by a grandchild, output limit. End to end: window with known text → drag → expected text; Esc; no text; shortcut held for 2 s; missing tools via an empty `PATH`. **Under load:** with two busy threads per core, three pictures of the fixtures are read within a generous limit (with four threads of Tesseract they don't finish in a minute). Every test says `X11: RAN` or `X11: SKIPPED`; the job fails if one was skipped |
-| `test-macos`, separate step `--ignored vision_` | prints macOS version and `supportedRecognitionLanguages`. Reads five PNG fixtures (15–25 KB each): English prose in two columns, a German letter, Turkish, Japanese, a dark chat (no page is German in two columns). Turkish: exact text if listed, else `not_installed`. Prints box height / font size and how far boxes reach below the line, for §5.8, into the job summary. First `continue-on-error`; made blocking after it has passed on `main` |
-| `screen-text-windows` | overlay opens on a real desktop, takes posted mouse messages, returns the area; a click doesn't end it; Esc, right click, cancel and the time limit do; a copy of the screen shows the area bright and the rest dimmed; no handles leak over 50 runs. A step before it tries `Add-WindowsCapability -Online -Name Language.OCR~~~en-US~0.0.1.0` (may fail). The test then reads the pictures it has a language for and prints `Windows OCR: read the fixture` or `Windows OCR: NOT RUN, no language installed` and the step writes that line into the job summary |
+| `test-macos`, separate step `--ignored vision_` | prints macOS version and `supportedRecognitionLanguages`. Reads five PNG fixtures (15–25 KB each): English prose in two columns, a German letter, Turkish, Japanese, a dark chat (no page is German in two columns). Turkish: exact text if listed, else `not_installed`. Two of them at 2x as well. Prints how much of each text is right, with and without signs and line breaks, into the job summary, and fails under 95 % |
+| `screen-text-windows` | overlay opens on a real desktop, takes posted mouse messages, returns the area; a click doesn't end it; Esc, right click, cancel and the time limit do; a copy of the screen shows the area bright and the rest dimmed; no handles leak over 50 runs. A step before it tries `Add-WindowsCapability -Online -Name Language.OCR~~~en-US~0.0.1.0` (may fail). The test then reads the pictures it has a language for and prints `Windows OCR: read the fixture` or `Windows OCR: NOT RUN, no language installed` and the step writes that line into the job summary. If the language could be installed and nothing was read, the job fails. German and Turkish were read there once (0.99 and 1.00 of the letters right); installing them takes eleven minutes each, so CI does without |
 
 ### 9.3 Existing tests
 
@@ -832,7 +833,7 @@ use the new form. `blur_action(Showing)` for a clipboard text stays `Dismiss`.
 | macOS 15+ asks again from time to time whether clipt9n may record the screen | system behaviour; README explains it. The system dialog appears, clipt9n's text follows if refused |
 | macOS: holding Control while releasing sends the picture to the clipboard | behaviour of the system tool; seen as cancelled; README note |
 | The Windows overlay was never run by the author on real Windows | CI drives it with real messages; keyboard, right click and a time limit all close it; `unsafe` only in two functions; release notes say it |
-| Vision and Windows boxes differ from Tesseract's, on which the layout was measured | distances are relative to the font size; one factor for whole-line boxes, printed by CI; breaks are kept when in doubt; text is visible and editable |
+| Vision and Windows boxes differ from Tesseract's, on which the layout was measured | both were recorded for all pages on GitHub's computers and the rules adapted to them (§5.8); some of these recordings are fixtures; distances are relative to the font size; breaks are kept when in doubt; text is visible and editable |
 | Highlighted words inside a paragraph, subtitles over video and a two-letter word on its own can be missed or garbled **without** a note | stated in README (§7); the text is shown first; for selected text there is the selection shortcut |
 | Reading order in a code editor with a file tree, a board of cards or a calendar | words are there but mixed; visible in the preview; drag over one part instead |
 | **Windows** reports no confidence: junk from a picture or from a script that isn't installed comes without a note there | stated in README (§7); the preview shows it before anything is sent |

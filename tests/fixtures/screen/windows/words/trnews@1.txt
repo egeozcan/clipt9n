@@ -1,0 +1,77 @@
+look Normal en
+line
+U 9 8 91 27 Bogazda
+U 97 11.5 152 27.5 vapur
+U 157.5 7.5 234 23.5 seferleri
+U 240 7.5 315 27.5 yeniden
+U 322.5 7.5 389.5 27.5 basladl
+line
+U 7.5 40 47 54.5 Yogun
+U 51.5 40.5 68.5 51.5 sis
+U 72.5 40.5 132 54.5 nedeniyle
+U 136 41 202.5 51.5 durdurulan
+U 207 40.5 254 51.5 seferler
+U 257.5 40 306.5 54.5 öéleden
+U 311.5 42.5 346 51.5 sonra
+U 350 40.5 398.5 54.5 yeniden
+U 403.5 40.5 451 54.5 basladl.
+U 455.5 40.5 509.5 53 Yetkililer,
+line
+U 8 61 67.5 74.5 yolculann
+U 72.5 60.5 122 74.5 iskeleye
+U 126.5 60.5 183.5 74.5 gitmeden
+U 188 60.5 218 71.5 Once
+U 222 60.5 263 74.5 güncel
+U 267 60.5 308 74.5 tarifeyi
+U 313 61 354 71.5 kontrol
+U 358.5 61 410 71.5 etmesini
+U 415 60.5 450 71.5 istedi.
+line
+U 7.5 88.5 50.5 102.5 Aksam
+U 55 88.5 123 99.5 saatlerinde
+U 127.5 87.5 178 102.5 rüzgänn
+U 182.5 88.5 253 102.5 güglenmesi
+U 257.5 88.5 323 102.5 bekleniyor.
+U 328.5 88.5 355 99.5 Bazl
+U 360.5 88.5 410 99.5 hatlarda
+U 414.5 88.5 482.5 102.5 gecikmeler
+U 486 88.5 555 102.5 yasanabilir.
+look Normal tr
+line
+U 9 8 91 27 Boğazda
+U 97 11.5 152 27.5 vapur
+U 157.5 7.5 234 23.5 seferleri
+U 240 7.5 315 27.5 yeniden
+U 322.5 7.5 389.5 27.5 başladı
+line
+U 7.5 40 47 54.5 Yoğun
+U 51.5 40.5 68.5 51.5 sis
+U 72.5 40.5 132 54.5 nedeniyle
+U 136 41 202.5 51.5 durdurulan
+U 207 40.5 254 51.5 seferler
+U 257.5 40 306.5 54.5 öğleden
+U 311.5 42.5 346 51.5 sonra
+U 350 40.5 398.5 54.5 yeniden
+U 403.5 40.5 451 54.5 başladı.
+U 455.5 40.5 509.5 53 Yetkililer,
+line
+U 8 61 67.5 74.5 yolcuların
+U 72.5 60.5 122 74.5 iskeleye
+U 126.5 60.5 183.5 74.5 gitmeden
+U 188 60.5 218 71.5 önce
+U 222 60.5 263 74.5 güncel
+U 267 60.5 308 74.5 tarifeyi
+U 313 61 354 71.5 kontrol
+U 358.5 61 410 71.5 etmesini
+U 415 60.5 450 71.5 istedi.
+line
+U 7.5 88.5 50.5 102.5 Akşam
+U 55 88.5 123 99.5 saatlerinde
+U 127.5 87.5 178 102.5 rüzgârın
+U 182.5 88.5 253 102.5 güçlenmesi
+U 257.5 88.5 323 102.5 bekleniyor.
+U 328.5 88.5 355 99.5 Bazı
+U 360.5 88.5 410 99.5 hatlarda
+U 414.5 88.5 482.5 102.5 gecikmeler
+U 486 88.5 555 102.5 yaşanabilir.
+unread 0
