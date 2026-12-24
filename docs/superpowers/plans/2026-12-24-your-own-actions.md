@@ -387,7 +387,9 @@ capture: `submit_job` would otherwise switch from Idle to `Showing` without open
 `load` parses the file as a TOML table, then each entry alone. It runs at start, when Settings opens, and in the Idle
 branch of `summon` if the file's time or size changed (one `stat`). The picker shortcuts, action shortcuts and the
 tray's **Translate** go through it, and no window is open then. A reload also runs `reconcile`. So a hand edit works
-from the next picker or action shortcut on, and rows never change under an open picker. After every load or save without
+from the next picker or action shortcut on, and rows never change under an open picker, with one exception: if the
+chosen action's own connection has another address or storage in the file now, nothing is sent; the picker shows the new
+list and `The connection of this action was just changed. Choose again.` After every load or save without
 a broken file, a copy is kept as `actions.last-good.toml`, written only when it differs (a failure is only logged).
 
 | File | Result | Shown |
@@ -532,6 +534,11 @@ the name, are unique, and never change when the name does.
 stays where it is: 0.2.0 never opens it. Upgrading once more brings everything back.
 
 **Both versions on one folder.** If Settings is open in one while the other saves, the existing conflict banner appears.
+The other copy may also have saved another address with its key while text waits here. **Retry** therefore reads a
+changed file first and asks as for any new address. Whoever reads a stored key checks *after* it that the file still has
+the same connection (Save writes the address before the key), and otherwise sends nothing: `OpenAI was set up differently
+in the meantime, so nothing was sent`, with Retry. The same goes for an action with another model on the main
+connection and config.toml.
 `state.toml` is last-writer-wins as today; only the "last used" mark is at stake. A shortcut held by one version is
 reported as taken in the other.
 

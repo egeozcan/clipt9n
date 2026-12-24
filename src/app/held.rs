@@ -1049,6 +1049,8 @@ impl super::ClipApp {
         }
         let mut job = item.job.clone();
         job.held_id = Some(item.id);
+        // Another copy of the app may have saved another address.
+        self.refresh_actions();
         match self.retry_config(&item.job) {
             Ok(cfg) => job.route_over(cfg),
             Err(why) => {

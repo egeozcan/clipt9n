@@ -52,8 +52,30 @@ impl super::ClipApp {
             .unwrap_or_default()
     }
 
-    /// Notice a hand edit. Called while no window is open, so rows never
-    /// change under an open picker.
+    /// Another program gave the connection of `run` another address while
+    /// the picker was open, and maybe another key. Shows the list as it is
+    /// now and says so. Any other edit waits for the next picker: digits
+    /// keep their meaning while one is open.
+    pub(super) fn moved_under_picker(&mut self, run: &actions::Prepared) -> bool {
+        if actions::stamp(&self.actions_dir()) == self.actions_stamp
+            || super::providers::still_set_up(&run.cfg, &self.cfg_path).is_ok()
+        {
+            return false;
+        }
+        tracing::info!("a connection was changed while the picker was open");
+        self.reload_actions();
+        self.pending_preview = false;
+        self.picker_search = Default::default();
+        self.picker_focus = None;
+        self.initial_focus_pending = true;
+        self.fill_picker_rows();
+        self.prompt_model.notice =
+            Some("The connection of this action was just changed. Choose again.".into());
+        true
+    }
+
+    /// Notice a hand edit. Not called while the picker is open, so its rows
+    /// don't change.
     pub(super) fn refresh_actions(&mut self) {
         if actions::stamp(&self.actions_dir()) != self.actions_stamp {
             self.reload_actions();

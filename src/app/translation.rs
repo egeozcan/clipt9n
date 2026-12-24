@@ -6,6 +6,7 @@
 //! hidden one (blurred away) is copied automatically when that is safe or
 //! held — with one notification — when it isn't.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -42,16 +43,16 @@ enum JobProvider {
     Main(Arc<dyn LlmProvider>),
     /// An action's own: built in the worker, because reading its key can
     /// block.
-    Own(Arc<ProviderCache>),
+    Own(Arc<ProviderCache>, PathBuf),
 }
 
 impl JobProvider {
     async fn resolve(self, cfg: &Arc<Config>) -> Result<Arc<dyn LlmProvider>, TranslateError> {
         match self {
             Self::Main(provider) => Ok(provider),
-            Self::Own(cache) => {
+            Self::Own(cache, cfg_path) => {
                 let cfg = Arc::clone(cfg);
-                tokio::task::spawn_blocking(move || cache.get(&cfg))
+                tokio::task::spawn_blocking(move || cache.get(&cfg, &cfg_path))
                     .await
                     .map_err(|e| TranslateError::Internal(format!("reading the key failed: {e}")))?
             }
@@ -196,7 +197,7 @@ impl super::ClipApp {
     /// Where the worker gets the provider for `cfg` from.
     fn provider_for(&self, cfg: &Config) -> JobProvider {
         if cfg.provider != self.cfg.provider {
-            return JobProvider::Own(Arc::clone(&self.providers));
+            return JobProvider::Own(Arc::clone(&self.providers), self.cfg_path.clone());
         }
         JobProvider::Main(
             self.provider

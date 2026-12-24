@@ -732,6 +732,9 @@ impl ClipApp {
                 return;
             }
         };
+        if self.moved_under_picker(&run) {
+            return;
+        }
         if run.output == crate::actions::Output::Review {
             self.pending_preview = true;
         }

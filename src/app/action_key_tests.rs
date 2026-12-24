@@ -12,6 +12,7 @@ use crate::secrets::{KeychainSecrets, Secrets};
 use crate::ui::conflict::ConflictAction;
 use crate::ui::held::ProblemOutcome;
 use crate::ui::settings::{KeyStorage, SettingsModel, SettingsTab};
+use crate::ui::size_confirm::SizeConfirmOutcome;
 
 const OPENAI: &str = "https://api.openai.com/v1";
 const GATEWAY: &str = "https://llm.example.com/v1";
@@ -575,4 +576,110 @@ fn a_key_that_cannot_be_stored_saves_nothing() {
     );
     assert_eq!(f.file(FILE), before);
     assert_eq!(f.run(1), (OPENAI.into(), "sk-openai".into()));
+}
+
+impl Fixture {
+    /// Another running copy of the app saves another address and its key.
+    fn other_copy_saves(&self, service: &str, toml: &str, key: &str) {
+        self.write(toml);
+        store(service, "openai-actions", key);
+    }
+}
+
+/// While a problem is on screen, or held, the connection moves: Retry says
+/// where it goes now, and never takes the new key to the old address.
+#[test]
+fn a_retry_follows_the_connection_to_its_new_address() {
+    let service = "clipt9n-moved-retry";
+    let mut f = app(service, &list(OPENAI, "keychain"));
+    f.pick(1);
+    settle(&mut f.app);
+    f.other_copy_saves(service, &list(GATEWAY, "keychain"), "sk-gateway");
+    f.app.last_translation_at = None;
+    f.app.apply_problem_outcome(&ctx(), ProblemOutcome::Retry);
+    assert!(
+        matches!(f.app.app_state, AppState::ConfirmingSize { .. }),
+        "asked first: {}",
+        f.app.app_state.label()
+    );
+    assert_eq!(f.sent(), []);
+    f.app
+        .apply_size_confirm(&ctx(), SizeConfirmOutcome::Confirm);
+    settle(&mut f.app);
+    let sent = f.sent();
+    assert_eq!((&*sent[0].to, &*sent[0].key), (GATEWAY, "sk-gateway"));
+}
+
+/// The same while the picker is open: the list is shown again.
+#[test]
+fn a_connection_that_moved_under_the_picker_is_shown_before_anything_is_sent() {
+    let service = "clipt9n-moved-picker";
+    store(service, "openai-actions", "sk-openai");
+    let mut f = app(service, &list(OPENAI, "keychain"));
+    f.app
+        .on_hotkey(&ctx(), super::channels::HotkeyAction::Prompt);
+    let renamed = list(GATEWAY, "keychain").replace("\"rewrite\"", "\"rewrite\"\nname = \"New\"");
+    f.other_copy_saves(service, &renamed, "sk-gateway");
+    f.app.dispatch(&ctx(), 1);
+    assert!(matches!(f.app.app_state, AppState::Showing));
+    assert_eq!(f.sent(), []);
+    assert_eq!(f.rows()[1], "New");
+    assert_eq!(
+        f.app.prompt_model.notice.as_deref(),
+        Some("The connection of this action was just changed. Choose again.")
+    );
+    f.app.dispatch(&ctx(), 1);
+    settle(&mut f.app);
+    let sent = f.sent();
+    assert_eq!((&*sent[0].to, &*sent[0].key), (GATEWAY, "sk-gateway"));
+}
+
+/// Even when the request is already on its way to read its key.
+#[test]
+fn a_key_is_not_used_for_an_address_the_file_no_longer_has() {
+    let service = "clipt9n-moved-late";
+    store(service, "openai-actions", "sk-openai");
+    let mut f = app(service, &list(OPENAI, "keychain"));
+    f.desktop
+        .lock()
+        .unwrap()
+        .external_copy(&"long ".repeat(1_000));
+    f.pick(1);
+    assert!(matches!(f.app.app_state, AppState::ConfirmingSize { .. }));
+    f.other_copy_saves(service, &list(GATEWAY, "keychain"), "sk-gateway");
+    f.app
+        .apply_size_confirm(&ctx(), SizeConfirmOutcome::Confirm);
+    settle(&mut f.app);
+    assert_eq!(f.sent(), []);
+    let AppState::ShowingProblem { item, .. } = &f.app.app_state else {
+        panic!("{}", f.app.app_state.label());
+    };
+    assert!(item.can_retry());
+}
+
+/// An action with another model on the main connection reads the main key
+/// again, and config.toml may have moved too.
+#[test]
+fn another_model_on_a_main_connection_that_moved_sends_nothing() {
+    let service = "clipt9n-moved-main";
+    let toml = "[[action]]\nid = \"fix_grammar\"\nprovider = \"anthropic\"\nmodel = \"big\"\n";
+    let mut f = app(service, toml);
+    f.app.cfg.provider.api_key.source = "keychain".into();
+    let account = f.app.cfg.provider.api_key.account.clone();
+    store(service, &account, "sk-main");
+    let write = |f: &Fixture, cfg: &crate::config::Config| {
+        std::fs::write(&f.app.cfg_path, toml::to_string(cfg).unwrap()).unwrap();
+    };
+    write(&f, &f.app.cfg);
+    assert_eq!(f.run(1).1, "sk-main");
+    f.app.providers.clear();
+
+    let mut moved = f.app.cfg.clone();
+    moved.provider.base_url = GATEWAY.into();
+    write(&f, &moved);
+    store(service, &account, "sk-gateway");
+    let sent = f.sent().len();
+    f.pick(1);
+    settle(&mut f.app);
+    assert_eq!(f.sent().len(), sent);
 }
