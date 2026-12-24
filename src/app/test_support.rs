@@ -410,6 +410,10 @@ pub(super) struct FakeScreen {
     pub(super) keys_down: bool,
     /// What was last asked for our window; at first it gets the focus.
     pub(super) shown_without_focus: bool,
+    /// How often our visible window was given the focus.
+    pub(super) took_focus: usize,
+    /// Whether our window is in front, whatever the frames say.
+    pub(super) in_front: Option<bool>,
 }
 
 #[derive(Clone, Default)]
@@ -439,6 +443,14 @@ impl ScreenReader for FakeReader {
 
     fn wants_focus(&self, wants: bool) {
         self.0.lock().unwrap().shown_without_focus = !wants;
+    }
+
+    fn take_focus(&self) {
+        self.0.lock().unwrap().took_focus += 1;
+    }
+
+    fn is_in_front(&self) -> Option<bool> {
+        self.0.lock().unwrap().in_front
     }
 
     fn keys_released(&self) -> bool {

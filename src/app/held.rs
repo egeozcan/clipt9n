@@ -530,9 +530,7 @@ impl super::ClipApp {
             AppState::TranslatingInline { visible, .. } => *visible = true,
             _ => return,
         }
-        pure::reset_focus_loss_latch(&mut self.has_been_focused);
-        self.set_window_visible(ctx, true);
-        ctx.send_viewport_cmd(ViewportCommand::Focus);
+        self.bring_to_front(ctx);
     }
 
     /// Summon (either hotkey, tray "Translate…"): a hidden running job —
@@ -544,7 +542,7 @@ impl super::ClipApp {
             AppState::Translating { visible: false, .. }
             | AppState::TranslatingInline { visible: false, .. } => self.reshow_job(ctx),
             AppState::Idle => open(self),
-            _ => ctx.send_viewport_cmd(ViewportCommand::Focus),
+            _ => self.bring_to_front(ctx),
         }
     }
 
@@ -597,9 +595,7 @@ impl super::ClipApp {
                 AppState::Translating { visible: false, .. }
                 | AppState::TranslatingInline { visible: false, .. } => self.reshow_job(ctx),
                 _ => {
-                    pure::reset_focus_loss_latch(&mut self.has_been_focused);
-                    self.set_window_visible(ctx, true);
-                    ctx.send_viewport_cmd(ViewportCommand::Focus);
+                    self.bring_to_front(ctx);
                     crate::platform::current().activate_app();
                 }
             }
@@ -626,9 +622,7 @@ impl super::ClipApp {
             // The question is already up: bring it back. Only its own
             // Quit button discards held work — a repeated tray click is
             // not an answer.
-            pure::reset_focus_loss_latch(&mut self.has_been_focused);
-            self.set_window_visible(ctx, true);
-            ctx.send_viewport_cmd(ViewportCommand::Focus);
+            self.bring_to_front(ctx);
             crate::platform::current().activate_app();
             return;
         }
@@ -649,9 +643,7 @@ impl super::ClipApp {
         ctx.send_viewport_cmd(ViewportCommand::InnerSize(
             crate::ui::tray_modal::TRAY_HIDE_MODAL_SIZE,
         ));
-        pure::reset_focus_loss_latch(&mut self.has_been_focused);
-        self.set_window_visible(ctx, true);
-        ctx.send_viewport_cmd(ViewportCommand::Focus);
+        self.bring_to_front(ctx);
         crate::platform::current().activate_app();
         self.app_state = AppState::ConfirmingQuit {
             model: QuitModel { body },

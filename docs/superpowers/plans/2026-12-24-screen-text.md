@@ -174,6 +174,10 @@ text, for a message (§3.3) and for the progress window:
 - *Whoever has gone on elsewhere keeps the focus.* If the user has left the progress window, or another window is in front than
   at the end of the drag (or at the command), the window opens without taking the focus. It is on top of the others until it
   had the focus once, and a click, the picker shortcut or the tray item lead into it.
+  Every command that shows our window goes through one function, `bring_to_front`, which gives it the focus. On X11 it asks the
+  window manager itself (`_NET_ACTIVE_WINDOW`) if the window is visible already: a window that was hidden can count as focused in
+  winit, which then never asks. For the same reason the app asks X11 whether its window is in front as long as it was
+  shown without the focus.
 - *Its keyboard is dead at first.* Every key is dropped, whatever it is, held or released, and what it writes too, until none has
   arrived for 500 ms in the focused window. On X11 and Windows, which tell whether a key is down, one that is held without
   repeating extends this to 1 s; on macOS a key starts to repeat within the 500 ms, unless the user has chosen a longer delay. A key
@@ -417,6 +421,8 @@ AppState::EditingSource { model: SourceEditModel }     // the text, the id of it
   if our window was visible or the tray menu was used.
 - `SystemScreenReader` holds a `Mutex<()>` while a selection is on screen, so a cancelled tool is gone before the next one
   starts. It is not held during recognition: a stuck recogniser must not block the next attempt.
+- The window in front is noted at the command, and by the worker as soon as the user has chosen: until the app takes that in, they can
+  have clicked elsewhere. Both count as the place where the user was, because the drag itself can bring a window to the front.
 - The clipboard mark is taken when the selection is finished, not when the picker opens: what the user copies while the text
   is being read, which can take seconds, is as new as what they copy later, and must not be overwritten by the result.
 
@@ -770,7 +776,7 @@ same X server. On Windows they are a run of their own, because their overlay tak
 
 | Where | What |
 |---|---|
-| `test-linux` (Xvfb, `CLIPT9N_DESKTOP_TESTS=1`, `maim`, `tesseract` with eng, deu, tur, jpn; `tests/screen_text_x11.rs` draws the windows and moves the pointer through `x11rb`, a dev-dependency) | `ScratchPicture`: modes, `take`, drop on panic, sweep ignores foreign folders and symlinks. `run_tool`: cancel, timeout, pipe held open by a grandchild, output limit. End to end: window with known text → drag → expected text; Esc; no text; shortcut held for 2 s; missing tools via an empty `PATH`. **Under load:** with two busy threads per core, three pictures of the fixtures are read within a generous limit (with four threads of Tesseract they don't finish in a minute). Every test says `X11: RAN` or `X11: SKIPPED`; the job fails if one was skipped or didn't run |
+| `test-linux` (Xvfb, `CLIPT9N_DESKTOP_TESTS=1`, `maim`, `tesseract` with eng, deu, tur, jpn; `tests/screen_text_x11.rs` draws the windows and moves the pointer through `x11rb`, a dev-dependency) | `ScratchPicture`: modes, `take`, drop on panic, sweep ignores foreign folders and symlinks. `run_tool`: cancel, timeout, pipe held open by a grandchild, output limit. End to end: window with known text → drag → expected text; Esc; no text; shortcut held for 2 s; a letter ends the selection; missing tools via an empty `PATH`. A real window under a real window manager (`openbox`): shown without the focus, the keys go on to the user's window; asked for, they arrive in ours. **Under load:** with two busy threads per core, three pictures of the fixtures are read within a generous limit (with four threads of Tesseract they don't finish in a minute). Every test says `X11: RAN` or `X11: SKIPPED`; the job fails if one was skipped or didn't run |
 | `test-macos`, separate step `--ignored vision_` | prints macOS version and `supportedRecognitionLanguages`. Reads five PNG fixtures (15–25 KB each): English prose in two columns, a German letter, Turkish, Japanese, a dark chat (no page is German in two columns). Turkish: exact text if listed, else `not_installed`. Two of them at 2x as well. Prints how much of each text is right, with and without signs and line breaks, into the job summary, and fails under 95 % |
 | `test-windows`, separate step `platform::screen::` | overlay opens on a real desktop, takes posted mouse messages, returns the area; a click doesn't end it; Esc, right click, cancel and the time limit do; a copy of the screen shows the area bright and the rest dimmed; no handles leak over 50 runs. A step before it tries `Add-WindowsCapability -Online -Name Language.OCR~~~en-US~0.0.1.0` (may fail). The test then reads the pictures it has a language for and prints `Windows OCR: read the fixture` or `Windows OCR: NOT RUN, no language installed` and the step writes that line into the job summary. If the language could be installed and nothing was read, the job fails. German, Turkish and Japanese were read there once (0.99, 1.00 and 0.99 of the letters right); installing one takes eleven to fifteen minutes, so CI does without |
 

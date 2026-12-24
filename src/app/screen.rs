@@ -20,10 +20,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
-use egui::ViewportCommand;
-
-use super::held::ClipboardMark;
-use super::held::Job;
+use super::held::{ClipboardMark, Job};
 use super::keys::KeyRest;
 use super::{pure, AppState};
 use crate::platform::screen::SYSTEM;
@@ -57,7 +54,8 @@ pub(super) enum ReadPhase {
 
 #[derive(Debug)]
 pub(super) enum ReadStep {
-    Captured,
+    /// The user has chosen an area. The window in front right then.
+    Captured(Option<u64>),
     Done(Result<ScreenText, ScreenTextError>),
 }
 
@@ -106,6 +104,20 @@ impl ScreenState {
         if self.without_focus == wants {
             self.without_focus = !wants;
             self.reader.wants_focus(wants);
+        }
+    }
+
+    /// Take back a focus that our window doesn't have. On X11 a window that
+    /// was hidden can count as focused in winit, and nothing corrects that if
+    /// it is shown again without the focus.
+    pub(super) fn correct_focus(&mut self, input: &mut egui::RawInput) {
+        if !(self.without_focus && input.focused) {
+            return;
+        }
+        match self.reader.is_in_front() {
+            Some(true) => self.wants_focus(true),
+            Some(false) => input.focused = false,
+            None => {}
         }
     }
 
@@ -226,8 +238,12 @@ impl super::ClipApp {
                 ctx.request_repaint();
             }
         };
-        let captured = send.clone();
-        let control = ReadControl::new(cancelled, move || captured(ReadStep::Captured));
+        let control = ReadControl::new(cancelled, {
+            let (send, reader) = (send.clone(), Arc::clone(&reader));
+            // Asked here: until the app looks, the user can have clicked
+            // elsewhere.
+            move || send(ReadStep::Captured(reader.front_window()))
+        });
         // A plain thread: quitting would wait for a blocking task of the
         // runtime.
         let work = move || {
@@ -287,9 +303,8 @@ impl super::ClipApp {
             }
             let phase = phase.clone();
             match step {
-                ReadStep::Captured => {
+                ReadStep::Captured(front) => {
                     let mark = self.capture_clipboard_mark();
-                    let front = self.screen.reader.front_window();
                     self.screen.fronts.extend(front);
                     if let AppState::ReadingScreen { phase, .. } = &mut self.app_state {
                         *phase = ReadPhase::Reading { since: now, mark };
@@ -617,14 +632,6 @@ impl super::ClipApp {
 
     pub(super) fn window_has_focus(&self, ctx: &egui::Context) -> bool {
         self.last_sent_visible == Some(true) && ctx.input(|i| i.focused)
-    }
-
-    /// Show the window and give it the keyboard, at once.
-    pub(super) fn bring_to_front(&mut self, ctx: &egui::Context) {
-        self.key_rest = None;
-        pure::reset_focus_loss_latch(&mut self.has_been_focused);
-        self.set_window_visible(ctx, true);
-        ctx.send_viewport_cmd(ViewportCommand::Focus);
     }
 
     /// An unedited screen text, or a message, is open and nothing else hangs

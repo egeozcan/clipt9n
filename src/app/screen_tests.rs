@@ -211,6 +211,12 @@ impl Test {
         self.app.follow_screen_read(&ctx(BEHIND), now);
     }
 
+    /// The user has chosen an area.
+    fn captured(&mut self, now: Instant) {
+        let front = self.screen.lock().unwrap().front;
+        self.step(ReadStep::Captured(front), now);
+    }
+
     /// The names of everything in the window.
     fn labels(&mut self) -> Vec<String> {
         let ctx = egui::Context::default();
@@ -471,6 +477,10 @@ fn a_reader_that_panics_ends_in_a_message() {
             None
         }
         fn wants_focus(&self, _: bool) {}
+        fn take_focus(&self) {}
+        fn is_in_front(&self) -> Option<bool> {
+            None
+        }
         fn keys_released(&self) -> bool {
             true
         }
@@ -508,7 +518,7 @@ fn the_progress_window_waits() {
     // However long the user takes to choose.
     t.app.follow_screen_read(&ctx(BEHIND), at(60_000));
     assert_eq!(t.app.last_sent_visible, Some(false));
-    t.step(ReadStep::Captured, at(70_000));
+    t.captured(at(70_000));
     t.app.follow_screen_read(&ctx(BEHIND), at(70_700));
     assert_eq!(t.app.last_sent_visible, Some(false));
     assert!(PROGRESS_AFTER > Duration::from_millis(700));
@@ -536,7 +546,7 @@ fn closing_the_progress_window_cancels() {
     let mut t = Test::with_text(TEXT);
     t.app.translate_from_screen(&ctx(BEHIND), true);
     let start = Instant::now();
-    t.step(ReadStep::Captured, start);
+    t.captured(start);
     t.app
         .follow_screen_read(&ctx(BEHIND), start + 2 * PROGRESS_AFTER);
     native_close(&mut t.app, &egui::Context::default());
@@ -592,7 +602,7 @@ fn what_is_typed_for_another_app_sends_nothing() {
             let mut t = Test::new();
             t.app.translate_from_screen(&ctx(BEHIND), true);
             let start = Instant::now();
-            t.step(ReadStep::Captured, start);
+            t.captured(start);
             if slow {
                 t.app
                     .follow_screen_read(&ctx(BEHIND), start + 2 * PROGRESS_AFTER);
@@ -627,7 +637,7 @@ fn the_first_digit_after_a_short_look_sends() {
         let mut t = Test::new();
         t.app.translate_from_screen(&ctx(BEHIND), true);
         let now = Instant::now();
-        t.step(ReadStep::Captured, now);
+        t.captured(now);
         t.step(ReadStep::Done(Ok(read_of(TEXT))), now);
         frame(&mut t.app, &t.window, Vec::new());
         t
@@ -649,7 +659,7 @@ fn a_click_works_at_once() {
     let mut t = Test::new();
     t.app.translate_from_screen(&ctx(BEHIND), true);
     let start = Instant::now();
-    t.step(ReadStep::Captured, start);
+    t.captured(start);
     t.step(ReadStep::Done(Ok(read_of(TEXT))), start);
     assert!(t.app.key_rest.is_some());
     t.click("Edit text");
@@ -686,7 +696,7 @@ fn the_picker_shortcut_makes_the_keyboard_work() {
     let mut t = Test::new();
     t.app.translate_from_screen(&ctx(BEHIND), true);
     let now = Instant::now();
-    t.step(ReadStep::Captured, now);
+    t.captured(now);
     t.step(ReadStep::Done(Ok(read_of(TEXT))), now);
     t.app.summon_picker(&ctx(BEHIND));
     t.press(egui::Key::Num1);
@@ -719,7 +729,7 @@ fn who_has_gone_on_elsewhere_keeps_the_focus() {
         show(&t, fronts[0]);
         t.app.translate_from_screen(&ctx(BEHIND), true);
         show(&t, fronts[1]);
-        t.step(ReadStep::Captured, start);
+        t.captured(start);
         show(&t, fronts[2]);
         let focus = finishes(&mut t, BEHIND, start);
         let told = t.screen.lock().unwrap().shown_without_focus;
@@ -752,7 +762,7 @@ fn who_leaves_the_progress_window_keeps_the_focus() {
         let mut t = Test::new();
         t.screen.lock().unwrap().front = Some(1);
         t.app.translate_from_screen(&ctx(BEHIND), true);
-        t.step(ReadStep::Captured, start);
+        t.captured(start);
         t.screen.lock().unwrap().front = Some(front);
         let focus = asks_for_focus(&mut t, BEHIND, slow);
         assert_eq!(t.app.last_sent_visible, Some(true));
@@ -772,6 +782,96 @@ fn who_leaves_the_progress_window_keeps_the_focus() {
     let (mut t, focus) = reading(2);
     assert!(!focus);
     assert!(!finishes(&mut t, BEHIND, slow));
+}
+
+/// The user has gone on in another window, so the picker opened without the
+/// focus. winit believes that it has it, as it does on X11.
+fn opened_behind_the_focus() -> Test {
+    let start = Instant::now();
+    let mut t = Test::new();
+    t.screen.lock().unwrap().front = Some(1);
+    t.app.translate_from_screen(&ctx(BEHIND), true);
+    t.captured(start);
+    t.screen.lock().unwrap().front = Some(2);
+    assert!(!finishes(&mut t, BEHIND, start));
+    t.screen.lock().unwrap().in_front = Some(false);
+    t
+}
+
+#[test]
+fn every_command_gives_the_window_the_focus_it_doesnt_have() {
+    type Command = fn(&mut ClipApp, &egui::Context);
+    let commands: [(&str, Command); 8] = [
+        ("picker", |app, ctx| {
+            app.on_hotkey(ctx, HotkeyAction::Prompt)
+        }),
+        ("history", |app, ctx| {
+            app.on_hotkey(ctx, HotkeyAction::History)
+        }),
+        ("settings", ClipApp::dispatch_open_settings),
+        ("glossary", ClipApp::dispatch_edit_glossary),
+        ("templates", ClipApp::dispatch_edit_templates),
+        ("held work", ClipApp::dispatch_open_held),
+        ("hiding the icon", ClipApp::dispatch_hide_tray_request),
+        ("clipboard", ClipApp::summon_picker),
+    ];
+    for (name, command) in commands {
+        let mut t = opened_behind_the_focus();
+        t.app.hold(held_result());
+        let window = t.window.clone();
+        frame(&mut t.app, &window, Vec::new());
+        assert!(!t.app.window_has_focus(&window), "{name}");
+        assert_eq!(t.screen.lock().unwrap().took_focus, 0);
+        command(&mut t.app, &window);
+        assert_eq!(t.screen.lock().unwrap().took_focus, 1, "{name}");
+        assert!(t.app.key_rest.is_none(), "{name}");
+        assert_eq!(t.app.last_sent_visible, Some(true), "{name}");
+
+        // As soon as it has the focus, winit is right again.
+        t.screen.lock().unwrap().in_front = Some(true);
+        frame(&mut t.app, &window, Vec::new());
+        assert!(t.app.window_has_focus(&window), "{name}");
+        assert!(!t.screen.lock().unwrap().shown_without_focus, "{name}");
+    }
+}
+
+/// The user isn't in a picker without the focus: Replace and the selection
+/// shortcut are meant for the window in front.
+#[test]
+fn replace_and_the_selection_are_meant_for_the_window_in_front() {
+    for (action, state) in [
+        (HotkeyAction::Selection, "showing"),
+        (HotkeyAction::Replace, "translating_inline"),
+    ] {
+        let mut t = opened_behind_the_focus();
+        t.desktop.lock().unwrap().selection = Some("the selection".into());
+        t.app.cfg.ui.confirm_size_threshold = 1000;
+        let window = t.window.clone();
+        frame(&mut t.app, &window, Vec::new());
+        t.app.on_hotkey(&window, action);
+        assert_eq!(t.state(), state);
+        let replaced = t.app.prompt_model.clipboard_text != TEXT;
+        assert_eq!(replaced, action == HotkeyAction::Selection);
+    }
+}
+
+#[test]
+fn a_progress_window_that_only_seems_to_have_the_focus_doesnt_take_it() {
+    let start = Instant::now();
+    let slow = start + 2 * PROGRESS_AFTER;
+    let mut t = Test::new();
+    t.screen.lock().unwrap().front = Some(1);
+    t.app.translate_from_screen(&ctx(BEHIND), true);
+    t.captured(start);
+    t.screen.lock().unwrap().front = Some(2);
+    assert!(!asks_for_focus(&mut t, BEHIND, slow));
+    t.screen.lock().unwrap().in_front = Some(false);
+
+    let mut input = egui::RawInput::default();
+    assert!(input.focused);
+    t.app.preprocess_input(&mut input);
+    assert!(!input.focused);
+    assert!(!finishes(&mut t, input.focused, slow));
 }
 
 // ---------------------------------------------------------------------
@@ -1069,7 +1169,7 @@ fn a_copy_made_later_wins() {
     let mut t = Test::new();
     t.app.translate_from_screen(&ctx(BEHIND), true);
     let now = Instant::now();
-    t.step(ReadStep::Captured, now);
+    t.captured(now);
     t.copy("newer");
     t.step(ReadStep::Done(Ok(read_of(TEXT))), now);
     t.assert_text(TEXT);
@@ -1430,18 +1530,21 @@ fn the_editor_stays_open_behind_other_windows() {
     assert_eq!(t.requests(), 1);
 }
 
-#[test]
-fn an_edited_text_is_not_lost_to_held_work() {
-    let mut t = Test::with_text(TEXT);
-    let held = HeldWork {
+fn held_result() -> HeldWork {
+    HeldWork {
         id: 1,
         job: super::flow_tests::job("something else", false),
         kind: HeldKind::Result {
             text: "done".into(),
             reason: None,
         },
-    };
-    t.app.hold(held);
+    }
+}
+
+#[test]
+fn an_edited_text_is_not_lost_to_held_work() {
+    let mut t = Test::with_text(TEXT);
+    t.app.hold(held_result());
     let label = t.app.held_button_label().unwrap();
     assert!(t.labels().contains(&label));
     t.app.prompt_model.source_edited = true;

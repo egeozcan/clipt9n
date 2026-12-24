@@ -73,6 +73,16 @@ impl ScreenReader for SystemScreenReader {
         }
     }
 
+    fn take_focus(&self) {
+        if let Some(window) = &self.window {
+            window.take_focus();
+        }
+    }
+
+    fn is_in_front(&self) -> Option<bool> {
+        self.window.as_ref()?.is_in_front()
+    }
+
     fn keys_released(&self) -> bool {
         (self.keys_released)()
     }

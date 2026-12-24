@@ -49,6 +49,14 @@ impl OurWindow {
     /// focus from an app that is in use just because another one shows a
     /// window.
     pub fn wants_focus(&self, _wants: bool) {}
+
+    /// winit does it.
+    pub fn take_focus(&self) {}
+
+    /// winit knows.
+    pub fn is_in_front(&self) -> Option<bool> {
+        None
+    }
 }
 
 /// Our own window.
@@ -76,6 +84,14 @@ impl OurWindow {
             unsafe { ShowWindow(window.get() as _, SW_SHOWNA) };
         }
     }
+
+    /// winit does it.
+    pub fn take_focus(&self) {}
+
+    /// winit knows.
+    pub fn is_in_front(&self) -> Option<bool> {
+        None
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -83,12 +99,16 @@ pub use x11::{in_front, OurWindow};
 
 #[cfg(target_os = "linux")]
 mod x11 {
+    use anyhow::Context as _;
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use x11rb::connection::Connection;
     use x11rb::errors::ReplyError;
-    use x11rb::protocol::xproto::{AtomEnum, ConnectionExt as _, PropMode, Window};
+    use x11rb::protocol::xproto::{
+        AtomEnum, ClientMessageEvent, ConnectionExt as _, EventMask, PropMode, Window,
+    };
     use x11rb::rust_connection::RustConnection;
     use x11rb::wrapper::ConnectionExt as _;
+    use x11rb::CURRENT_TIME;
 
     pub fn in_front() -> Option<u64> {
         if std::env::var_os("WAYLAND_DISPLAY").is_some() {
@@ -117,8 +137,8 @@ mod x11 {
     pub struct OurWindow(Option<Window>);
 
     impl OurWindow {
-        pub fn of(app: &eframe::CreationContext<'_>) -> Self {
-            Self(match app.window_handle().map(|handle| handle.as_raw()) {
+        pub fn of(window: &impl HasWindowHandle) -> Self {
+            Self(match window.window_handle().map(|handle| handle.as_raw()) {
                 Ok(RawWindowHandle::Xlib(handle)) => Window::try_from(handle.window).ok(),
                 Ok(RawWindowHandle::Xcb(handle)) => Some(handle.window.get()),
                 _ => None,
@@ -134,6 +154,33 @@ mod x11 {
                 tracing::warn!(%error, "the window manager wasn't told about the focus");
             }
         }
+
+        /// Give it the focus, if it is shown already.
+        pub fn take_focus(&self) {
+            let Some(window) = self.0 else {
+                return;
+            };
+            if let Err(error) = activate(window) {
+                tracing::warn!(%error, "the window manager wasn't asked for the focus");
+            }
+        }
+
+        pub fn is_in_front(&self) -> Option<bool> {
+            let window = u64::from(self.0?);
+            in_front().map(|front| front == window)
+        }
+    }
+
+    /// Only the window manager can do this. Some of them doubt that an app
+    /// may, so the message says that the user wants it (2).
+    fn activate(window: Window) -> anyhow::Result<()> {
+        let (conn, screen) = x11rb::connect(None)?;
+        let root = conn.setup().roots.get(screen).context("no screen")?.root;
+        let name = atom(&conn, b"_NET_ACTIVE_WINDOW")?;
+        let message = ClientMessageEvent::new(32, window, name, [2, CURRENT_TIME, 0, 0, 0]);
+        let mask = EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY;
+        conn.send_event(false, root, mask, message)?.check()?;
+        Ok(())
     }
 
     /// A window that the user has done nothing for has the time 0, and window

@@ -660,6 +660,7 @@ impl ClipApp {
 
     /// `raw_input_hook` body: arm/disarm, then route window commands.
     pub(crate) fn preprocess_input(&mut self, raw_input: &mut egui::RawInput) {
+        self.screen.correct_focus(raw_input);
         self.input_view = Some(self.app_state.label());
         let now = self.key_arming.batch_arrives();
         let reader = &self.screen.reader;
@@ -714,6 +715,21 @@ impl ClipApp {
         }
         self.last_sent_visible = Some(visible);
         ctx.send_viewport_cmd(ViewportCommand::Visible(visible));
+    }
+
+    /// Show the window and give it the keyboard, at once: the user has asked
+    /// for it. Everything that does this goes through here.
+    pub(super) fn bring_to_front(&mut self, ctx: &egui::Context) {
+        self.key_rest = None;
+        pure::reset_focus_loss_latch(&mut self.has_been_focused);
+        let was_visible = self.last_sent_visible == Some(true);
+        self.set_window_visible(ctx, true);
+        ctx.send_viewport_cmd(ViewportCommand::Focus);
+        if was_visible {
+            // That does nothing if the window counts as focused by mistake,
+            // see `ScreenState::correct_focus`.
+            self.screen.reader.take_focus();
+        }
     }
 
     /// Capture the PID of the currently frontmost application. Called

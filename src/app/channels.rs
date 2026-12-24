@@ -6,7 +6,6 @@ use crate::platform::Platform;
 
 use global_hotkey::{GlobalHotKeyEvent, HotKeyState};
 
-use super::pure;
 use super::AppState;
 use crate::error::TranslateError;
 use std::path::PathBuf;
@@ -270,9 +269,7 @@ impl super::ClipApp {
         // the window has no Dock icon to click, so the tray menu's
         // "Re-run setup wizard" item is the only re-focus path.
         if matches!(self.app_state, AppState::SetupWizard { .. }) {
-            pure::reset_focus_loss_latch(&mut self.has_been_focused);
-            self.set_window_visible(ctx, true);
-            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            self.bring_to_front(ctx);
             crate::platform::current().activate_app();
             return;
         }
@@ -290,9 +287,7 @@ impl super::ClipApp {
         let mut model = self.rerun_setup_model(keychain_available);
         super::setup::seed_setup_verification(&mut self.setup_verification_gen, &mut model);
         self.app_state = AppState::SetupWizard { model };
-        pure::reset_focus_loss_latch(&mut self.has_been_focused);
-        self.set_window_visible(ctx, true);
-        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        self.bring_to_front(ctx);
         crate::platform::current().activate_app();
     }
 }

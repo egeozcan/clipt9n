@@ -9,8 +9,8 @@
 //!     cargo test --test screen_text_x11 -- --nocapture
 //! ```
 //!
-//! Needs `maim` and `tesseract` with eng, deu, tur and jpn. Each test prints
-//! `X11: RAN` or `X11: SKIPPED`.
+//! Needs `maim`, `openbox`, and `tesseract` with eng, deu, tur and jpn. Each
+//! test prints `X11: RAN` or `X11: SKIPPED`.
 #![cfg(target_os = "linux")]
 
 use std::path::Path;
@@ -19,6 +19,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use clipt9n::platform::front::OurWindow;
 use clipt9n::platform::screen::TextEngine;
 use clipt9n::screen_text::picture::crop;
 use clipt9n::screen_text::read::{read, Watch};
@@ -26,9 +27,16 @@ use clipt9n::screen_text::{
     Area, Grey, ReadControl, ReadRequest, Rgb, ScreenReader, ScreenText, ScreenTextError,
     SystemScreenReader,
 };
+use winit::application::ApplicationHandler;
+use winit::event::WindowEvent;
+use winit::event_loop::{ActiveEventLoop, EventLoop};
+use winit::platform::pump_events::EventLoopExtPumpEvents as _;
+use winit::platform::x11::EventLoopBuilderExtX11 as _;
+use winit::window::{WindowAttributes, WindowId};
 use x11rb::connection::Connection;
 use x11rb::protocol::xproto::*;
 use x11rb::protocol::xtest::ConnectionExt as _;
+use x11rb::protocol::Event;
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
 use x11rb::{COPY_FROM_PARENT, CURRENT_TIME, NONE};
@@ -213,6 +221,62 @@ impl Screen {
             self.conn.sync().unwrap();
             assert!(start.elapsed() < LONG, "no selection on the screen");
             std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
+/// A window manager for one test. Without one, nobody says which window is in
+/// front.
+struct WindowManager(std::process::Child);
+
+impl WindowManager {
+    fn start() -> Self {
+        let folder = tempfile::tempdir().unwrap();
+        let ready = folder.path().join("ready");
+        let openbox = Command::new("openbox")
+            .args(["--sm-disable", "--startup"])
+            .arg(format!("touch {}", ready.display()))
+            .spawn();
+        let openbox = Self(openbox.expect("openbox is installed"));
+        // A window that is shown before that doesn't get the focus.
+        let start = Instant::now();
+        while !ready.exists() {
+            assert!(start.elapsed() < LONG, "openbox doesn't start");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        openbox
+    }
+}
+
+impl Drop for WindowManager {
+    fn drop(&mut self) {
+        // It tidies up when it is asked to end.
+        let _ = Command::new("kill").arg(self.0.id().to_string()).status();
+        let _ = self.0.wait();
+    }
+}
+
+/// A window of the kind that clipt9n has, and the keys that arrive in it.
+#[derive(Default)]
+struct WinitWindow {
+    window: Option<winit::window::Window>,
+    keys: usize,
+}
+
+impl ApplicationHandler for WinitWindow {
+    fn resumed(&mut self, events: &ActiveEventLoop) {
+        let hidden = WindowAttributes::default().with_visible(false);
+        self.window = Some(events.create_window(hidden).unwrap());
+    }
+
+    fn window_event(&mut self, _: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+        if let WindowEvent::KeyboardInput {
+            event,
+            is_synthetic: false,
+            ..
+        } = event
+        {
+            self.keys += usize::from(event.state.is_pressed());
         }
     }
 }
@@ -462,6 +526,99 @@ fn a_held_shortcut_does_not_disturb_the_selection() {
 }
 
 /// The programs are looked up in `PATH`, so this needs a process of its own.
+/// The picker opens without the focus if the user has gone on elsewhere. Then
+/// winit can be wrong about who has it, and wouldn't ask for it.
+#[test]
+fn our_window_gets_the_focus_only_when_the_user_wants_it() {
+    let Some(screen) = screen("our_window_gets_the_focus_only_when_the_user_wants_it") else {
+        return;
+    };
+    let _openbox = WindowManager::start();
+    let mut events = EventLoop::builder().with_any_thread(true).build().unwrap();
+    let mut app = WinitWindow::default();
+    let mut wait_for = |app: &mut WinitWindow, what: &str, is: &dyn Fn(&WinitWindow) -> bool| {
+        let start = Instant::now();
+        while !is(app) {
+            assert!(start.elapsed() < LONG, "{what}");
+            events.pump_app_events(Some(Duration::from_millis(10)), app);
+        }
+    };
+    wait_for(&mut app, "a window", &|app| app.window.is_some());
+    let ours = OurWindow::of(app.window.as_ref().unwrap());
+    let show = |app: &WinitWindow, visible| app.window.as_ref().unwrap().set_visible(visible);
+
+    let users = screen.conn.generate_id().unwrap();
+    let look = CreateWindowAux::new().event_mask(EventMask::KEY_PRESS);
+    let (depth, class) = (COPY_FROM_PARENT as u8, WindowClass::INPUT_OUTPUT);
+    let conn = &screen.conn;
+    conn.create_window(
+        depth,
+        users,
+        screen.root,
+        0,
+        0,
+        300,
+        200,
+        0,
+        class,
+        COPY_FROM_PARENT,
+        &look,
+    )
+    .unwrap();
+    conn.map_window(users).unwrap();
+    conn.sync().unwrap();
+    let users_is_in_front = || clipt9n::platform::front::in_front() == Some(u64::from(users));
+    let key = screen.keycode(LETTER_T);
+    let press = || {
+        screen.event(KEY_PRESS_EVENT, key, (0, 0));
+        screen.event(KEY_RELEASE_EVENT, key, (0, 0));
+    };
+    wait_for(&mut app, "the user's window is in front", &|_| {
+        users_is_in_front()
+    });
+
+    // As always: it takes the focus, and gives it back when it is hidden.
+    show(&app, true);
+    wait_for(&mut app, "ours opens in front", &|_| {
+        ours.is_in_front() == Some(true)
+    });
+    show(&app, false);
+    wait_for(&mut app, "the user's is in front again", &|_| {
+        users_is_in_front()
+    });
+
+    // The user stays where they are, and types there.
+    ours.wants_focus(false);
+    show(&app, true);
+    let start = Instant::now();
+    wait_for(&mut app, "time goes by", &|_| {
+        start.elapsed() > Duration::from_secs(1)
+    });
+    assert_eq!(ours.is_in_front(), Some(false));
+    assert!(users_is_in_front());
+    press();
+    let typed = || matches!(conn.poll_for_event(), Ok(Some(Event::KeyPress(_))));
+    wait_for(&mut app, "the key arrives in the user's window", &|_| {
+        typed()
+    });
+    assert_eq!(app.keys, 0);
+    println!(
+        "X11: without the focus, winit says {}",
+        app.window.as_ref().unwrap().has_focus()
+    );
+
+    // Then they ask for it.
+    ours.take_focus();
+    wait_for(&mut app, "ours is in front", &|_| {
+        ours.is_in_front() == Some(true)
+    });
+    press();
+    wait_for(&mut app, "the key arrives in ours", &|app| app.keys == 1);
+
+    conn.destroy_window(users).unwrap();
+    conn.sync().unwrap();
+}
+
 #[test]
 fn missing_programs_are_named_before_anybody_drags() {
     const NAME: &str = "missing_programs_are_named_before_anybody_drags";

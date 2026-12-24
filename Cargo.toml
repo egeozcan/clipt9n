@@ -94,6 +94,8 @@ egui_kittest = { version = "0.38", features = ["wgpu", "snapshot"] }
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 # Lets a test drag, and press keys on a particular keyboard.
 x11rb = { version = "0.13", features = ["xinput", "xkb", "xtest"] }
+# Already in the tree through eframe. A test looks at a real window of it.
+winit = { version = "0.30", default-features = false, features = ["x11"] }
 
 [features]
 internal-test-helpers = []

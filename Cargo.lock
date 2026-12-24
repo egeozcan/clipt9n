@@ -882,6 +882,7 @@ dependencies = [
  "whatlang",
  "windows",
  "windows-sys 0.101.0",
+ "winit",
  "wiremock",
  "x11rb",
  "zeroize",

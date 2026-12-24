@@ -229,6 +229,13 @@ pub trait ScreenReader: Send + Sync {
     /// Whether our own window gets the focus when it is shown next.
     fn wants_focus(&self, wants: bool);
 
+    /// Give our own window the focus, which can be seen already.
+    fn take_focus(&self);
+
+    /// Whether our own window is the one in front. `None` if the system
+    /// doesn't tell, or if winit is never wrong about it there.
+    fn is_in_front(&self) -> Option<bool>;
+
     /// `false` as long as a key is known to be down.
     fn keys_released(&self) -> bool;
 

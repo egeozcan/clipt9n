@@ -21,9 +21,7 @@ impl super::ClipApp {
     /// discarding whatever the user has typed.
     pub(super) fn dispatch_open_settings(&mut self, ctx: &egui::Context) {
         if matches!(self.app_state, super::AppState::Settings { .. }) {
-            super::pure::reset_focus_loss_latch(&mut self.has_been_focused);
-            self.set_window_visible(ctx, true);
-            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            self.bring_to_front(ctx);
             crate::platform::current().activate_app();
             return;
         }
@@ -42,9 +40,7 @@ impl super::ClipApp {
     /// passed the open-work guard.
     pub(super) fn show_settings_model(&mut self, ctx: &egui::Context, model: Box<SettingsModel>) {
         self.app_state = super::AppState::Settings { model };
-        super::pure::reset_focus_loss_latch(&mut self.has_been_focused);
-        self.set_window_visible(ctx, true);
-        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        self.bring_to_front(ctx);
         crate::platform::current().activate_app();
     }
 
