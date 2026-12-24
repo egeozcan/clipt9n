@@ -3,6 +3,7 @@
 //! prompt-window state machine. All UI is paint-only (`src/ui/prompt.rs`);
 //! input handling lives in the sub-modules.
 
+mod action_list;
 #[cfg(test)]
 mod action_tests;
 pub(crate) mod atomic;
@@ -243,6 +244,10 @@ pub struct ClipApp {
     /// The picker's list and how each action runs. The Replace shortcut
     /// doesn't read it (`standard_run`).
     actions: crate::actions::Actions,
+    /// The file `actions` came from, to notice a hand edit.
+    actions_stamp: Option<(u64, Option<std::time::SystemTime>)>,
+    /// Why `actions` isn't simply what the file says.
+    actions_problem: Option<crate::actions::Problem>,
     /// Providers of actions with a connection or model of their own.
     providers: std::sync::Arc<providers::ProviderCache>,
 
@@ -541,17 +546,20 @@ impl ClipApp {
         // a11y baseline accepts a one-shot read.
         let reduced_motion = crate::platform::current().reduced_motion();
 
+        let config_dir = cfg_path.parent().map(PathBuf::from).unwrap_or_default();
+        let actions_stamp = crate::actions::stamp(&config_dir);
+        let loaded = crate::actions::Actions::load(&config_dir, &cfg);
+
         Self {
-            prompt_model: crate::ui::prompt::PromptModel {
-                last_slot: state.last_slot,
-                ..Default::default()
-            },
+            prompt_model: crate::ui::prompt::PromptModel::default(),
             cfg,
             cfg_path,
             state_path,
             state,
             provider: Some(provider),
-            actions: crate::actions::Actions::standard(),
+            actions: loaded.actions,
+            actions_stamp,
+            actions_problem: loaded.problem,
             providers: Default::default(),
             templates,
             job_abort: None,
@@ -705,6 +713,9 @@ impl ClipApp {
                 return;
             }
         };
+        if run.output == crate::actions::Output::Review {
+            self.pending_preview = true;
+        }
         // What was used last is recorded in `start_translation`, i.e. only
         // when a send is actually dispatched (B19): a size-confirm the
         // user cancels must not become the next default.

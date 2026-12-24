@@ -42,6 +42,7 @@ pub(crate) fn is_command_key(key: Key) -> bool {
             | Key::Num6
             | Key::Num7
             | Key::Num8
+            | Key::Num9
             | Key::Delete
             | Key::Backspace
     )

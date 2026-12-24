@@ -419,6 +419,8 @@ pub struct PickerRow {
     pub tag: String,
     /// Listed under "Translate to".
     pub translate: bool,
+    /// Asks for an instruction first.
+    pub asks: bool,
     /// Opens Review.
     pub review: bool,
     /// Where it sends, when that isn't the main destination.
@@ -460,9 +462,9 @@ pub struct Unusable {
 }
 
 impl Unusable {
-    fn broken(raw: &toml::Value, why: &str) -> Self {
+    fn broken(raw: &toml::Value, why: &str, cfg: &Config) -> Self {
         Self {
-            name: broken_name(raw),
+            name: broken_name(raw, cfg),
             why: lowercase_first(why),
         }
     }
@@ -629,7 +631,7 @@ impl Actions {
     pub fn prepare_row(&self, row: usize, cfg: &Config) -> Option<Result<Prepared, Unusable>> {
         Some(match self.rows.get(row)? {
             Item::Ok(entry) => self.prepare_entry(entry, cfg),
-            Item::Broken { raw, why } => Err(Unusable::broken(raw, why)),
+            Item::Broken { raw, why } => Err(Unusable::broken(raw, why, cfg)),
         })
     }
 
@@ -641,7 +643,7 @@ impl Actions {
         }
         let broken = self.rows.iter().find_map(|row| match row {
             Item::Broken { raw, why } if raw_text(raw, "id") == Some(id) => {
-                Some(Unusable::broken(raw, why))
+                Some(Unusable::broken(raw, why, cfg))
             }
             _ => None,
         });
@@ -728,11 +730,11 @@ impl Actions {
         let entry = match item {
             Item::Ok(entry) => entry,
             Item::Broken { raw, why } => {
-                let name = broken_name(raw);
+                let name = broken_name(raw, cfg);
                 return PickerRow {
                     id: raw_text(raw, "id").unwrap_or_default().to_string(),
-                    translate: raw_text(raw, "does") == Some("translate"),
-                    blocked: Some(Unusable::broken(raw, why).to_string()),
+                    translate: is_translate(raw),
+                    blocked: Some(Unusable::broken(raw, why, cfg).to_string()),
                     name,
                     ..PickerRow::default()
                 };
@@ -752,6 +754,7 @@ impl Actions {
             name: entry.display_name(cfg),
             tag: tag.to_string(),
             translate: kind == Does::Translate,
+            asks: kind == Does::Ask,
             review: entry.output == Output::Review,
             destination: prepared
                 .as_ref()
@@ -1155,6 +1158,14 @@ fn raw_text<'a>(raw: &'a toml::Value, key: &str) -> Option<&'a str> {
     raw.get(key)?.as_str()
 }
 
+/// Whether a row that can't be used was meant to be a translation.
+fn is_translate(raw: &toml::Value) -> bool {
+    raw_text(raw, "does") == Some("translate")
+        || raw_text(raw, "id")
+            .and_then(standard_slot)
+            .is_some_and(|slot| slot <= 5)
+}
+
 fn raw_kind(raw: &toml::Value) -> Option<&str> {
     raw_text(raw, "type")
 }
@@ -1168,7 +1179,13 @@ fn item_id(item: &Item<Entry>) -> Option<&str> {
 }
 
 /// The best name for a row that can't be used.
-pub fn broken_name(raw: &toml::Value) -> String {
+pub fn broken_name(raw: &toml::Value, cfg: &Config) -> String {
+    let id = raw_text(raw, "id").unwrap_or_default();
+    if standard_slot(id).is_some() {
+        let mut entry = Entry::standard(id);
+        entry.name = raw_text(raw, "name").map(String::from);
+        return entry.display_name(cfg);
+    }
     ["name", "language", "id"]
         .into_iter()
         .find_map(|key| raw_text(raw, key).map(str::trim).filter(|t| !t.is_empty()))

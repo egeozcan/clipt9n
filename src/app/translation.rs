@@ -144,11 +144,11 @@ impl super::ClipApp {
         job: Job,
         retry_of: Option<Box<HeldWork>>,
     ) {
-        // B19: `last_slot` is recorded only here, when a send is actually
-        // dispatched — never on pick, never for a cancelled size-confirm.
-        // (`record_slot` ignores 8: Custom is never a repeatable default.)
-        if job.remember && (1..=7).contains(&job.slot) {
-            self.state.record_slot(job.slot);
+        // B19: what was used last is recorded only here, when a send is
+        // actually dispatched — never on pick, never for a cancelled
+        // size-confirm.
+        if job.remember {
+            self.state.record_action(&job.action_id, job.slot);
             if let Err(e) = self.state.save(&self.state_path) {
                 tracing::warn!(error = %e, "state.toml save failed");
             }

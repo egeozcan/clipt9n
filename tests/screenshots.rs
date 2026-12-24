@@ -139,8 +139,16 @@ fn gloss(source: &str, target: &str, langs: &[&str], note: Option<&str>) -> Glos
 #[ignore]
 fn render_all_screens() {
     render_transient_windows();
+    render_own_actions();
     render_history_and_setup();
     render_settings_glossary_templates();
+}
+
+/// The picker with the user's own actions.
+#[test]
+#[ignore]
+fn render_action_lists() {
+    render_own_actions();
 }
 
 /// History and Setup only (editor windows migrated to the palette).
@@ -600,6 +608,97 @@ fn render_transient_windows() {
         move |ui| {
             let _ = ui::tray_modal::draw(ui, &tm);
         },
+    );
+}
+
+/// actions.toml with the standard eight, then own actions up to `n`.
+fn actions_toml(n: usize) -> String {
+    let own = [
+        "name = \"Kundenmail DE\"\ndoes = \"translate\"\nlanguage = \"German, formal\"\ncode = \"de\"",
+        "name = \"Bullet points\"\ndoes = \"instruction\"\ninstruction = \"x\"\noutput = \"review\"",
+        "name = \"Explain simply for people who have never heard of it\"\ndoes = \"instruction\"\n\
+         instruction = \"x\"\noutput = \"review\"\nprovider = \"openai\"",
+        "name = \"Polski\"\ndoes = \"translate\"\nlanguage = \"Polish\"\ncode = \"pl\"\n\
+         provider = \"deepseek\"",
+        "name = \"Shorten\"\ndoes = \"instruction\"\ninstruction = \"x\"\nprovider = \"gemini\"",
+    ];
+    let mut s: String = clipt9n::actions::STANDARD_IDS
+        .iter()
+        .take(n)
+        .map(|id| match *id {
+            "fix_grammar" => {
+                format!(
+                    "[[action]]\nid = \"{id}\"\nprovider = \"openai\"\nmodel = \"gpt-6-luna\"\n"
+                )
+            }
+            id => format!("[[action]]\nid = \"{id}\"\n"),
+        })
+        .collect();
+    for i in 8..n {
+        let fields = own[(i - 8) % own.len()];
+        let fields = match (i - 8) / own.len() {
+            0 => fields.to_owned(),
+            round => fields.replacen("\"\n", &format!(" {round}\"\n"), 1),
+        };
+        s.push_str(&format!("[[action]]\nid = \"own-{i}\"\n{fields}\n"));
+    }
+    s.push_str("[[connection]]\ntype = \"openai\"\n[connection.api_key]\nsource = \"file\"\n");
+    s.push_str(
+        "[[connection]]\ntype = \"deepseek\"\n\
+         base_url = \"https://llm-gateway.platform.internal.example-corporation.com:8443/v1\"\n\
+         model = \"house/model\"\n[connection.api_key]\nsource = \"file\"\n",
+    );
+    s
+}
+
+fn with_actions(toml: &str, cfg: &Config, last: u8) -> PromptModel {
+    let dir = std::path::Path::new("/config");
+    let actions = clipt9n::actions::Actions::parse(toml, dir, cfg).unwrap();
+    PromptModel {
+        actions: actions.rows_for_picker(cfg),
+        last_slot: Some(last),
+        ..prompt_model(vec![])
+    }
+}
+
+fn render_own_actions() {
+    let mctx = measuring_ctx();
+    for (name, n, last, compact) in [
+        ("20_actions_9", 9, 6, false),
+        ("20b_actions_12", 12, 1, false),
+        ("20c_actions_40", 40, 3, false),
+        ("20d_actions_13_compact", 13, 6, true),
+        ("20e_actions_3", 3, 2, false),
+    ] {
+        let mut cfg = Config::default();
+        if compact {
+            cfg.ui.density = "compact".into();
+        }
+        let model = with_actions(&actions_toml(n), &cfg, last);
+        let size = ui::prompt::picker_size(&mctx, &cfg, &model);
+        shoot_themed(name, size, picker(cfg, model, None));
+    }
+    // Something in the file needs a look, and a pick that couldn't run.
+    let cfg = Config::default();
+    let mut model = with_actions(
+        "[[action]]\nid = \"kunden\"\nname = \"Kundenmail DE\"\ndoes = \"translate\"\n\
+         language = \"German\"\nprovider = \"gemini\"\n[[action]]\nid = \"slot_1\"\n\
+         [[action]]\nid = \"slot_2\"\noutput = \"rewiew\"\n[[action]]\nid = \"custom\"\n",
+        &cfg,
+        1,
+    );
+    model.list_notice = Some("actions.toml: \"acton\" is unknown and was ignored.".into());
+    let size = ui::prompt::picker_size(&mctx, &cfg, &model);
+    shoot_themed(
+        "21_actions_broken",
+        size,
+        picker(cfg.clone(), model.clone(), None),
+    );
+    model.notice = model.actions[0].blocked.clone();
+    shoot_themed(
+        "21b_actions_why",
+        size,
+        picker(cfg, model, Some("Held (2)")),
     );
 }
 

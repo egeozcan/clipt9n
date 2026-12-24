@@ -407,7 +407,7 @@ impl super::ClipApp {
 
         self.cfg = new_cfg;
         self.provider = Some(new_provider);
-        self.providers.clear();
+        self.connections_changed();
         if let Some(templates) = new_templates {
             self.templates = templates;
         }

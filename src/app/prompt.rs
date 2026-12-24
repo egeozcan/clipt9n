@@ -220,7 +220,7 @@ impl super::ClipApp {
     fn show_window_with_current_prompt_text(&mut self, ctx: &egui::Context) {
         self.pending_preview = false;
         self.prompt_model.empty_hint = Some(self.empty_hint());
-        self.prompt_model.last_slot = self.state.last_slot;
+        self.fill_picker_rows();
 
         // Compute pair-agnostic glossary hits for the chip strip preview.
         // The translator applies pair scoping correctly at execute time;
@@ -262,8 +262,8 @@ impl super::ClipApp {
         // frame against the same snapshot so the user sees a stable view
         // until they dismiss or pick a slot.
         //
-        // On the first frame after summon, request_focus on the slot the
-        // user last picked (or slot 1 by default). With focus pre-set,
+        // On the first frame after summon, request_focus on the action the
+        // user sent last (or row 1 by default). With focus pre-set,
         // Enter on that row directly fires Pick(n) via egui's built-in
         // Sense::click handling.
         //
@@ -275,7 +275,11 @@ impl super::ClipApp {
         // Back from Held work restores the slot that had focus.
         let focus_target = if self.initial_focus_pending {
             self.initial_focus_pending = false;
-            Some(self.picker_focus.or(self.state.last_slot).unwrap_or(1))
+            Some(
+                self.picker_focus
+                    .or(self.prompt_model.last_slot)
+                    .unwrap_or(1),
+            )
         } else {
             None
         };
@@ -673,7 +677,7 @@ impl super::ClipApp {
             // No global Enter handler: a slot row is always focused after
             // show_window (initial_focus_pending), and egui's Sense::click
             // handling fires the focused row's clicked() on Enter. The
-            // 1-6 number keys remain as direct shortcuts.
+            // digits run the first nine rows directly.
             for (key, n) in [
                 (Key::Num1, 1u8),
                 (Key::Num2, 2),
@@ -683,6 +687,7 @@ impl super::ClipApp {
                 (Key::Num6, 6),
                 (Key::Num7, 7),
                 (Key::Num8, 8),
+                (Key::Num9, 9),
             ] {
                 if self.prompt_model.clipboard_text.is_empty() {
                     break;

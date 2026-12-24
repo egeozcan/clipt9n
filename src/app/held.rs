@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use egui::ViewportCommand;
 
-use crate::actions::{Actions, Prepared};
+use crate::actions::{Actions, Intent, Prepared};
 use crate::config::Config;
 use crate::desktop_io::ClipboardPrint;
 use crate::error::TranslateError;
@@ -114,7 +114,8 @@ impl Job {
             held_id: None,
             action_id: run.id.clone(),
             cfg: Arc::clone(&run.cfg),
-            remember: true,
+            // An action that asks is never a repeatable default.
+            remember: !matches!(run.intent, Intent::EnterCustom),
         }
     }
 
@@ -566,7 +567,10 @@ impl super::ClipApp {
         match &self.app_state {
             AppState::Translating { visible: false, .. }
             | AppState::TranslatingInline { visible: false, .. } => self.reshow_job(ctx),
-            AppState::Idle => open(self),
+            AppState::Idle => {
+                self.refresh_actions();
+                open(self);
+            }
             _ => ctx.send_viewport_cmd(ViewportCommand::Focus),
         }
     }

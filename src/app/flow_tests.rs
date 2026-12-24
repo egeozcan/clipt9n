@@ -1755,7 +1755,11 @@ pub(super) fn frame(app: &mut ClipApp, ctx: &egui::Context, events: Vec<egui::Ev
 }
 
 /// One frame, returning the AccessKit label of the focused widget.
-fn frame_focus(app: &mut ClipApp, ctx: &egui::Context, events: Vec<egui::Event>) -> Option<String> {
+pub(super) fn frame_focus(
+    app: &mut ClipApp,
+    ctx: &egui::Context,
+    events: Vec<egui::Event>,
+) -> Option<String> {
     ctx.enable_accesskit();
     let mut input = egui::RawInput {
         events,

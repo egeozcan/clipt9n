@@ -92,6 +92,7 @@ pub(super) fn start_in(dir: &Path) -> (ClipApp, Arc<Mutex<FakeDesktop>>, Arc<Rec
         crate::glossary::Glossary::load(&dir.join("glossary.toml")).unwrap(),
     ));
     app.state = crate::state::State::load(&app.state_path);
+    app.reload_actions();
     let recorder = Arc::new(Recorder::default());
     app.provider = Some(Arc::clone(&recorder) as Arc<dyn crate::llm::LlmProvider>);
     (app, desktop, recorder)

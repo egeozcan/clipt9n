@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 
 use super::channels::HotkeyAction;
-use super::flow_tests::{frame, key_event};
+use super::flow_tests::{frame, frame_focus, key_event};
 use super::golden_tests::settle;
 use super::held::ProblemCause;
 use super::providers::ProviderCache;
@@ -57,7 +57,7 @@ struct Fixture {
     app: ClipApp,
     desktop: Arc<Mutex<FakeDesktop>>,
     log: Log,
-    _dir: tempfile::TempDir,
+    dir: tempfile::TempDir,
 }
 
 fn ctx() -> egui::Context {
@@ -91,8 +91,28 @@ fn app_with(actions: &str) -> Fixture {
         app,
         desktop,
         log,
-        _dir: dir,
+        dir,
     }
+}
+
+/// The same with the list in the file, read the way the app does it.
+fn app_on_file(actions: &str) -> Fixture {
+    let mut f = app_with("[[action]]\nid = \"slot_1\"");
+    f.write(actions);
+    f.app.reload_actions();
+    f
+}
+
+/// `n` actions called `Own 1`… with the instruction `Do 1.`…
+fn own(n: usize) -> String {
+    (1..=n)
+        .map(|i| {
+            format!(
+                "[[action]]\nid = \"own-{i}\"\nname = \"Own {i}\"\ndoes = \"instruction\"\n\
+                 instruction = \"Do {i}.\"\n"
+            )
+        })
+        .collect()
 }
 
 impl Fixture {
@@ -105,6 +125,23 @@ impl Fixture {
 
     fn sent(&self) -> Vec<Sent> {
         self.log.lock().unwrap().clone()
+    }
+
+    fn write(&self, actions: &str) {
+        std::fs::write(self.dir.path().join("actions.toml"), actions).unwrap();
+    }
+
+    /// Press and release `key` in the window.
+    fn press(&mut self, ctx: &egui::Context, key: egui::Key) {
+        for pressed in [true, false] {
+            let event = key_event(key, pressed, egui::Modifiers::NONE);
+            frame(&mut self.app, ctx, vec![event]);
+        }
+    }
+
+    fn rows(&self) -> Vec<&str> {
+        let rows = &self.app.prompt_model.actions;
+        rows.iter().map(|row| row.name.as_str()).collect()
     }
 }
 
@@ -320,4 +357,160 @@ fn a_missing_key_reads_as_missing_not_as_rejected() {
     assert_eq!(cause, ProblemCause::KeyMissing);
     assert!(cause.needs_settings());
     assert_eq!(cause.notification_category(), "no API key is set");
+}
+
+#[test]
+fn digits_run_the_first_nine_rows_whatever_they_are() {
+    let mut f = app_on_file(&own(9));
+    let ctx = ctx();
+    for digit in 1..=9 {
+        f.app.last_translation_at = None;
+        f.desktop.lock().unwrap().external_copy(TEXT);
+        f.app.on_hotkey(&ctx, HotkeyAction::Prompt);
+        frame(&mut f.app, &ctx, vec![]);
+        f.press(&ctx, egui::Key::from_name(&digit.to_string()).unwrap());
+        settle(&mut f.app);
+        assert!(matches!(f.app.app_state, AppState::Idle), "digit {digit}");
+        let sent = f.sent();
+        assert_eq!(sent.len(), digit, "one request per digit");
+        let request = format!("{}{}", sent[digit - 1].system, sent[digit - 1].text);
+        assert!(request.contains(&format!("Do {digit}.")), "{request}");
+    }
+}
+
+#[test]
+fn a_digit_without_a_row_does_nothing() {
+    let mut f = app_on_file(&own(2));
+    let ctx = ctx();
+    f.app.on_hotkey(&ctx, HotkeyAction::Prompt);
+    frame(&mut f.app, &ctx, vec![]);
+    f.press(&ctx, egui::Key::Num3);
+    assert!(matches!(f.app.app_state, AppState::Showing));
+    f.press(&ctx, egui::Key::Num2);
+    settle(&mut f.app);
+    assert_eq!(f.sent().len(), 1);
+}
+
+#[test]
+fn an_action_set_to_open_in_review_does() {
+    let mut f = app_on_file(&own(1).replace("does =", "output = \"review\"\ndoes ="));
+    f.pick(1);
+    settle(&mut f.app);
+    assert!(matches!(f.app.app_state, AppState::ShowingResult { .. }));
+    assert!(f.desktop.lock().unwrap().writes.is_empty());
+}
+
+/// Replacing needs the action's own shortcut: the picker's text usually
+/// comes from the clipboard, so there is no selection.
+#[test]
+fn an_action_set_to_replace_copies_from_the_picker() {
+    let mut f = app_on_file(&own(1).replace("does =", "output = \"replace\"\ndoes ="));
+    f.pick(1);
+    settle(&mut f.app);
+    assert!(matches!(f.app.app_state, AppState::Idle));
+    let desktop = f.desktop.lock().unwrap();
+    assert_eq!(desktop.writes, ["done by main"]);
+    assert_eq!(desktop.pastes, 0);
+}
+
+/// The tray's Translate and the shortcuts read a changed file; an open
+/// picker keeps its rows.
+#[test]
+fn a_hand_edit_applies_from_the_next_picker_on() {
+    let mut f = app_on_file(&own(2));
+    let ctx = ctx();
+    f.app.on_hotkey(&ctx, HotkeyAction::Prompt);
+    frame(&mut f.app, &ctx, vec![]);
+    assert_eq!(f.rows(), ["Own 1", "Own 2"]);
+    assert_eq!(f.app.prompt_model.list_notice, None);
+
+    // Edited while the picker is open: digits keep their meaning.
+    f.write("[[action]]\nid = \"rewrite\"\n");
+    f.press(&ctx, egui::Key::Num2);
+    settle(&mut f.app);
+    assert!(f.sent()[0].text.contains("Do 2.") || f.sent()[0].system.contains("Do 2."));
+
+    let tray_translate = |f: &mut Fixture, ctx: &egui::Context| {
+        f.app.dismiss_to_idle(ctx);
+        f.app.summon(ctx, |app| app.show_window(ctx));
+        frame(&mut f.app, ctx, vec![]);
+    };
+    f.desktop.lock().unwrap().external_copy(TEXT);
+    tray_translate(&mut f, &ctx);
+    assert_eq!(f.rows(), ["Rewrite"]);
+
+    // A typing mistake: the last list that worked, and it says so.
+    f.write("[[action]\nid = \"slot_1\"");
+    tray_translate(&mut f, &ctx);
+    assert_eq!(f.rows(), ["Rewrite"]);
+    assert_eq!(
+        f.app.prompt_model.list_notice.as_deref(),
+        Some("actions.toml has an error. Using the last version that worked.")
+    );
+
+    std::fs::remove_file(f.dir.path().join("actions.toml")).unwrap();
+    f.app.dismiss_to_idle(&ctx);
+    f.app.on_hotkey(&ctx, HotkeyAction::Prompt);
+    assert_eq!(f.rows().len(), 8);
+    assert_eq!(
+        f.app.prompt_model.list_notice.as_deref(),
+        Some("actions.toml is gone. Showing the standard actions.")
+    );
+
+    f.write(&own(1));
+    tray_translate(&mut f, &ctx);
+    assert_eq!(f.rows(), ["Own 1"]);
+    assert_eq!(f.app.prompt_model.list_notice, None);
+}
+
+#[test]
+fn a_row_that_cant_run_keeps_its_digit_and_says_why() {
+    let mut f = app_on_file(&format!(
+        "[[action]]\nid = \"own-0\"\nname = \"Kundenmail DE\"\ndoes = \"summarize\"\n{}",
+        own(1)
+    ));
+    let ctx = ctx();
+    f.app.on_hotkey(&ctx, HotkeyAction::Prompt);
+    frame(&mut f.app, &ctx, vec![]);
+    f.press(&ctx, egui::Key::Num1);
+    assert!(matches!(f.app.app_state, AppState::Showing));
+    let notice = f.app.prompt_model.notice.clone().unwrap();
+    assert!(
+        notice.starts_with("Kundenmail DE can't run: ")
+            && notice.ends_with(". Open Settings, Actions."),
+        "{notice}"
+    );
+    assert!(f.sent().is_empty());
+    f.press(&ctx, egui::Key::Num2);
+    settle(&mut f.app);
+    assert_eq!(f.sent().len(), 1, "the next row still is number 2");
+}
+
+#[test]
+fn the_picker_starts_on_the_action_used_last() {
+    let mut f = app_on_file(&format!("[[action]]\nid = \"slot_2\"\n{}", own(2)));
+    f.pick(1);
+    settle(&mut f.app);
+    f.pick(3);
+    settle(&mut f.app);
+    let state = crate::state::State::load(&f.app.state_path);
+    assert_eq!(state.last_action.as_deref(), Some("own-2"));
+    assert_eq!(state.last_slot, Some(2), "for the Replace shortcut");
+
+    let focus = |f: &mut Fixture| {
+        let ctx = ctx();
+        f.app.state = crate::state::State::load(&f.app.state_path);
+        f.app.dismiss_to_idle(&ctx);
+        f.app.on_hotkey(&ctx, HotkeyAction::Prompt);
+        frame_focus(&mut f.app, &ctx, vec![])
+    };
+    assert_eq!(focus(&mut f).as_deref(), Some("Own 2"));
+    // Moved: the mark follows the action, not the number.
+    f.write(&format!("{}[[action]]\nid = \"slot_2\"\n", own(2)));
+    assert_eq!(focus(&mut f).as_deref(), Some("Own 2"));
+    // Deleted: back to the standard action used last.
+    f.write(&format!("{}[[action]]\nid = \"slot_2\"\n", own(1)));
+    assert_eq!(focus(&mut f).as_deref(), Some("Deutsch"));
+    f.write(&own(1));
+    assert_eq!(focus(&mut f).as_deref(), Some("Own 1"));
 }
