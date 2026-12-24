@@ -426,6 +426,16 @@ impl Platform for WindowsPlatform {
     }
 
     #[cfg(target_os = "windows")]
+    fn ensure_selection_access(&self) -> Result<(), crate::error::TranslateError> {
+        if focus::is_open_to_us() {
+            return Ok(());
+        }
+        Err(crate::error::TranslateError::SelectionUnsupported(
+            "this app runs as administrator, so Windows doesn't let clipt9n read its selection",
+        ))
+    }
+
+    #[cfg(target_os = "windows")]
     fn read_selection(&self) -> super::SelectionRead {
         read_focused_selection(uia::READ)
     }

@@ -1,11 +1,14 @@
 //! Which window and control has the focus, and what kind of app it is in.
 
-use windows_sys::Win32::Foundation::{CloseHandle, HWND};
+use std::sync::OnceLock;
+
+use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ACCESS_DENIED, HWND};
 use windows_sys::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetClassNameW, GetForegroundWindow, GetGUIThreadInfo, GetWindowThreadProcessId, GUITHREADINFO,
+    GetClassNameW, GetForegroundWindow, GetGUIThreadInfo, GetWindowThreadProcessId, PostMessageW,
+    RegisterWindowMessageW, GUITHREADINFO,
 };
 
 use super::window_process;
@@ -74,6 +77,31 @@ impl Focus {
 
     pub(super) fn window_class(&self) -> String {
         class_name(self.foreground)
+    }
+}
+
+/// Whether Windows takes messages from this program for the window in the
+/// foreground. It doesn't if that program has more rights, because it runs
+/// as administrator. Keystrokes then vanish without an error.
+pub(super) fn is_open_to_us() -> bool {
+    static MESSAGE: OnceLock<u32> = OnceLock::new();
+    // Some messages pass everywhere, but not one with a name of its own. No
+    // other program knows it, and those that don't ignore it.
+    let message = *MESSAGE.get_or_init(|| {
+        let name = super::wide_null_terminated("clipt9n-are-you-open-to-us");
+        // SAFETY: a string that ends with a zero.
+        unsafe { RegisterWindowMessageW(name.as_ptr()) }
+    });
+    if message == 0 {
+        return true;
+    }
+    // SAFETY: the message carries nothing, and nobody waits for it. NULL if
+    // no window is in the foreground.
+    unsafe {
+        let window = GetForegroundWindow();
+        window.is_null()
+            || PostMessageW(window, message, 0, 0) != 0
+            || GetLastError() != ERROR_ACCESS_DENIED
     }
 }
 

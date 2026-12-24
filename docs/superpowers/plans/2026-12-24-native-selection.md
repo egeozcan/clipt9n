@@ -179,10 +179,11 @@ pub enum Gestures {
     Neither,           // terminals on Windows and X11: Ctrl+C is an interrupt
 }
 /// Why nothing may be written; picks the notification.
-pub enum NoWrite { Unsafe, BuiltInTerminal, Objects, NoAnswer }
+pub enum NoWrite { Unsafe, BuiltInTerminal, Objects, NoAnswer, OneLine }
 pub enum NativeWrite {
     Replaced,     // read back and found
     NotWritten,   // provably unchanged; a paste may follow
+    Refused(NoWrite), // provably unchanged; a paste would do harm
     Unconfirmed,  // sent, outcome unknown; nothing more may be written
 }
 pub enum Chord { Copy, Paste }
@@ -352,9 +353,13 @@ Replace, whatever the route: loses_content(text, html) → Never(Objects), unles
   - The system says that nothing is selected (macOS, UIA): one line without HTML, or a whole line, → `NoSelectedText` for Replace.
     Other copies are used as before, because some apps say so wrongly.
   - Windows browsers are not asked (§5.7), so there the result is inserted at the caret. One undo removes it. The README says so.
-- *`loses_content(text, html)`* (in `markup.rs`, pure): the text contains U+FFFC, or the HTML contains `img`, `picture`,
+- *`loses_content(text, html)`* (in `markup.rs`, pure): the text contains U+FFFC, U+FFF9 to U+FFFB (RichEdit's table rows) or U+0007
+  (Word's table cells), or the HTML contains `img`, `picture`,
   `svg`, `canvas`, `video`, `audio`, `iframe`, `object`, `embed`, `table`, `hr` or a form control. An `img` whose `alt` is
   only an emoji (Gmail, X) counts as text.
+
+*Remote desktops and virtual machines* get `CopyOnly(Unsafe)` on all systems: what has the focus in there can't be told, and a
+second `Ctrl+C` may stop a command. Known by name, so an unknown one is treated like any app.
 
 *Editors with a built-in terminal* get `CopyOnly(BuiltInTerminal)` on Windows and X11. The OS names only their window, so
 clipt9n can't see that the user has clicked from the editor into the terminal pane, where the second `Ctrl+C` would stop a
@@ -430,24 +435,31 @@ check_selection
 ### 5.7 Windows (`windows.rs`, new `windows/{focus,edit,edit_text,uia,clipboard}.rs`)
 
 - Focus: `GetForegroundWindow` + `GetGUIThreadInfo().hwndFocus`.
-- **What kind of app it is** comes from three facts, because no single one is enough: the class of the root window, the class of
-  the focused window, and the exe name of its process. Windows Terminal, for example, has `CASCADIA_HOSTING_WINDOW_CLASS`
+- **What kind of app it is** comes from several facts, because no single one is enough: the classes of the root window and of
+  the focused window, and the exe names of their processes, which differ if a control belongs to another program.
+  Windows Terminal, for example, has `CASCADIA_HOSTING_WINDOW_CLASS`
   only at the root, and Hyper and Tabby look like any Electron app except for the exe.
-  `fn app_kind(root_class: &str, focus_class: &str, exe: Option<&str>) -> Gestures` is pure. Any match makes a terminal
+  `fn app_kind(classes: [&str; 2], exes: [Option<&str>; 2]) -> Gestures` is pure, and the strictest answer wins. Any match makes a terminal
   (`Neither`):
   - classes `CASCADIA_HOSTING_WINDOW_CLASS`, `ConsoleWindowClass`, `mintty`, `PuTTY`, `KiTTY`, `VirtualConsoleClass`,
     `Alacritty`, `org.wezfurlong.wezterm`;
   - exes `WindowsTerminal`, `OpenConsole`, `conhost`, `mintty`, `putty`, `kitty`, `alacritty`, `wezterm-gui`, `ConEmu`,
     `ConEmu64`, `Hyper`, `Tabby`, `Termius`, `Warp`, `Wave`, `Rio`, `electerm`, `FluentTerminal.App`, `MobaXterm`, `SecureCRT`,
     `Xshell`.
-  Editors by exe (§5.4) → `CopyOnly(BuiltInTerminal)`. An exe that can't be read (elevated app) → `CopyOnly(Unsafe)`.
+  Editors by exe (§5.4) → `CopyOnly(BuiltInTerminal)`. Remote desktops (§5.4) and an exe that can't be read → `CopyOnly(Unsafe)`.
+- **An app that runs as administrator** can't be read, and keystrokes for it vanish without an error (UIPI). Its exe name can be read
+  all the same. A registered message, posted to its window, fails with `ERROR_ACCESS_DENIED`; `ensure_selection_access` then
+  says why, instead of "no text is selected".
+- **Whose copy it is.** The clipboard must be written by the process of the focused control or by the one of the window around it.
+  In apps built on WebView2 (new Outlook, Teams) the browser's process copies, not the one of the window.
 - **`Edit` and `RichEdit*` never go through UIA.** `EditControl` reads them with `EM_GETSEL` and `WM_GETTEXT` through
   `SendMessageTimeoutW(SMTO_ABORTIFHUNG, 300 ms)`, 2 s for all messages of one read or write, 1 s for the write itself. So a
   slow first UIA start can't delay Notepad. The classes of Windows Forms (`WindowsForms10.EDIT.app…`) count as well.
   `ES_PASSWORD` or an `EM_GETPASSWORDCHAR` → `Protected`.
 - **The offsets are proven, not assumed.** `Edit` counts a line break as two units, `RichEdit` as one, while `WM_GETTEXT` returns
   CR LF from both. Where the last line starts plus its length (`EM_GETLINECOUNT`, `EM_LINEINDEX`, `EM_LINELENGTH`) must equal the
-  length of the text counted that way. If not, the read is `Unavailable` and the copy route takes over.
+  length of the text counted that way. "All" of a `RichEdit` ends one unit later. If they differ, the read is `Unavailable`
+  and the copy route takes over.
 - **Browser engines are never asked through UIA** (focus class `Chrome_*` or `MozillaWindowClass`). A UIA client
   can switch them into accessibility mode; VS Code then changes its editor to screen-reader mode. They take the
   copy route, with a window-level identity plus the selection check.
@@ -464,7 +476,8 @@ check_selection
   without HTML is `Unreadable` if the RTF has `\pict`, `\object` or `\trowd`.
 - **UIA has no "replace the selection" call.** `ValuePattern.SetValue` replaces the whole field and drops undo, so it is not
   used. `EditControl` implements `TextControl` with `EM_REPLACESEL` (undo flag set); not for `ES_READONLY`, nor for texts
-  over 1 M characters, nor with a line break in a control that has one line. `SendMessageTimeoutW` failing with `ERROR_TIMEOUT`
+  over 1 M characters. A result with several lines for a control that takes one → `NativeWrite::Refused(OneLine)`: a paste would
+  drop all but the first, so it is only copied. `SendMessageTimeoutW` failing with `ERROR_TIMEOUT`
   (or without an error code) is `MayStillArrive`, any other error `Refused`.
   Offsets are converted to LF units; a mismatch ends as `NotWritten` in §5.2 step 1.
 - Rich clipboard: allowlist of the text formats, `HTML Format`, `Rich Text Format`, `Chromium internal source *`,
