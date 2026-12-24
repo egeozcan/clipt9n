@@ -51,6 +51,9 @@ This plan builds on [checked-translations](2026-12-24-checked-translations.md) a
 | Typed `kun` | matches only, best first, renumbered from 1 | runs the first match (marked `↵`) | runs that match | clears the text; the focus returns to the row it had on opening | `2 actions. First: Kundenmail DE` |
 | Nothing matches | `No action matches "xyz"` | nothing | nothing | as above | the same sentence |
 
+Erasing the text does the same as Esc. The footer names what Enter does at the moment: `sends focused` on a row, `runs
+the first` in the field.
+
 Nothing runs without Enter, a digit or a click, not even a single remaining match. Matching ignores case and accents and
 looks at name and language code: start of name, start of a word, anywhere. `↓` moves into the list. `Cmd/Ctrl+F` focuses
 the field too, for input methods that compose text. If the letter of the picker's shortcut is still held down, it
@@ -109,7 +112,7 @@ shortcut`. Removing the shortcut sets the result back to Copy, announced as `Res
 `replace` without a usable shortcut copies.
 
 An action that asks for its instruction (Custom… and `does = "ask"`) can't replace: its window takes the focus from
-the selection. The choice is disabled with `Needs a saved instruction`. A file that says `replace` for one copies, and
+the selection. The choice is disabled with `Needs a saved instruction`. The window's title is the action's name. A file that says `replace` for one copies, and
 its row says so: `Its result is copied. Only an action with a saved instruction can replace the selection.`
 
 Shift and "Review before copying" still force Review in the picker. Results flagged by the checks go to Review or Held

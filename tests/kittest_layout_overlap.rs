@@ -511,6 +511,44 @@ fn editor_windows_controls_never_overlap() {
     });
 }
 
+/// Which of several actions asks is said in the title, whatever its length
+/// and next to a notice.
+#[test]
+fn the_window_that_asks_has_the_name_of_its_action() {
+    let long = "Reply to the customer in a friendly tone and say when the order will arrive";
+    for name in ["Ask me", long] {
+        let toml = format!("[[action]]\nid = \"mine\"\nname = \"{name}\"\ndoes = \"ask\"\n");
+        let cfg = Config::default();
+        let list = clipt9n::actions::Actions::parse(&toml, std::path::Path::new("/c"), &cfg);
+        let run = list.unwrap().prepare("mine", &cfg).unwrap();
+        let cp = ui::custom_prompt::CustomPromptModel {
+            clipboard_text: "Guten Morgen.".into(),
+            destination: "api.anthropic.com".into(),
+            notice: Some("Your instruction was kept".into()),
+            run: Some(Box::new(run)),
+            ..Default::default()
+        };
+        check_view("custom of an action", ui::custom_prompt::SIZE.y, {
+            let cp = cp.clone();
+            move |ui| {
+                let _ = ui::custom_prompt::draw(ui, &mut cp.clone());
+            }
+        });
+        let mut harness = Harness::builder()
+            .with_context_setup(ui::theme::install)
+            .with_size(ui::custom_prompt::SIZE)
+            .allow_missing_glyphs()
+            .build_ui(move |ui| {
+                let _ = ui::custom_prompt::draw(ui, &mut cp.clone());
+            });
+        harness.run_steps(3);
+        let title = harness.get_by_label(name).rect();
+        let notice = harness.get_by_label("Your instruction was kept").rect();
+        assert!(title.right() <= notice.left(), "{title:?} {notice:?}");
+        assert!(notice.width() > 100.0, "{notice:?}");
+    }
+}
+
 /// Round-9 finding: after a preset pill click, typing goes straight into
 /// the instruction field, appended at the end of the preset's text.
 #[test]

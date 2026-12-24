@@ -658,6 +658,43 @@ fn esc_clears_the_search_then_closes() {
     assert!(matches!(f.app.app_state, AppState::Idle));
 }
 
+/// The footer says so: Enter sends the focused row.
+#[test]
+fn enter_runs_the_opening_row_after_the_search_was_erased() {
+    let mut f = app_on_file(&long_list());
+    let ctx = ctx();
+    let backspace = |pressed| key_event(egui::Key::Backspace, pressed, egui::Modifiers::NONE);
+    f.open_picker(&ctx);
+    let opened_on = frame_focus(&mut f.app, &ctx, vec![]);
+    frame(&mut f.app, &ctx, types(egui::Key::K, "k"));
+    frame(&mut f.app, &ctx, vec![backspace(true), backspace(false)]);
+    assert_eq!(f.app.picker_search.query, "");
+    assert_eq!(frame_focus(&mut f.app, &ctx, vec![]), opened_on);
+    // Typing starts another search from there.
+    frame(&mut f.app, &ctx, types(egui::Key::K, "k"));
+    assert_eq!(f.app.picker_search.query, "k");
+    frame(&mut f.app, &ctx, vec![backspace(true), backspace(false)]);
+    frame(&mut f.app, &ctx, vec![]);
+    f.press(&ctx, egui::Key::Enter);
+    settle(&mut f.app);
+    assert_eq!(f.last_done(), "Do 1.");
+
+    // All of it in one pass, on a slow computer; the picker opens on the
+    // action used last.
+    f.app.state.last_action = Some("own-3".into());
+    f.open_picker(&ctx);
+    frame(&mut f.app, &ctx, types(egui::Key::K, "k"));
+    let enter = key_event(egui::Key::Enter, true, egui::Modifiers::NONE);
+    frame(
+        &mut f.app,
+        &ctx,
+        vec![backspace(true), backspace(false), enter],
+    );
+    settle(&mut f.app);
+    assert_eq!(f.last_done(), "Do 3.");
+    assert_eq!(f.sent().len(), 2);
+}
+
 #[test]
 fn the_arrows_move_from_the_field_into_the_list() {
     let mut f = app_on_file(&long_list());

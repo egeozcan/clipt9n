@@ -1559,7 +1559,16 @@ pub fn header(
             Stroke::new(1.0, p.accent_text.gamma_multiply(0.5)),
         );
     }
-    child.add(egui::Label::new(text::body_strong(title).color(p.ink)).selectable(false));
+    // A name the user gave leaves room for a subtitle.
+    let width = child.available_width() * if subtitle.is_some() { 0.5 } else { 1.0 };
+    child.scope(|ui| {
+        ui.set_max_width(width);
+        ui.add(
+            egui::Label::new(text::body_strong(title).color(p.ink))
+                .truncate()
+                .selectable(false),
+        );
+    });
     if let Some(sub) = subtitle {
         child.add(
             egui::Label::new(text::small(sub).color(p.ink_3))

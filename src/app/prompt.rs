@@ -293,6 +293,7 @@ impl super::ClipApp {
             Command::History(_) => None,
         });
         self.picker_search.into_list = key == Some(PickerKey::IntoList);
+        let searched = !self.picker_search.query.is_empty();
         let click = prompt::draw_searching(
             ui,
             &self.cfg,
@@ -303,6 +304,15 @@ impl super::ClipApp {
             &mut focused_slot,
         );
         let routed = key.and_then(|key| self.picked_by_key(key));
+        // The search was erased: Enter runs the row the picker opened on
+        // again. Not while an input method composes, it needs the field.
+        let composes = ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Ime(_))));
+        if searched && self.picker_search.query.is_empty() && !composes {
+            focused_slot = None;
+            self.picker_focus = None;
+            self.initial_focus_pending = true;
+            ctx.request_repaint();
+        }
         // Kept while focus sits elsewhere (the Held control, the Review
         // toggle): the last slot focused is the one to come back to.
         if focused_slot.is_some() {
@@ -689,6 +699,10 @@ impl super::ClipApp {
         let search = &self.picker_search;
         let (at, review) = match key {
             PickerKey::Run { n, review } => (usize::from(n) - 1, review),
+            // Erased in this very pass: the row that gets the focus back.
+            PickerKey::RunFirst { review } if search.query.is_empty() => {
+                return Some((self.prompt_model.last_slot.unwrap_or(1), review));
+            }
             PickerKey::RunFirst { review } => (search.is_active().then_some(0)?, review),
             PickerKey::IntoList => return None,
         };

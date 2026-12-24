@@ -411,6 +411,26 @@ fn typing_continues_from_the_list() {
     assert_eq!(state.lock().unwrap().search.query, "own ");
 }
 
+/// What the footer says about Enter is what Enter does.
+#[test]
+fn the_footer_says_what_enter_does_now() {
+    let cfg = config(false);
+    let model = model(&named_list(), &cfg);
+    let size = natural_size(&cfg, &model);
+    let (mut h, state) = searching(cfg, model, size);
+    let has = |h: &Harness<'_>, label: &str| h.query_by_label(label).is_some();
+    settle(&mut h);
+    assert!(has(&h, "sends focused"));
+    assert!(has(&h, "close"), "Esc, also with the search field");
+    type_text(&mut h, "own");
+    assert!(has(&h, "runs the first") && !has(&h, "sends focused"));
+    state.lock().unwrap().search.into_list = true;
+    settle(&mut h);
+    assert_eq!(state.lock().unwrap().focused, Some(5));
+    assert!(has(&h, "sends focused") && !has(&h, "runs the first"));
+    assert!(has(&h, "clears the search"));
+}
+
 #[test]
 fn the_window_keeps_its_size_while_searching() {
     let cfg = config(false);
