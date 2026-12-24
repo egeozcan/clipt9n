@@ -142,8 +142,13 @@ pub(super) fn is_known(name: &str) -> bool {
 }
 
 /// The tag of an element as it may be pasted at a place. The values are
-/// decoded.
-pub(super) fn tag(name: &str, attributes: &[(String, String)], around: Around) -> Tag {
+/// decoded. `is_left_out`: it is only looked at.
+pub(super) fn tag(
+    name: &str,
+    attributes: &[(String, String)],
+    around: Around,
+    is_left_out: bool,
+) -> Tag {
     let address = attributes.iter().find(|(name, _)| name == "href");
     let address = address.and_then(|(_, value)| address_of(value.trim()));
     let new_name = match name {
@@ -154,6 +159,9 @@ pub(super) fn tag(name: &str, attributes: &[(String, String)], around: Around) -
         // Its words are kept, but don't look like a link any more.
         "a" if address.is_none() => "",
         "small" | "sub" | "sup" if around.size / SMALLER < *SIZES.start() => "",
+        // Browsers make them so much larger than what is around them.
+        "h1" if around.size * 2.0 > *SIZES.end() => "div",
+        "h2" | "h3" if around.size * 1.5 > *SIZES.end() => "div",
         other => other,
     };
     // Only names from this list get into the output.
@@ -200,9 +208,9 @@ pub(super) fn tag(name: &str, attributes: &[(String, String)], around: Around) -
     }
     if let Some(address) = address.filter(|_| tag.name == "a") {
         keep("href", address);
-        tag.format.link = Some(address.into());
+        tag.format.link = (!is_left_out).then(|| address.into());
     }
-    let style = clean_style(&style, &mut tag);
+    let style = clean_style(&style, &mut tag, is_left_out);
     if !style.is_empty() {
         kept.push_str(&format!(" style=\"{}\"", escape_attribute(&style)));
     }
@@ -275,7 +283,7 @@ fn address_of(value: &str) -> Option<&str> {
 
 /// The declarations that may be pasted. Whatever they mean is noted in
 /// `tag`.
-fn clean_style(style: &str, tag: &mut Tag) -> String {
+fn clean_style(style: &str, tag: &mut Tag, is_left_out: bool) -> String {
     let mut kept: Vec<(&str, String)> = Vec::new();
     let mut text = None;
     let (mut background, mut picture) = (Paint::Same, Paint::Same);
@@ -316,6 +324,7 @@ fn clean_style(style: &str, tag: &mut Tag) -> String {
         background = Paint::Unknown;
     }
     let role = match tag.name {
+        _ if is_left_out => Role::LeftOut,
         "" => Role::LeftOut,
         "a" => Role::Link,
         "mark" => Role::Mark,
@@ -374,6 +383,10 @@ fn pixels(value: &str, font_size: f64) -> Option<f64> {
     let factor = match unit {
         "px" => 1.0,
         "pt" => 4.0 / 3.0,
+        "in" => 96.0,
+        "cm" => 96.0 / 2.54,
+        "mm" => 96.0 / 25.4,
+        "pc" => 16.0,
         "em" => font_size,
         "rem" => Around::default().size,
         "" if number == 0.0 => 1.0,

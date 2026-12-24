@@ -2,7 +2,9 @@
 //!
 //! A reader takes an address among them for the place where the link leads.
 //! There are too many ways to write something that looks like one, so none of
-//! them is looked for: a word may be new only if it has nothing but letters.
+//! them is looked for: a word may be new only if it has nothing but letters
+//! and digits, like `21st`, or is one of the few others that can't be a part
+//! of an address: `Q&A`, `U.S.`
 
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -10,47 +12,102 @@ use std::sync::Arc;
 
 use crate::scan::{is_cjk, is_unspaced};
 
-/// The words of a line that aren't only letters and belong to one of its
-/// links, whose places are given in order. A part of a word is enough:
-/// `<1>a</1>.example`.
-pub(super) fn odd_words_of_links(
-    line: &str,
-    links: &[(Range<usize>, Arc<str>)],
-) -> Vec<(Arc<str>, String)> {
-    if links.is_empty() {
-        return Vec::new();
+/// Words of the links of a line, each with its link. A part of a word is
+/// enough: `<1>a</1>.example`.
+#[derive(Debug, Default)]
+pub(super) struct WordsOfLinks {
+    /// Those that could be an address, or a part of one.
+    odd: Vec<(Arc<str>, String)>,
+    /// The numbers in the others.
+    numbers: Vec<(Arc<str>, String)>,
+}
+
+impl WordsOfLinks {
+    /// The places of the links are given in order.
+    pub(super) fn read(line: &str, links: &[(Range<usize>, Arc<str>)]) -> Self {
+        let mut found = Self::default();
+        if links.is_empty() {
+            return found;
+        }
+        let mut from = 0;
+        for word in odd_words(line) {
+            while links.get(from).is_some_and(|(at, _)| at.end <= word.start) {
+                from += 1;
+            }
+            // What each link has of the word
+            let mut parts: BTreeMap<&Arc<str>, String> = BTreeMap::new();
+            for (at, link) in links[from..]
+                .iter()
+                .take_while(|(at, _)| at.start < word.end)
+            {
+                let part = at.start.max(word.start)..at.end.min(word.end);
+                parts.entry(link).or_default().push_str(&line[part]);
+            }
+            let first = links[from..].first().map_or(0, |(at, _)| at.start);
+            let first = first.saturating_sub(word.start).min(word.len());
+            let word = &line[word];
+            let is_note = is_letters_and_notes(word, first, parts.values());
+            let is_harmless = is_harmless(word);
+            for (link, part) in &parts {
+                if is_harmless && !is_phone(link) {
+                    let numbers = part.split(|c: char| !c.is_ascii_digit());
+                    let numbers = numbers.filter(|number| !number.is_empty());
+                    let numbers = numbers.map(|number| ((*link).clone(), number.to_string()));
+                    found.numbers.extend(numbers);
+                    continue;
+                }
+                let shown = if is_note {
+                    part.trim_matches(is_bracket).to_string()
+                } else {
+                    number(word).unwrap_or_else(|| word.to_string())
+                };
+                found.odd.push(((*link).clone(), shown));
+            }
+        }
+        found.odd.sort();
+        found.odd.dedup();
+        found
     }
-    let mut found = Vec::new();
-    let mut from = 0;
-    for word in odd_words(line) {
-        while links.get(from).is_some_and(|(at, _)| at.end <= word.start) {
-            from += 1;
-        }
-        // What each link has of the word
-        let mut parts: BTreeMap<&Arc<str>, String> = BTreeMap::new();
-        for (at, link) in links[from..]
-            .iter()
-            .take_while(|(at, _)| at.start < word.end)
-        {
-            let part = at.start.max(word.start)..at.end.min(word.end);
-            parts.entry(link).or_default().push_str(&line[part]);
-        }
-        let first = links[from..].first().map_or(0, |(at, _)| at.start);
-        let first = first.saturating_sub(word.start).min(word.len());
-        let word = &line[word];
-        let is_note = is_letters_and_notes(word, first, parts.values());
-        for (link, part) in &parts {
-            let shown = if is_note {
-                part.trim_matches(is_bracket).to_string()
-            } else {
-                number(word).unwrap_or_else(|| word.to_string())
-            };
-            found.push(((*link).clone(), shown));
-        }
+
+    /// Whether a reply may have these words where the source has `others`: the
+    /// same odd ones, and no number that belongs to another link. A footnote
+    /// is odd or not, depending on the word that it stands at.
+    pub(super) fn fit(&self, others: &Self) -> bool {
+        let has_all = |a: &Self, b: &Self| {
+            let mut odd = b.odd.iter();
+            odd.all(|word| a.odd.contains(word) || a.numbers.contains(word))
+        };
+        let is_of_other = |(_, number): &(Arc<str>, String)| {
+            others.numbers.iter().any(|(_, other)| other == number)
+        };
+        let is_exchanged = |number| !others.numbers.contains(number) && is_of_other(number);
+        has_all(self, others) && has_all(others, self) && !self.numbers.iter().any(is_exchanged)
     }
-    found.sort();
-    found.dedup();
-    found
+}
+
+/// Whether nobody can read an address in a word that isn't only letters.
+fn is_harmless(word: &str) -> bool {
+    let is_simple = |c: char| is_of_word(c) || c.is_ascii_digit();
+    let is_one_letter = |part: &str| part.chars().count() == 1 && part.contains(is_letter);
+    // `U.S.-China`
+    let is_short_form = |part: &str| {
+        let letters = part.strip_suffix('.').unwrap_or(part);
+        !letters.contains(is_dense) && letters.split('.').all(is_one_letter)
+    };
+    let is_part = |part: &str| part.chars().all(is_simple) || is_short_form(part);
+    let is_joined =
+        |at: usize| word[..at].ends_with(is_letter) && word[at + 1..].starts_with(is_letter);
+    // `$40` and `50%`
+    let word = word.trim_matches(is_unit);
+    word == "&"
+        || word.split(['&', '-']).all(is_part)
+            && word.match_indices('&').all(|(at, _)| is_joined(at))
+}
+
+/// Its words may be the number.
+fn is_phone(link: &str) -> bool {
+    let scheme = link.split(':').next();
+    scheme.is_some_and(|scheme| scheme.eq_ignore_ascii_case("tel"))
 }
 
 /// Whether a word has at most letters outside of its links, and only digits
@@ -110,7 +167,10 @@ fn odd_words(line: &str) -> Vec<Range<usize>> {
     while let Some((at, c)) = chars.next() {
         let after = chars.peek().map(|(_, c)| *c);
         // `。` is also a way to write the dot of an address.
-        let is_mark = is_cjk_mark(c) && [before, after].into_iter().flatten().any(is_dense);
+        let goes_on = |c| !is_dense(c) && !is_gap(c) && !is_punctuation(c);
+        let is_dot = matches!(c, '．' | '。' | '｡') && after.is_some_and(goes_on);
+        let is_near_dense = [before, after].into_iter().flatten().any(is_dense);
+        let is_mark = is_cjk_mark(c) && is_near_dense && !is_dot;
         if is_gap(c) || is_mark || is_never_in_address(c) {
             add(start..at);
             start = at + c.len_utf8();
@@ -164,17 +224,42 @@ fn is_dense(c: char) -> bool {
 /// seen, only the soft hyphen and the joiners of Persian and Indian words do.
 fn is_of_word(c: char) -> bool {
     let is_hyphen = matches!(c, '-' | '\u{2010}' | '\u{2011}' | '\u{5be}');
-    let is_apostrophe = matches!(c, '\'' | '\u{2019}' | '\u{5f3}' | '\u{5f4}');
+    let is_apostrophe = matches!(
+        c,
+        '\'' | '\u{2019}' | '\u{2bb}' | '\u{2bc}' | '\u{5f3}' | '\u{5f4}'
+    );
     let is_unseen = matches!(c, '\u{ad}' | '\u{200c}' | '\u{200d}');
-    c.is_alphabetic() || is_hyphen || is_apostrophe || is_unseen || is_combining(c)
+    is_letter(c) || is_hyphen || is_apostrophe || is_unseen || is_combining(c)
+}
+
+/// A letter of one of the larger scripts. Some of the others have letters
+/// that look exactly like a dot or a slash, such as Lisu.
+fn is_letter(c: char) -> bool {
+    c.is_alphabetic()
+        && matches!(c,
+            // Latin without the signs for clicks
+            'A'..='\u{1bf}' | '\u{1c4}'..='\u{24f}' | '\u{1e00}'..='\u{1eff}'
+            // Greek, Cyrillic, Armenian, Georgian
+            | '\u{370}'..='\u{52f}' | '\u{1f00}'..='\u{1fff}' | '\u{531}'..='\u{588}'
+            | '\u{10a0}'..='\u{10ff}' | '\u{1c90}'..='\u{1cbf}'
+            // Hebrew, Arabic, India and Sri Lanka
+            | '\u{5b0}'..='\u{6ff}' | '\u{750}'..='\u{77f}' | '\u{900}'..='\u{dff}'
+            // Thai, Lao, Burmese, Ethiopic, Khmer, Mongolian
+            | '\u{e00}'..='\u{eff}' | '\u{1000}'..='\u{109f}' | '\u{1200}'..='\u{137f}'
+            | '\u{1780}'..='\u{17ff}' | '\u{1820}'..='\u{18aa}'
+            // Chinese, Japanese, Korean, and the wide and narrow forms
+            | '\u{3005}'..='\u{3007}' | '\u{3041}'..='\u{30ff}' | '\u{3105}'..='\u{312f}'
+            | '\u{3400}'..='\u{9fff}' | '\u{ac00}'..='\u{d7a3}' | '\u{f900}'..='\u{faff}'
+            | '\u{ff21}'..='\u{ff9f}' | '\u{20000}'..='\u{3ffff}')
 }
 
 /// The combining marks of the larger scripts that Unicode doesn't count as
 /// alphabetic.
 fn is_combining(c: char) -> bool {
     matches!(c,
-        // Latin, Greek and Cyrillic, without the joiner that nobody sees.
-        '\u{300}'..='\u{34e}' | '\u{350}'..='\u{362}' | '\u{483}'..='\u{487}'
+        // Latin, Greek and Cyrillic, without the joiner that nobody sees and
+        // the strokes that look like a slash.
+        '\u{300}'..='\u{333}' | '\u{339}'..='\u{34e}' | '\u{350}'..='\u{362}' | '\u{483}'..='\u{487}'
         // Hebrew and Arabic
         | '\u{591}'..='\u{5af}' | '\u{658}' | '\u{6df}'..='\u{6e0}' | '\u{6ea}'..='\u{6ec}'
         // India and Sri Lanka
@@ -209,10 +294,12 @@ fn is_never_in_address(c: char) -> bool {
         | '\u{ff01}' | '\u{ff08}' | '\u{ff09}' | '\u{ff0c}' | '\u{ff1b}' | '\u{ff1f}')
 }
 
-/// Chinese and Japanese punctuation, and the wide forms of ASCII's.
+/// Chinese and Japanese punctuation, and the wide forms of ASCII's. `／` and
+/// `＠` never stand around a word, as in ASCII.
 fn is_cjk_mark(c: char) -> bool {
     matches!(c, '\u{3001}'..='\u{303f}' | '\u{30a0}' | '\u{30fb}' | '\u{ff01}'..='\u{ff65}')
         && !c.is_alphanumeric()
+        && !matches!(c, '／' | '＠')
 }
 
 #[cfg(test)]
@@ -303,6 +390,116 @@ mod tests {
             assert_eq!(odd(line), expected, "{line}");
         }
     }
+    #[test]
+    fn everyday_words_are_harmless() {
+        for word in [
+            "21st",
+            "3D",
+            "G20",
+            "1980s",
+            "COVID-19",
+            "5-star",
+            "50-year-old",
+            "5-Sterne-Hotel",
+            "A4",
+            "2024",
+            "Q&A",
+            "R&D",
+            "&",
+            "$40",
+            "50%",
+            "U.S",
+            "z.B",
+            "a.m",
+            "U.S.-China",
+            "3-й",
+            "２０２４",
+        ] {
+            let is_wide = word.starts_with('２');
+            assert_eq!(is_harmless(word), !is_wide, "{word}");
+        }
+        for word in [
+            "mybank.com",
+            "t.co",
+            "a.b.example",
+            "1.2.3.4",
+            "2.4",
+            "1.a",
+            "a1.b",
+            ".a",
+            "a..b",
+            "R&",
+            "&D",
+            "5&6",
+            "a.b&c.de",
+            "2023/24",
+            "C#",
+            "2:30",
+            "@anna",
+            "a_b",
+            "a=b",
+            "50-%.a",
+            "",
+            "ab.c",
+            "请.问",
+        ] {
+            let is_empty = word.is_empty();
+            assert_eq!(is_harmless(word), is_empty, "{word}");
+        }
+    }
+
+    /// Letters and marks that look like a dot, a slash or a colon.
+    #[test]
+    fn a_letter_that_looks_like_a_dot_is_odd() {
+        for c in [
+            '\u{a4f8}',
+            '\u{a4fa}',
+            '\u{a4fd}',
+            '\u{1427}',
+            '\u{a78f}',
+            '\u{318d}',
+            '\u{119e}',
+            '\u{1c79}',
+            '\u{1bc94}',
+            '\u{2d0}',
+            '\u{2d1}',
+            '\u{1c0}',
+            '\u{1c3}',
+            '\u{2cc7}',
+            '\u{3033}',
+            '\u{3035}',
+            '\u{16f92}',
+            '\u{11aef}',
+            '\u{1735}',
+            '\u{338}',
+            '\u{337}',
+        ] {
+            let word = format!("mybank{c}com");
+            assert_eq!(odd(&format!("Siehe {word} heute")), [&word]);
+            assert!(!is_harmless(&word), "{word}");
+        }
+    }
+
+    #[test]
+    fn a_wide_dot_ends_a_word_only_in_front_of_its_script() {
+        for (line, expected) in [
+            ("银行．com", &["银行．com"][..]),
+            ("银行。com", &["银行。com"]),
+            ("銀行｡com", &["銀行｡com"]),
+            ("银行．2024", &["银行．2024"]),
+            ("见报告。这里", &[]),
+            ("见GitHub。这里", &[]),
+            ("请看报告。", &[]),
+            ("请看报告。 Danke", &[]),
+            ("请看（报告。）", &[]),
+            ("anna＠公司", &["anna＠公司"]),
+            ("银行／登录", &["银行／登录"]),
+            ("mybank／登录", &["mybank／登录"]),
+        ] {
+            assert_eq!(odd(line), expected, "{line}");
+        }
+    }
+
     #[test]
     fn a_number_is_the_same_however_it_is_written() {
         for same in [

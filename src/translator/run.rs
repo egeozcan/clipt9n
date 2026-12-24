@@ -459,14 +459,17 @@ impl Asker<'_> {
         text = without_earlier(&text, source, self.earlier).to_string();
         // Before anything is compared, so that no check sees a tag.
         let mut html = None;
+        let mut leftover = None;
         if let Some(markup) = self.piece.markup {
-            (html, text) = match markup.merge(&text) {
+            let reply = text;
+            (html, text) = match markup.merge(&reply) {
                 Some((html, text)) => (Some(html), text),
                 None => {
                     tracing::info!("the reply doesn't fit the formatting of the text");
-                    (None, markup.plain(&text))
+                    (None, markup.plain(&reply))
                 }
             };
+            leftover = markup.leftover(source, &reply, &text);
         }
         // Nothing is left of `""` or a bare "Translation:" either. Delivered,
         // it would delete the text it stands for.
@@ -474,6 +477,10 @@ impl Asker<'_> {
             return Err(TranslateError::EmptyReply);
         }
         let mut checked = check(source, &text, scope);
+        checked.findings.extend(leftover.map(|piece| Finding {
+            issue: Issue::Marker(piece),
+            near: None,
+        }));
         if !reply.sure {
             checked.findings.push(Finding {
                 issue: Issue::UnknownEnd,
@@ -556,7 +563,8 @@ impl Attempt {
     /// thoughts have no end.
     fn without_markers<'a>(&'a self, piece: &Piece<'a>) -> &'a str {
         let markers = self.checked.findings.iter().filter_map(|f| match &f.issue {
-            Issue::Marker(marker) => Some(marker.as_str()),
+            // A piece of a numbered tag doesn't end the answer.
+            Issue::Marker(marker) if checks::is_of_chat(marker) => Some(marker.as_str()),
             _ => None,
         });
         let markers: Vec<&str> = markers.collect();

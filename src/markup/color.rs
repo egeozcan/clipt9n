@@ -263,7 +263,7 @@ impl Colors {
             _ => (text, background),
         };
         let has_own_text = text.is_some();
-        let has_own = has_own_text || background != Paint::Same;
+        let has_background = background != Paint::Same;
 
         let under = self.background;
         let background = match background {
@@ -280,6 +280,10 @@ impl Colors {
             Some(Paint::Known(color, 1.0)) => Some(color),
             Some(Paint::Known(color, opacity)) => background.map(|on| color.over(on, opacity)),
         };
+
+        // Many copies repeat the colors around a text at every word.
+        let is_repeated = role == Role::Usual && (text, background) == (self.text, self.background);
+        let has_own = (has_own_text || has_background) && !is_repeated;
 
         let around = self.pasted;
         let is_readable = |(text, on): &(Rgb, Rgb)| text.contrast(*on) >= LEAST_CONTRAST;

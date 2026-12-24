@@ -645,6 +645,7 @@ impl Template {
     pub fn has_tags(&self) -> bool;                            // else `tagged` is the plain text, byte for byte
     pub fn merge(&self, reply: &str) -> Option<(String, String)>; // html, plain
     pub fn plain(&self, reply: &str) -> String;                // tags removed
+    pub fn leftover(&self, source: &str, reply: &str, text: &str) -> Option<String>; // a piece of a tag, such as `</1`
 }
 pub fn says_something(html: &str) -> bool;                     // `parse` gave up: will the user miss anything?
 pub fn loses_content(text: &str, html: Option<&str>) -> bool;  // §5.4
@@ -660,7 +661,20 @@ pub fn loses_content(text: &str, html: Option<&str>) -> bool;  // §5.4
   `Bitte <1>heute</1> den <2>Bericht</2> lesen.` Link addresses, styles and attributes are **not sent**.
 - Lists, headings, quotes and whole lines in bold need no tag. Then the text sent is the plain text and no rule is added,
   and the formatting comes back by counting lines.
-- `parse` gives up on: unknown elements (scripts, tables, `o:p`), pictures, unknown entities, unbalanced tags, text that
+- **A selection of one line is written without its block:** the heading, list item, quote or paragraph with its colors is still there where the
+  result goes. Written once more inside of itself, a heading broke the rest of the line in Chrome. If nothing inside the line differs, it is
+  pasted as plain text. Two exceptions: if the copy ends with a line break, the selection goes on into the next line, and Chrome tears the two
+  apart unless the block is there; and in a heading a `span` with `font-size: inherit; font-weight: inherit` stands around the words, or Chrome
+  gives them the usual size at the start and the end of the heading. If all the words are bold and only some are italic as well, the `b` stays,
+  with `font-weight: bold`, because in a list item Chrome puts it into the bold words around it, where `b` alone means 900. Known gap: TinyMCE
+  takes the weight off again, as it does with its own copies, so with a font that has 900 the words get a bit bolder there.
+- **A selection of one line that is all one link is pasted as plain text,** also with a bold word in it. In plain text a part of a link stays in the link, but
+  Quill, Tiptap and Lexical take the link away from formatted words, and Chrome writes a link into the link, so that the words that weren't
+  selected lose it later. Nobody can tell a part from the whole here, because the copy looks the same, so a link that is selected as a whole
+  is lost, without a notification, as it is without formatting. If a bold word in it is lost, the notification says so.
+- Both checked in Chrome with 436 selections (start, middle, end and all of headings, list items, quotes, paragraphs, bold words, code and links): in none of
+  them more changes than with the plain text. TinyMCE splits a heading or a list item where several lines are pasted, as with its own copies.
+- `parse` gives up on: unknown elements (scripts, tables, `o:p`), pictures, unknown entities (the common names are known, TinyMCE writes `&ouml;`), unbalanced tags, text that
   already contains `<digit>`, HTML text that differs from the plain flavour (ignoring white space, and a bullet that only the plain
   text has), more than 256 KB, more than 24 tags, or more than 4 tags in lines with several of them and fewer than 2 words per tag there (a list in which every item
   begins with a bold word is fine; syntax colors rarely get that far, see above). It also gives up if there is no formatting at all; black, white
@@ -673,8 +687,8 @@ pub fn loses_content(text: &str, html: Option<&str>) -> bool;  // §5.4
   - *Colors* of a text and its background are pasted together and only if both are known (`#…`, `rgb()`, common names; half-transparent ones are
     mixed with what is under them) and their contrast is at least 2 (WCAG's formula; orange on white has 2.1). With no background known, it is white.
     Otherwise (`oklch()`, `var()`, gradients, white on nothing) both are left out. Dark text on white is left to the target.
-  - *Sizes* only from 6 to 100 px, also for `sub`, `sup` and `small` inside each other; *margins* only on blocks, up to 100 px, and up to 240 px from the sides
-    altogether; *line heights* from 0.9 to 3, as a plain number. Positions, indents and widths never.
+  - *Sizes* only from 6 to 100 px, also for `sub`, `sup` and `small` inside each other and for a heading in large text (then it becomes a `div`); *margins* only on
+    blocks, in any fixed unit (Word and Outlook write `0cm` and `0in`), up to 100 px, and up to 240 px from the sides altogether; *line heights* from 0.9 to 3, as a plain number. Positions, indents and widths never.
 - **Kept attributes:** `href` with `http`, `https`, `mailto` or `tel` (read after decoding; other links become plain words), `start`, `type` and `value` of
   lists, Quill's `data-list` and indent class, `dir` as `auto`, and `style` with 17 properties whose values have a known form. No `url()`, no
   negative numbers. A line break at the start of a `pre` is doubled, since browsers drop the first. Comments, ids, classes, titles and event handlers are left out.
@@ -686,12 +700,15 @@ pub fn loses_content(text: &str, html: Option<&str>) -> bool;  // §5.4
   the original separators, so both flavours always say the same thing. White space at the ends of a line stays where a browser shows it: wide spaces
   (Chinese and Japanese indents, no-break spaces), and all of it in a part with `white-space: pre-wrap` or the like.
 - **A link never shows another address than its own** (`src/markup/links.rs`). What looks like an address can't be listed, so it is an allow list. A word at a link,
-  joined across the edges of tags and without the punctuation around it, may be new only if it has nothing but letters, combining marks, hyphens and
-  apostrophes. Any other word (with a dot, digit, `/`, `@`, an unknown or an invisible character) must stand at the same link before and after, character for
-  character; otherwise the text is pasted plain. Three things may change: the marks of a number (`1,234` and `1.234`; the same digits, at most two marks, `%` and signs of
+  joined across the edges of tags and without the punctuation around it, may be new only if it has nothing but letters of the larger scripts, digits, combining
+  marks, hyphens and apostrophes (`5-star`, `21st`), or is one of `Q&A`, `U.S.`, `$40` and `50%`. Any other word (with a dot, `/`, `@`, an unknown or an invisible
+  character, or a letter that looks like a dot, as in Lisu) must stand at the same link before and after, character for
+  character; otherwise the text is pasted plain. At a `tel:` link that also goes for digits, and no link may get the number of another one. Three things may
+  change: the marks of a number (`1,234` and `1.234`; the same digits, at most two marks, `%` and signs of
   currencies ignored), the word before a footnote (`word[4]` or `word.[4]`, if only `[4]` is the link and the word has only letters), and soft hyphens and joiners between letters.
-  Spaces as thin as a hair don't end a word, because `a . b` looks like `a.b` with them. In Chinese, Japanese, Thai and Korean a word also ends where Latin letters or digits begin, so `2024` in
-  `查看2024年报告` counts by itself.
+  Spaces as thin as a hair don't end a word, because `a . b` looks like `a.b` with them. Nor do `＠` and `／`, or `．` and `。` in front of a Latin letter or a digit. In Chinese, Japanese, Thai and Korean a word also ends where Latin letters or digits begin, so `2024` in
+  `查看2024年报告` counts by itself. Known gap: `mybank。中国`, a wide dot in front of a Chinese ending. Of 364 real selections with links, 22 lose their formatting
+  with only the words exchanged.
 - If `merge` refuses, `plain` is used: tags removed, and with an unchanged number of non-empty lines the **original separators**
   (blank lines, CRLF) are put back between them; otherwise the reply's own.
 
@@ -713,13 +730,16 @@ pub struct Translated { pub text: String, pub findings: Vec<Finding>, pub html: 
   really wrote is still protected. Nothing changes a reply after the check, so text and HTML always match.
 - *No second request for formatting.* A lost tag is not an `Issue`; it costs the formatting, not tokens. A second attempt
   happens only for the reasons in checked translations, with the tagged text again.
+- *What is left of a tag* does count: `＜1＞`, `&lt;1&gt;`, `<\/1>` and spaces in a tag are understood, but a piece such as `</1` can't be told from the text and
+  removed. If tags were sent and the source has no such piece, it is an `Issue::Marker`: asked again once, then held.
 - `Job` gains `markup: Option<Arc<Template>>` and `misses_formatting: bool`, set by Replace and by actions with `output = "replace"`. `source_text`, History and what Review shows stay plain.
   `HeldKind::Result` gains `html`; Copy in Review and in held work puts both flavours on the clipboard, as does a result that couldn't be pasted.
   **Copy last replaced text** copies text only. The picker and its Custom… send and copy plain text.
 - *Lost formatting is told* if `markup` was there and the result has no HTML: `Replaced without formatting` in place of silence, one more sentence
   (`Its formatting could not be kept.`) after a copy, and `… — formatting not kept` when a held or a long result is copied. The same
-  is said of a selection that `parse` gives up on from the start, but only if `says_something(html)`: it has a link, a list, a heading, or
-  bold, italic, underlined or struck words outside of code. Colors, fonts, sizes and the look of code are dropped without a word. Known gap: what
+  is said of a selection that `parse` gives up on from the start, but only if `says_something(html)`: it has a link or a list, or only some of its
+  words are a heading or bold, italic, underlined or struck, outside of code. If all of them are, the new words get it from where they go. Colors, fonts, sizes
+  and the look of code are dropped without a word. Known gap: what
   follows an unknown element isn't looked at, so formatting that begins only there is lost silently (2 of about 2,200 real selections).
 
 **Not promised:** mixed bold or links in native apps on macOS and Windows. They hand over RTF or attributed text,
@@ -799,8 +819,8 @@ its format is kept because the control applies the format at the start of the se
   browser leaves them, and a contrast of at least 2 between each word and its background. By hand: random pages copied in Chrome, the merged HTML
   compared with the original in words, looks and the tree that Chrome reads.
 - `translator` (scripted provider): the tagged request sends no URL, uses plain text for the glossary, appends the rule once; a
-  real `<br>` and a `{name}` inside a formatted selection pass the checks, and a missing `{name}` still causes a second attempt; a lost
-  numbered tag causes none; 6,001 weight goes out plain in parts; plain requests are byte-identical to before.
+  real `<br>` and a `{name}` inside a formatted selection pass the checks, and a missing `{name}` still causes a second attempt, as does a piece of a
+  tag; a lost numbered tag causes none; 6,001 weight goes out plain in parts; plain requests are byte-identical to before.
 - `state.toml`: `selection` missing, `copy`, and an unknown value, each with `last_slot` and `tray.visible` intact.
 - Key choice as a pure function over a keymap table: the cases of the X11 layout table below, a keymap whose left `Ctrl` key is
   something else (the right one is used), one without any (nothing sent), and one whose usual key types another Latin letter

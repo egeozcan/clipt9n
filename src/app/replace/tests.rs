@@ -570,12 +570,12 @@ fn a_result_equal_to_the_source_changes_nothing() {
 // Formatting
 // --------------------------------------------------------------------
 
-const BOLD: &str = "<p><b>Hello</b></p>";
+const BOLD: &str = "<b>Hel</b>lo";
 
-/// The job of [`Fixture::deliver`] for a text in bold.
+/// The job of [`Fixture::deliver`] for a text that is partly bold.
 fn job_in_bold(f: &Fixture) -> Job {
     let mut job = job("Hallo", false);
-    job.markup = parse("<p><b>Hallo</b></p>", "Hallo").map(Arc::new);
+    job.markup = parse("<p><b>Hal</b>lo</p>", "Hallo").map(Arc::new);
     assert!(job.markup.is_some());
     job.clipboard_mark.revision = f.desktop.lock().unwrap().revision;
     job

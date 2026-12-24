@@ -203,16 +203,21 @@ fn replace_puts_the_result_in_the_place_of_the_selection() {
 
 #[test]
 fn only_a_replacement_keeps_the_formatting() {
-    let bold = "<p><b>Guten Tag</b></p>";
-    for (output, html) in [
-        ("output = \"replace\"\n", Some("<p><b>done by main</b></p>")),
-        ("", None),
+    for (output, sent, main, html) in [
+        (
+            "output = \"replace\"\n",
+            "Guten <1>Tag</1>",
+            "<1>main</1>",
+            Some("done by <b>main</b>"),
+        ),
+        ("", SELECTED, "main", None),
     ] {
         let (mut f, _) = app(&mail(output), "");
-        f.desktop.lock().unwrap().selection_html = Some(bold.into());
+        f.connect_to(main);
+        f.desktop.lock().unwrap().selection_html = Some("<p>Guten <b>Tag</b></p>".into());
         f.press_shortcut();
         settle(&mut f.app);
-        assert_eq!(f.texts(), [SELECTED], "nothing more is sent");
+        assert_eq!(f.texts(), [sent]);
         let desktop = f.desktop.lock().unwrap();
         assert_eq!(desktop.text.as_deref(), Some("done by main"));
         assert_eq!(desktop.html.as_deref(), html);

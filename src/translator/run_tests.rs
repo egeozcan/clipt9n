@@ -1900,8 +1900,8 @@ async fn formatted_text_goes_out_with_tags_and_comes_back_formatted() {
     assert_eq!(result.findings, []);
     assert_eq!(
         result.html.unwrap(),
-        "<p>Bitte bis <b>heute</b> den <a href=\"https://example.com/r?key=s3cret\">Bericht</a> \
-         lesen.</p>"
+        "Bitte bis <b>heute</b> den <a href=\"https://example.com/r?key=s3cret\">Bericht</a> \
+         lesen."
     );
 }
 
@@ -1940,6 +1940,35 @@ async fn lost_formatting_is_no_reason_to_ask_again() {
         assert_eq!((result.html, result.findings), (None, vec![]), "{reply}");
         assert_eq!(provider.sent().len(), 1, "{reply}");
     }
+}
+
+/// Unlike whole tags, the rest of one can't be removed.
+#[tokio::test]
+async fn a_piece_of_a_tag_in_the_text_is_a_leftover() {
+    let setup = Setup::default().formatted(REPORT_HTML, REPORT);
+    let good = "Bitte bis <2>heute</2> den <1>Bericht</1> lesen.";
+    let bad = "Bitte bis <2>heute</2> den <1>Bericht</1 lesen.";
+    let provider = Scripted::new([Text(bad.into()), Text(good.into())]);
+    let result = setup.run(&provider, REPORT).await.unwrap();
+    assert_eq!(result.text, "Bitte bis heute den Bericht lesen.");
+    assert!(result.html.is_some());
+    assert_eq!(result.findings, []);
+    let sent = provider.sent();
+    assert_eq!(sent.len(), 2);
+    assert!(sent[1]
+        .system
+        .ends_with("\n- Write the numbered tags exactly like <1> and </1>."));
+
+    let provider = Scripted::new([Text(bad.into()), Text(bad.into())]);
+    let result = setup.run(&provider, REPORT).await.unwrap();
+    assert_eq!(result.text, "Bitte bis heute den Bericht</1 lesen.");
+    assert_eq!(result.html, None);
+    assert_eq!(issues(&result), [Issue::Marker("</1".into())]);
+
+    // Without tags in the request it is something else.
+    let provider = Scripted::new([Text("Bitte</1 lesen.".into())]);
+    let result = Setup::default().run(&provider, "Please read.").await;
+    assert_eq!(result.unwrap().findings, []);
 }
 
 #[tokio::test]
