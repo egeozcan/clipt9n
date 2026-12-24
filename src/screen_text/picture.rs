@@ -470,7 +470,11 @@ impl Contrast {
             sum / (all * (s.r - s.l)).max(1.0)
         };
         let (top, middle, bottom) = (side(0.1), side(0.5), side(0.9));
+        // Both strokes are straight. A "5" has its stem where one would be.
+        let straight = |end: f32, between: f32| (between - 0.5 * (end + middle)).abs() < 0.15;
         (middle - top) * (middle - bottom) > 0.15
+            && straight(top, side(0.3))
+            && straight(bottom, side(0.7))
     }
 
     /// The same picture in two places.

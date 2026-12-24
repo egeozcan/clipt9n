@@ -239,7 +239,7 @@ About 5 minutes on each system. "Start it" is **Translate from screen…** in th
 |---|----|----|----------|--------|
 | 1 | Any | Start it, drag over a paragraph of a web page, press a digit | The picker shows the paragraph without its line breaks, the menu isn't in the picture, and a line about the shortcut is there only this time; the translation is copied | [ ] |
 | 2 | macOS, Windows, X11 | Settings › Hotkeys, turn on the shortcut, Save, press it. Again with a shortcut that another app has | Works without a restart. The second time Settings stays open on the card and says so | [ ] |
-| 3 | Any | Start it, press Esc | Nothing happens, and the app you were in has the focus | [ ] |
+| 3 | Any | Start it, press Esc. Again with the shortcut, from an app in which Esc does something, such as a dialog; let go of the keys before Esc | The selection ends and nothing else happens: the dialog stays open and has the focus. Windows: if it closes, the overlay didn't get the focus from the shortcut | [ ] |
 | 4 | Any | Drag over a photo; over an empty area | `No text found`, and Try again works | [ ] |
 | 5 | Any | A dark chat with your own messages; a dialog with buttons; one button with some space around it; a board with small coloured labels | Everything you see is in the text | [ ] |
 | 6 | Any | Two columns; a menu; a table; a settings page with a sidebar | One column after the other; one menu item or table row per line | [ ] |
@@ -248,7 +248,7 @@ About 5 minutes on each system. "Start it" is **Translate from screen…** in th
 | 9 | Any | Click the original window while the picker is open and press the picker's shortcut; click away again, copy something, press it again | First the screen text is still there; then the picker shows what you copied | [ ] |
 | 10 | Any | Edit text, change a word, Esc, digit | The changed text is translated | [ ] |
 | 11 | Any | Copy something while the picker is open, then choose an action | Your copy stays; the result is held | [ ] |
-| 12 | Any | Drag, go straight on typing sentences with numbers and Enter in another app, and in the picker once it has the focus. Again with more than nine actions | Nothing is sent. The picker says `Typing was ignored. Choose with ↑ ↓ or the mouse.`, or takes what you type as a search; `↓` and Enter run the action | [ ] |
+| 12 | Any | Drag, go straight on typing sentences with numbers and Enter in another app, and in the picker once it has the focus. Also End and Enter, and Ctrl+S and Enter (Mac: Cmd). Again with more than nine actions | Nothing is sent. The picker says `Typing was ignored. Choose with ↑ ↓ or the mouse.`, or takes what you type as a search; `↓` and Enter run the action | [ ] |
 | 13 | macOS, Linux | After a few tries look in the temporary folder (`open $TMPDIR`, `$XDG_RUNTIME_DIR`) | No folder `clipt9n-screen-…` | [ ] |
 | 14 | macOS | The first use without the permission | clipt9n's text, then the dialog of macOS; after allowing it, and reopening the app if asked, row 1 works | [ ] |
 | 15 | macOS | Japanese or Chinese text; Turkish text | Read without setting anything; for Turkish there may be a note | [ ] |

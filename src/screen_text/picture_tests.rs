@@ -239,12 +239,14 @@ fn the_same_shape_in_every_row_is_a_digit_unless_it_is_too_wide() {
 /// "›" is as narrow as a digit.
 #[test]
 fn an_arrow_at_the_end_of_each_row_is_no_digit() {
-    let missed = |stroke: fn(usize) -> usize| {
+    // Where the ink begins in a line of the shape, and how wide it is.
+    let missed = |ink: fn(usize) -> (usize, usize)| {
         let page = drawn(300, 200, 255, |g| {
             for row in 0..5 {
                 letters(g, 20, 20 + 30 * row, 6, 0);
                 for y in 0..10 {
-                    fill(g, area(200 + stroke(y), 20 + 30 * row + y, 2, 1), 0);
+                    let (x, w) = ink(y);
+                    fill(g, area(200 + x, 20 + 30 * row + y, w, 1), 0);
                 }
             }
         });
@@ -252,10 +254,19 @@ fn an_arrow_at_the_end_of_each_row_is_no_digit() {
         let lines: Vec<OcrLine> = (0..5).map(word).collect();
         Contrast::new(&page, 1.0).unread(&lines)
     };
-    assert_eq!(missed(|y| 4 - y.abs_diff(5).min(4)), 0, "›");
-    assert_eq!(missed(|y| y.abs_diff(5).min(4)), 0, "‹");
-    assert_eq!(missed(|_| 0), 5, "1");
-    assert_eq!(missed(|y| (9 - y) / 2), 5, "/, or the stroke of a 7");
+    assert_eq!(missed(|y| (4 - y.abs_diff(5).min(4), 2)), 0, "›");
+    assert_eq!(missed(|y| (y.abs_diff(5).min(4), 2)), 0, "‹");
+    assert_eq!(missed(|_| (0, 2)), 5, "1");
+    assert_eq!(missed(|y| ((9 - y) / 2, 2)), 5, "/, or the stroke of a 7");
+    // Its middle is on the right, and both its ends are on the left.
+    let five = |y| match y {
+        0 | 1 => (0, 4),
+        2 | 3 => (0, 2),
+        4 => (0, 6),
+        5..=7 => (4, 2),
+        _ => (0, 5),
+    };
+    assert_eq!(missed(five), 5, "5");
 }
 
 /// Garbage in the column of a table covers some of its digits.

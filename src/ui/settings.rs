@@ -713,7 +713,9 @@ fn page_subtitle(tab: SettingsTab) -> &'static str {
             "The picker shows these in this order. The first nine run with one digit. \
              Alt+↑ and Alt+↓ move an action."
         }
-        SettingsTab::Hotkeys => "Global shortcuts. Changes apply after a relaunch.",
+        SettingsTab::Hotkeys => {
+            "Global shortcuts. Changes to the first four apply after a relaunch."
+        }
         SettingsTab::Behavior => "Size checks, glossary matching and history.",
         SettingsTab::Appearance => "How clipt9n looks on this Mac or PC.",
     }

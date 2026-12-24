@@ -91,6 +91,7 @@ impl super::ClipApp {
             tracing::info!("shortcut ignored: the key is still held for another one");
             return;
         }
+        self.screen.shortcut_used(at);
         let action = self.hotkey_ids().action(event.id);
         // Pressed while the app was reading a selection: by now another
         // window may be in front, whose text nobody meant.
@@ -122,6 +123,7 @@ impl super::ClipApp {
 
     fn on_hotkey_released(&mut self, id: u32, at: Instant) {
         self.held_shortcut.released(id);
+        self.screen.shortcut_used(at);
         self.key_arming.late_focus.shortcut_released(at);
         if let Some(letter) = self.letter_of(self.hotkey_ids().action(id)) {
             self.key_arming.release_letter(letter);
