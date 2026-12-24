@@ -21,6 +21,15 @@ use crate::ui::widgets;
 /// off or leave things out.
 const MAX_REFINED: usize = 6_000;
 
+/// The Review window while it is open.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct ReviewWindow {
+    item_id: u64,
+    /// Whether the source was open when it opened.
+    source: bool,
+    pub(super) height: f32,
+}
+
 fn result_model(item: &HeldWork, banner: Option<String>, refine: Refine) -> Option<ResultModel> {
     let tools = match &item.kind {
         HeldKind::Result { text, draft, .. } => Some(Tools {
@@ -252,6 +261,29 @@ impl super::ClipApp {
                 self.dismiss_to_idle(ctx);
             }
         }
+    }
+
+    /// Keep the height of the Review window: it grows when a row or a
+    /// notice is added and never shrinks while it is open, so nothing jumps
+    /// away from the pointer.
+    pub(super) fn measure_review(&mut self, ctx: &egui::Context) {
+        let AppState::ShowingResult { item, banner } = &self.app_state else {
+            self.review_window = None;
+            return;
+        };
+        let Some(model) = result_model(item, banner.clone(), Refine::default()) else {
+            return;
+        };
+        let open = self.review_window.filter(|open| open.item_id == item.id);
+        let (source, before) = match open {
+            Some(open) => (open.source, open.height),
+            None => (result::source_open(ctx), 0.0),
+        };
+        self.review_window = Some(ReviewWindow {
+            item_id: item.id,
+            source,
+            height: result::wanted_height(ctx, &model, source).max(before),
+        });
     }
 
     pub(super) fn update_showing_result(

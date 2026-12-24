@@ -797,3 +797,51 @@ fn a_failed_copy_keeps_the_edits() {
     review.command_enter();
     assert_eq!(review.copied(), ["xyHello"]);
 }
+
+// ---------------------------------------------------------------------
+// The window
+// ---------------------------------------------------------------------
+
+/// It grows for what has to be seen and never jumps back while it is open.
+#[test]
+fn the_window_grows_and_never_shrinks_while_open() {
+    let height = |review: &mut Review| {
+        let ctx = review.ctx.clone();
+        let app = &mut review.app;
+        let mut output = ctx.run_pass(egui::RawInput::default(), |ctx| app.apply_window_size(ctx));
+        output.textures_delta.clear();
+        let size = app.last_sent_size.unwrap();
+        assert_eq!(size.x, 520.0);
+        size.y
+    };
+    let mut review = Review::of("Hello");
+    let first = height(&mut review);
+    assert_eq!(first, 420.0);
+
+    // The source takes its room from the text.
+    review.click("Source");
+    assert_eq!(height(&mut review), first);
+
+    // A notice adds its own.
+    let notice = "A notice that takes several lines. ".repeat(12);
+    if let AppState::ShowingResult { banner, .. } = &mut review.app.app_state {
+        *banner = Some(notice);
+    }
+    let grown = height(&mut review);
+    assert!(grown > first + 40.0, "{grown}");
+    if let AppState::ShowingResult { banner, .. } = &mut review.app.app_state {
+        *banner = None;
+    }
+    assert_eq!(height(&mut review), grown);
+
+    // Opened again, it starts anew, with the source that is open by now.
+    review.escape();
+    let id = review.app.held[0].id;
+    review.app.open_held_list(false);
+    height(&mut review);
+    review
+        .app
+        .apply_held_list_outcome(&review.ctx, HeldListOutcome::Show(id));
+    let again = height(&mut review);
+    assert!(first < again && again < grown, "{first} {again} {grown}");
+}

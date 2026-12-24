@@ -101,9 +101,9 @@ Copy and Enter work only while everything in the body fits (`copy_enabled`, `ui/
 - It replaces `REVIEW_SIZE` and the `CHECKED_REVIEW_SIZE` of checked-translations, **which must not add it again** if it
   comes later.
 - **If the screen is too small,** rows give way in this order: Source block from 84 to 40 pt, tools row, memory line.
-  What remains is today's layout. By font widths the tools row fits one line at 520 pt, also with `Your edits  B` (about
-  480 of 488 pt), but only with borderless buttons and the letters as plain text, not key caps. Narrower, it wraps; its
-  measured height counts.
+  What remains is today's layout, with the text instead of Changes, as nothing could switch back. By font widths the tools
+  row fits one line at 520 pt, also with `Your edits  B` (about 480 of 488 pt), but only with borderless buttons and the
+  letters as plain text, not key caps. Narrower, it wraps; its measured height counts.
 
 Worst case: Source open, a memory line, and a check banner whose long German terms wrap to seven lines.
 
@@ -115,7 +115,7 @@ Worst case: Source open, a memory line, and a check banner whose long German ter
 
 **The test:** for every height from 200 to 760 pt, widths 416 and 520, no banner / copy failed / check / both, Source open or
 closed, with and without memory line: *if Copy is on in today's layout, it is on in the new one*. As arithmetic it holds in
-all 17,920 cases; A5 runs it on the real layout.
+all 17,920 cases; A5 runs it on the real layout, for every eighth height.
 
 ## 3. Part B: what the user sees
 
@@ -401,7 +401,7 @@ pub struct Version { pub text: String, pub made_from: usize, pub refined: bool }
 pub enum ResultOutcome { Copy, Later, Discard, Changes(bool), Edit(bool), Show(usize), Refine(Refinement) }
 // Typing changes `model.result_text`, so text and a click or Ctrl+Enter of the same frame both count.
 pub fn draw(ui: &mut Ui, model: &mut ResultModel) -> Option<ResultOutcome>;
-pub fn wanted_height(ctx: &Context, model: &ResultModel) -> f32;
+pub fn wanted_height(ctx: &Context, model: &ResultModel, source: bool) -> f32;  // source: it was open when Review opened
 ```
 
 - **Diff:** Myers' algorithm over words, single CJK characters, punctuation and spaces. Changes with only one or two

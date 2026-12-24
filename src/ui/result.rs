@@ -10,12 +10,16 @@
 //! never destructive; only Discard drops a result.
 
 mod changes;
+mod height;
 mod tools;
 
 use egui::{Context, Id, Stroke};
 
 pub use changes::Changes;
+pub use height::{source_open, wanted_height, WIDTH};
 pub use tools::{Next, Refine, Refinement, Tools};
+
+use height::{divide, source_open_id, Rows, CARD_FRAME};
 
 use crate::ui::theme::{self, size, space, text, RADIUS_CARD};
 use crate::ui::widgets::{self, Icon, Kind, Tone};
@@ -72,10 +76,6 @@ pub enum ResultOutcome {
     Refine(Refinement),
 }
 
-fn source_open_id() -> Id {
-    Id::unique("clipt9n.review.source_open")
-}
-
 fn copy_enabled_id() -> Id {
     Id::unique("clipt9n.review.copy_enabled")
 }
@@ -92,74 +92,6 @@ pub fn copy_enabled(ctx: &egui::Context) -> bool {
 /// Whether the last [`draw`] had room for the [`Tools`].
 fn tools_shown_id() -> Id {
     Id::unique("clipt9n.review.tools_shown")
-}
-
-fn source_open(ctx: &Context) -> bool {
-    ctx.data(|d| d.get_temp::<bool>(source_open_id()).unwrap_or(false))
-}
-
-/// Height of the expanded Source block, and what is left of it in a window
-/// that is too small.
-const SOURCE_BLOCK: f32 = 84.0;
-const SOURCE_BLOCK_MIN: f32 = 40.0;
-
-/// Least height of the card with the result, its margins included.
-const CARD_MIN: f32 = 48.0;
-/// The card's margins and border, above and below together.
-const CARD_FRAME: f32 = 22.0;
-
-/// The heights of the rows between the header and the footer.
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct Rows {
-    /// Whether there is room for the tools.
-    tools: bool,
-    card: f32,
-    /// The Source block, if it is open.
-    source: f32,
-}
-
-/// Divide the body's `height`. If it is not enough, the Source block gets
-/// smaller first, then the tools go: what is left is never more than before
-/// there were any, so they are no reason for Copy to be off.
-fn divide(ctx: &Context, model: &ResultModel, width: f32, height: f32) -> Rows {
-    let width = width - 2.0 * space::L;
-    let below = |height: f32| height + space::S;
-    let banner = |text: &String| below(widgets::banner_height(ctx, width, text));
-    let source_row = if model.original {
-        0.0
-    } else {
-        below(theme::control_height(ctx))
-    };
-    let free =
-        height - space::M - space::S - model.banner.as_ref().map_or(0.0, banner) - source_row;
-    let open = !model.original && source_open(ctx);
-    let tools = model.tools.as_ref();
-    let tools = tools.map(|tools| below(tools.height(ctx, width)));
-
-    let split = |tools: f32| {
-        let left = free - tools;
-        let source = if open {
-            (left - CARD_MIN - space::S).clamp(SOURCE_BLOCK_MIN, SOURCE_BLOCK)
-        } else {
-            0.0
-        };
-        let card = left - if open { below(source) } else { 0.0 };
-        (source, card)
-    };
-    let (source, card) = split(tools.unwrap_or(0.0));
-    if tools.is_some() && card >= CARD_MIN {
-        return Rows {
-            tools: true,
-            card,
-            source,
-        };
-    }
-    let (source, card) = split(0.0);
-    Rows {
-        tools: false,
-        card: card.max(CARD_MIN),
-        source,
-    }
 }
 
 /// Typing changes `model.result_text`; the caller compares.
@@ -238,7 +170,7 @@ fn body(ui: &mut egui::Ui, model: &mut ResultModel, rows: Rows) -> Option<Result
             if let Some(tools) = model.tools.as_ref().filter(|_| rows.tools) {
                 clicked = tools.draw(ui);
             }
-            card(ui, model, rows.card);
+            card(ui, model, rows);
             if model.original {
                 return;
             }
@@ -259,19 +191,20 @@ fn body(ui: &mut egui::Ui, model: &mut ResultModel, rows: Rows) -> Option<Result
                     open = !open;
                     ui.ctx().data_mut(|d| d.insert_temp(source_open_id(), open));
                 }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.add(
-                        egui::Label::new(
-                            text::caption(format!(
-                                "{} → {} chars",
-                                model.source_char_count,
-                                model.result_text.chars().count()
-                            ))
-                            .color(p.ink_3),
-                        )
-                        .selectable(false),
-                    );
-                });
+                let count = format!(
+                    "{} → {} chars",
+                    model.source_char_count,
+                    model.result_text.chars().count()
+                );
+                let font = egui::FontId::proportional(size::CAPTION);
+                let count = ui.painter().layout_no_wrap(count, font, p.ink_3);
+                // In a narrow window it goes: overflowing, it would switch
+                // Copy off.
+                if count.size().x <= ui.available_width() {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.add(egui::Label::new(count).selectable(false));
+                    });
+                }
                 toggle.id
             });
             let toggle = toggle.inner;
@@ -280,6 +213,7 @@ fn body(ui: &mut egui::Ui, model: &mut ResultModel, rows: Rows) -> Option<Result
                 egui::ScrollArea::vertical()
                     .id_salt(("clipt9n.review.source", model.item_id))
                     .max_height(rows.source)
+                    .min_scrolled_height(rows.source)
                     .auto_shrink([false, true])
                     .show(ui, |ui| {
                         ui.add(
@@ -310,11 +244,14 @@ fn body(ui: &mut egui::Ui, model: &mut ResultModel, rows: Rows) -> Option<Result
 }
 
 /// The result, to read or to edit.
-fn card(ui: &mut egui::Ui, model: &mut ResultModel, height: f32) {
+fn card(ui: &mut egui::Ui, model: &mut ResultModel, rows: Rows) {
     let p = theme::palette(ui);
     let width = ui.available_width();
     let editor = model.tools.as_ref().and_then(|tools| tools.editing);
-    let changes = model.tools.as_ref().and_then(Tools::open_changes);
+    // Without the button that switches back, only the text is shown: it is
+    // what Copy copies.
+    let changes = model.tools.as_ref().filter(|_| rows.tools);
+    let changes = changes.and_then(Tools::open_changes);
     let place = model.tools.as_ref().map_or(0, |tools| tools.edited_from);
     let shown = egui::Frame::new()
         .fill(if editor.is_some() {
@@ -335,7 +272,7 @@ fn card(ui: &mut egui::Ui, model: &mut ResultModel, height: f32) {
         .show(ui, |ui| {
             // Inner size = outer − margins − the 1 px stroke each side.
             ui.set_width(width - 2.0 * space::M - 2.0);
-            let height = height - CARD_FRAME;
+            let height = rows.card - CARD_FRAME;
             egui::ScrollArea::vertical()
                 .id_salt((
                     "clipt9n.review.result",

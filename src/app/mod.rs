@@ -421,6 +421,8 @@ pub struct ClipApp {
     last_translation_at: Option<std::time::Instant>,
     /// Bumped per size confirmation; salts its preview scroll state.
     size_confirm_seq: u64,
+    /// The open Review window, for its height.
+    review_window: Option<review::ReviewWindow>,
 
     /// Whether the user has reduced motion enabled at OS level. Queried
     /// once at construction; the translating overlay reads this to decide
@@ -639,6 +641,7 @@ impl ClipApp {
             dispatch_gen: 0,
             last_translation_at: None,
             size_confirm_seq: 0,
+            review_window: None,
             reduced_motion,
             pending_preview: false,
             previous_app_pid: None,

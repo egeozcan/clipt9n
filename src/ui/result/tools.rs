@@ -496,8 +496,21 @@ mod tests {
         assert!(view.query_by_label("edit").is_none());
         press(&mut view, Key::E, "e");
         assert_eq!(view.state().1, None);
+
+        // Nor are the changes shown, which only it could switch off: Copy
+        // copies the text.
+        let changes = Changes {
+            from: "Hallo".into(),
+            mostly_from: 0.5,
+            open: true,
+        };
+        view.state_mut().0.tools.as_mut().unwrap().changes = Some(changes);
+        view.run();
+        assert!(view.query_by_label("Hello").is_some());
+
         view.set_size(SIZE);
         view.run();
+        assert!(view.query_by_label("Hello").is_none());
         assert!(view.query_by_label("edit").is_some());
         press(&mut view, Key::E, "e");
         assert_eq!(view.state().1, Some(ResultOutcome::Edit(true)));
