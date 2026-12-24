@@ -37,6 +37,8 @@ pub struct Tools {
     pub waits: bool,
     /// Nor does Enter.
     pub enter_waits: bool,
+    /// The source had formatting, and the text on screen is without it.
+    pub is_plain: bool,
 }
 
 /// A change that the service makes to the text on screen.
@@ -259,7 +261,7 @@ impl Tools {
         }
     }
 
-    fn note_width(&self, ctx: &Context) -> f32 {
+    pub(super) fn note_width(&self, ctx: &Context) -> f32 {
         let (before, rest) = self.note_text();
         let (font, color) = (FontId::proportional(size::SMALL), egui::Color32::WHITE);
         let text = ctx.fonts_mut(|f| f.layout_no_wrap(format!("{before}{rest}"), font, color));

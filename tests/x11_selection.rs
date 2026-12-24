@@ -311,6 +311,42 @@ fn a_selection_is_read_checked_and_replaced() {
 }
 
 #[test]
+fn a_formatted_result_is_there_for_every_app() {
+    let Some(_desktop) = desktop("a_formatted_result_is_there_for_every_app") else {
+        return;
+    };
+    let app = App::start("test-app");
+    app.focus(0);
+    app.state().html = Some("<b>Guten</b> Morgen");
+    let mut io = system();
+    let snapshot = capture(&mut io, CapturePurpose::Replace).unwrap();
+    let formatting = snapshot.formatting().0.expect("it is simple");
+    assert_eq!(formatting.tagged(), "<1>Guten</1> Morgen");
+    let (html, plain) = formatting.merge("<1>Good</1> morning").unwrap();
+    io.write_clipboard_html(&plain, &html).unwrap();
+    let (target, source) = (&snapshot.target, &snapshot.selected_text);
+    assert_eq!(
+        io.paste_if_target_current(target, source, None).unwrap(),
+        PasteDisposition::Sent
+    );
+    // This app takes only text.
+    until("the paste arrives", || app.text(0, 0) == "Good morning");
+
+    let is_there = || {
+        let html = String::from_utf8(read_clipboard(&app, "text/html")).unwrap();
+        assert!(html.contains("<b>Good</b> morning"), "{html}");
+        assert_eq!(clipboard_text().as_deref(), Some("Good morning"));
+    };
+    is_there();
+    // It is put back like that of any other app.
+    app.select(0, 1, "Abend");
+    app.state().html = None;
+    app.focus(0);
+    capture(&mut io, CapturePurpose::Picker).unwrap();
+    is_there();
+}
+
+#[test]
 fn an_app_that_agrees_to_give_html_but_has_none_is_replaced() {
     let Some(_desktop) = desktop("an_app_that_agrees_to_give_html_but_has_none_is_replaced") else {
         return;

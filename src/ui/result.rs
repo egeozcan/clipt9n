@@ -67,6 +67,10 @@ pub const COPY_FAILED: &str =
 /// changed after the source was captured (spec §5).
 pub const CLIPBOARD_CHANGED: &str = "You copied something else meanwhile — result held";
 
+/// Under a text whose source had formatting that Copy doesn't bring back: the
+/// first of these that fits.
+const COPIES_PLAIN: [&str; 2] = ["Copies without formatting", "No formatting"];
+
 /// Banner over the text that an unconfirmed replacement was made from.
 pub const BEFORE_REPLACEMENT: &str = "This is the text before the last replacement.";
 
@@ -180,6 +184,12 @@ pub fn draw(ui: &mut egui::Ui, model: &mut ResultModel) -> Option<ResultOutcome>
     clicked
 }
 
+impl ResultModel {
+    fn is_plain(&self) -> bool {
+        self.tools.as_ref().is_some_and(|tools| tools.is_plain)
+    }
+}
+
 /// What a letter typed in this pass does: it presses its button, if that is
 /// on screen. Call after [`draw`].
 pub fn typed(ctx: &Context, model: &ResultModel) -> Option<Typed> {
@@ -250,24 +260,33 @@ fn body(ui: &mut egui::Ui, model: &mut ResultModel, rows: Rows) -> Option<Result
                 let note = model.tools.as_ref().filter(|tools| {
                     rows.tools == Shown::All && tools.needs_room_for_note(ui.ctx(), full_width)
                 });
-                if let Some(tools) = note {
-                    tools.note(ui);
-                    return toggle.id;
-                }
-                let count = format!(
-                    "{} → {} chars",
-                    model.source_char_count,
-                    model.result_text.chars().count()
-                );
-                let font = egui::FontId::proportional(size::CAPTION);
-                let count = ui.painter().layout_no_wrap(count, font, p.ink_3);
+                let about: &[String] = if model.is_plain() {
+                    &COPIES_PLAIN.map(String::from)
+                } else if note.is_none() {
+                    let now = model.result_text.chars().count();
+                    &[format!("{} → {now} chars", model.source_char_count)]
+                } else {
+                    &[]
+                };
                 // In a narrow window it goes: overflowing, it would switch
-                // Copy off.
-                if count.size().x <= ui.available_width() {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.add(egui::Label::new(count).selectable(false));
-                    });
-                }
+                // Copy off, and the address is more important.
+                let beside = note.map_or(0.0, |tools| space::M + tools.note_width(ui.ctx()));
+                let room = ui.available_width() - beside;
+                let font = egui::FontId::proportional(size::CAPTION);
+                let mut about = about.iter().map(|about| {
+                    let about = about.clone();
+                    ui.painter().layout_no_wrap(about, font.clone(), p.ink_3)
+                });
+                let about = about.find(|about| about.size().x <= room);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if let Some(about) = about {
+                        ui.add(egui::Label::new(about).selectable(false));
+                    }
+                    if let Some(tools) = note {
+                        ui.add_space(space::M - space::S);
+                        tools.note(ui);
+                    }
+                });
                 toggle.id
             });
             let toggle = toggle.inner;
@@ -348,6 +367,9 @@ fn announce(ui: &mut egui::Ui, model: &ResultModel, rows: Rows) {
     if let Some(changes) = tools.open_changes().filter(|_| rows.tools != Shown::None) {
         let shown = changes.shown(ui.ctx(), &model.result_text);
         status.push_str(&format!(", {}", shown.heading));
+    }
+    if tools.is_plain {
+        status.push_str(", copies without formatting");
     }
     say(ui, "status", &status);
     if tools.waits {

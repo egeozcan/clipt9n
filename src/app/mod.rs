@@ -1013,6 +1013,14 @@ impl ClipApp {
     fn copy_to_clipboard(&mut self, text: &str) -> Result<(), TranslateError> {
         self.desktop_io.write_clipboard(text)
     }
+
+    /// `html`: the same text with its formatting.
+    fn copy_formatted(&mut self, text: &str, html: Option<&str>) -> Result<(), TranslateError> {
+        match html {
+            Some(html) => self.desktop_io.write_clipboard_html(text, html),
+            None => self.copy_to_clipboard(text),
+        }
+    }
 }
 
 /// States that belong to a picker session and hand focus back to the app

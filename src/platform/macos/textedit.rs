@@ -214,7 +214,25 @@ fn textedit_is_read_and_replaced_in_place_and_by_pasting() {
     );
     wait_until("the paste arrives", || shows(AFTER));
 
+    // With its formatting, for apps that take it. The next copy puts it back.
+    let html = "<p>Café 🌍 <b>heute</b></p>";
+    io.write_clipboard_html("Café 🌍 heute", html).unwrap();
+    let is_there = |io: &mut SystemDesktopIo| {
+        let there = arboard::Clipboard::new().unwrap().get().html().unwrap();
+        assert!(there.contains(html), "{there}");
+        assert_eq!(io.read_clipboard_text().unwrap(), "Café 🌍 heute");
+    };
+    is_there(&mut io);
+    select_words();
+    let snapshot = io
+        .capture_selection(CapturePurpose::Picker, COPY_DELAY)
+        .unwrap();
+    assert_eq!(snapshot.selected_text, "Good morning");
+    is_there(&mut io);
+
     // The app's own text fields copy and paste through the same clipboard.
+    io.write_clipboard("Good morning").unwrap();
+    let written = io.clipboard_revision();
     let mut field = super::super::text_field_clipboard();
     assert_eq!(field.get().as_deref(), Some("Good morning"));
     field.set_text("from a field".into());

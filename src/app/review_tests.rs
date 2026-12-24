@@ -8,13 +8,14 @@ use egui::{Event, ImeEvent, Key, Modifiers};
 
 use super::channels::HotkeyAction;
 use super::flow_tests::{
-    blur, enter, finish, focus, frame, frame_focus, held_kinds, job, key_event, native_close,
-    new_app, tab_to, translating,
+    blur, enter, finish, finish_with, focus, frame, frame_focus, held_kinds, job, key_event,
+    native_close, new_app, tab_to, translating,
 };
 use super::held::{HeldKind, HeldWork};
 use super::test_support::FakeDesktop;
 use super::{AppState, ClipApp};
 use crate::history::store::{History, HistoryEntry, QueryFilter};
+use crate::translator::Translated;
 use crate::ui::held::HeldListOutcome;
 
 /// Review on screen for a result of `Hallo`.
@@ -31,9 +32,13 @@ impl Review {
     }
 
     pub(super) fn of_job(job: super::held::Job, result: &str) -> Self {
+        Self::of_reply(job, result.to_string().into())
+    }
+
+    fn of_reply(job: super::held::Job, reply: Translated) -> Self {
         let (dir, mut app, desktop) = new_app();
         translating(&mut app, job, true);
-        finish(&mut app, Ok(result.into()));
+        finish_with(&mut app, Ok(reply));
         let mut review = Self {
             _dir: dir,
             app,
@@ -534,6 +539,193 @@ fn enter_copies_at_once_but_not_for_somebody_who_types() {
     review.letter('x');
     review.press(Key::Enter, "");
     assert!(review.copied().is_empty());
+}
+
+// ---------------------------------------------------------------------
+// Formatting
+// ---------------------------------------------------------------------
+
+const BOLD: &str = "<b>Hel</b>lo";
+
+/// The result of a text that is partly bold.
+fn formatted(html: Option<&str>) -> Review {
+    let mut job = job("Hallo", true);
+    job.markup = crate::markup::parse("<p><b>Hal</b>lo</p>", "Hallo").map(Arc::new);
+    assert!(job.markup.is_some());
+    let reply = Translated {
+        text: "Hello".into(),
+        html: html.map(String::from),
+        ..Translated::default()
+    };
+    Review::of_reply(job, reply)
+}
+
+fn says_plain(review: &mut Review) -> bool {
+    let labels = review.labels();
+    labels.iter().any(|l| l == "Copies without formatting")
+}
+
+/// A reply is copied with its formatting, whatever way is taken. What the
+/// user or the service makes of it has none, and the window says so.
+#[test]
+fn only_the_reply_as_it_came_keeps_its_formatting() {
+    let edit = |review: &mut Review| {
+        review.letter('e');
+        review.write("x");
+    };
+    let shorten = |review: &mut Review| {
+        review.letter('s');
+        review.answer(Ok("Hi"));
+        review.pause(500);
+    };
+    type Step<'a> = &'a dyn Fn(&mut Review);
+    let ways: [(&str, Step, &str); 9] = [
+        ("as it came", &|_| {}, "Hello"),
+        ("the editor open", &|r| r.letter('e'), "Hello"),
+        ("in the editor", &edit, "xHello"),
+        (
+            "typed and deleted",
+            &|r| {
+                edit(r);
+                r.press(Key::Backspace, "");
+            },
+            "Hello",
+        ),
+        (
+            "edited",
+            &|r| {
+                edit(r);
+                r.escape();
+            },
+            "xHello",
+        ),
+        (
+            "edited, and back",
+            &|r| {
+                edit(r);
+                r.escape();
+                r.letter('b');
+            },
+            "Hello",
+        ),
+        ("refined", &shorten, "Hi"),
+        (
+            "refined, and back",
+            &|r| {
+                shorten(r);
+                r.letter('b');
+            },
+            "Hello",
+        ),
+        (
+            "refined, back and there again",
+            &|r| {
+                shorten(r);
+                r.letter('b');
+                r.letter('b');
+            },
+            "Hi",
+        ),
+    ];
+    let copies: [Way; 4] = [
+        ("Enter", |r| {
+            if r.editing() {
+                r.escape();
+            }
+            r.press(Key::Enter, "");
+        }),
+        ("Ctrl+Enter", |r| match r.editing() {
+            true => r.command_enter(),
+            false => r.press(Key::Enter, ""),
+        }),
+        ("Copy", |r| r.click("Copy")),
+        ("held work", |r| {
+            let ctx = r.ctx.clone();
+            native_close(&mut r.app, &ctx);
+            let copy = HeldListOutcome::Copy(r.app.held[0].id);
+            r.app.open_held_list(false);
+            r.app.apply_held_list_outcome(&ctx, copy);
+        }),
+    ];
+    for (way, step, text) in ways {
+        for (how, copy) in copies {
+            let case = format!("{way}, {how}");
+            let mut review = formatted(Some(BOLD));
+            step(&mut review);
+            review.pause(500);
+            let html = (text == "Hello").then_some(BOLD);
+            assert_eq!(review.text(), text, "{case}");
+            assert_eq!(review.item().html(), html, "{case}");
+            assert_eq!(says_plain(&mut review), html.is_none(), "{case}");
+            copy(&mut review);
+            assert_eq!(review.copied(), [text], "{case}");
+            let on_clipboard = review.desktop.lock().unwrap().html.clone();
+            assert_eq!(on_clipboard.as_deref(), html, "{case}");
+        }
+    }
+}
+
+/// Only who had formatting misses it.
+#[test]
+fn the_window_says_if_the_formatting_is_lost() {
+    assert!(says_plain(&mut formatted(None)));
+    let mut review = Review::of("Hello");
+    assert!(!says_plain(&mut review));
+    review.letter('e');
+    review.write("x");
+    assert!(!says_plain(&mut review));
+    // It was too complex from the start.
+    let mut job = job("Hallo", true);
+    job.misses_formatting = true;
+    assert!(says_plain(&mut Review::of_job(job, "Hello")));
+}
+
+/// The service gets the text on screen, with nothing in it that isn't.
+#[test]
+fn a_formatted_text_is_changed_without_its_tags() {
+    let mut review = formatted(Some(BOLD));
+    review.letter('s');
+    let AppState::Translating { job, .. } = &review.app.app_state else {
+        panic!("{}", review.app.app_state.label());
+    };
+    assert_eq!(job.source_text, "Hello");
+    assert!(job.markup.is_none() && !job.misses_formatting);
+    // Whatever comes back.
+    let ctx = review.ctx.clone();
+    let outcome = super::translation::TranslationOutcome {
+        result: Ok(Translated {
+            text: "Hi".into(),
+            html: Some("<b>Hi</b>".into()),
+            ..Translated::default()
+        }),
+        gen: review.app.dispatch_gen,
+        job: job.clone(),
+        target: None,
+    };
+    review.app.handle_translation_done(outcome, &ctx);
+    review.frame(vec![]);
+    assert_eq!((review.text(), review.item().html()), ("Hi", None));
+    assert!(says_plain(&mut review));
+}
+
+/// What was changed is told by the words, never by the tags.
+#[test]
+fn the_changes_of_a_formatted_text_have_no_tags() {
+    let source = "I has went home yesterday.";
+    let html = "<p>I <b>has went</b> home yesterday.</p>";
+    let mut job = grammar(source);
+    job.markup = crate::markup::parse(html, source).map(Arc::new);
+    assert!(job.markup.is_some());
+    let reply = Translated {
+        text: "I went home yesterday.".into(),
+        html: Some("I <b>went</b> home yesterday.".into()),
+        ..Translated::default()
+    };
+    let mut review = Review::of_reply(job, reply);
+    assert!(review.shows_changes());
+    let labels = review.labels();
+    assert!(labels.iter().any(|label| label.contains("1 change")));
+    assert!(!labels.iter().any(|label| label.contains(['<', '>'])));
 }
 
 // ---------------------------------------------------------------------

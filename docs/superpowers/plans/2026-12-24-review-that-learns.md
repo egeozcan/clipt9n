@@ -97,7 +97,7 @@ For Fix grammar, Rewrite and Custom (against the source) and after a refinement 
 | Another text appears after a key | A short live text for screen readers: `Fix grammar, 4 changes`, `Shorter`, `Your edit`; the second Shorter is `Shorter, version 3`. It says as well that a warning is solved, and that letters wait. |
 | Flagged result, edited | The checks run again 400 ms after the last key, and at once when the editor closes, the text is copied or the window is left. Solved problems leave the banner; none are added. **Only four kinds can be solved by a change**: leftover model text, when it is gone, and a number, a kept span or a glossary term, when it stands as a whole in a line that was there before (not in an added or moved one) and the check of the whole text doesn't miss it any more. A number or a span also has to be there as often as in the source (a term doesn't: a pronoun can stand for it), and a number with its sign, separators, range and scale: 25 isn't in `25.000`, `-25`, `25-30` or `25 Mio.` If the line had wrong numbers, as many of them have to be gone as right ones were put in: `35 euros from 25 May` solves nothing. Everything else (a missing, short or untranslated paragraph, an unknown end …) stays until the text is copied or discarded and says `before your changes: …`: a warning that stays too long is a nuisance, one that goes too early is dangerous. Each version has its own warnings, so `B` brings them back, and held work says `Check result` for the version last shown. |
 | Flagged result, refined | The reply is compared with the text on screen, not with the source: a shorter text may lack numbers. What was wrong with that text and still is stays in the banner, because the source still has it. New ones: only leftovers of the chat format and an unknown end. |
-| Formatted result (native-selection), edited or refined | Copies plain text; the Source row says `Copies without formatting`. |
+| Formatted result (native-selection), edited or refined | Copies plain text; the Source row says `Copies without formatting`, or `No formatting` in a narrow window that needs the row for the address. A refinement is sent without the numbered tags. The reply as it came, also after going back to it or undoing the edit, is copied with its formatting. If pieces of several tags were left over, the warning stays until all of them are gone. |
 | `Shorter`, `More formal` | The usual progress window, one request, then Review with the new version. Cancel: Review as it was. |
 | Refinement failed | Review as it was, banner `Couldn't change the text: the connection to api.anthropic.com failed. Your text is unchanged.` It goes with the next edit, version or refinement, or with its button. |
 | Refinement under way, another app gets focus or the window is closed | It goes on hidden. Then held work with the new version, or with the banner. |
@@ -421,7 +421,7 @@ pub struct Draft { pub newer: Vec<Version>, pub shown: usize, left: Option<usize
                    session: EditorSession }
 // `newer` only grows, except that an edit that was taken back leaves no version; 0 = the first result. Part B adds `remember: Option<bool>`: None = no tick was shown
 pub struct Version { pub text: String, pub made_from: usize, pub refined: Option<String>, findings: Option<Vec<Finding>> }
-// findings: None = those of `made_from`. With native-selection also html.
+// findings: None = those of `made_from`. No html: only the first result can have it, and `HeldWork::html()` gives it out only while its text is on screen
 // src/app/recheck.rs: when a changed text is looked at again. src/checks/solved.rs: which findings are still true then;
 // it counts with src/numbers/counting.rs and `Counted` in src/spans.rs
 // Draft also has `failure: Option<String>`: why the last refinement didn't work.
@@ -566,7 +566,7 @@ Each step compiles, lints and passes on its own. *Checked* = types needed from c
 | A3 | `Changes` | **none** |
 | A4 | Refinements as Custom jobs, `retry_of`, size question, glossary terms | **none** |
 | A5 | `wanted_height`, giving way, the height test | **none**; `ResultModel.check` is one more banner text |
-| A6 | Checks after edits and refinements; `Version` keeps findings and, once native-selection has it, `html` | `Finding`, `Issue`, `Scope`, `check()`, `Translated.findings` |
+| A6 | Checks after edits and refinements; `Version` keeps findings; `html` stays with the first result | `Finding`, `Issue`, `Scope`, `check()`, `Translated.findings` |
 | A7 | README, CHANGELOG, TESTING.md. **Release** | none |
 
 **Part B**

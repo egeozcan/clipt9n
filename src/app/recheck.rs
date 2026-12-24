@@ -4,7 +4,7 @@
 use std::time::{Duration, Instant};
 
 use super::held::{HeldKind, HeldWork, Job};
-use crate::checks::{solved, Finding, Scope};
+use crate::checks::{is_of_chat, solved, Finding, Issue, Scope};
 use crate::glossary::Glossary;
 
 /// The user is typing until no key came for this long.
@@ -51,6 +51,11 @@ impl HeldWork {
         };
         Some(draft.check_at?.saturating_duration_since(now))
     }
+}
+
+/// Left over from the formatting, not from a model's chat format.
+fn is_piece_of_tag(finding: &Finding) -> bool {
+    matches!(&finding.issue, Issue::Marker(marker) if !is_of_chat(marker))
 }
 
 impl super::ClipApp {
@@ -108,7 +113,17 @@ impl super::ClipApp {
         let terms =
             glossary.matching_entries(&job.source_text, from, to.as_deref(), &job.cfg.glossary);
         let scope = Scope::of(&job.action, &self.templates, from, terms);
-        solved::remaining(findings, &job.source_text, texts, &scope)
+        let mut left = solved::remaining(findings, &job.source_text, texts, &scope);
+        // Only the first piece of a numbered tag was named.
+        if findings.iter().any(is_piece_of_tag) && !left.iter().any(is_piece_of_tag) {
+            let markup = job.markup.as_deref();
+            let other = markup.and_then(|m| m.leftover(&job.source_text, "", texts[1]));
+            left.extend(other.map(|piece| Finding {
+                issue: Issue::Marker(piece),
+                near: None,
+            }));
+        }
+        left
     }
 }
 
@@ -119,7 +134,7 @@ mod tests {
     use super::super::translation::TranslationOutcome;
     use super::super::AppState;
     use super::*;
-    use crate::checks::{first_words, Issue};
+    use crate::checks::first_words;
     use crate::glossary::GlossaryEntry;
     use crate::translator::{Action, Translated};
     use crate::ui::held::HeldListOutcome;
@@ -394,6 +409,7 @@ mod tests {
             result: Ok(Translated {
                 text: text.into(),
                 findings: own,
+                html: None,
             }),
             gen: review.app.dispatch_gen,
             job: job.clone(),
@@ -462,5 +478,42 @@ mod tests {
         review.escape();
         assert_eq!(review.text(), "Formal.");
         assert!(!warns(&mut review));
+    }
+
+    /// The reply has pieces of two numbered tags, and the warning names one.
+    #[test]
+    fn every_piece_of_a_tag_has_to_go() {
+        const SOURCE: &str = "Guten Tag und auf Wiedersehen.";
+        let html = "<p><b>Guten</b> Tag und <i>auf</i> Wiedersehen.</p>";
+        let mut job = job(SOURCE, true);
+        job.markup = crate::markup::parse(html, SOURCE).map(std::sync::Arc::new);
+        let markup = job.markup.clone().unwrap();
+        let reply = "Good</1 day and good</2 bye, </1 again.";
+        let review = Review::of("Hello");
+        for (fixed, left) in [
+            ("Good day and good</2 bye, </1 again.", Some("</1")),
+            ("Good day and good</2 bye, again.", Some("</2")),
+            ("Good</1 day and good bye, again.", Some("</1")),
+            ("Good day and good bye, again.", None),
+            ("Bye.", None),
+        ] {
+            let found = Finding {
+                issue: Issue::Marker(markup.leftover(SOURCE, reply, reply).unwrap()),
+                near: None,
+            };
+            let now = review.app.remaining(&job, &[found], [reply, fixed]);
+            let left = left.map(|piece| Issue::Marker(piece.into()));
+            assert!(
+                now.iter().map(|finding| &finding.issue).eq(&left),
+                "{now:?}"
+            );
+        }
+        // A marker of a chat format has nothing to do with it.
+        let chat = Finding {
+            issue: Issue::Marker("</s>".into()),
+            near: None,
+        };
+        let texts = ["Bye</s> </1", "Bye </1"];
+        assert_eq!(review.app.remaining(&job, &[chat], texts), []);
     }
 }

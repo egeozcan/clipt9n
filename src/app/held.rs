@@ -18,6 +18,7 @@ use crate::config::{Config, GlossaryConfig};
 use crate::desktop_io::ClipboardPrint;
 use crate::error::TranslateError;
 use crate::llm::templates::Templates;
+use crate::markup::Template;
 use crate::platform::Platform;
 use crate::translator::{Action, JobParts, PartCount, Translated};
 use crate::ui::held::{
@@ -82,6 +83,11 @@ pub(super) struct Job {
     /// What is finished of a long text. Every copy of the job shares it, so
     /// a retry sends only the rest.
     pub(super) parts: Arc<JobParts>,
+    /// The formatting of a selection that was to be replaced, if the source
+    /// has any that can come back.
+    pub(super) markup: Option<Arc<Template>>,
+    /// It has some that can't, and that the user will miss.
+    pub(super) misses_formatting: bool,
 }
 
 /// What a job sends, and what the windows call it.
@@ -128,6 +134,24 @@ impl Job {
             remember: !matches!(run.intent, Intent::EnterCustom),
             replaces: false,
             parts: Arc::default(),
+            markup: None,
+            misses_formatting: false,
+        }
+    }
+
+    /// Whether the selection had formatting that its result, with `html`,
+    /// is without.
+    pub(super) fn has_lost_formatting(&self, html: Option<&str>) -> bool {
+        (self.markup.is_some() || self.misses_formatting) && html.is_none()
+    }
+
+    /// What was copied, for the notification.
+    pub(super) fn copied_label(&self, html: Option<&str>) -> String {
+        let label = &self.action_label;
+        if self.has_lost_formatting(html) {
+            format!("{label} — formatting not kept")
+        } else {
+            label.clone()
         }
     }
 
@@ -288,12 +312,14 @@ pub(super) enum HeldKind {
     /// blur, clipboard changed meanwhile, copy failure, Later).
     Result {
         text: String,
+        /// The text with the formatting of the selection, if it has any.
+        html: Option<String>,
         /// Why it wasn't copied automatically (`CLIPBOARD_CHANGED`,
         /// `COPY_FAILED`), when there was a reason: Review shows it again
         /// as its banner whenever the result is reopened from Held work.
         reason: Option<String>,
         /// What the user made of `text`.
-        draft: Draft,
+        draft: Box<Draft>,
         /// What looks damaged in `text`; the versions in `draft` have their
         /// own. The user sees that before the text goes anywhere, and
         /// `reason` doesn't replace it.
@@ -312,12 +338,18 @@ pub(super) enum HeldKind {
 }
 
 impl HeldKind {
-    pub(super) fn result(result: Translated, reason: Option<String>) -> Self {
+    pub(super) fn result(result: Translated, reason: Option<&str>) -> Self {
+        let Translated {
+            text,
+            findings,
+            html,
+        } = result;
         Self::Result {
-            text: result.text,
-            reason,
-            draft: Draft::default(),
-            findings: result.findings,
+            text,
+            html,
+            reason: reason.map(String::from),
+            findings,
+            draft: Box::default(),
         }
     }
 }
@@ -361,6 +393,17 @@ impl HeldWork {
     /// Whether its text is open for editing.
     pub(super) fn is_edited_now(&self) -> bool {
         matches!(&self.kind, HeldKind::Result { draft, .. } if draft.editing)
+    }
+
+    /// The same with its formatting, if there is any: a reply has it, but
+    /// not what the user or the service made of it.
+    pub(super) fn html(&self) -> Option<&str> {
+        match &self.kind {
+            HeldKind::Result {
+                text, html, draft, ..
+            } => html.as_deref().filter(|_| draft.is_as_it_came(text)),
+            HeldKind::Original | HeldKind::Problem { .. } => None,
+        }
     }
 
     pub(super) fn can_retry(&self) -> bool {
@@ -668,7 +711,7 @@ impl super::ClipApp {
     /// retried so a retry updates that item in place.
     pub(super) fn held_item(&mut self, job: Job, mut kind: HeldKind) -> HeldWork {
         if let HeldKind::Result { text, draft, .. } = &mut kind {
-            *draft = Draft::new(&job.action, &job.source_text, text);
+            **draft = Draft::new(&job.action, &job.source_text, text);
         }
         let id = match job.held_id {
             Some(id) => id,
@@ -1204,7 +1247,7 @@ impl super::ClipApp {
         let Some(text) = item.text() else {
             return;
         };
-        match self.desktop_io.write_clipboard(text) {
+        match self.copy_formatted(text, item.html()) {
             Ok(()) => {
                 self.accept_terms(&item);
                 let job = &item.job;
@@ -1213,7 +1256,7 @@ impl super::ClipApp {
                 } else {
                     // History only after a successful copy.
                     self.schedule_history_insert(job, text);
-                    crate::notify::result_copied(&job.action, &job.action_label, text)
+                    crate::notify::result_copied(&job.action, &job.copied_label(item.html()), text)
                 };
                 if let Err(e) = notified {
                     tracing::warn!(error = %e, "notification failed");

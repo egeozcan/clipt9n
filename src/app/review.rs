@@ -64,6 +64,7 @@ fn result_model(
             switches_to_next: draft.switches_to_next(),
             waits,
             enter_waits,
+            is_plain: item.job.has_lost_formatting(item.html()),
         }),
         HeldKind::Original => None,
         HeldKind::Problem { .. } => return None,
@@ -172,6 +173,9 @@ fn refine_job(
         held_id: Some(item.id),
         remember: false,
         replaces: false,
+        // The text on screen has no tags, and the reply gets none.
+        markup: None,
+        misses_formatting: false,
         // What is finished of the other request isn't a part of this one.
         parts: Arc::new(JobParts::default()),
         ..item.job.clone()
@@ -263,7 +267,7 @@ impl super::ClipApp {
         result: Result<Translated, TranslateError>,
         visible: bool,
     ) {
-        let result = result.map(|Translated { text, findings }| {
+        let result = result.map(|Translated { text, findings, .. }| {
             let findings = self.findings_after_refining(&item, &text, findings);
             (text, findings)
         });

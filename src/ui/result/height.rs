@@ -820,6 +820,34 @@ mod tests {
         }
     }
 
+    /// Whoever edits a formatted text is told that Copy leaves the formatting
+    /// behind, also where the address has its place in the same row.
+    #[test]
+    fn a_lost_formatting_is_told_at_every_width() {
+        let mut short = 0;
+        for width in (416..=560).step_by(8) {
+            for with_versions in [false, true] {
+                let mut model = model(None);
+                let tools = model.tools.as_mut().unwrap();
+                tools.is_plain = true;
+                if !with_versions {
+                    (tools.previous, tools.next) = (None, None);
+                }
+                let mut view = view(model, vec2(width as f32, 420.0));
+                view.run();
+                let case = format!("{width}, {with_versions}");
+                let told = ["Copies without formatting", "No formatting"]
+                    .map(|label| view.query_by_label(label).is_some());
+                assert!(told[0] != told[1], "{case}: {told:?}");
+                assert!(view.query_by_label("Sends to api.anthropic.com").is_some());
+                assert!(view.query_by_label_contains(" chars").is_none(), "{case}");
+                assert!(copy_enabled(&view.ctx), "{case}");
+                short += usize::from(told[1]);
+            }
+        }
+        assert!(short > 0);
+    }
+
     /// Nothing is sent without the user seeing where: the buttons that send
     /// are there only together with the address, and so are their letters.
     #[test]

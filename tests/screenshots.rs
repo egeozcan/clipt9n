@@ -1559,6 +1559,32 @@ fn render_review() {
             }),
         ),
         (
+            "52_copies_without_formatting",
+            with(Tools {
+                shown: Some("Your edit".into()),
+                previous: Some(0),
+                refine: refine(),
+                is_plain: true,
+                ..Default::default()
+            }),
+        ),
+        (
+            "53_copies_without_formatting_two_versions",
+            with(Tools {
+                shown: Some("Your edit".into()),
+                previous: Some(0),
+                next: Some(Next::User(2)),
+                changes: Some(Changes {
+                    from: "Something else".into(),
+                    mostly_from: 0.5,
+                    open: false,
+                }),
+                refine: refine(),
+                is_plain: true,
+                ..Default::default()
+            }),
+        ),
+        (
             "33_review_editor",
             with(Tools {
                 shown: Some("Your edit".into()),
