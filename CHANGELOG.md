@@ -100,6 +100,8 @@
   longer with the names of the Mac keys. Config files stay as they are.
 - Fixed (Linux): on a small screen the picker and the other windows could be
   partly outside it.
+- Fixed (Linux): with some window managers, such as Openbox, a window
+  disappeared when you wanted to move it by its header.
 - Fixed: a menu in Settings stayed open when an item was chosen with the
   keyboard, and Esc in an open menu closed the whole window.
 - Fixed (Linux, Windows): the "T" of the tray icon was black and disappeared

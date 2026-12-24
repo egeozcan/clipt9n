@@ -890,6 +890,51 @@ fn a_screen_reader_is_told_what_is_shown() {
     assert_eq!(said(&mut review), "Fix grammar");
 }
 
+/// A window manager can take the keyboard to move the window. That is no
+/// click on another one.
+#[test]
+fn moving_the_window_does_not_close_it() {
+    // Its empty part.
+    const HEADER: egui::Pos2 = egui::pos2(400.0, 20.0);
+    let press = |pressed| Event::PointerButton {
+        pos: HEADER,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    let focus = |review: &mut Review, focused: bool, time: f64| {
+        let input = egui::RawInput {
+            focused,
+            time: Some(time),
+            ..Default::default()
+        };
+        let app = &mut review.app;
+        let ctx = &review.ctx;
+        let mut output = ctx.run_pass(input, |ctx| app.handle_focus_change(ctx));
+        output.textures_delta.clear();
+    };
+    for (lost_after, stays) in [(0.1, true), (1.5, false)] {
+        let mut review = Review::of("Hello");
+        focus(&mut review, true, 100.0);
+        review.frame(vec![Event::PointerMoved(HEADER)]);
+        review.frame(vec![press(true)]);
+        let now = review.ctx.input(|i| i.time);
+        focus(&mut review, true, now + 0.05);
+        focus(&mut review, false, now + lost_after);
+        let shows = |review: &Review| review.app.app_state.label() == "showing_result";
+        assert_eq!(shows(&review), stays, "{lost_after}");
+        if stays {
+            // As long as it takes. Afterwards, everything is as before.
+            focus(&mut review, false, now + 60.0);
+            assert!(shows(&review));
+            focus(&mut review, true, now + 61.0);
+            focus(&mut review, false, now + 61.1);
+            assert!(!shows(&review));
+        }
+        assert_eq!(held_kinds(&review.app), ["result"]);
+    }
+}
+
 /// Two versions can have the same name, and no key does nothing in silence.
 #[test]
 fn a_screen_reader_hears_of_every_version_and_of_letters_that_wait() {

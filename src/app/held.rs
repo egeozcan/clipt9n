@@ -704,6 +704,7 @@ impl super::ClipApp {
             return;
         }
         let focused = ctx.input(|i| i.focused);
+        let focused = crate::ui::widgets::moving_took_focus(ctx) || focused;
         self.sync_window_level(ctx, focused);
         if !pure::update_focus_loss_latch(focused, &mut self.has_been_focused) {
             return;

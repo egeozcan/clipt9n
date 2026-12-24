@@ -1691,6 +1691,56 @@ pub fn field_row(
     .inner
 }
 
+/// The user started to move the window.
+#[derive(Debug, Clone, Copy)]
+struct Moving {
+    /// On egui's clock.
+    since: f64,
+    /// The window manager took the keyboard for it.
+    took_keyboard: bool,
+}
+
+fn moving_id() -> Id {
+    Id::unique("clipt9n.moving")
+}
+
+fn start_moving(ctx: &egui::Context) {
+    let moving = Moving {
+        since: ctx.input(|i| i.time),
+        took_keyboard: false,
+    };
+    ctx.data_mut(|d| d.insert_temp(moving_id(), moving));
+    ctx.send_viewport_cmd(ViewportCommand::StartDrag);
+}
+
+/// Whether the window is without the focus only because it is being moved.
+/// Some window managers take the keyboard as soon as the header is pressed,
+/// and give it back afterwards. Has to see every change of the focus.
+pub fn moving_took_focus(ctx: &egui::Context) -> bool {
+    let Some(moving) = ctx.data(|d| d.get_temp::<Moving>(moving_id())) else {
+        return false;
+    };
+    let (focused, now) = ctx.input(|i| (i.focused, i.time));
+    let is_over = match moving.took_keyboard {
+        true => focused,
+        // Later, the user went to another window.
+        false => now - moving.since > 1.0,
+    };
+    if is_over {
+        ctx.data_mut(|d| d.remove::<Moving>(moving_id()));
+        return false;
+    }
+    if !focused {
+        let took_keyboard = true;
+        let moving = Moving {
+            took_keyboard,
+            ..moving
+        };
+        ctx.data_mut(|d| d.insert_temp(moving_id(), moving));
+    }
+    !focused
+}
+
 /// Height of [`header`].
 pub const HEADER_HEIGHT: f32 = 44.0;
 
@@ -1707,7 +1757,7 @@ pub fn header(
     let (rect, drag) =
         ui.allocate_exact_size(vec2(ui.available_width(), HEADER_HEIGHT), Sense::DRAG);
     if drag.drag_started() {
-        ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
+        start_moving(ui.ctx());
     }
     ui.painter().rect_filled(rect, 0, p.surface);
     ui.painter().hline(
@@ -1791,7 +1841,7 @@ pub fn drag_strip(ui: &mut Ui, title: &str) -> Response {
     let (rect, drag) =
         ui.allocate_exact_size(vec2(ui.available_width(), DRAG_STRIP_HEIGHT), Sense::DRAG);
     if drag.drag_started() {
-        ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
+        start_moving(ui.ctx());
     }
     ui.painter().rect_filled(rect, 0, p.surface_2);
     ui.painter().hline(
