@@ -217,7 +217,7 @@ fn a_paste_is_checked_first_and_offers_the_original_in_the_tray() {
     let mut f = fixture();
     assert!(!f.tray_offers_original());
     f.set(|d| d.disposition = PasteDisposition::Confirmed);
-    assert_eq!(f.deliver(), Replacement::Pasted { hint: false });
+    assert_eq!(f.deliver(), Replacement::Pasted);
     assert_eq!(f.calls(), ["write", "check", "paste"]);
     assert_eq!(f.clipboard().as_deref(), Some("Hello"));
     assert_eq!(f.recorded(), ["Hello"], "one row per delivery");
@@ -244,17 +244,17 @@ fn a_failed_copy_of_the_last_replaced_text_keeps_it() {
 #[test]
 fn an_app_that_cannot_confirm_a_paste_is_mentioned_once() {
     let mut f = fixture();
-    assert_eq!(f.deliver(), Replacement::Pasted { hint: true });
-    assert_eq!(f.deliver(), Replacement::Pasted { hint: false });
+    assert_eq!(f.deliver(), Replacement::PasteSent { hint: true });
+    assert_eq!(f.deliver(), Replacement::PasteSent { hint: false });
     // Another window of the same app.
-    assert_eq!(f.deliver_to(8), Replacement::Pasted { hint: false });
+    assert_eq!(f.deliver_to(8), Replacement::PasteSent { hint: false });
     // Another app.
     let other = DesktopTarget::for_test(42, 7);
     let mut job = job("Hallo", false);
     job.clipboard_mark.revision = f.desktop.lock().unwrap().revision;
     assert_eq!(
         f.app.deliver_replacement(job, "Hello".into(), &other),
-        Replacement::Pasted { hint: true }
+        Replacement::PasteSent { hint: true }
     );
 }
 
@@ -310,6 +310,10 @@ fn a_paste_that_did_not_happen_is_no_replacement() {
     let rows = [
         (PasteDisposition::TargetChanged, Replacement::Changed),
         (
+            PasteDisposition::ClipboardInUse,
+            Replacement::ClipboardInUse,
+        ),
+        (
             PasteDisposition::Unsupported,
             Replacement::NotHere(NoWrite::Unsafe),
         ),
@@ -322,6 +326,17 @@ fn a_paste_that_did_not_happen_is_no_replacement() {
         assert_eq!(f.recorded(), ["Hello"]);
         assert!(!f.tray_offers_original());
     }
+}
+
+#[test]
+fn a_newer_copy_is_not_pasted_and_the_result_is_held() {
+    let mut f = fixture();
+    f.set(|d| d.disposition = PasteDisposition::ClipboardChanged);
+    let outcome = f.deliver();
+    assert!(matches!(outcome, Replacement::Held { .. }), "{outcome:?}");
+    assert_eq!(f.app.held.len(), 1);
+    assert!(f.recorded().is_empty(), "copying it from there records it");
+    assert!(!f.tray_offers_original());
 }
 
 #[test]
@@ -388,7 +403,7 @@ fn the_space_around_the_selection_stays() {
         let (outcome, _) = deliver(&|d| d.native_write = NativeWrite::Replaced);
         assert_eq!(outcome, Replacement::InPlace);
         for disposition in [
-            PasteDisposition::Pasted,
+            PasteDisposition::Sent,
             PasteDisposition::Confirmed,
             PasteDisposition::NotAccepted,
         ] {
@@ -494,7 +509,7 @@ fn the_checks_own_copy_is_no_newer_copy() {
         job.clipboard_mark = f.app.capture_clipboard_mark();
         let target = DesktopTarget::for_test(41, 7);
         let outcome = f.app.deliver_replacement(job, "Hello".into(), &target);
-        assert_eq!(outcome, Replacement::Pasted { hint: true });
+        assert_eq!(outcome, Replacement::PasteSent { hint: true });
         assert_eq!(f.clipboard().as_deref(), Some("Hello"));
     }
 }
@@ -583,7 +598,11 @@ fn a_selection_over_the_threshold_asks_first_and_is_then_copied() {
         panic!("2,001 characters ask: {}", f.app.app_state.label());
     };
     assert_eq!((job.slot, *char_count), (2, 2001));
-    assert!(job.replaces, "the question says that the selection stays");
+    assert_eq!(
+        f.app.replace_confirm,
+        Some(f.app.size_confirm_seq),
+        "the question says that the selection stays"
+    );
     assert_eq!(f.clipboard().as_deref(), Some("mine"));
     assert_eq!(f.app.dispatch_gen, 0, "nothing sent yet");
 
@@ -604,28 +623,6 @@ fn a_selection_over_the_threshold_asks_first_and_is_then_copied() {
     assert!(f.calls().is_empty(), "the selection is left alone");
 }
 
-/// The picker's "Review before copying" holds for a result that is copied.
-#[test]
-fn a_long_selection_keeps_the_choice_to_review_first() {
-    for review in [false, true] {
-        let mut f = fixture();
-        f.app.prompt_model.review = review;
-        selecting(&f, 2001);
-        replace(&mut f);
-        let AppState::ConfirmingSize { job, .. } = &f.app.app_state else {
-            panic!("{}", f.app.app_state.label());
-        };
-        assert_eq!(job.review, review);
-
-        // One that is replaced can't be reviewed.
-        f.app.app_state = AppState::Idle;
-        selecting(&f, 2000);
-        replace(&mut f);
-        let state = &f.app.app_state;
-        assert!(matches!(state, AppState::TranslatingInline { .. }));
-    }
-}
-
 #[test]
 fn esc_on_the_question_for_a_long_selection_sends_nothing() {
     let mut f = fixture();
@@ -641,10 +638,8 @@ fn esc_on_the_question_for_a_long_selection_sends_nothing() {
     f.app.prompt_model.clipboard_text = "a".repeat(2001);
     let job = job(&"a".repeat(2001), false);
     f.app.submit_job(&ctx(), job, None, None);
-    let AppState::ConfirmingSize { job, .. } = &f.app.app_state else {
-        panic!("{}", f.app.app_state.label());
-    };
-    assert!(!job.replaces);
+    assert!(matches!(f.app.app_state, AppState::ConfirmingSize { .. }));
+    assert_ne!(f.app.replace_confirm, Some(f.app.size_confirm_seq));
 }
 
 fn native(text: &str, focused: bool) -> SelectionRead {
@@ -672,29 +667,6 @@ fn text_highlighted_last_opens_the_picker_and_sends_nothing() {
         assert_eq!(f.app.prompt_model.source_kind, SourceKind::LastHighlighted);
         assert_eq!(f.app.dispatch_gen, 0);
         assert_eq!(f.clipboard().as_deref(), Some("mine"));
-    }
-}
-
-/// Replace always means one of the standard actions, so Enter does too,
-/// whatever ran last.
-#[test]
-fn replace_in_a_terminal_starts_on_the_action_it_would_have_run() {
-    let default = crate::config::Config::default().hotkey.replace.default_slot;
-    for (last, row) in [(Some(3), 3), (Some(8), default), (None, default)] {
-        let mut f = fixture();
-        f.app.state.last_slot = last;
-        f.app.state.last_action = Some("custom".into());
-        f.set(|d| {
-            d.gestures = Gestures::Neither;
-            d.native = native("ls -l", false);
-        });
-        f.app.on_hotkey(&ctx(), HotkeyAction::Replace);
-        assert!(matches!(f.app.app_state, AppState::Showing));
-        assert_eq!(f.app.picker_focus, Some(row), "{last:?}");
-        // The other shortcut starts where the picker always does.
-        f.app.dismiss_to_idle(&ctx());
-        f.app.on_hotkey(&ctx(), HotkeyAction::Selection);
-        assert_eq!(f.app.picker_focus, None);
     }
 }
 

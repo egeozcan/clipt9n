@@ -447,25 +447,6 @@ impl Platform for WindowsPlatform {
         }
     }
 
-    fn event_waited(&self) -> std::time::Duration {
-        #[cfg(target_os = "windows")]
-        {
-            use windows_sys::Win32::System::SystemInformation::GetTickCount;
-            use windows_sys::Win32::UI::WindowsAndMessaging::GetMessageTime;
-            // SAFETY: no arguments. The time is that of the message this
-            // thread took last, which is the one it is handling.
-            let (now, posted) = unsafe { (GetTickCount(), GetMessageTime()) };
-            // Both start over after 49 days. A message a moment "newer" than
-            // now, or an absurd age, is no age.
-            let age = now.wrapping_sub(posted as u32);
-            std::time::Duration::from_millis(if age < 60_000 { age.into() } else { 0 })
-        }
-        #[cfg(not(target_os = "windows"))]
-        {
-            std::time::Duration::ZERO
-        }
-    }
-
     fn keys_released(&self) -> bool {
         #[cfg(target_os = "windows")]
         {
@@ -568,6 +549,24 @@ impl Platform for WindowsPlatform {
             Chord::Paste => self.paste_from_clipboard()?,
         }
         Ok(ChordResult::Sent)
+    }
+
+    #[cfg(target_os = "windows")]
+    fn clipboard_comes_free(&self) -> bool {
+        clipboard::Open::soon().is_some()
+    }
+
+    /// The service of the clipboard history opens it 200 to 220 ms after a
+    /// change, for about half a millisecond, even if the history isn't
+    /// turned on. The room is for the time that the app needs to copy and to
+    /// paste.
+    #[cfg(target_os = "windows")]
+    fn clipboard_is_looked_at(&self) -> Option<std::ops::Range<std::time::Duration>> {
+        use std::time::Duration;
+        if std::env::var_os("DIAG_NO_ROOM").is_some() {
+            return None;
+        }
+        Some(Duration::from_millis(150)..Duration::from_millis(280))
     }
 
     #[cfg(target_os = "windows")]

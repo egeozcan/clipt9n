@@ -1,2 +1,0 @@
-# Compared byte for byte by tests: never convert line endings.
-tests/fixtures/** -text

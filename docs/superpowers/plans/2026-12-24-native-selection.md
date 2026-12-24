@@ -1,8 +1,8 @@
 # Select and replace without the clipboard
 
-Built together with two siblings. This one lands before `2026-12-24-your-own-actions.md`, whose copy, review and replace
-shortcuts all use the capture and replace paths of this plan (`send_selection`). Highlighted text (`PRIMARY`) from such a
-shortcut opens the picker on that action and sends nothing. Step 5 needs `Translator::run` and `Output` of `2026-12-24-checked-translations.md`; steps 1 to 4 don't.
+Built together with two siblings. `2026-12-24-your-own-actions.md` lands first: its copy, review and replace shortcuts all
+move to the capture and replace paths of this plan, and highlighted text (`PRIMARY`) from such a shortcut opens the picker
+and sends nothing. Step 5 needs `Translator::run` and `Output` of `2026-12-24-checked-translations.md`; steps 1 to 4 don't.
 
 ## 1. Goal
 
@@ -106,7 +106,8 @@ or result text.
 | Terminal, or no check possible | `Result copied` | `clipt9n can't safely replace text here. Paste the result where you need it.` |
 | Maybe only the caret's line (X11) | `Result copied` | `clipt9n can't tell whether this text is selected. Select the text again with the mouse or keyboard and repeat, or paste the result yourself.` |
 | Pasted, but the old text is still selected 0.3 s later (the app ignored it, or is slow) | `Check the replaced text` | `The app may not have accepted the paste. If the old text is still there, paste the result yourself.` |
-| Pasted, app can't confirm (browsers, X11). **Once per app and session** | `Result pasted` | `If the text did not change, paste it yourself. The result is on your clipboard.` |
+| Paste sent, app can't confirm (browsers, X11). **Once per app and session** | `Check the replaced text` | `This app can't confirm a paste. If the text did not change, paste it yourself. The result is on your clipboard.` |
+| Another program had the clipboard open for 0.2 s (Windows) | `Result copied` | `Another program was using the clipboard, so nothing was replaced. Paste the result where you need it.` |
 | Result equals the source | `Nothing to change` | `<action>: the text stays as it is.` |
 | Flagged by the checks | `Result not pasted` | as in checked translations; nothing is written |
 | Clipboard changed / write failed | `Result held` | unchanged |
@@ -209,8 +210,7 @@ fn send_chord(&self, chord: Chord, expected: Option<&DestinationIdentity>) -> Re
 ```
 
 **Waiting and sending are separate.** `copy_selection_to_clipboard` and `paste_from_clipboard` no longer wait. `desktop_io`
-polls `keys_released()` every 10 ms **before** it looks at anything: at most 1.5 s to read the selection, at most 500 ms
-to check it again. `send_chord` never waits. It checks
+polls `keys_released()` (every 10 ms, at most 500 ms) **before** it looks at anything. `send_chord` never waits. It checks
 identity, then keys, then sends, and gives up with `FocusChanged` or `KeysHeld` (`expected: None`, only possible at the first
 copy, checks the keys alone):
 
@@ -265,11 +265,10 @@ rest, a write that timed out could never be confirmed.
 ### 5.3 `desktop_io.rs`
 
 ```rust
-pub enum CapturePurpose { Picker, Replace, Action { replaces: bool } } // Action: the shortcut of the user's own action
+pub enum CapturePurpose { Picker, Replace }
 pub struct SelectionSnapshot {
     pub selected_text: String, pub html: Option<String>, pub target: DesktopTarget,
     pub last_highlighted: bool, // from PRIMARY: only the picker may use it
-    pub maybe_unselected: bool, // maybe the caret's line: an action shows it in the picker first
 }
 pub struct DesktopTarget { identity: Option<DestinationIdentity>, recheck: Recheck }
 enum Recheck {
@@ -279,14 +278,14 @@ enum Recheck {
 }
 pub enum SelectionCheck { Same, Different, No(NoWrite), ClipboardChanged } // unknown = No(Unsafe)
 pub struct Checked { pub selection: SelectionCheck, pub put_back_at: Option<i64> } // revision after the check's own copy
-pub enum PasteDisposition { Confirmed, Pasted, NotAccepted, TargetChanged, Unsupported }
+pub enum PasteDisposition { Confirmed, Sent, NotAccepted, ClipboardInUse, ClipboardChanged, TargetChanged, Unsupported }
 
 trait DesktopIo {
     fn capture_selection(&mut self, purpose: CapturePurpose, copy_delay: Duration) -> Result<SelectionSnapshot, TranslateError>;
     fn write_selection(&mut self, target: &DesktopTarget, source: &str, result: &str) -> NativeWrite;
     fn check_selection(&mut self, target: &DesktopTarget, source: &str, copy_delay: Duration) -> Checked;
     fn write_clipboard_html(&mut self, text: &str, html: &str) -> Result<(), TranslateError>; // with §6
-    fn paste_if_target_current(&mut self, target: &DesktopTarget, source: &str) -> Result<PasteDisposition, TranslateError>;
+    fn paste_if_target_current(&mut self, target: &DesktopTarget, source: &str, written: Option<i64>) -> Result<PasteDisposition, TranslateError>; // written: revision of the result
     // write_clipboard, read_clipboard_text, clipboard_revision, clipboard_print unchanged
 }
 ```
@@ -302,7 +301,7 @@ trait DesktopIo {
   written at all (macOS, Windows; on X11 the probe has to go).
 - **No keystroke of ours sets off a shortcut.** Before `Ctrl+C` and `Ctrl+V` all keys must be up on X11, the shortcut's own letter
   too. On Windows only `Ctrl`, `Alt`, `Shift` and the Windows keys: it compares the exact modifiers, and a letter that is still down
-  changes nothing. On macOS nothing is waited for, because a keystroke brings its own modifiers. After 1.5 s (500 ms before a check) nothing is sent. Otherwise `Ctrl+Alt+Shift+C`, a shortcut of another action, would run it and send the text to its provider.
+  changes nothing. On macOS nothing is waited for, because a keystroke brings its own modifiers. After 500 ms nothing is sent. Otherwise `Ctrl+Alt+Shift+C`, a shortcut of another action, would run it and send the text to its provider.
   For a shortcut on the bare keys, or a modifier pressed in the last moment (Windows), `own_keys.rs` marks the time from the
   keystroke to 300 ms after it, and to 300 ms after the end of the capture, check or paste that sent it: on Windows and macOS the
   shortcuts are reported on the main thread, which is busy until then. The hotkey handler in `main.rs` drops what is reported then
@@ -311,9 +310,7 @@ trait DesktopIo {
   and Dvorak on X11, a shortcut on the other key isn't recognised as ours.)
 - `capture_with(open_clipboard, platform, purpose, mode, delay)` is the tree in §5.4. It waits for the keys, then takes the
   identity, and only then asks what the app is and what is selected. The keystroke goes to that identity or to nobody, so an app that gets the
-  focus during the wait is never sent a `Ctrl+C` that was meant for another one. If the wait took more than 500 ms, the
-  identity must also be the one from before it, otherwise nothing is read (`NoSelectedText`): whoever holds the shortcut that
-  long means the window it was pressed in, and may have gone to another one since. Without a focused window (X11, Windows)
+  focus during the wait is never sent a `Ctrl+C` that was meant for another one. Without a focused window (X11, Windows)
   `gestures()` is `Neither`. The clipboard is opened lazily, so a native read never touches it. `mode` is `--selection` (§5.9).
 - `check_selection` waits for the keys first, then compares the identity: no keystroke goes to an app the user moved to.
   `Recheck::Copy` runs the copy route again, so it inherits its restore and foreign-write rules. No second
@@ -324,12 +321,18 @@ trait DesktopIo {
   revision that moves while the keys are waited for is a copy of the user: no keystroke, `ClipboardChanged`. Where there
   are no revisions (X11), contents are compared, and they are the same again after the check.
 - `check_selection` also asks `gestures()` again: at capture the focus may still have been on its way to a terminal.
-- `paste_if_target_current` is `send_chord(Paste, identity)` and has no wait of its own, so no 500 ms can pass between the
-  selection check and the paste.
+- `paste_if_target_current` is `send_chord(Paste, identity)`. It doesn't wait for keys, so no 500 ms can pass between the
+  selection check and the paste. It only waits for the clipboard, see the next point.
+- **On Windows a paste gets lost if anybody else has the clipboard open** when the app reads it: `OpenClipboard` fails, and
+  `EDIT` and `RICHEDIT50W` then do nothing, without a word. So the clipboard has to come free first, within 0.2 s, and still
+  hold the result: otherwise nothing is sent (`ClipboardInUse`, `ClipboardChanged` → hold). And Windows' own
+  clipboard history service (`cbdhsvc`) opens it for about 0.5 ms, 200 to 220 ms after a change (measured on the CI
+  machine, where the history isn't turned on). Written and pasted at once, the result is read long before that; the check's own copy is out of the
+  way with the default copy delay of 80 ms. One of 150 to 280 ms, which would put the paste there, counts as 280 ms in the check.
 - `same_text(a, b)`: equal after CRLF/CR → LF and dropping one trailing line break. Native writes compare exactly.
 - After a paste with `Recheck::Native`, the OS is polled for 300 ms: source no longer selected or
-  `Empty` → `Confirmed`, still selected → `NotAccepted`, no answer → `Pasted`. No new look starts after 0.5 s, and
-  one that has begun can take 1 s more. With `Recheck::Copy` the answer is `Pasted`: another copy could
+  `Empty` → `Confirmed`, still selected → `NotAccepted`, no answer → `Sent`. No new look starts after 0.5 s, and
+  one that has begun can take 1 s more. With `Recheck::Copy` the answer is `Sent`: another copy could
   overtake a slow paste, so none is sent.
 
 ### 5.4 Capture decision tree
@@ -341,8 +344,7 @@ wait for the keys → identity                            keys still held: a nat
 read_selection()                                        bounded: AX 300 ms in total, UIA 400 ms
 ├─ Protected                                → error ProtectedField, no copy, no paste
 ├─ Empty                                    → like Unavailable: some apps say so wrongly, a copy settles it.
-│                                             Replace: a copy that may be the caret's line → AppReportsNoSelection,
-│                                             Action: → maybe_unselected
+│                                             Replace: a copy that may be the caret's line → AppReportsNoSelection
 ├─ Text, focused                              the live selection
 │  ├─ may_be_cut, and Picker or
 │  │  gestures ≠ CopyAndPaste               → copy route; without a copy: its error
@@ -361,7 +363,6 @@ read_selection()                                        bounded: AX 300 ms in to
    ├─ ClipboardNotPlain, Picker, PRIMARY    → use PRIMARY, last_highlighted
    └─ otherwise                             → error; PRIMARY is not used
 Replace, whatever the route: loses_content(text, html) → Never(Objects), unless it is Never already
-Action: like Replace if it replaces, otherwise like Picker
 ```
 
 - **`last_highlighted` never goes out unseen.** Replace in an X11 terminal opens the picker with the text instead of sending
@@ -376,8 +377,6 @@ Action: like Replace if it replaces, otherwise like Picker
   - The system says that nothing is selected (macOS, UIA): one line without HTML, or a whole line, → `AppReportsNoSelection` for Replace.
     Other copies are used as before, because some apps say so wrongly.
   - Windows browsers are not asked (§5.7), so there the result is inserted at the caret. One undo removes it. The README says so.
-  - An action's shortcut sends the text at once, whatever becomes of the result. So wherever the system's answer raises this doubt,
-    it opens the picker with the text instead (`maybe_unselected`). If the system says nothing at all, there is no doubt to raise.
 - *`loses_content(text, html)`* (in `markup.rs`, pure): the text contains U+FFFC, U+FFF9 to U+FFFB (RichEdit's table rows) or U+0007
   (Word's table cells), or the HTML contains `img`, `picture`,
   `svg`, `canvas`, `video`, `audio`, `iframe`, `object`, `embed`, `table`, `hr` or a form control. An `img` whose `alt` is
@@ -396,7 +395,7 @@ geany, gnome-builder, emacs, gvim, Kiro, Antigravity, Neovide. macOS needs no su
 ### 5.5 Replace decision tree (`replace_selection_inline`, `finish_inline`)
 
 ```text
-after capture:  last_highlighted            → picker, on the standard action that Replace would run
+after capture:  last_highlighted            → picker
                 over confirm_size_threshold → size confirmation, then an ordinary picker job
 result has findings              → hold, `Result not pasted` (checked translations); nothing written, not even checked
 result == source (same_text)     → "Nothing to change"; history as usual
@@ -410,7 +409,7 @@ check_selection
 ├─ any other                      → write result (HTML + text if §6 produced it), history. The clipboard mark moves only to
 │                                    `put_back_at`, the revision the check itself left; any other change is a newer copy
 │    write failed / mark changed  → hold
-├─ Same                           → paste → Confirmed / Pasted / NotAccepted / TargetChanged; remember original if the
+├─ Same                           → paste → Confirmed / Sent / NotAccepted / ClipboardInUse / TargetChanged; remember original if the
 │                                    keystroke was sent (NotAccepted too: the paste may still arrive)
 ├─ Different                      → "The window or the selection changed…"
 └─ No(why)                        → "…pictures or tables…" / "…built-in terminal…" / "clipt9n can't safely replace…"
@@ -435,9 +434,8 @@ check_selection
 - History insertion moves out of `write_result_if_unchanged`'s success path to its callers (`schedule_history_insert`),
   once per delivery.
 - A keystroke that fails with an error is told like `No(Unsafe)`; today it is only logged.
-- The confirmed long selection is an ordinary picker job from then on, so cancel, retry and Review behave as for the
-  picker (`send_selection`, for all shortcuts; `Job.replaces` picks the result line). A clipboard mark is taken before the
-  window opens. If the text is one part, its formatting reaches the clipboard too (§6).
+- The confirmed long selection goes through `submit_job`, so rate limit and cancel behave as for the picker. A clipboard mark
+  is taken before the window opens. If the text is one part, its formatting reaches the clipboard too (§6).
 - `prompt::SourceKind` gains `LastHighlighted`.
 
 ### 5.6 macOS
@@ -725,14 +723,13 @@ its format is kept because the control applies the format at the start of the se
   that don't match; astral characters and line breaks. Asserts at most one write in every case.
 - `desktop_io` order: a fake platform records each call and **changes focus while the keys are awaited** → `TargetChanged`, no
   key sent, for paste and for the copy in `check_selection`; key pressed again after the wait → `TargetChanged`; keys held for
-  the whole wait → `KeysHeld` at capture; held for more than 500 ms and another window has the focus → nothing is read, no key
-  sent, also to a terminal; no sleep between the selection check's answer and the paste.
+  the whole wait → `KeysHeld` at capture; between the selection check's answer and the paste only the clipboard is waited for.
 - `desktop_io` capture: one test per branch of §5.4. Among them: a native read opens no clipboard (the opener panics);
   a protected field sends no key; a terminal sends no `Ctrl+C`; a rich clipboard is saved and restored; an
   unrestorable one refuses; a revision change during the rich snapshot refuses; `PRIMARY` is used only for its two cases and
   never by Replace; `CopyOnly` never copies a second time; whole-line copy.
 - `desktop_io` check and paste: focus changed (no key sent), text changed, same text at another range, foreign write
-  during the check, `Confirmed` / `NotAccepted` / `Pasted`.
+  during the check, `Confirmed` / `NotAccepted` / `Sent`; no keystroke while the clipboard is in use or holds something newer.
 - `flow_tests`: each row of §4; in-place success with a newer clipboard leaves it alone; `Unconfirmed` never pastes and
   holds the original, and Quit then asks; a confirmed one only sets the tray item; paste hint once per app; the
   notification for an editor with a terminal; 2,001 characters open the size confirmation for the slot's action, Enter
@@ -830,7 +827,7 @@ something formatted from a page in Firefox or Chrome, select, press Replace.
 | 8 | Word | replaced; undo restores it |
 | 9 | VS Code | macOS: replaced, and with nothing selected nothing is inserted. Windows, Linux: `Result copied` |
 | 10 | Notes or Gmail, text with a picture | picture still there; `Result copied` |
-| 11 | Text on a web page that can't be edited | `Result pasted` hint; clipboard has the result |
+| 11 | Text on a web page that can't be edited | `Check the replaced text`: the app can't confirm a paste; clipboard has the result |
 
 If a row fails: repeat it with `--selection=copy` and send the two log lines (§5.9).
 
@@ -858,6 +855,7 @@ If a row fails: repeat it with `--selection=copy` and send the two log lines (§
 | macOS and Windows calls were never run by the author | Read-back before and after each write, paste fallback, CI on TextEdit and on controls in another process, `--selection=copy`, manual script |
 | A macOS app confirms a write but has no undo | `Copy last replaced text`; Held work if unconfirmed; History. With a hidden tray icon only History (§4) |
 | Focus changes between the last check and the keystroke | X11: impossible, both happen under one server grab. macOS, Windows: nothing waits in between, so about a millisecond (§2: 2 to 16 of 500 under constant flipping); it can't be closed from outside the app |
+| Windows: another program opens the clipboard in the few milliseconds between the keystroke and the app's own reading of it | Some apps try again, others drop the paste. It can't be seen from outside. With `Recheck::Native` it shows as `NotAccepted`; otherwise only the first hint per app covers it. The result stays on the clipboard and in History |
 | The user clicks into another field of the same window (browser, X11) between the second copy and the paste, about 150 ms | Accepted: the result is inserted there; one undo. The original: §4, with a hidden tray icon only History |
 | Same text selected in a second field of the same window | Accepted: identical selected text is replaced, one undo |
 | `Ctrl+C` in a terminal inside another app | Known editors are never copied from twice (§5.4). Remainder: a web terminal in a browser tab, a terminal pane in an app that isn't on the list. There, moving into the terminal while a replacement runs can interrupt a command. README note |
