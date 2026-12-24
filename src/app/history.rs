@@ -4,9 +4,6 @@
 
 use std::time::{Duration, Instant};
 
-use egui::ViewportCommand;
-
-use super::pure;
 use crate::history::store::HistoryEntry;
 use crate::platform::Platform;
 
@@ -63,9 +60,7 @@ impl super::ClipApp {
         // has instead of re-querying, which would drop the user's
         // selection and scroll position.
         if matches!(self.app_state, super::AppState::ShowingHistory { .. }) {
-            pure::reset_focus_loss_latch(&mut self.has_been_focused);
-            self.set_window_visible(ctx, true);
-            ctx.send_viewport_cmd(ViewportCommand::Focus);
+            self.bring_to_front(ctx);
             crate::platform::current().activate_app();
             return;
         }
@@ -134,9 +129,7 @@ impl super::ClipApp {
         // State first: showing the window applies the editor's chrome
         // and size (`app/window.rs`) before `Visible(true)`.
         self.app_state = super::AppState::ShowingHistory { model };
-        pure::reset_focus_loss_latch(&mut self.has_been_focused);
-        self.set_window_visible(ctx, true);
-        ctx.send_viewport_cmd(ViewportCommand::Focus);
+        self.bring_to_front(ctx);
     }
 
     pub(super) fn update_showing_history(

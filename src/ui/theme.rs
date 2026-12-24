@@ -339,10 +339,10 @@ pub const ALLOWED_COMBINATIONS: &[(Tok, Tok, Need)] = &[
     (Tok::Bad, Tok::Surface3, Need::Text),
     (Tok::Bad, BAD_ON_SURFACE, Need::Text),
     (Tok::Warn, Tok::Surface, Need::Text),
+    (Tok::Warn, Tok::Surface2, Need::Text),
     (Tok::Warn, WARN_ON_SURFACE, Need::Text),
     (Tok::Warn, WARN_TWICE, Need::Text),
     (Tok::Good, Tok::Surface, Need::Text),
-    (Tok::Good, Tok::Surface2, Need::Text),
     (Tok::Good, GOOD_ON_SURFACE, Need::Text),
     (Tok::Ink, WARN_ON_SURFACE, Need::Text),
     (Tok::Ink2, WARN_ON_SURFACE, Need::Text), // ghost button in a banner

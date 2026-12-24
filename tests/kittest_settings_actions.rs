@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use clipt9n::actions::{Actions, Output, FILE, LAST_GOOD_FILE, PRESETS};
 use clipt9n::config::{hotkey_combo_display, option_key_name, Config, Modifier};
+use clipt9n::hotkeys::Runs;
 use clipt9n::ui::settings::{
     draw, settings_dirty, ActionsForm, KeyStorage, SettingsModel, SettingsOutcome, SettingsTab,
 };
@@ -1038,7 +1039,11 @@ fn a_shortcut_refused_by_the_system_is_said_where_it_can_be_changed() {
     page.harness.run();
     assert!(page.has(why), "in the closed row");
 
-    page.model.lock().unwrap().actions.open_refused("mail-de");
+    page.model
+        .lock()
+        .unwrap()
+        .actions
+        .open_refused(&Runs::Action("mail-de".into()));
     page.harness.run();
     assert_eq!(page.focused(), "Shortcut");
     assert!(page.has(&format!("Saved. {why}")));
@@ -1059,7 +1064,7 @@ fn a_refused_shortcut_is_scrolled_into_view_with_its_message() {
         let mut model = page.model.lock().unwrap();
         let entry = model.actions.list().entry("mail-de").unwrap().clone();
         model.actions.refused = vec![entry.usable_hotkey().unwrap().native().unwrap()];
-        model.actions.open_refused("mail-de");
+        model.actions.open_refused(&Runs::Action("mail-de".into()));
     }
     page.harness.set_size(egui::vec2(480.0, 420.0));
     page.harness.run();
@@ -1130,4 +1135,173 @@ fn another_place_for_the_key_asks_for_it() {
     assert!(!page.enabled("Save"));
     page.fill("Key", "sk-new");
     assert!(page.enabled("Save"));
+}
+
+// --- the card on the Hotkeys page that is saved in actions.toml ---
+
+const SCREEN_KEY: &str = "Translate from the screen key";
+
+fn hotkeys_page(actions: &str) -> Rig {
+    let files = [(FILE, actions)];
+    let mut page = page(if actions.is_empty() { &[] } else { &files });
+    page.click("Hotkeys");
+    page
+}
+
+impl Rig {
+    /// The checkbox of the card, which is the last one of its name.
+    fn toggle_screen(&mut self) {
+        let boxes = self.harness.get_all_by_label("Enabled");
+        boxes.last().unwrap().click();
+        self.harness.run();
+    }
+
+    fn screen_keys(&self) -> Option<String> {
+        self.list().screen_hotkey().map(|keys| keys.display())
+    }
+
+    fn type_screen_key(&mut self, letter: &str) {
+        self.harness.get_by_label(SCREEN_KEY).focus();
+        self.harness.run();
+        self.type_text(letter);
+    }
+}
+
+fn screen_table(hotkey: &str) -> String {
+    with_shortcut(CMD_K) + &format!("[screen]\nhotkey = {hotkey}\n")
+}
+
+#[test]
+fn the_shortcut_for_the_screen_is_off_and_starts_with_usable_keys() {
+    let mut page = hotkeys_page("");
+    assert_eq!(page.screen_keys(), None);
+    assert!(page.has("Works right after Save."));
+    page.toggle_screen();
+    assert_eq!(page.screen_keys(), Some(combo("T")));
+    assert!(page.dirty() && page.enabled("Save"));
+    assert!(
+        !page.has("Takes effect on next launch: hotkey changes."),
+        "this one doesn't need it"
+    );
+    page.type_screen_key("j");
+    assert_eq!(page.screen_keys(), Some(combo("J")), "takes its place");
+    page.toggle_screen();
+    assert!(!page.dirty(), "as it was");
+    page.toggle_screen();
+    assert_eq!(page.screen_keys(), Some(combo("J")), "not forgotten");
+}
+
+#[test]
+fn the_card_for_the_screen_names_who_has_its_keys() {
+    let mut page = hotkeys_page(&screen_table(&CMD_K.replace("\"K\"", "\"T\"")));
+    assert_eq!(page.screen_keys(), Some(combo("T")));
+    assert!(!page.dirty());
+
+    // An action has to give way, and is named here.
+    page.type_screen_key("K");
+    let clash = format!(
+        "Kundenmail DE and Translate from the screen both use {}.",
+        combo("K")
+    );
+    assert!(page.has(&clash));
+    assert!(!page.enabled("Save"));
+    page.click("Actions");
+    assert!(page.says(&clash));
+    page.click("Behavior");
+    assert!(page.has(&format!("{clash} Fix it on the Actions page.")));
+
+    // It gives way itself to the four of config.toml.
+    page.click("Hotkeys");
+    page.type_screen_key("Y");
+    page.model.lock().unwrap().cfg.hotkey.selection.shift = true;
+    page.harness.run();
+    let clash = format!(
+        "Translate from the screen and Selection both use {}.",
+        combo("Y")
+    );
+    assert!(page.has(&clash));
+    assert!(!page.enabled("Save"));
+    for other in ["Actions", "Behavior"] {
+        page.click(other);
+        assert!(page.has(&format!("{clash} Fix it on the Hotkeys page.")));
+    }
+}
+
+#[test]
+fn a_key_that_no_shortcut_can_have_blocks_save_unless_the_file_has_it() {
+    let mut page = hotkeys_page(&screen_table(&CMD_K.replace("\"K\"", "\"F5\"")));
+    let why = "The shortcut key \"F5\" is not a single letter A–Z.";
+    assert!(page.has(why));
+    page.click("Behavior");
+    page.model.lock().unwrap().cfg.ui.confirm_size_threshold = 5;
+    page.harness.run();
+    assert!(page.enabled("Save"));
+    page.click("Hotkeys");
+    page.type_screen_key("5");
+    assert!(page.has("The shortcut key \"5\" is not a single letter A–Z."));
+    assert!(!page.enabled("Save"));
+    page.click("Behavior");
+    assert!(page.has(
+        "Translate from the screen: The shortcut key \"5\" is not a single letter A–Z. Fix it on \
+         the Hotkeys page."
+    ));
+}
+
+#[test]
+fn a_table_for_the_screen_that_cannot_be_read_is_kept_until_it_is_set() {
+    let mut page = hotkeys_page(&screen_table("\"cmd+t\""));
+    let why = "The shortcut in actions.toml can't be read: ";
+    let named = |page: &Rig| page.harness.query_by_label_contains(why).is_some();
+    assert!(named(&page));
+    assert!(!page.dirty(), "looking at it changes nothing");
+    page.toggle_screen();
+    assert!(!named(&page));
+    assert_eq!(page.screen_keys(), Some(combo("T")));
+}
+
+#[test]
+fn a_refused_shortcut_for_the_screen_is_said_on_its_card() {
+    let mut page = hotkeys_page(&screen_table(&CMD_K.replace("\"K\"", "\"T\"")));
+    {
+        let mut model = page.model.lock().unwrap();
+        let keys = model.actions.list().usable_screen_hotkey().unwrap();
+        let keys = keys.native().unwrap();
+        model.actions.refused = vec![keys];
+        model.actions.open_refused(&Runs::Screen);
+    }
+    page.harness.set_size(egui::vec2(480.0, 420.0));
+    page.harness.run();
+    assert_eq!(page.focused(), SCREEN_KEY);
+    let why = format!(
+        "Saved. {} is used by another app. Choose other keys, or use the tray menu.",
+        combo("T")
+    );
+    let below = page.harness.get_by_label("Save").rect().top();
+    let note = page.harness.get_by_label(&why).rect();
+    assert!(note.bottom() < below, "above the footer: {note}");
+}
+
+#[test]
+fn where_no_shortcut_works_the_card_says_what_does() {
+    let mut page = hotkeys_page(&screen_table(CMD_K));
+    page.model.lock().unwrap().actions.no_shortcuts = true;
+    page.harness.run();
+    assert!(page.has("Shortcuts don't work in Wayland sessions. Use the tray menu."));
+    assert!(!page.has("Works right after Save."));
+}
+
+#[test]
+fn a_broken_file_is_named_on_the_card_that_is_saved_in_it() {
+    let page = hotkeys_page("[[action]\n");
+    assert!(page.has(
+        "actions.toml has an error. Showing the standard actions. Settle it on the Actions page."
+    ));
+}
+
+#[test]
+fn restoring_the_standard_actions_keeps_the_shortcut_for_the_screen() {
+    let mut page = page(&[(FILE, &screen_table(&CMD_K.replace("\"K\"", "\"T\"")))]);
+    page.click("Restore standard actions");
+    assert_eq!(page.names().len(), 9);
+    assert_eq!(page.screen_keys(), Some(combo("T")));
 }

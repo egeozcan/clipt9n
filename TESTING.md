@@ -132,24 +132,6 @@ What the automated tests can't cover: real shortcuts, real keychains and screen 
 | Linux (Wayland) | Run `clipt9n --action <name>` from a shortcut of the desktop | The clipboard is replaced | [ ] |
 | Any | Use a 0.2.0 folder, change the list, start 0.2.0 again, then this version | 0.2.0 shows its eight actions; the list is back afterwards | [ ] |
 
-## Review matrix
-
-What the automated tests can't cover: input methods, screen readers and real keyboards.
-
-| OS | Check | Expected | Result |
-|----|-------|----------|--------|
-| macOS, Windows, Linux | Fix grammar with Review, press `E` and write a sentence with a Japanese or Chinese input method; accept one suggestion with Enter and cancel one with Esc | Both keys belong to the input method: nothing is copied and the editor stays open. With it closed, `Esc` closes the editor | [ ] |
-| macOS, Windows, Linux | With that input method still on, close the editor and press `C`, `S` and `B` | Each presses its button once, or does nothing if the input method takes the letter; never two requests | [ ] |
-| macOS (VoiceOver), Windows (NVDA) | Open a corrected text and read the marked changes | One text: the number of changes, then the sentence with "removed …" and "… replaced with …" | [ ] |
-| macOS (VoiceOver), Windows (NVDA) | Move to Shorter and More formal, also with a text that is too long | The address is read out, or why the button is off | [ ] |
-| macOS (VoiceOver), Windows (NVDA) | Press `C`, `S`, and `B` twice | Each time one short text says what is shown now: "Fix grammar, 4 changes", "Shorter" | [ ] |
-| macOS, Windows, Linux | Hold `Shift` while you pick Fix grammar, and go on typing a sentence until the result is there and longer, at your usual speed | Nothing is sent, the editor stays closed; the window says that letters work after a pause | [ ] |
-| macOS, Windows, Linux | Set the slowest key repeat of the system, hold `E` for three seconds, then hold `S` | The held `E` adds no letters to the text; the held `S` sends one request | [ ] |
-| macOS, Windows, Linux | Use a Dvorak or Turkish F layout, then a Russian or Greek one | The letters on the buttons work: by what the key writes, or where the Latin letter is | [ ] |
-| macOS, Windows, Linux | Open Review, disconnect the network and press `S` | The window grows for the notice, stays on the screen and doesn't jump; the text is unchanged | [ ] |
-| macOS | Edit a result, then press `Cmd+S`, `Cmd+E` and `Cmd+F` with the editor closed | Nothing happens | [ ] |
-| macOS (VoiceOver), Windows (NVDA) | Open a result with two warnings and solve one of them in the editor | After a pause the other one is read out; the cursor stays where it was | [ ] |
-
 ## Long text and warnings matrix
 
 What the automated tests can't cover: real models and screen readers. Use a text of about 40,000 characters with numbers, links and several paragraphs, for example a long article.
@@ -248,6 +230,37 @@ About 5 minutes. Select the text and press Replace.
 | 1 | A Wayland session: copy a file in the file manager, press both shortcuts, paste the file | The message asks for an X11 session, and the file is pasted | [ ] |
 | 2 | Remmina or a virtual machine: select text inside, Replace | `Result copied`, nothing is typed | [ ] |
 | 3 | A Qt app (qBittorrent, KeePassXC): select part of a one-line field, Replace | Replaced | [ ] |
+
+## Text on the screen matrix
+
+About 5 minutes on each system. "Start it" is **Translate from screen…** in the tray menu. No row should send anything before you choose an action.
+
+| # | OS | Do | Expected | Result |
+|---|----|----|----------|--------|
+| 1 | Any | Start it, drag over a paragraph of a web page, press a digit | The picker shows the paragraph without its line breaks, the menu isn't in the picture, and a line about the shortcut is there only this time; the translation is copied | [ ] |
+| 2 | macOS, Windows, X11 | Settings › Hotkeys, turn on the shortcut, Save, press it. Again with a shortcut that another app has | Works without a restart. The second time Settings stays open on the card and says so | [ ] |
+| 3 | Any | Start it, press Esc | Nothing happens, and the app you were in has the focus | [ ] |
+| 4 | Any | Drag over a photo; over an empty area | `No text found`, and Try again works | [ ] |
+| 5 | Any | A dark chat with your own messages; a dialog with buttons; one button with some space around it; a board with small coloured labels | Everything you see is in the text | [ ] |
+| 6 | Any | Two columns; a menu; a table; a settings page with a sidebar | One column after the other; one menu item or table row per line | [ ] |
+| 7 | Any | A price list with numbers such as `2.5 %`, `6.1 g` and `1,299.00`, small and large | The numbers are right. Windows, Linux: if one is wrong, there is a note; write down those without. macOS: known limit, there is no note about a wrong number, because Vision reports only whole lines. Write down how often it happens | [ ] |
+| 8 | Any | A second monitor with another scale | The area is the one you dragged over | [ ] |
+| 9 | Any | Click the original window while the picker is open and press the picker's shortcut; click away again, copy something, press it again | First the screen text is still there; then the picker shows what you copied | [ ] |
+| 10 | Any | Edit text, change a word, Esc, digit | The changed text is translated | [ ] |
+| 11 | Any | Copy something while the picker is open, then choose an action | Your copy stays; the result is held | [ ] |
+| 12 | Any | Drag, go straight on typing sentences with numbers and Enter in another app, and in the picker once it has the focus. Again with more than nine actions | Nothing is sent. The picker says `Typing was ignored. Choose with ↑ ↓ or the mouse.`, or takes what you type as a search; `↓` and Enter run the action | [ ] |
+| 13 | macOS, Linux | After a few tries look in the temporary folder (`open $TMPDIR`, `$XDG_RUNTIME_DIR`) | No folder `clipt9n-screen-…` | [ ] |
+| 14 | macOS | The first use without the permission | clipt9n's text, then the dialog of macOS; after allowing it, and reopening the app if asked, row 1 works | [ ] |
+| 15 | macOS | Japanese or Chinese text; Turkish text | Read without setting anything; for Turkish there may be a note | [ ] |
+| 16 | macOS | Row 12 without the Accessibility permission; and start it from an app in full screen | Nothing is sent; the picker opens above the app, in the same space | [ ] |
+| 17 | Windows | German text with English and German installed; French text without French; no language with character recognition at all | Umlauts are right; a note that French isn't installed; the message, and its button opens the settings page | [ ] |
+| 18 | Windows | Start it, drag, and go on in another window at once | The picker opens above it without taking the focus | [ ] |
+| 19 | Linux | Remove `tesseract`; start it; install it | The message names the right package; Try again works without a restart | [ ] |
+| 20 | Linux | Row 18 in GNOME, KDE Plasma and Xfce | The same. Some window managers may give the picker the focus; row 12 must hold there too | [ ] |
+| 21 | Wayland | Start it in Sway and in KDE Plasma; open Settings › Hotkeys | Works, or names the missing tool; the card says that shortcuts don't work | [ ] |
+| 22 | macOS, Windows | Rows 1, 4 and 12 with VoiceOver and Narrator | The text, the notes and why nothing was sent are read out | [ ] |
+
+After a full run on Windows, remove `On Windows, reading from the screen has only been tested automatically so far.` from the README and the changelog.
 
 ## Accessibility matrix
 

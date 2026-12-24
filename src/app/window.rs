@@ -28,6 +28,8 @@ use crate::platform::Platform;
 pub(super) const CUSTOM_SIZE: Vec2 = crate::ui::custom_prompt::SIZE;
 /// Translating progress.
 pub(super) const TRANSLATING_SIZE: Vec2 = Vec2::new(520.0, 176.0);
+/// Review result.
+pub(super) const REVIEW_SIZE: Vec2 = Vec2::new(520.0, 380.0);
 /// Size confirm.
 pub(super) const SIZE_CONFIRM_SIZE: Vec2 = Vec2::new(520.0, 340.0);
 /// Size confirm for a retry whose connection changed: the pinned
@@ -465,13 +467,16 @@ impl super::ClipApp {
         match &self.app_state {
             AppState::Idle
             | AppState::TranslatingInline { visible: false, .. }
-            | AppState::Translating { visible: false, .. } => Want::NoOpinion,
+            | AppState::Translating { visible: false, .. }
+            | AppState::ReadingScreen { visible: false, .. } => Want::NoOpinion,
             AppState::Showing => Want::Transient(crate::ui::prompt::picker_size(
                 ctx,
                 &self.cfg,
                 &self.prompt_model,
             )),
-            AppState::EnteringCustom { .. } => Want::Transient(CUSTOM_SIZE),
+            AppState::EnteringCustom { .. } | AppState::EditingSource { .. } => {
+                Want::Transient(CUSTOM_SIZE)
+            }
             AppState::ConfirmingSize { job, retry_of, .. } => {
                 let base = if super::prompt::retry_origin_change(job, retry_of.as_deref()).is_some()
                 {
@@ -485,13 +490,9 @@ impl super::ClipApp {
                 ))
             }
             AppState::Translating { visible: true, .. }
-            | AppState::TranslatingInline { visible: true, .. } => {
-                Want::Transient(TRANSLATING_SIZE)
-            }
-            AppState::ShowingResult { .. } => {
-                let height = self.review_window.map_or(0.0, |review| review.height);
-                Want::Transient(Vec2::new(crate::ui::result::WIDTH, height))
-            }
+            | AppState::TranslatingInline { visible: true, .. }
+            | AppState::ReadingScreen { visible: true, .. } => Want::Transient(TRANSLATING_SIZE),
+            AppState::ShowingResult { .. } => Want::Transient(REVIEW_SIZE),
             AppState::ShowingProblem { .. } => Want::Transient(PROBLEM_SIZE),
             AppState::ShowingHeld { .. } => Want::Transient(HELD_SIZE),
             AppState::ConfirmingQuit { .. } | AppState::ConfirmingTrayHide { .. } => {
@@ -611,8 +612,9 @@ impl super::ClipApp {
     /// routed through the state's safe dismissal — an editor's Esc path
     /// (a dirty form asks first; see [`Self::take_native_close`]), Review
     /// / Problem → Later (held), a picker or modal → dismissed, a running
-    /// job → hidden, Custom → kept. Only a close sent by a confirmed Quit
-    /// (`quit_now`) passes through.
+    /// job → hidden, Custom → kept, the editor of a screen text → its
+    /// picker. Only a close sent by a confirmed Quit (`quit_now`) passes
+    /// through.
     pub(super) fn intercept_native_close(&mut self, ctx: &egui::Context) {
         if self.quitting || !ctx.input(|i| i.viewport().close_requested()) {
             return;
@@ -627,19 +629,17 @@ impl super::ClipApp {
             self.native_close_pending = true;
             return;
         }
+        if self.close_screen_view(ctx) {
+            return;
+        }
         use super::held::{blur_action, BlurAction};
         match self.app_state {
             AppState::ConfirmingQuit { .. } | AppState::ConfirmingTrayHide { .. } => {
                 self.cancel_modal(ctx);
             }
-            // The edits are kept with the result.
-            AppState::ShowingResult { .. } => {
-                self.previous_app_pid = None;
-                self.later(ctx);
-            }
-            _ => match blur_action(&self.app_state) {
+            _ => match blur_action(&self.app_state, self.prompt_model.blur_kind()) {
                 // Custom (and its size-confirm) keep the draft on screen.
-                BlurAction::Stay => {}
+                BlurAction::Stay => self.say_that_edits_are_open(),
                 BlurAction::Dismiss => {
                     self.previous_app_pid = None;
                     self.dismiss_to_idle(ctx);
@@ -670,6 +670,7 @@ impl super::ClipApp {
         self.commit_history_delete();
         // A job still retrying must not send anything after Quit.
         self.abort_job();
+        self.screen.quit();
         self.quitting = true;
         ctx.send_viewport_cmd(ViewportCommand::Close);
     }
@@ -679,7 +680,6 @@ impl super::ClipApp {
     /// per frame, so state transitions while visible resize in the same
     /// frame.
     pub(super) fn apply_window_size(&mut self, ctx: &egui::Context) {
-        self.measure_review(ctx);
         if !super::wants_window(&self.app_state) {
             return;
         }

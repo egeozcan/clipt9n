@@ -7,18 +7,17 @@ pub mod clipboard;
 pub mod config;
 pub mod config_commit;
 pub mod desktop_io;
-pub mod diff;
 pub mod error;
 pub mod glossary;
 pub mod history;
 pub mod hotkeys;
 pub mod llm;
 pub mod markup;
-pub mod memory;
 pub mod notify;
 mod numbers;
 pub mod platform;
 mod scan;
+pub mod screen_text;
 pub mod secrets;
 pub mod spans;
 pub mod split;
@@ -307,13 +306,17 @@ fn action_kind(a: &Action) -> &'static str {
     }
 }
 
-fn init_tracing() {
+/// The log goes to stdout. If nobody reads that any more, because a pipe or
+/// the terminal was closed, lines are dropped. tracing would report each one
+/// with `eprintln!`, which panics if stderr is gone as well.
+pub fn init_tracing() {
     use tracing_subscriber::{fmt, EnvFilter};
     let _ = fmt()
         .with_env_filter(
             EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
         )
         .with_target(false)
+        .log_internal_errors(false)
         .try_init();
 }
 
