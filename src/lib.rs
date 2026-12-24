@@ -2,6 +2,7 @@
 
 pub mod actions;
 pub mod app;
+pub mod checks;
 pub mod clipboard;
 pub mod config;
 pub mod config_commit;
@@ -12,6 +13,7 @@ pub mod history;
 pub mod hotkeys;
 pub mod llm;
 pub mod notify;
+mod numbers;
 pub mod platform;
 mod scan;
 pub mod secrets;

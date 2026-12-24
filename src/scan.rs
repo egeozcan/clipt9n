@@ -13,6 +13,15 @@ pub(crate) fn is_unspaced(c: char) -> bool {
         | '\u{1780}'..='\u{17ff}')
 }
 
+/// A character of a script written in blocks: Chinese, Japanese, Korean.
+pub(crate) fn is_cjk(c: char) -> bool {
+    matches!(c,
+        '\u{3040}'..='\u{30ff}'
+        | '\u{3400}'..='\u{9fff}'
+        | '\u{ac00}'..='\u{d7af}'
+        | '\u{f900}'..='\u{faff}')
+}
+
 /// A letter, a digit or `_`.
 pub(crate) fn is_word(c: char) -> bool {
     c.is_alphanumeric() || c == '_'

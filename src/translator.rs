@@ -141,9 +141,19 @@ impl<'a> Translator<'a> {
 // ---------------------------------------------------------------------------
 
 pub fn post_process(model_output: &str, source_text: &str) -> String {
-    let trimmed = model_output.trim();
+    let trimmed = strip_thinking(model_output.trim(), source_text);
     let dequoted = strip_wrapping_quotes_if_safe(trimmed, source_text);
     strip_preamble(&dequoted).into_owned()
+}
+
+/// Some local servers send the model's thoughts as part of the text. An
+/// unclosed block stays: nothing says where the answer begins.
+fn strip_thinking<'a>(text: &'a str, source: &str) -> &'a str {
+    let thoughts = text.strip_prefix("<think>");
+    match thoughts.and_then(|text| text.split_once("</think>")) {
+        Some((_, answer)) if !source.contains("<think>") => answer.trim(),
+        _ => text,
+    }
 }
 
 const QUOTE_PAIRS: &[(char, char)] = &[
@@ -319,6 +329,16 @@ mod tests {
             post_process("\"I will come.\"", "Ich komme."),
             "I will come."
         );
+    }
+
+    #[test]
+    fn thoughts_before_the_answer_are_dropped() {
+        let reply = "<think>\nThey want \"Hallo\".\n</think>\n\n\"Hallo\"";
+        assert_eq!(post_process(reply, "Hello"), "Hallo");
+        // Not thoughts, or no end of them.
+        let about = "<think>a</think> bleibt";
+        assert_eq!(post_process(about, "<think>a</think> stays"), about);
+        assert_eq!(post_process("<think> Hallo", "Hello"), "<think> Hallo");
     }
 
     #[test]

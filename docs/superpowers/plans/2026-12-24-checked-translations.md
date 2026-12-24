@@ -393,8 +393,15 @@ separate alternatives (`Beleg/Quittung`). A finding needs **zero** evidence of t
   (verbs change or separate); person, foot, tooth, mouse, goose; targets outside en de tr fr es it pt nl sv da no zh ja ko.
 
 **Markers.** `<|…|>`, `[INST]`, `[/INST]`, `<<SYS>>`, `</s>`, `<think>`, `</think>`, `<start_of_turn>`, `<end_of_turn>` in the
-result but not in the source. Before checking, `post_process` also strips a leading `<think>…</think>` block and a code fence
-around the whole reply when the source has neither.
+result but not in the source. Before checking, `post_process` also strips a leading `<think>…</think>` block unless the source
+has one. With a built-in template (never Custom, whose instruction may ask for one) `ask` also strips a code fence around the
+whole reply when the source has none.
+
+**Rust against the prototype**, on the data of 3.5: no verdict differs on the 24,074 unseen texts, 16 on the 45,665 tuning texts.
+In 14 of them the prototype takes lost tags for repaired although more is lost than a repair can put back; in 2 a line that holds
+only an ideographic space is a blank line in Rust. Details where Rust says more: a number is named with its scale word, and a sum
+once (`1億2000万`, not `1` and `2000`); Indic vowel signs are no letters for "stops mid-sentence"; the same finding for the same
+paragraph is listed once.
 
 ### 3.5 Measured
 
