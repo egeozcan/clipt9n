@@ -76,7 +76,7 @@ missing paragraph), several-part jobs name the start of the part, one-part jobs 
 | Paragraph still in the source language | `a paragraph was not translated` |
 | Reply reads like a refusal | `this may be a refusal, not a result` |
 | Number | `the number 1,234.56 is missing or changed` |
-| URL, email, @name, placeholder, tag, inline code | `{name} is missing or changed` |
+| URL, email, @name, placeholder, tag, inline code | `{name} is missing or changed`; above 40 characters only the first 24 and the last 12, in one line |
 | Fenced code | `a code block is missing or changed` |
 | Glossary | `the glossary term “case” (for “Vorgang”) was not used` |
 | Leftover model marker | `it contains leftover model text (<\|im_end\|>)` |

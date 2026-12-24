@@ -835,6 +835,33 @@ fn every_finding_has_a_plain_sentence() {
     }
 }
 
+/// The warning has little room. The model needs the whole of it.
+#[test]
+fn a_long_span_is_shortened_in_the_middle() {
+    let span = |text: &str| Issue::Span(text.into());
+    let link = |page: &str| {
+        let site = "https://www.example.com/en/products/laptops";
+        span(&format!("{site}/overview?page={page}"))
+    };
+    assert_eq!(
+        link("17").line(),
+        "https://www.example.com/…view?page=17 is missing or changed"
+    );
+    assert_ne!(link("17").line(), link("18").line());
+    assert!(link("17").correction().contains("/laptops/overview?page="));
+    for (text, line) in [
+        ("`x_y\n   z_a`", "`x_y z_a`"),
+        (&"x".repeat(40), &"x".repeat(40)),
+        (
+            &"ü".repeat(41),
+            &format!("{}…{}", "ü".repeat(24), "ü".repeat(12)),
+        ),
+    ] {
+        let line = format!("{line} is missing or changed");
+        assert_eq!(span(text).line(), line);
+    }
+}
+
 /// A decomposed letter is compared as the one in the lists.
 #[test]
 fn every_accent_of_the_words_is_known() {

@@ -1115,8 +1115,10 @@ impl Issue {
             Self::Long => "text may have been added".into(),
             Self::NotTranslated => "a paragraph was not translated".into(),
             Self::Refusal => "this may be a refusal, not a result".into(),
-            Self::Number(number) => format!("the number {number} is missing or changed"),
-            Self::Span(text) => format!("{text} is missing or changed"),
+            Self::Number(number) => {
+                format!("the number {} is missing or changed", shortened(number))
+            }
+            Self::Span(text) => format!("{} is missing or changed", shortened(text)),
             Self::CodeBlock => "a code block is missing or changed".into(),
             Self::Term { source, target } => {
                 format!("the glossary term “{target}” (for “{source}”) was not used")
@@ -1163,10 +1165,29 @@ impl AskAgain {
     }
 }
 
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Short enough for a line of the warning, with the end: links on one site
+/// begin alike.
+fn shortened(text: &str) -> String {
+    const START: usize = 24;
+    const END: usize = 12;
+    let line = one_line(text);
+    let length = line.chars().count();
+    if length <= START + END + 4 {
+        return line;
+    }
+    let start: String = line.chars().take(START).collect();
+    let end: String = line.chars().skip(length - END).collect();
+    format!("{start}…{end}")
+}
+
 /// One line of at most 80 characters.
 fn quoted(text: &str) -> String {
     const MAX: usize = 80;
-    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let line = one_line(text);
     if line.chars().count() <= MAX {
         return line;
     }

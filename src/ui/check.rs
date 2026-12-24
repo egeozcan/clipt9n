@@ -151,7 +151,8 @@ mod tests {
         );
     }
 
-    /// Less room: shorter lines, then fewer, and always the number.
+    /// Less room: shorter lines, then fewer, and always the number. What is
+    /// wrong with a long link, and its end, stay visible.
     #[test]
     fn it_takes_the_room_there_is() {
         let near = "Before the committee meets again in the…";
@@ -175,6 +176,10 @@ mod tests {
             let cut = text(height(&whole) - 1.0);
             assert_eq!(cut.lines().count(), 5);
             assert!(cut.lines().skip(1).take(3).all(|line| line.ends_with('…')));
+            assert!(cut.contains("html?page=3 is miss"), "{cut}");
+            // In a window 520 pt wide.
+            let wide = view.text(SHOWN, Some((ctx, widgets::banner_text_width(488.0))));
+            assert!(wide.contains("page=3 is missing or changed"), "{wide}");
             let first = text(height(&cut) - 1.0);
             assert_eq!(first.lines().count(), 3);
             assert!(first.ends_with("\nand 3 more"));
