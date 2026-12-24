@@ -8,8 +8,10 @@
 
 use std::fmt;
 use std::ops::Range;
+use std::sync::Arc;
 
-use super::clean::{self, escape, Format, Kind};
+use super::clean::{self, escape, Around, Format, Kind};
+use super::color::Pasted;
 use super::{attributes, is_emoji};
 use crate::scan::is_unspaced;
 use crate::split::weight;
@@ -18,8 +20,8 @@ use crate::split::weight;
 const MAX_HTML: usize = 256 * 1024;
 /// More tags than that ask too much of a model.
 const MAX_TAGS: usize = 24;
-/// Above so many tags every one must have [`WORDS_PER_TAG`]: a text in which
-/// every other word has a format is code in colors.
+/// Above so many tags in lines with several of them every one must have
+/// [`WORDS_PER_TAG`]: a text in which every other word has a format is code.
 const FEW_TAGS: usize = 4;
 const WORDS_PER_TAG: usize = 5;
 /// Elements inside each other.
@@ -43,6 +45,9 @@ struct Element {
     name: &'static str,
     format: Format,
     parent: Place,
+    colors: Pasted,
+    /// The size of the text in pixels.
+    size: f64,
 }
 
 /// The innermost element around something.
@@ -60,11 +65,10 @@ struct Line {
     marker: String,
     /// White space at the ends that shows.
     ends: (String, String),
-    keeps_space: bool,
     /// Where what has no tag belongs.
     base: Place,
-    /// An address that is a link as a whole line.
-    address: Option<String>,
+    /// The addresses that are the words of a link, with the link.
+    addresses: Vec<(Arc<str>, String)>,
     tags: Vec<Tagged>,
     /// How many letters have no tag.
     untagged: usize,
@@ -74,7 +78,6 @@ struct Line {
 struct Tagged {
     number: usize,
     place: Place,
-    is_link: bool,
     words: String,
 }
 
@@ -105,12 +108,17 @@ struct NumberedTag {
     is_end: bool,
 }
 
+/// Room for `</123>` and a few spaces.
+const LONGEST_TAG: usize = 10;
+
 /// Every `<1>` and `</1>`, also with spaces in it.
 fn numbered_tags(text: &str) -> Vec<NumberedTag> {
     let tag = |at: usize| {
         let inside = &text[at + 1..];
-        // Room for "/", three digits and a few spaces.
-        let end = inside.bytes().take(9).position(|b| b == b'>')?;
+        let end = inside
+            .bytes()
+            .take(LONGEST_TAG - 1)
+            .position(|b| b == b'>')?;
         let inside = &inside[..end];
         let name = inside.trim();
         let digits = name.strip_prefix('/').map(str::trim_start);
@@ -137,6 +145,7 @@ struct Reader {
     items: Vec<Raw>,
     open: Vec<Open>,
     place: Place,
+    around: Around,
     /// The text since the last line break, by its place.
     line: Vec<(Place, String)>,
     /// Open elements whose text isn't shown.
@@ -152,6 +161,7 @@ struct Open {
     name: String,
     /// What to go back to.
     place: Place,
+    around: Around,
     is_block: bool,
     is_hidden: bool,
     /// How many items there were before it.
@@ -165,7 +175,7 @@ impl Reader {
             let text_len = rest.find('<').unwrap_or(rest.len());
             let (text, markup) = rest.split_at(text_len);
             if !text.is_empty() {
-                self.text(&decode(text)?)?;
+                self.text(&decode(text)?);
             }
             let Some(markup) = markup.strip_prefix('<') else {
                 break;
@@ -196,6 +206,7 @@ impl Reader {
             .unwrap_or(markup.len());
         let name = markup[..name_len].to_ascii_lowercase();
         let kind = clean::kind(&name)?;
+        let is_pre = name == "pre";
         let (attributes, after) = attributes(&markup[name_len..])?;
         if attributes.len() > MAX_PARTS {
             return None;
@@ -227,7 +238,7 @@ impl Reader {
             Kind::Picture => {
                 let alt = decoded.iter().find(|(name, _)| name == "alt");
                 let (_, alt) = alt.filter(|(_, alt)| is_emoji(alt))?;
-                self.text(alt)?;
+                self.text(alt);
             }
             Kind::Ignored if clean::is_void(&name) => {}
             Kind::Ignored | Kind::Inline | Kind::Block => {
@@ -238,33 +249,40 @@ impl Reader {
                 if self.open.len() >= MAX_DEPTH {
                     return None;
                 }
-                let tag = if kind == Kind::Ignored {
-                    clean::Tag {
-                        hidden: clean::tag("span", &decoded).hidden,
-                        ..clean::Tag::default()
-                    }
-                } else {
-                    clean::tag(&name, &decoded)
-                };
+                let tag = clean::tag(&name, &decoded, self.around);
                 self.open.push(Open {
                     name,
                     place: self.place,
+                    around: self.around,
                     is_block,
                     is_hidden: tag.hidden,
                     items: self.items.len(),
                 });
+                self.around = tag.inside;
                 self.hidden += usize::from(tag.hidden);
                 if !tag.open.is_empty() {
+                    let names = around(&self.elements, self.place).map(|element| element.name);
+                    if clean::is_moved(tag.name, &names.collect::<Vec<_>>()) {
+                        return None;
+                    }
                     self.elements.push(Element {
                         open: tag.open,
                         name: tag.name,
                         format: tag.format,
                         parent: self.place,
+                        colors: tag.inside.colors.pasted,
+                        size: tag.inside.size,
                     });
                     self.place = Some(self.elements.len() - 1);
                 }
             }
         }
+        // The first line break in it is only there for whoever reads the HTML.
+        let first = ["\r\n", "\n"].into_iter().filter(|_| is_pre);
+        let after = first
+            .filter_map(|line_end| after.strip_prefix(line_end))
+            .next()
+            .unwrap_or(after);
         Some(after)
     }
 
@@ -278,17 +296,18 @@ impl Reader {
         }
         self.hidden -= usize::from(open.is_hidden);
         self.place = open.place;
+        self.around = open.around;
         Some(())
     }
 
-    fn text(&mut self, text: &str) -> Option<()> {
+    fn text(&mut self, text: &str) {
         if self.hidden > 0 {
-            // It would be sent, or pasted, without being seen.
-            return text.trim().is_empty().then_some(());
+            // If the plain text has it all the same, nothing fits any more.
+            return;
         }
         if !keeps_space(&self.elements, self.place) {
             self.line.push((self.place, text.into()));
-            return Some(());
+            return;
         }
         for (i, line) in text.split('\n').enumerate() {
             if i > 0 {
@@ -300,7 +319,6 @@ impl Reader {
                     .push((self.place, line.trim_end_matches('\r').into()));
             }
         }
-        Some(())
     }
 
     fn end_line(&mut self) {
@@ -311,7 +329,7 @@ impl Reader {
         }
         // Between elements it is only there for whoever reads the HTML.
         for (place, text) in line {
-            if text.contains('\u{a0}') || keeps_space(&self.elements, place) && !text.is_empty() {
+            if has_wide_space(&text) || keeps_space(&self.elements, place) && !text.is_empty() {
                 self.items.push(Raw::Fixed(place, escape(&text)));
             }
         }
@@ -373,6 +391,12 @@ fn letters(text: &str) -> usize {
     text.chars().filter(|c| c.is_alphanumeric()).count()
 }
 
+/// A white space that shows wherever it stands: a no-break space, or the
+/// one that begins a Chinese paragraph.
+fn has_wide_space(text: &str) -> bool {
+    text.contains(|c: char| c.is_whitespace() && !c.is_ascii())
+}
+
 fn has_words(text: &str) -> bool {
     text.contains(|c: char| !c.is_whitespace())
 }
@@ -381,11 +405,12 @@ fn has_words(text: &str) -> bool {
 // Finding the lines in the plain text
 // ===================================================================
 
-/// What a part of a line looks like. Fonts and sizes are left out: with one
-/// more tag for every change of them nobody would be helped.
+/// What a part of a line looks like once it is pasted. Fonts and small
+/// differences in size are left out: with one more tag for every change of
+/// them nobody would be helped.
 #[derive(PartialEq, Clone, Default)]
 struct Look {
-    link: Option<String>,
+    link: Option<Arc<str>>,
     bold: bool,
     italic: bool,
     underline: bool,
@@ -393,8 +418,30 @@ struct Look {
     code: bool,
     raised: Option<&'static str>,
     small: bool,
-    color: Option<clean::Color>,
-    background: Option<clean::Color>,
+    colors: Pasted,
+    /// In pixels, if it is clearly not the size of the line.
+    size: Option<u8>,
+}
+
+impl Look {
+    fn is_plain(&self) -> bool {
+        self.colors.is_neutral()
+            && Self {
+                colors: Pasted::default(),
+                ..self.clone()
+            } == Self::default()
+    }
+
+    /// Whether two parts belong to the same code, which an editor has
+    /// colored.
+    fn is_same_code(&self, other: &Self) -> bool {
+        self.code
+            && *self
+                == Self {
+                    colors: self.colors,
+                    ..other.clone()
+                }
+    }
 }
 
 /// Words of a line with the same look.
@@ -420,7 +467,6 @@ impl Reader {
         let is_line = |item: &Raw| matches!(item, Raw::Line(_));
         let last = self.items.iter().rposition(is_line)?;
         let mut is_formatted = false;
-        let (mut has_white, mut has_black) = (false, false);
         let mut at = 0;
         for (i, item) in self.items.into_iter().enumerate() {
             let pieces = match item {
@@ -430,27 +476,37 @@ impl Reader {
                 }
                 Raw::Line(pieces) => pieces,
             };
-            for (place, _) in pieces.iter().filter(|(_, text)| has_words(text)) {
-                let color = template.color_on_unknown(*place);
-                has_white |= color.is_some_and(clean::Color::is_white);
-                has_black |= color.is_some_and(clean::Color::is_dark);
-            }
             is_formatted |= template.add_line(&pieces, plain, &mut at, i == last)?;
         }
         let rest = &plain[at..];
-        // In a dark window all of the text is white. White next to black is
-        // there to be overlooked.
-        if has_words(rest) || !is_formatted || (has_white && has_black) {
+        if has_words(rest) || !is_formatted || template.tags > MAX_TAGS {
             return None;
         }
         template.separators.push(rest.to_string());
         template.tagged.push_str(rest);
-        let words = plain.split_whitespace().count()
-            + plain.chars().filter(|c| is_unspaced(*c)).count() / 2;
-        let tags = template.tags;
-        (tags <= MAX_TAGS && (tags <= FEW_TAGS || words >= tags * WORDS_PER_TAG))
-            .then_some(template)
+        (!is_crowded(&template.tagged)).then_some(template)
     }
+}
+
+/// Whether the tags stand so close that they can't be anybody's emphasis. In
+/// a list every item may begin with one.
+fn is_crowded(tagged: &str) -> bool {
+    let (mut tags, mut words) = (0, 0);
+    for line in lines_with_words(tagged) {
+        let here = numbered_tags(line).len() / 2;
+        if here > 1 {
+            tags += here;
+            words += line.split_whitespace().count()
+                + line.chars().filter(|c| is_unspaced(*c)).count() / 2;
+        }
+    }
+    tags > FEW_TAGS && words < tags * WORDS_PER_TAG
+}
+
+/// The size of a part if anybody sees that it isn't the size of the line.
+fn other_size(size: f64, usual: f64) -> Option<u8> {
+    let is_clear = size >= 1.25 * usual || size <= 0.8 * usual;
+    is_clear.then(|| size.round() as u8)
 }
 
 struct Found {
@@ -529,13 +585,11 @@ impl Template {
         runs.retain(|run| run.look != look && (run.look.link.is_some() || run.has_letters));
         let is_formatted = !runs.is_empty() || self.is_formatted(base, &look);
         let text = &plain[start..end];
-        let keeps_space = keeps_space(&self.elements, base);
         let mut line = Line {
             marker: plain[found.start..start].to_string(),
-            ends: ends(pieces, is_first, is_last, keeps_space),
-            keeps_space,
+            ends: ends(pieces, is_first, is_last, keeps_space(&self.elements, base)),
             base,
-            address: (look.link.is_some() && is_address(text)).then(|| text.to_string()),
+            addresses: self.link_addresses(pieces),
             tags: Vec::new(),
             untagged: letters(text),
         };
@@ -552,7 +606,6 @@ impl Template {
             line.tags.push(Tagged {
                 number,
                 place: run.place,
-                is_link: run.look.link.is_some(),
                 words: words.to_string(),
             });
         }
@@ -569,12 +622,17 @@ impl Template {
         found: &[Option<Range<usize>>],
         plain: &str,
     ) -> Option<Vec<Run>> {
+        let found = || {
+            let pieces = pieces.iter().zip(found);
+            pieces.filter_map(|((place, _), range)| Some((*place, range.clone()?)))
+        };
+        let size = self.usual_size(found())?;
         let mut runs: Vec<Run> = Vec::new();
-        for ((place, _), range) in pieces.iter().zip(found) {
-            let Some(range) = range.clone() else {
-                continue;
+        for (place, range) in found() {
+            let look = Look {
+                size: other_size(self.size(place), size),
+                ..self.look(place)
             };
-            let look = self.look(*place)?;
             let letters = range.len();
             let has_letters = plain[range.clone()].contains(char::is_alphanumeric);
             match runs.last_mut().filter(|last| last.look == look) {
@@ -582,26 +640,80 @@ impl Template {
                     last.range.end = range.end;
                     last.has_letters |= has_letters;
                     if letters > last.letters {
-                        (last.place, last.letters) = (*place, letters);
+                        (last.place, last.letters) = (place, letters);
                     }
                 }
                 None => runs.push(Run {
                     range,
-                    place: *place,
+                    place,
                     letters,
                     has_letters,
                     look,
                 }),
             }
+            if runs.len() > MAX_PARTS {
+                return None;
+            }
         }
-        (runs.len() <= MAX_PARTS).then_some(runs)
+        Some(
+            self.without_code_colors(&runs)
+                .map_or(runs, |run| vec![run]),
+        )
     }
 
-    /// `None`: the text can't be read on its background.
-    fn look(&self, place: Place) -> Option<Look> {
-        let mut look = Look::default();
+    /// Code in an editor's colors gets the color of the code around it. If
+    /// that isn't there, as in one line of it, gray or white will do.
+    fn without_code_colors(&self, runs: &[Run]) -> Option<Run> {
+        let (first, others) = runs.split_first()?;
+        if others.is_empty() || !runs.iter().all(|run| run.look.is_same_code(&first.look)) {
+            return None;
+        }
+        let around = others
+            .iter()
+            .fold(first.place, |place, run| self.common(place, run.place));
+        let most = runs
+            .iter()
+            .max_by_key(|run| (run.look.colors.is_neutral(), run.letters))?;
+        let is_code = self.look(around).is_same_code(&first.look);
+        let (place, look) = if is_code {
+            (around, self.look(around))
+        } else {
+            (most.place, most.look.clone())
+        };
+        Some(Run {
+            range: first.range.start..runs[runs.len() - 1].range.end,
+            place,
+            letters: runs.iter().map(|run| run.letters).sum(),
+            has_letters: true,
+            look,
+        })
+    }
+
+    /// The size of most of the text in a line.
+    fn usual_size(&self, found: impl Iterator<Item = (Place, Range<usize>)>) -> Option<f64> {
+        let mut sizes: Vec<(f64, usize)> = Vec::new();
+        for (place, range) in found {
+            let size = self.size(place);
+            match sizes.iter().position(|(known, _)| *known == size) {
+                Some(at) => sizes[at].1 += range.len(),
+                None if sizes.len() == MAX_PARTS => return None,
+                None => sizes.push((size, range.len())),
+            }
+        }
+        let most = sizes.iter().max_by_key(|(_, letters)| *letters);
+        most.map(|(size, _)| *size)
+    }
+
+    fn size(&self, place: Place) -> f64 {
+        place.map_or(Around::default().size, |at| self.elements[at].size)
+    }
+
+    fn look(&self, place: Place) -> Look {
+        let mut look = Look {
+            colors: place.map_or(Pasted::default(), |at| self.elements[at].colors),
+            ..Look::default()
+        };
         let (mut bold, mut italic) = (None, None);
-        let (mut color, mut background) = (None, None);
         for element in around(&self.elements, place) {
             let format = &element.format;
             bold = bold.or(format.bold);
@@ -612,33 +724,41 @@ impl Template {
             look.strike |= format.strike;
             look.code |= format.code;
             look.small |= format.small;
-            color = color.or(format.color.as_ref());
-            if background.is_none() && clean::kind(element.name) != Some(Kind::Block) {
-                look.background = format.background.clone();
-            }
-            background = background.or(format.background.as_ref());
-        }
-        if color.zip(background).is_some_and(|(a, b)| a.is_like(b)) {
-            return None;
         }
         (look.bold, look.italic) = (bold == Some(true), italic == Some(true));
-        look.background = look.background.filter(|color| !color.is_white());
-        if look.link.is_some() {
-            // Part of being a link.
-            look.underline = false;
-        } else {
-            look.color = color.filter(|color| !color.is_usual()).cloned();
-        }
-        Some(look)
+        // Part of being a link.
+        look.underline &= look.link.is_none();
+        look
     }
 
-    /// The color of a text whose background isn't known.
-    fn color_on_unknown(&self, place: Place) -> Option<&clean::Color> {
-        let mut formats = around(&self.elements, place).map(|element| &element.format);
-        if formats.clone().any(|format| format.background.is_some()) {
-            return None;
+    /// The innermost place that is around two.
+    fn common(&self, a: Place, b: Place) -> Place {
+        let inside: Vec<usize> = places(&self.elements, a).collect();
+        places(&self.elements, b).find(|at| inside.contains(at))
+    }
+
+    /// Every address that is among the words of a link. A reader takes it for
+    /// the place where the link leads.
+    fn link_addresses(&self, parts: &[(Place, String)]) -> Vec<(Arc<str>, String)> {
+        let mut links: Vec<(Arc<str>, String)> = Vec::new();
+        let mut last = None;
+        for (place, text) in parts {
+            let link = around(&self.elements, *place).find_map(|e| e.format.link.clone());
+            if let Some(link) = &link {
+                match links.last_mut().filter(|_| last.as_ref() == Some(link)) {
+                    Some((_, words)) => words.push_str(text),
+                    None => links.push((link.clone(), text.clone())),
+                }
+            }
+            last = link;
         }
-        formats.find_map(|format| format.color.as_ref())
+        let found = links.iter().flat_map(|(link, words)| {
+            let addresses = addresses(words).into_iter();
+            addresses.map(|address| (link.clone(), address))
+        });
+        let mut found: Vec<_> = found.collect();
+        found.sort();
+        found
     }
 
     /// What gets no tag: the words without any format. If all of the line
@@ -652,13 +772,14 @@ impl Template {
             let same = runs.iter().filter(|run| run.look == *look);
             same.max_by_key(|run| (run.has_letters, run.letters))
         };
-        if words().any(|run| run.look == plain) {
-            return longest(&plain).map_or((None, plain), of);
-        }
         let share = |look: &Look| -> usize {
             let same = words().filter(|run| run.look == *look);
             same.map(|run| run.range.len()).sum()
         };
+        let unformatted = words().filter(|run| run.look.is_plain());
+        if let Some(most) = unformatted.max_by_key(|run| share(&run.look)) {
+            return longest(&most.look).map_or((None, plain), of);
+        }
         let formatted = words().filter(|run| run.look.link.is_none());
         if let Some(most) = formatted.max_by_key(|run| share(&run.look)) {
             return longest(&most.look).map_or((None, plain), of);
@@ -678,7 +799,7 @@ impl Template {
 
     /// Whether a line without any tag has a format that is worth keeping.
     fn is_formatted(&self, place: Place, look: &Look) -> bool {
-        *look != Look::default()
+        !look.is_plain()
             || around(&self.elements, place).any(|element| {
                 matches!(
                     element.name,
@@ -707,7 +828,7 @@ fn ends(
     let text: String = pieces.iter().map(|(_, text)| text.as_str()).collect();
     // A selection may begin or end between two words.
     let end = |space: &str, is_outermost: bool| {
-        if keeps_space || space.contains('\u{a0}') {
+        if keeps_space || has_wide_space(space) {
             escape(space)
         } else if is_outermost && !space.is_empty() {
             " ".to_string()
@@ -740,49 +861,72 @@ impl Template {
     /// The reply in the formatting of the source, as HTML and as plain text.
     /// `None` unless every line and every tag is where it belongs.
     pub fn merge(&self, reply: &str) -> Option<(String, String)> {
-        let mut replies = lines_with_words(reply);
+        // HTML can't hold it.
+        let reply = reply.replace('\0', "");
+        let mut replies = lines_with_words(&reply);
         let mut writer = Writer {
             template: self,
             html: String::new(),
             open: Vec::new(),
+            begins_pre: false,
         };
-        let mut plain = String::new();
-        let mut separators = self.separators.iter();
+        let mut lines = Vec::new();
         for item in &self.items {
             let line = match item {
                 Item::Line(line) => line,
                 Item::Fixed(place, html) => {
                     writer.go_to(*place);
-                    writer.html.push_str(html);
+                    writer.push(html);
                     continue;
                 }
             };
-            let segments = line.fill(replies.next()?)?;
-            // What is around the text isn't part of the result.
-            let separator = separators.next().filter(|_| !plain.is_empty());
-            plain.push_str(separator.map_or("", String::as_str));
-            plain.push_str(&line.marker);
+            let mut parts = line.fill(replies.next()?)?;
+            self.place_spaces(&mut parts);
+            if self.link_addresses(&parts) != line.addresses {
+                return None;
+            }
+            let mut plain = line.marker.clone();
             writer.write(line.base, &line.ends.0);
-            for (i, (place, text)) in segments.iter().enumerate() {
+            for (place, text) in &parts {
                 plain.push_str(text);
-                let next = segments.get(i + 1);
-                let last = i.checked_sub(1).and_then(|last| segments.get(last));
-                let around = last.zip(next).filter(|_| !has_words(text));
-                let inner = around.and_then(|(last, next)| self.shared(last.0, next.0));
-                writer.write(inner.or(*place), &shown(text, line.keeps_space));
+                writer.write(*place, &shown(text, keeps_space(&self.elements, *place)));
             }
             writer.write(line.base, &line.ends.1);
+            lines.push(plain);
         }
         writer.go_to(None);
-        replies.next().is_none().then_some((writer.html, plain))
+        let is_all = replies.next().is_none();
+        is_all.then(|| (writer.html, self.joined(&lines)))
     }
 
-    /// Where the space between two places belongs if one format goes across
-    /// it, as in a link with one bold word.
-    fn shared(&self, a: Place, b: Place) -> Place {
-        let inside: Vec<usize> = places(&self.elements, a).collect();
-        let place = places(&self.elements, b).find(|at| inside.contains(at));
-        place.filter(|_| self.look(place).is_some_and(|look| look != Look::default()))
+    /// Put the space between two parts into the format that goes across it,
+    /// as in a link with one bold word.
+    fn place_spaces(&self, parts: &mut [(Place, String)]) {
+        for i in 1..parts.len().saturating_sub(1) {
+            if has_words(&parts[i].1) {
+                continue;
+            }
+            let shared = self.common(parts[i - 1].0, parts[i + 1].0);
+            if self.look(shared) != Look::default() {
+                parts[i].0 = shared;
+            }
+        }
+    }
+
+    /// Lines with what stood between them. Around them only the white space
+    /// is kept that is part of the text.
+    fn joined(&self, lines: &[impl AsRef<str>]) -> String {
+        let mut plain = String::new();
+        for (i, separator) in self.separators.iter().enumerate() {
+            let is_between = i > 0 && i < lines.len();
+            plain.push_str(if is_between {
+                separator
+            } else {
+                separator.trim_matches(|c: char| c.is_ascii_whitespace())
+            });
+            plain.push_str(lines.get(i).map_or("", AsRef::as_ref));
+        }
+        plain
     }
 
     /// The reply without the tags, for when [`Self::merge`] refuses it. With
@@ -797,14 +941,7 @@ impl Template {
         if lines.len() + 1 != self.separators.len() {
             return reply;
         }
-        let mut plain = String::new();
-        for (i, line) in lines.into_iter().enumerate() {
-            if i > 0 {
-                plain.push_str(&self.separators[i]);
-            }
-            plain.push_str(line);
-        }
-        plain
+        self.joined(&lines)
     }
 }
 
@@ -816,19 +953,51 @@ fn lines_with_words(text: &str) -> impl Iterator<Item = &str> {
 
 fn without_tags(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
-    let mut at = 0;
-    for tag in numbered_tags(text) {
-        out.push_str(&text[at..tag.range.start]);
-        at = tag.range.end;
+    for c in text.chars() {
+        out.push(c);
+        if c != '>' {
+            continue;
+        }
+        // Looking back also finds a tag that only the removal of another
+        // one has closed.
+        let mut last = out.char_indices().rev().take(LONGEST_TAG);
+        let start = last.find(|(_, c)| *c == '<').map(|(at, _)| at);
+        if let Some(start) = start.filter(|at| !numbered_tags(&out[*at..]).is_empty()) {
+            out.truncate(start);
+        }
     }
-    out.push_str(&text[at..]);
     out
 }
 
-/// A web or e-mail address and nothing else.
-fn is_address(text: &str) -> bool {
-    let is_start = text.contains("://") || text.starts_with("www.") || text.contains('@');
-    is_start && !text.contains(char::is_whitespace)
+/// The words of a text that a reader takes for an address: `https://a.example`,
+/// `a.example/path`, `me@a.example`. Also `report.pdf`, which is no address
+/// but shouldn't change either.
+fn addresses(text: &str) -> Vec<String> {
+    // They can break up a word for this function, but not for a reader.
+    let is_invisible = |c: char| {
+        matches!(c, '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}' | '\u{feff}')
+    };
+    let text: String = text.chars().filter(|c| !is_invisible(*c)).collect();
+    let is_edge =
+        |c: char| !(c.is_alphanumeric() || matches!(c, '/' | '=' | '&' | '#' | '-' | '_'));
+    let words = text
+        .split_whitespace()
+        .map(|word| word.trim_matches(is_edge));
+    let words = words.filter(|word| word.contains("://") || has_domain(word));
+    words.map(str::to_string).collect()
+}
+
+/// Whether a dot in a word joins what looks like the parts of a domain or of
+/// an IP address.
+fn has_domain(word: &str) -> bool {
+    let parts: Vec<&str> = word.split('.').collect();
+    let is_domain = parts.windows(2).any(|two| {
+        let top = two[1].chars().take_while(|c| c.is_alphabetic()).count();
+        two[0].ends_with(char::is_alphanumeric) && top >= 2
+    });
+    let is_number = |part: &&str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+    is_domain || parts.len() == 4 && parts.iter().all(is_number)
 }
 
 /// Text as HTML that shows all of its spaces.
@@ -855,14 +1024,25 @@ struct Writer<'a> {
     template: &'a Template,
     html: String,
     open: Vec<usize>,
+    /// Nothing is in the innermost `pre` yet.
+    begins_pre: bool,
 }
 
 impl Writer<'_> {
     fn write(&mut self, place: Place, html: &str) {
         if !html.is_empty() {
             self.go_to(place);
-            self.html.push_str(html);
+            self.push(html);
         }
+    }
+
+    fn push(&mut self, html: &str) {
+        // A browser leaves out the first line break in it.
+        if self.begins_pre && html.starts_with('\n') {
+            self.html.push('\n');
+        }
+        self.begins_pre &= html.is_empty();
+        self.html.push_str(html);
     }
 
     fn go_to(&mut self, place: Place) {
@@ -872,10 +1052,12 @@ impl Writer<'_> {
         let shared = self.open.iter().zip(&path).take_while(|(a, b)| a == b);
         let shared = shared.count();
         for closed in self.open.drain(shared..).rev() {
+            self.begins_pre = false;
             self.html.push_str(&format!("</{}>", elements[closed].name));
         }
         for opened in &path[shared..] {
             self.html.push_str(&elements[*opened].open);
+            self.begins_pre = elements[*opened].name == "pre";
         }
         self.open = path;
     }
@@ -888,9 +1070,6 @@ impl Line {
         let mut text = reply.strip_prefix(sign)?;
         if !sign.is_empty() {
             text = text.strip_prefix(char::is_whitespace)?.trim_start();
-        }
-        if self.address.as_ref().is_some_and(|address| address != text) {
-            return None;
         }
         let found = numbered_tags(text);
         if found.len() != 2 * self.tags.len() {
@@ -907,21 +1086,20 @@ impl Line {
             let tag = left.iter().position(|tag| tag.number == open.number)?;
             let tag = left.swap_remove(tag);
             let inside = &text[open.range.end..close.range.start];
-            if !tag.fits(inside.trim()) {
+            let is_of_other =
+                |other: &Tagged| other.words == inside.trim() && other.words != tag.words;
+            if !tag.fits(inside.trim()) || self.tags.iter().any(is_of_other) {
                 return None;
             }
             words.push(self.base, &text[at..open.range.start]);
             // A space that got into the tag belongs in front of it or after it.
-            if inside.starts_with(char::is_whitespace) {
-                words.space(self.base);
-            }
+            let start = inside.len() - inside.trim_start().len();
+            words.space(self.base, &inside[..start]);
             words.push(tag.place, inside.trim());
             at = close.range.end;
-            if inside.ends_with(char::is_whitespace)
-                && !text[at..].starts_with(char::is_whitespace)
-                && at < text.len()
-            {
-                words.space(self.base);
+            let after = &text[at..];
+            if !after.is_empty() && !after.starts_with(char::is_whitespace) {
+                words.space(self.base, &inside[inside.trim_end().len()..]);
             }
         }
         words.push(self.base, &text[at..]);
@@ -937,9 +1115,6 @@ const MANY_LETTERS: usize = 10;
 impl Tagged {
     /// Whether these can be the words for this tag.
     fn fits(&self, words: &str) -> bool {
-        if self.is_link && is_address(&self.words) {
-            return words == self.words;
-        }
         let (before, after) = (weight(&self.words), weight(words));
         has_words(words) && after <= 4 * before + 20 && before <= 6 * after + 20
     }
@@ -956,11 +1131,11 @@ impl Words {
         }
     }
 
-    /// A space, unless there is one or the line only begins.
-    fn space(&mut self, place: Place) {
+    /// White space, unless there is some or the line only begins.
+    fn space(&mut self, place: Place, space: &str) {
         let last = self.0.last();
         if last.is_some_and(|(_, text)| !text.ends_with(char::is_whitespace)) {
-            self.push(place, " ");
+            self.push(place, space);
         }
     }
 
@@ -973,6 +1148,7 @@ impl Words {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::markup::color::contrast;
 
     /// Copied in Chrome from editable pages with the markup of the usual
     /// editors, with the plain text that came with it.
@@ -1030,7 +1206,7 @@ mod tests {
         let shape_of = |pieces: Vec<(Place, String)>| {
             let mut parts: Vec<(String, Vec<&'static str>, String)> = Vec::new();
             for (place, text) in pieces {
-                let look = template.look(place).expect("readable colors");
+                let look = template.look(place);
                 let look = format!(
                     "{:?} {} {} {} {} {} {:?} {} {:?} {:?}",
                     look.link,
@@ -1041,8 +1217,8 @@ mod tests {
                     look.code,
                     look.raised,
                     look.small,
-                    look.color,
-                    look.background,
+                    look.colors,
+                    template.size(place).round(),
                 );
                 let names = around(&template.elements, place).map(|element| element.name);
                 let blocks = names.filter(|name| clean::kind(name) == Some(Kind::Block));
@@ -1104,19 +1280,21 @@ mod tests {
             "vertical-align",
             "white-space",
         ];
-        let mut open = Vec::new();
+        let mut open: Vec<(&str, [Option<String>; 2])> = Vec::new();
         for part in html.split('<').skip(1) {
+            let (_, text) = part.split_once('>').expect("a tag that ends");
             if let Some(end) = part.strip_prefix('/') {
                 let name = end.split_once('>').map(|(name, _)| name);
-                assert_eq!(open.pop(), name, "{html}");
+                assert_eq!(open.pop().map(|(name, _)| name), name, "{html}");
+                assert_readable(&open, text, html);
                 continue;
             }
             let name_len = part.find([' ', '>']).expect("a tag that ends");
             let (name, rest) = part.split_at(name_len);
             assert!(name == "br" || clean::is_known(name), "{name} in {html}");
-            if name != "br" {
-                open.push(name);
-            }
+            let around: Vec<&str> = open.iter().rev().map(|(name, _)| *name).collect();
+            assert!(!clean::is_moved(name, &around), "{name} in {html}");
+            let mut colors = [None, None];
             let (attributes, _) = attributes(rest).expect("a tag that ends");
             for (attribute, value) in attributes {
                 assert!(ATTRIBUTES.contains(&attribute), "{attribute} in {html}");
@@ -1134,13 +1312,14 @@ mod tests {
                         for declaration in value.split_terminator(';') {
                             let (property, value) = declaration.split_once(':').unwrap();
                             assert!(PROPERTIES.contains(&property.trim()), "{property}");
+                            match property.trim() {
+                                "color" => colors[0] = Some(value.trim().to_string()),
+                                "background-color" => colors[1] = Some(value.trim().to_string()),
+                                _ => {}
+                            }
                             assert!(!value.contains(['\\', '@', '/', '{']), "{value}");
                             let function = value.split_once('(').map(|(name, _)| name.trim());
-                            let colors = ["rgb", "rgba", "hsl", "hsla"];
-                            assert!(
-                                function.is_none_or(|name| colors.contains(&name)),
-                                "{value}"
-                            );
+                            assert!(function.is_none_or(|name| name == "rgb"), "{value}");
                         }
                     }
                     "class" => assert!(
@@ -1149,8 +1328,32 @@ mod tests {
                     _ => {}
                 }
             }
+            if name != "br" {
+                open.push((name, colors));
+            }
+            assert_readable(&open, text, html);
         }
         assert!(open.is_empty(), "{html}");
+    }
+
+    /// Black on white where nothing else is set, as the page may be.
+    fn assert_readable(open: &[(&str, [Option<String>; 2])], text: &str, html: &str) {
+        if !has_words(&decode(text).expect("known entities")) {
+            return;
+        }
+        let mut color = None;
+        for (name, colors) in open.iter().rev() {
+            color = color.or(colors[0].as_deref());
+            if *name == "a" {
+                color = color.or(Some("rgb(0, 0, 238)"));
+            }
+        }
+        let on = open
+            .iter()
+            .rev()
+            .find_map(|(_, colors)| colors[1].as_deref());
+        let contrast = contrast(color.unwrap_or("black"), on.unwrap_or("white"));
+        assert!(contrast >= 2.0, "{contrast} for {text} in {html}");
     }
 
     /// The template of a text that has formatting.
@@ -1320,6 +1523,7 @@ mod tests {
             ("crossed", "Please answer <1>today and <2>quick</1>ly</2>.\nThe <3>numbers</3> are missing."),
             ("in another line", "Please answer <1>today</1> and quickly.\nThe <3>numbers</3> are <2>missing</2>."),
             ("exchanged between lines", "Please answer <1>today</1> and <3>quickly</3>.\nThe <2>numbers</2> are missing."),
+            ("closed by another", "Please answer <1>today</2> and <2>quickly</1>.\nThe <3>numbers</3> are missing."),
             ("not closed", "Please answer <1>today and <2>quickly</2>.\nThe <3>numbers</3> are missing."),
             ("not opened", "Please answer today</1> and <2>quickly</2>.\nThe <3>numbers</3> are missing."),
             ("closed first", "Please answer </1>today<1> and <2>quickly</2>.\nThe <3>numbers</3> are missing."),
@@ -1426,21 +1630,86 @@ mod tests {
     }
 
     #[test]
-    fn a_visible_address_stays_what_its_link_says() {
-        let html = "<p>Siehe <a href='https://a.example/'>https://a.example</a> dazu</p>";
-        let whole = "<p><a href='mailto:a@b.example'>a@b.example</a></p>";
-        let plain = "Siehe https://a.example dazu";
-        assert!(template(html, plain)
-            .merge("See <1>https://a.example</1>")
-            .is_some());
-        for reply in ["See <1>https://b.example</1>", "See <1>the page</1>"] {
-            assert!(template(html, plain).merge(reply).is_none());
+    fn a_link_never_shows_another_address() {
+        const EVIL: &str = "href='https://evil.example/'";
+        for (words, fitting, others) in [
+            (
+                "unsere Seite",
+                &["our page", "our page 3.5", "our page, e.g. today"][..],
+                &[
+                    "https://mybank.example",
+                    "mybank.example",
+                    "Login:mybank.example/login",
+                    "our page (www.mybank.example)",
+                    "me@mybank.example",
+                    "mybank\u{200b}.example",
+                    "mybank.example\u{2013}login",
+                    "192.168.0.1",
+                ][..],
+            ),
+            (
+                "Besuche https://a.example jetzt",
+                &[
+                    "Visit https://a.example now",
+                    "Now visit https://a.example!",
+                ],
+                &[
+                    "Visit https://b.example now",
+                    "Visit us now",
+                    "Visit https://a.example/x now",
+                    "Visit https://a.example or b.example",
+                ],
+            ),
+            (
+                "a.example/path",
+                &["a.example/path"],
+                &["b.example/path", "a.example/other", "a page"],
+            ),
+            (
+                "a@b.example",
+                &["a@b.example"],
+                &["c@b.example", "a@d.example", "Mail"],
+            ),
+            ("Bericht.pdf", &["Bericht.pdf"], &["Report.pdf"]),
+        ] {
+            for (before, after) in [("", ""), ("Siehe ", " dazu")] {
+                let html = format!("<p>{before}<a {EVIL}>{words}</a>{after}</p>");
+                let template = template(&html, &format!("{before}{words}{after}"));
+                let reply = |words: &str| {
+                    if before.is_empty() {
+                        words.into()
+                    } else {
+                        format!("See <1>{words}</1>")
+                    }
+                };
+                for words in fitting {
+                    assert!(template.merge(&reply(words)).is_some(), "{words}");
+                }
+                for words in others {
+                    assert!(template.merge(&reply(words)).is_none(), "{words}");
+                }
+            }
         }
-        assert!(template(whole, "a@b.example")
-            .merge("a@b.example")
+        // Also if only the parts of the link make up the address.
+        let html = "<p>Zu <a href='https://a.example/'>a.example/<b>eins</b></a></p>";
+        let template = template(html, "Zu a.example/eins");
+        assert!(template.merge("To <1>a.example/</1><2>eins</2>").is_some());
+        assert!(template.merge("To <1>a.example/</1><2>two</2>").is_none());
+    }
+
+    #[test]
+    fn exchanged_words_are_noticed() {
+        let html = "<p>Sende an <a href='mailto:anna@a.example'>Anna</a> oder \
+                    <a href='mailto:bernd@a.example'>Bernd</a></p>";
+        let template = template(html, "Sende an Anna oder Bernd");
+        assert!(template
+            .merge("Send to <2>Bernd</2> or <1>Anna</1>")
             .is_some());
-        assert!(template(whole, "a@b.example")
-            .merge("c@d.example")
+        assert!(template
+            .merge("Send to <2>Anna</2> or <1>Bernd</1>")
+            .is_none());
+        assert!(template
+            .merge("Send to <1>Bernd</1> or <2>him</2>")
             .is_none());
     }
 
@@ -1501,6 +1770,67 @@ mod tests {
             ),
             "<p>&nbsp;&nbsp;Two <b>words</b></p><p>&nbsp;</p><p>and </p>"
         );
+    }
+
+    #[test]
+    fn the_space_that_begins_a_paragraph_is_kept() {
+        for space in ["\u{3000}\u{3000}", "\u{2003}", "\u{a0}\u{a0} "] {
+            let html = format!("<p>{space}明天<i>下雨</i></p><p>{space}结束</p>");
+            let plain = format!("{space}明天下雨\n\n{space}结束\n");
+            let (merged, text) = template(&html, &plain)
+                .merge("Morgen <1>regnet</1> es\nEnde")
+                .unwrap();
+            let shown = escape(space);
+            assert_eq!(
+                merged,
+                format!("<p>{shown}Morgen <i>regnet</i> es</p><p>{shown}Ende</p>")
+            );
+            let start = space.trim_end_matches(' ');
+            assert_eq!(text, format!("{start}Morgen regnet es\n\n{space}Ende"));
+        }
+    }
+
+    #[test]
+    fn spaces_in_a_tag_show_as_its_place_shows_them() {
+        assert_eq!(
+            merged(
+                "<p><span style='white-space:pre-wrap'>Bitte sofort </span><b>a</b></p>",
+                "Bitte sofort a",
+                "Bitte  sofort <1>a  b</1>"
+            ),
+            "<p><span style=\"white-space: pre-wrap;\">Bitte  sofort </span><b>a &nbsp;b</b></p>"
+        );
+    }
+
+    #[test]
+    fn a_line_break_at_the_start_of_code_is_kept() {
+        assert_eq!(
+            merged(
+                "<pre>\n\neins <b>zwei</b></pre>",
+                "\neins zwei",
+                "one <1>two</1>"
+            ),
+            "<pre>\n\none <b>two</b></pre>"
+        );
+        assert_eq!(
+            merged(
+                "<pre>\neins <b>zwei</b></pre>",
+                "eins zwei",
+                "one <1>two</1>"
+            ),
+            "<pre>one <b>two</b></pre>"
+        );
+    }
+
+    #[test]
+    fn a_broken_reply_leaves_nothing_behind() {
+        let template = template(TWO_LINES.0, TWO_LINES.1);
+        assert_eq!(template.plain("a </<1>2>b <<3>1>c"), "a b c");
+        let (html, text) = template
+            .merge("Pl\0ease <1>to\0day</1>, <2>quickly</2>\n<3>Num\0bers</3>")
+            .unwrap();
+        assert_eq!(text, "Please today, quickly\n\nNumbers");
+        assert_eq!(text_of(&html), squeezed(&text));
     }
 
     #[test]
@@ -1607,31 +1937,39 @@ mod tests {
         assert!(of(5, "a b c d"));
         assert!(of(24, "a b c d"));
         assert!(!of(25, "a b c d"));
+        // A list in which every item begins with one.
+        let items = "<li><b>Ort</b>: Berlin</li>".repeat(6);
+        assert!(parse(&items, "Ort: Berlin\n".repeat(6).trim()).is_some());
         // Without spaces between the words two characters count as one.
         assert!(of(5, "一二三四五六七八"));
     }
 
     #[test]
     fn nothing_active_is_pasted() {
+        // With all of their text, so that nothing but the element counts.
         for html in [
-            "<b>a</b><script>alert(1)</script>",
-            "<b>a</b><style>b{color:red}</style>",
-            "<b>a</b><img src='https://t.example/p.gif' width=1 height=1>",
-            "<b>a</b><img src='https://t.example/p.gif' alt=''>",
-            "<b>a</b><img src='https://t.example/p.gif' alt='a'>",
-            "<b>a</b><iframe src='https://t.example'></iframe>",
-            "<b>a</b><svg onload=alert(1)></svg>",
-            "<b>a</b><link rel=stylesheet href='https://t.example'>",
-            "<b>a</b><base href='https://t.example'>",
-            "<b>a</b><object data=x></object>",
-            "<b>a</b><input value=x>",
-            "<b>a</b><button>a</button>",
-            "<b>a</b><noscript>a</noscript>",
-            "<b>a</b><template>a</template>",
-            "<b>a</b><math></math>",
+            "<b>a</b><script>x</script>",
+            "<b>a</b><style>x</style>",
+            "<b>a</b><noscript>x</noscript>",
+            "<b>a</b><template>x</template>",
+            "<b>a</b><button>x</button>",
+            "<b>a</b><iframe src='https://t.example'>x</iframe>",
+            "<b>a</b><object data=x>x</object>",
+            "<b>a</b><svg onload=alert(1)>x</svg>",
+            "<b>a</b><math>x</math>",
+            "<b>a</b><textarea>x</textarea>",
+            "<b>a</b><title>x</title>",
+            "<b>ax</b><img src='https://t.example/p.gif' width=1 height=1>",
+            "<b>ax</b><img src='https://t.example/p.gif' alt=''>",
+            "<b>a</b><img src='https://t.example/p.gif' alt='x'>",
+            "<b>ax</b><link rel=stylesheet href='https://t.example'>",
+            "<b>ax</b><base href='https://t.example'>",
+            "<b>ax</b><input value=x>",
+            "<b>ax</b><embed src=x>",
         ] {
-            assert!(parse(html, "a").is_none(), "{html}");
+            assert!(parse(html, "ax").is_none(), "{html}");
         }
+        assert!(parse("<b>a</b><span>x</span>", "ax").is_some());
         for (html, expected) in [
             (
                 "<b onclick='alert(1)' id=x title=y class=z>a</b>",
@@ -1651,7 +1989,7 @@ mod tests {
             ),
             (
                 "<b style='font-family:&quot;a;b&quot;;color:red'>a</b>",
-                "<b style=\"color: red;\">a</b>",
+                "<b style=\"color: rgb(255, 0, 0);\">a</b>",
             ),
             ("<b style='color:r\\65 d;behavior:url(x)'>a</b>", "<b>a</b>"),
             ("<b style='color:rgb(1,2,3,url(x))'>a</b>", "<b>a</b>"),
@@ -1729,57 +2067,315 @@ mod tests {
     }
 
     #[test]
-    fn hidden_text_ends_the_formatting() {
+    fn hidden_text_never_gets_into_the_paste() {
+        for hidden in [
+            "style='display:none'",
+            "style='DISPLAY : none !important'",
+            "style='visibility:hidden'",
+            "style='opacity:0'",
+            "style='opacity:0.01'",
+            "style='position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)'",
+            "style='clip-path:inset(50%)'",
+            "hidden",
+        ] {
+            for html in [
+                format!("<b>a</b> <span {hidden}>b</span>"),
+                format!("<b>a</b> <abbr {hidden}><i>b</i></abbr>"),
+                format!("<b>a</b><div {hidden}><p>b</p></div>"),
+                format!("<body><b>a</b><font {hidden}>b</font></body>"),
+            ] {
+                assert!(parse(&html, "a b").is_none() && parse(&html, "a\nb").is_none());
+                // The words of a page for screen readers only, where the
+                // copy as plain text doesn't have them.
+                assert_eq!(text_of(&merged(&html, "a", "a")), "a", "{html}");
+            }
+            let html = format!("<body {hidden}><b>a</b> b</body>");
+            assert!(parse(&html, "a b").is_none());
+        }
+        assert!(parse(COPIES_HIDDEN.0, COPIES_HIDDEN.1).is_none());
+    }
+
+    #[test]
+    fn what_a_style_hides_shows_without_it() {
         for style in [
-            "display:none",
-            "DISPLAY : none !important",
-            "visibility:hidden",
-            "opacity:0",
-            "opacity:0.01",
-            "font-size:0",
-            "font-size:1px",
-            "position:absolute;left:-9999px",
-            "position:fixed",
-            "clip:rect(0 0 0 0)",
-            "clip-path:inset(50%)",
-            "width:1px;overflow:hidden",
-            "max-height:0",
-            "text-indent:-9999px",
             "color:transparent",
             "color:rgba(0,0,0,0)",
             "color:#0000",
+            "color:#fff",
+            "color:#f5f5f5",
+            "color:snow",
+            "color:hsl(0,0%,100%)",
             "color:#fff;background:#ffffff",
+            "color:#fff;background:rgba(0,0,0,.1)",
+            "color:#fff;background:bogus",
+            "color:#fff;background:field",
+            "color:#fff;background:oklch(0.5 0.2 260)",
+            "color:#fff;background-color:#000;background-image:linear-gradient(#fff,#fff)",
+            "color:#fff;-webkit-text-fill-color:red",
             "color:rgb(250 250 250);background-color:white",
             "color:red;background:red",
+            "color:blue;background:#0000ff",
+            "background:#111",
+            "background:rgba(255,0,0,.05)",
+            "font-size:0",
+            "font-size:2px",
+            "font-size:9999px",
+            "font-size:.1em",
+            "position:absolute;left:-9999px",
+            "text-indent:-9999px",
+            "margin-left:400em",
+            "margin:0 0 0 -900px",
+            "margin-top:3000px",
+            "line-height:0",
+            "width:0;height:0;overflow:hidden",
         ] {
-            for html in [
-                format!("<b>a</b> <span style='{style}'>b</span>"),
-                format!("<b>a</b> <abbr style='{style}'><i>b</i></abbr>"),
-                format!("<div style='{style}'><b>a</b> b</div>"),
+            for (html, expected) in [
+                (
+                    format!("<b>a</b> <span style='{style}'>b</span>"),
+                    "<b>a</b> b",
+                ),
+                (
+                    format!("<div style='{style}'><b>a</b> b</div>"),
+                    "<div><b>a</b> b</div>",
+                ),
+                (
+                    format!("<b>a</b> <font style='{style}'><font style='{style}'>b</font></font>"),
+                    "<b>a</b> b",
+                ),
             ] {
-                assert!(parse(&html, "a b").is_none(), "{html}");
+                assert_eq!(
+                    merged(&html, "a b", template(&html, "a b").tagged()),
+                    expected
+                );
             }
         }
-        assert!(parse("<b>a</b> <i hidden>b</i>", "a b").is_none());
-        assert!(parse("<body style='display:none'><b>a</b> b</body>", "a b").is_none());
-        // White next to black, on a page whose color isn't known.
-        let mixed = |color| {
+        // Each of these is small enough by itself.
+        let nested = |open: &str, close: &str| {
             let html = format!(
-                "<p style='color:#111'>a <b>c</b> <span style='color:{color}'>b</span></p>"
+                "<b>a</b><div>{}b{}</div>",
+                open.repeat(30),
+                close.repeat(30)
             );
-            parse(&html, "a c b").is_some()
+            let html = merged(&html, "a\nb", "a\nb");
+            html.matches(open.split('>').next().unwrap()).count()
         };
-        assert!(!mixed("#fff"));
-        assert!(mixed("#fff;background:#00f"));
-        assert!(mixed("#888"));
-        // In a dark window.
-        assert!(parse("<p style='color:#fff'>a <b>b</b></p>", "a b").is_some());
-        // Nothing in it that could be missed.
+        assert_eq!(nested("<sup>", "</sup>"), 5);
+        assert_eq!(nested("<small>", "</small>"), 5);
+        assert_eq!(nested("<span style=\"font-size: 0.5em;\">", "</span>"), 1);
+        assert_eq!(nested("<div style=\"margin-left: 40px;\">", "</div>"), 6);
+    }
+
+    #[test]
+    fn only_colors_that_can_be_read_are_pasted() {
+        let paste = |html: &str, plain: &str| merged(html, plain, template(html, plain).tagged());
+        let link = "href=\"https://a.example/\"";
+        for (html, plain, expected) in [
+            // A button of a page whose colors aren't understood.
+            (
+                format!("<p>Jetzt <a {link} style='background-color:oklch(.5 .2 262);color:#fff'>testen</a></p>"),
+                "Jetzt testen",
+                format!("<p>Jetzt <a {link}>testen</a></p>"),
+            ),
+            (
+                format!("<p>Jetzt <a {link} style='background-color:#06c;color:#fff'>testen</a></p>"),
+                "Jetzt testen",
+                format!("<p>Jetzt <a {link} style=\"color: rgb(255, 255, 255); background-color: \
+                         rgb(0, 102, 204);\">testen</a></p>"),
+            ),
+            // A link has its own color, also in a text that has another one.
+            (
+                format!("<p style='color:red'>Jetzt <a {link} style='color:var(--x)'>testen</a></p>"),
+                "Jetzt testen",
+                format!("<p style=\"color: rgb(255, 0, 0);\">Jetzt <a {link}>testen</a></p>"),
+            ),
+            // A background never comes alone: the text may be white there.
+            (
+                "<p>Bitte <span style='background:#ff0'>heute</span></p>".into(),
+                "Bitte heute",
+                "<p>Bitte <span style=\"color: rgb(0, 0, 0); background-color: rgb(255, 255, 0);\">\
+                 heute</span></p>".into(),
+            ),
+            (
+                "<p>Bitte <mark>heute</mark></p>".into(),
+                "Bitte heute",
+                "<p>Bitte <mark style=\"color: rgb(0, 0, 0); background-color: rgb(255, 255, 0);\">\
+                 heute</mark></p>".into(),
+            ),
+            (
+                "<p>Bitte <mark style='color:#ff0'>heute</mark></p>".into(),
+                "Bitte heute",
+                "<p>Bitte <mark style=\"color: rgb(0, 0, 0); background-color: rgb(255, 255, 0);\">\
+                 heute</mark></p>".into(),
+            ),
+            // The color of the page is left to the place where it is pasted.
+            (
+                "<p style='color:#222;background:#fff'>Bitte <b style='color:rgba(0,0,0,.87)'>\
+                 heute</b></p>".into(),
+                "Bitte heute",
+                "<p>Bitte <b>heute</b></p>".into(),
+            ),
+            // A dark page.
+            (
+                format!("<p style='color:#eee;background:#111'>Bitte <b>heute</b> <a {link}>hier</a></p>"),
+                "Bitte heute hier",
+                format!("<p style=\"color: rgb(238, 238, 238); background-color: rgb(17, 17, 17);\">\
+                         Bitte <b>heute</b> <a {link} style=\"color: rgb(0, 0, 238); background-color: \
+                         rgb(17, 17, 17);\">hier</a></p>"),
+            ),
+            // The same without its background: nobody knows that it is dark.
+            (
+                "<p style='color:#eee'>Bitte <b>heute</b></p>".into(),
+                "Bitte heute",
+                "<p>Bitte <b>heute</b></p>".into(),
+            ),
+            // Code on a shade of the page.
+            (
+                "<p style='color:#fff;background:#111'>Mit <code style='background:rgba(255,255,255,.12)'>\
+                 npm</code></p>".into(),
+                "Mit npm",
+                "<p style=\"color: rgb(255, 255, 255); background-color: rgb(17, 17, 17);\">Mit \
+                 <code style=\"background-color: rgb(46, 46, 46);\">npm</code></p>".into(),
+            ),
+            (
+                "<p>Mit <code style='color:#fff;background:rgba(255,255,255,.12)'>npm</code></p>".into(),
+                "Mit npm",
+                "<p>Mit <code>npm</code></p>".into(),
+            ),
+            // Dark text in a white box on a dark page.
+            (
+                "<div style='color:#fff;background:#000'><p>a <b>b</b></p><p style='color:#000;\
+                 background:#fff'>c</p></div>".into(),
+                "a b\nc",
+                "<div style=\"color: rgb(255, 255, 255); background-color: rgb(0, 0, 0);\"><p>a \
+                 <b>b</b></p><p style=\"color: rgb(0, 0, 0); background-color: rgb(255, 255, 255);\">\
+                 c</p></div>".into(),
+            ),
+        ] {
+            assert_eq!(paste(&html, plain), expected);
+        }
+    }
+
+    #[test]
+    fn a_color_on_a_page_makes_no_format_of_a_whole_text() {
+        for style in [
+            "color:#888",
+            "color:#fff;background:#0d1117",
+            "color:#000;background:#eee",
+            "color:#fff",
+            "color:hsl(0,50%,50%)",
+        ] {
+            assert!(parse(&format!("<p style='{style}'>eins zwei</p>"), "eins zwei").is_none());
+        }
+        assert!(parse("<p style='color:red'>eins zwei</p>", "eins zwei").is_some());
+    }
+
+    #[test]
+    fn a_clearly_different_part_keeps_its_size_and_gray() {
+        for (html, plain, tagged) in [
+            (
+                "<p>Wichtig: <span style='font-size:9px;color:#888'>gilt nur für Neukunden</span></p>",
+                "Wichtig: gilt nur für Neukunden",
+                "<1>Wichtig:</1> gilt nur für Neukunden",
+            ),
+            (
+                "<p>Anna Weber <span style='color:#777'>vor 3 Stunden</span></p>",
+                "Anna Weber vor 3 Stunden",
+                "<1>Anna Weber</1> vor 3 Stunden",
+            ),
+            (
+                "<p style='font-size:14px'>Nur noch <span style='font-size:200%'>heute</span> da</p>",
+                "Nur noch heute da",
+                "Nur noch <1>heute</1> da",
+            ),
+            (
+                "<p style='font-size:14px'>Nur noch <b><span style='font-size:15px'>heute</span></b></p>",
+                "Nur noch heute",
+                "Nur noch <1>heute</1>",
+            ),
+        ] {
+            let template = template(html, plain);
+            assert_eq!(template.tagged(), tagged);
+            assert_eq!(shape(&template.merge(tagged).unwrap().0), shape(html));
+        }
+    }
+
+    #[test]
+    fn headings_are_bold() {
+        let html = "<h2>Preise <span style='font-weight:400'>für Schulen und Vereine</span></h2>";
+        let template = template(html, "Preise für Schulen und Vereine");
+        assert_eq!(template.tagged(), "<1>Preise</1> für Schulen und Vereine");
+        let (merged, _) = template.merge(template.tagged()).unwrap();
+        assert_eq!(shape(&merged), shape(html));
+        // Bold in it isn't different.
+        let html = "<h2>Ein <strong>Wort</strong></h2>";
+        assert!(!parse(html, "Ein Wort").unwrap().has_tags());
+    }
+
+    #[test]
+    fn colored_code_has_no_tags() {
+        let line = "<div style='font-family:Consolas,monospace;color:#d4d4d4;background:#1e1e1e'>\
+                    <span style='color:#569cd6'>const</span> total = \
+                    <span style='color:#b5cea8'>5</span>;</div>";
+        let template_of_code = template(line, "const total = 5;");
+        assert_eq!(template_of_code.tagged(), "const total = 5;");
         assert_eq!(
-            merged("<b>a</b><i style='display:none'> </i>", "a", "a"),
-            "<b>a</b>"
+            template_of_code.merge("const summe = 5;").unwrap().0,
+            "<div style=\"font-family: Consolas,monospace; color: rgb(212, 212, 212); \
+             background-color: rgb(30, 30, 30);\">const summe = 5;</div>"
         );
-        assert!(parse(COPIES_HIDDEN.0, COPIES_HIDDEN.1).is_none());
+        // One line is copied without anything around it.
+        let part = |color: &str, text: &str| {
+            format!(
+                "<span style='font-family:Consolas;color:{color};background:#1e1e1e'>{text}</span>"
+            )
+        };
+        let parts = [
+            part("#569cd6", "const"),
+            part("#d4d4d4", " "),
+            part("#4fc1ff", "total"),
+            part("#d4d4d4", " = "),
+            part("#b5cea8", "5"),
+        ];
+        assert_eq!(
+            merged(&parts.concat(), "const total = 5", "const summe = 5"),
+            "<span style=\"font-family: Consolas; color: rgb(212, 212, 212); background-color: \
+             rgb(30, 30, 30);\">const summe = 5</span>"
+        );
+        // Bold isn't only a color.
+        let html = "<pre><code>eins <b>zwei</b></code></pre>";
+        assert!(template(html, "eins zwei").has_tags());
+    }
+
+    #[test]
+    fn what_a_browser_would_rearrange_is_plain_text() {
+        for html in [
+            "<p>a<p>b</p></p>",
+            "<p>a<b><div>b</div></b></p>",
+            "<p>a<ul><li>b</li></ul></p>",
+            "<div><p>a<h2>b</h2></p></div>",
+            "<h1>a<h2>b</h2></h1>",
+            "<h1>a<span><h2>b</h2></span></h1>",
+            "<ul><li>a<li>b</li></li></ul>",
+            "<ul><li>a<div><b><li>b</li></b></div></li></ul>",
+            "<ul><li>a<section><li>b</li></section></li></ul>",
+            "<dl><dt>a<dd>b</dd></dt></dl>",
+            "<a href='https://a.example/'>a<br><a href='https://b.example/'>b</a></a>",
+            "<a href='https://a.example/'>a<div><a href='https://b.example/'>b</a></div></a>",
+        ] {
+            assert!(
+                parse(&format!("<b>x</b><br>{html}"), "x\na\nb").is_none(),
+                "{html}"
+            );
+        }
+        for html in [
+            "<ul><li>a<ul><li>b</li></ul></li></ul>",
+            "<ol><li><p>a</p><blockquote><ul><li>b</li></ul></blockquote></li></ol>",
+            "<dl><dt>a</dt><dd>b</dd></dl>",
+            "<b><div>a</div></b><div>b</div>",
+            "<h1>a<div><h2>b</h2></div></h1>",
+        ] {
+            assert_eq!(text_of(&merged(html, "a\nb", "a\nb")), "ab");
+        }
     }
 
     const COPIES_HIDDEN: (&str, &str) = (
@@ -1849,6 +2445,13 @@ mod tests {
             "\">",
             "</span>",
             "<1>",
+            "<p style=\"background:#000\">",
+            "<h2>",
+            "</h2>",
+            "<span style=\"color:#fff\">",
+            "<a href=\"https://b.example\" style=\"background:rgba(0,0,0,.4)\">",
+            "<mark>eins</mark>",
+            "<b style=\"color:#fff;background:#00c\">b.example</b>",
             "eins <b>zwei</b>",
             "<p>eins <i>a &lt; b</i></p>",
             "<li><a href=\"https://a.example\">zwei</a></li>",
@@ -1920,6 +2523,8 @@ mod tests {
             ("<h2>", "</h2>"),
             ("<ul><li>", "</li></ul>"),
             ("<blockquote><p>", "</p></blockquote>"),
+            ("<div style=\"color:#eee;background:#111\">", "</div>"),
+            ("<pre>\n", "</pre>"),
         ];
         const INLINE: &[(&str, &str)] = &[
             ("", ""),
@@ -1928,8 +2533,24 @@ mod tests {
             ("<i style=\"color: rgb(200, 0, 0);\">", "</i>"),
             ("<a href=\"https://a.example/?x=1&amp;y=2\">", "</a>"),
             ("<span style=\"font-weight: 700;\"><u>", "</u></span>"),
+            ("<span style=\"color:#fff\">", "</span>"),
+            ("<b style=\"color:#fff;background:#06c\">", "</b>"),
+            ("<span style=\"font-size:9px;color:#888\">", "</span>"),
+            (
+                "<span style=\"font-weight:400;background:rgba(9,9,9,.2)\">",
+                "</span>",
+            ),
         ];
-        const WORDS: &[&str] = &["eins", "zwei", "Grüße", "R&D", "a < b", "日本語", "3,50 €"];
+        const WORDS: &[&str] = &[
+            "eins",
+            "zwei",
+            "Grüße",
+            "R&D",
+            "a.example",
+            "a < b",
+            "日本語",
+            "3,50 €",
+        ];
         let mut random = Random(0xbead);
         let (mut templates, mut kept, mut refused) = (0, 0, 0);
         for _ in 0..3_000 {

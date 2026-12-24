@@ -2,6 +2,10 @@
 //! Everything else is left out, so nothing that runs, loads something or
 //! hides text gets from the copied HTML into the paste.
 
+use std::sync::Arc;
+
+use super::color::{Colors, Paint, Role};
+
 /// How an element takes part in the text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Kind {
@@ -39,7 +43,7 @@ pub(super) fn is_void(name: &str) -> bool {
 }
 
 /// What a tag becomes.
-#[derive(Debug, Default, PartialEq)]
+#[derive(Debug, Default)]
 pub(super) struct Tag {
     /// The element, its attributes and `>`, or nothing if it has no effect.
     pub(super) open: String,
@@ -47,12 +51,33 @@ pub(super) struct Tag {
     pub(super) format: Format,
     /// Its text isn't shown.
     pub(super) hidden: bool,
+    pub(super) inside: Around,
+}
+
+/// What holds at a place because of all the elements around it.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Around {
+    pub(super) colors: Colors,
+    /// The size of the text in pixels.
+    pub(super) size: f64,
+    /// How far blocks are moved in from the sides, in pixels.
+    indent: f64,
+}
+
+impl Default for Around {
+    fn default() -> Self {
+        Self {
+            colors: Colors::default(),
+            size: 16.0,
+            indent: 0.0,
+        }
+    }
 }
 
 /// The formatting that one element sets. `None`: as around it.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub(super) struct Format {
-    pub(super) link: Option<String>,
+    pub(super) link: Option<Arc<str>>,
     pub(super) bold: Option<bool>,
     pub(super) italic: Option<bool>,
     pub(super) underline: bool,
@@ -61,11 +86,17 @@ pub(super) struct Format {
     /// `sub` or `super`.
     pub(super) raised: Option<&'static str>,
     pub(super) small: bool,
-    pub(super) color: Option<Color>,
-    pub(super) background: Option<Color>,
     /// White space is kept as it is.
     pub(super) keeps_space: Option<bool>,
 }
+
+/// Text outside of this range, in pixels, can hardly be read.
+const SIZES: std::ops::RangeInclusive<f64> = 6.0..=100.0;
+/// The factor between two sizes of text.
+const SMALLER: f64 = 1.2;
+/// The most space around one block, and from the sides altogether.
+const MAX_MARGIN: f64 = 100.0;
+const MAX_INDENT: f64 = 240.0;
 
 const NAMES: &[&str] = &[
     "a",
@@ -110,23 +141,27 @@ pub(super) fn is_known(name: &str) -> bool {
     NAMES.contains(&name)
 }
 
-/// The tag of an element with [`Kind::Block`] or [`Kind::Inline`] as it may
-/// be pasted. The values are decoded.
-pub(super) fn tag(name: &str, attributes: &[(String, String)]) -> Tag {
+/// The tag of an element as it may be pasted at a place. The values are
+/// decoded.
+pub(super) fn tag(name: &str, attributes: &[(String, String)], around: Around) -> Tag {
+    let address = attributes.iter().find(|(name, _)| name == "href");
+    let address = address.and_then(|(_, value)| address_of(value.trim()));
     let new_name = match name {
         "address" | "article" | "aside" | "footer" | "header" | "main" | "nav" | "section" => "div",
         "abbr" | "bdi" | "big" | "data" | "font" | "label" | "time" => "span",
         "strike" => "s",
         "tt" => "code",
+        // Its words are kept, but don't look like a link any more.
+        "a" if address.is_none() => "",
+        "small" | "sub" | "sup" if around.size / SMALLER < *SIZES.start() => "",
         other => other,
     };
     // Only names from this list get into the output.
-    let Some(new_name) = NAMES.iter().copied().find(|known| *known == new_name) else {
-        return Tag::default();
-    };
+    let new_name = NAMES.iter().copied().find(|known| *known == new_name);
     let mut tag = Tag {
-        name: new_name,
-        format: of_element(name),
+        name: new_name.unwrap_or_default(),
+        format: new_name.map(of_element).unwrap_or_default(),
+        inside: around,
         ..Tag::default()
     };
     let mut kept = String::new();
@@ -136,13 +171,7 @@ pub(super) fn tag(name: &str, attributes: &[(String, String)]) -> Tag {
     let mut style = String::new();
     for (attribute, value) in attributes {
         let value = value.trim();
-        match (new_name, attribute.as_str()) {
-            ("a", "href") => {
-                if let Some(address) = address(value) {
-                    keep("href", address);
-                    tag.format.link = Some(address.to_string());
-                }
-            }
+        match (tag.name, attribute.as_str()) {
             ("ol", "start") | ("li", "value") if is_number(value) => keep(attribute, value),
             ("ol", "type") if matches!(value, "1" | "a" | "A" | "i" | "I") => keep("type", value),
             // Quill, and with it Slack: every list is an `ol` there.
@@ -169,17 +198,22 @@ pub(super) fn tag(name: &str, attributes: &[(String, String)]) -> Tag {
             _ => {}
         }
     }
+    if let Some(address) = address.filter(|_| tag.name == "a") {
+        keep("href", address);
+        tag.format.link = Some(address.into());
+    }
     let style = clean_style(&style, &mut tag);
     if !style.is_empty() {
         kept.push_str(&format!(" style=\"{}\"", escape_attribute(&style)));
     }
-    let without_effect = match new_name {
-        "a" => tag.format.link.is_none(),
-        "span" => kept.is_empty(),
-        _ => false,
-    };
-    if !without_effect {
-        tag.open = format!("<{new_name}{kept}>");
+    if tag.name.is_empty() || tag.name == "span" && kept.is_empty() {
+        tag.format = Format::default();
+        tag.inside = Around {
+            colors: tag.inside.colors,
+            ..around
+        };
+    } else {
+        tag.open = format!("<{}{kept}>", tag.name);
     }
     tag
 }
@@ -187,19 +221,41 @@ pub(super) fn tag(name: &str, attributes: &[(String, String)]) -> Tag {
 fn of_element(name: &str) -> Format {
     let mut format = Format::default();
     match name {
-        "b" | "strong" => format.bold = Some(true),
+        "b" | "strong" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => format.bold = Some(true),
         "i" | "em" | "cite" | "var" => format.italic = Some(true),
         "u" | "ins" => format.underline = true,
-        "s" | "strike" | "del" => format.strike = true,
-        "code" | "kbd" | "samp" | "tt" => format.code = true,
+        "s" | "del" => format.strike = true,
+        "code" | "kbd" | "samp" => format.code = true,
         "sub" => format.raised = Some("sub"),
         "sup" => format.raised = Some("super"),
         "small" => format.small = true,
-        "mark" => format.background = Some(Color::Named("mark".into())),
         "pre" => format.keeps_space = Some(true),
         _ => {}
     }
     format
+}
+
+/// Whether a browser reads an element at another place than inside of
+/// `ancestors`, the innermost first. It ends a `p` in front of every block,
+/// for example.
+pub(super) fn is_moved(name: &str, ancestors: &[&str]) -> bool {
+    let is_block = |name: &str| kind(name) == Some(Kind::Block);
+    if !is_block(name) {
+        return name == "a" && ancestors.contains(&"a");
+    }
+    let is_heading = |name: &str| matches!(name, "h1" | "h2" | "h3" | "h4" | "h5" | "h6");
+    let ends_heading = is_heading(name) && ancestors.first().is_some_and(|name| is_heading(name));
+    let items: &[&str] = match name {
+        "li" => &["li"],
+        "dt" | "dd" => &["dt", "dd"],
+        _ => &[],
+    };
+    // A list or a quote between the two keeps them apart.
+    let ends_item = ancestors
+        .iter()
+        .take_while(|name| items.contains(name) || !is_block(name) || matches!(**name, "div" | "p"))
+        .any(|name| items.contains(name));
+    ancestors.contains(&"p") || ends_heading || ends_item
 }
 
 fn is_number(value: &str) -> bool {
@@ -209,7 +265,7 @@ fn is_number(value: &str) -> bool {
 /// The address of a link, if it only leads somewhere. `javascript:` and
 /// `data:` do more, and what is relative to the page leads nowhere outside
 /// of it.
-fn address(value: &str) -> Option<&str> {
+fn address_of(value: &str) -> Option<&str> {
     // A browser ignores line breaks and tabs, also in "java\nscript:".
     let is_clean = !value.contains(|c: char| c.is_control() || c.is_whitespace());
     let scheme = value.split_once(':')?.0.to_ascii_lowercase();
@@ -221,6 +277,12 @@ fn address(value: &str) -> Option<&str> {
 /// `tag`.
 fn clean_style(style: &str, tag: &mut Tag) -> String {
     let mut kept: Vec<(&str, String)> = Vec::new();
+    let mut text = None;
+    let (mut background, mut picture) = (Paint::Same, Paint::Same);
+    let around = tag.inside;
+    if matches!(tag.name, "small" | "sub" | "sup") {
+        tag.inside.size /= SMALLER;
+    }
     for declaration in declarations(style) {
         let Some((property, value)) = declaration.split_once(':') else {
             continue;
@@ -229,15 +291,39 @@ fn clean_style(style: &str, tag: &mut Tag) -> String {
         let value = value.trim();
         let value = value.strip_suffix("!important").unwrap_or(value).trim();
         let lower = value.to_ascii_lowercase();
-        if hides(&property, &lower) {
-            tag.hidden = true;
-        }
-        if let Some((property, value)) = declared(&property, value, &lower, tag) {
-            // The last one counts.
-            kept.retain(|(earlier, _)| *earlier != property);
-            kept.push((property, value));
+        tag.hidden |= hides(&property, &lower);
+        match property.as_str() {
+            "color" => text = Some(Paint::read(&lower)),
+            "background-color" => background = Paint::read_background(&lower),
+            "background" => {
+                background = Paint::read_background(&lower);
+                picture = Paint::Same;
+            }
+            "background-image" if matches!(lower.as_str(), "none" | "initial") => {
+                picture = Paint::Same;
+            }
+            "background-image" => picture = Paint::Unknown,
+            _ => {
+                if let Some((property, value)) = declared(&property, value, &lower, tag, around) {
+                    // The last one counts.
+                    kept.retain(|(earlier, _)| *earlier != property);
+                    kept.push((property, value));
+                }
+            }
         }
     }
+    if picture == Paint::Unknown {
+        background = Paint::Unknown;
+    }
+    let role = match tag.name {
+        "" => Role::LeftOut,
+        "a" => Role::Link,
+        "mark" => Role::Mark,
+        _ => Role::Usual,
+    };
+    let (inside, colors) = around.colors.inside(role, text, background);
+    tag.inside.colors = inside;
+    kept.extend(colors);
     let kept = kept.iter().map(|(name, value)| format!("{name}: {value};"));
     kept.collect::<Vec<_>>().join(" ")
 }
@@ -259,27 +345,16 @@ fn declarations(style: &str) -> impl Iterator<Item = &str> {
     })
 }
 
-/// Ways to have a text on a page that nobody sees.
+/// Ways to have a text on a page that nobody sees, whatever else is left
+/// out. Colors, sizes and places aren't among them: those that hide a text
+/// aren't pasted.
 fn hides(property: &str, value: &str) -> bool {
     match property {
         "display" => value == "none",
         "visibility" => matches!(value, "hidden" | "collapse"),
         "opacity" => number(value)
             .is_some_and(|(opacity, unit)| opacity < if unit == "%" { 10.0 } else { 0.1 }),
-        "font-size" => number(value).is_some_and(|(size, unit)| match unit {
-            "%" => size < 15.0,
-            "em" | "rem" => size < 0.15,
-            _ => size < 2.0,
-        }),
-        "position" => matches!(value, "absolute" | "fixed"),
         "clip" | "clip-path" => !matches!(value, "auto" | "none"),
-        "width" | "height" | "max-width" | "max-height" => {
-            number(value).is_some_and(|(size, unit)| size < 2.0 && matches!(unit, "" | "px" | "pt"))
-        }
-        "text-indent" => number(value).is_some_and(|(indent, _)| indent.abs() > 500.0),
-        "color" | "-webkit-text-fill-color" => {
-            matches!(Color::read(value), Some(Color::Transparent))
-        }
         _ => false,
     }
 }
@@ -293,6 +368,39 @@ fn number(value: &str) -> Option<(f64, &str)> {
     Some((number.parse().ok()?, unit))
 }
 
+/// A length in pixels.
+fn pixels(value: &str, font_size: f64) -> Option<f64> {
+    let (number, unit) = number(value)?;
+    let factor = match unit {
+        "px" => 1.0,
+        "pt" => 4.0 / 3.0,
+        "em" => font_size,
+        "rem" => Around::default().size,
+        "" if number == 0.0 => 1.0,
+        _ => return None,
+    };
+    Some(number * factor)
+}
+
+fn font_size(value: &str, around: f64) -> Option<f64> {
+    Some(match value {
+        "xx-small" => 9.0,
+        "x-small" => 10.0,
+        "small" => 13.0,
+        "medium" => 16.0,
+        "large" => 18.0,
+        "x-large" => 24.0,
+        "xx-large" => 32.0,
+        "xxx-large" => 48.0,
+        "smaller" => around / SMALLER,
+        "larger" => around * SMALLER,
+        _ => match number(value)? {
+            (percent, "%") => around * percent / 100.0,
+            _ => pixels(value, around)?,
+        },
+    })
+}
+
 /// The declaration as it is pasted, if its property is on the list and its
 /// value has the expected form. `lower` is the value in small letters.
 fn declared(
@@ -300,13 +408,10 @@ fn declared(
     value: &str,
     lower: &str,
     tag: &mut Tag,
+    around: Around,
 ) -> Option<(&'static str, String)> {
     let format = &mut tag.format;
     let same = || lower.to_string();
-    let is_length = |value: &str, units: &[&str]| {
-        let in_range = |size| (0.0..=400.0).contains(&size);
-        number(value).is_some_and(|(size, unit)| in_range(size) && units.contains(&unit))
-    };
     Some(match property {
         "font-weight" => {
             format.bold = Some(match lower {
@@ -344,16 +449,6 @@ fn declared(
             };
             ("vertical-align", same())
         }
-        "color" => {
-            let color = Color::read(lower).filter(|color| *color != Color::Transparent)?;
-            format.color = Some(color);
-            ("color", same())
-        }
-        "background-color" | "background" => {
-            let color = Color::read(lower).filter(|color| *color != Color::Transparent)?;
-            format.background = Some(color);
-            ("background-color", same())
-        }
         "font-family" => {
             let is_name = |c: char| c.is_alphanumeric() || " ,-_'\"".contains(c);
             let quotes = |quote| value.matches(quote).count() % 2 == 0;
@@ -370,21 +465,8 @@ fn declared(
             ("font-family", value.to_string())
         }
         "font-size" => {
-            let words = [
-                "xx-small",
-                "x-small",
-                "small",
-                "medium",
-                "large",
-                "x-large",
-                "xx-large",
-                "xxx-large",
-                "smaller",
-                "larger",
-            ];
-            if !words.contains(&lower) && !is_length(lower, &["px", "pt", "em", "rem", "%"]) {
-                return None;
-            }
+            let size = font_size(lower, around.size).filter(|size| SIZES.contains(size))?;
+            tag.inside.size = size;
             ("font-size", same())
         }
         "white-space" => {
@@ -417,15 +499,36 @@ fn declared(
             }
             ("list-style-type", same())
         }
-        "line-height" if is_length(lower, &["", "px", "pt", "em", "%"]) => ("line-height", same()),
-        "margin" | "margin-top" | "margin-bottom" | "margin-left" | "margin-right" => {
-            let mut sizes = lower.split_whitespace();
-            if lower.is_empty()
-                || sizes.clone().count() > 4
-                || !sizes.all(|size| is_length(size, &["", "px", "pt", "em", "rem"]))
-            {
+        "line-height" => {
+            let factor = match number(lower)? {
+                (factor, "" | "em") => factor,
+                (percent, "%") => percent / 100.0,
+                _ => return None,
+            };
+            if !(0.9..=3.0).contains(&factor) {
                 return None;
             }
+            ("line-height", same())
+        }
+        "margin" | "margin-top" | "margin-bottom" | "margin-left" | "margin-right"
+            if kind(tag.name) == Some(Kind::Block) =>
+        {
+            let size = |value| pixels(value, around.size);
+            let sizes = lower.split_whitespace().map(size);
+            let sizes = sizes.collect::<Option<Vec<f64>>>()?;
+            let sideways = match (property, &sizes[..]) {
+                ("margin-top" | "margin-bottom", [_]) => 0.0,
+                ("margin-left" | "margin-right", [side]) => *side,
+                ("margin", [all]) => 2.0 * all,
+                ("margin", [_, side] | [_, side, _]) => 2.0 * side,
+                ("margin", [_, right, _, left]) => right + left,
+                _ => return None,
+            };
+            let is_small = |size: &f64| (0.0..=MAX_MARGIN).contains(size);
+            if !sizes.iter().all(is_small) || tag.inside.indent + sideways > MAX_INDENT {
+                return None;
+            }
+            tag.inside.indent += sideways;
             let names = [
                 "margin",
                 "margin-top",
@@ -437,107 +540,6 @@ fn declared(
         }
         _ => return None,
     })
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub(super) enum Color {
-    Transparent,
-    Rgb([u8; 3]),
-    /// Compared by name only.
-    Named(String),
-}
-
-impl Color {
-    /// `None`: no color, or one that follows from somewhere else.
-    fn read(value: &str) -> Option<Self> {
-        if let Some(hex) = value.strip_prefix('#') {
-            return Self::from_hex(hex);
-        }
-        if let Some((function, arguments)) = value.split_once('(') {
-            return Self::from_function(function, arguments.strip_suffix(')')?);
-        }
-        let is_name =
-            (3..=20).contains(&value.len()) && value.bytes().all(|b| b.is_ascii_lowercase());
-        Some(match value {
-            "transparent" => Self::Transparent,
-            "black" => Self::Rgb([0; 3]),
-            "white" => Self::Rgb([255; 3]),
-            "gray" | "grey" => Self::Rgb([128; 3]),
-            "initial" | "inherit" | "unset" | "revert" | "currentcolor" | "none" | "windowtext"
-            | "window" | "canvas" | "canvastext" => return None,
-            _ if is_name => Self::Named(value.to_string()),
-            _ => return None,
-        })
-    }
-
-    fn from_hex(hex: &str) -> Option<Self> {
-        if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return None;
-        }
-        let digit = |at: usize| u8::from_str_radix(&hex[at..=at], 16).ok();
-        let parts: Vec<u8> = match hex.len() {
-            3 | 4 => (0..hex.len()).map(|at| Some(digit(at)? * 17)).collect(),
-            6 | 8 => (0..hex.len() / 2)
-                .map(|at| Some(digit(2 * at)? * 16 + digit(2 * at + 1)?))
-                .collect::<Option<_>>(),
-            _ => None,
-        }?;
-        Some(match parts[..] {
-            [_, _, _, alpha] if alpha < 26 => Self::Transparent,
-            _ => Self::Rgb([parts[0], parts[1], parts[2]]),
-        })
-    }
-
-    fn from_function(function: &str, arguments: &str) -> Option<Self> {
-        let parts: Vec<(f64, &str)> = arguments
-            .split(|c: char| matches!(c, ',' | '/') || c.is_ascii_whitespace())
-            .filter(|part| !part.is_empty())
-            .map(number)
-            .collect::<Option<_>>()?;
-        let is_known = |(n, unit): &(f64, &str)| n.is_finite() && matches!(*unit, "" | "%" | "deg");
-        if !matches!(parts.len(), 3 | 4) || !parts.iter().all(is_known) {
-            return None;
-        }
-        if let Some((alpha, unit)) = parts.get(3) {
-            if *alpha < if *unit == "%" { 10.0 } else { 0.1 } {
-                return Some(Self::Transparent);
-            }
-        }
-        match function.trim() {
-            "rgb" | "rgba" if parts[..3].iter().all(|(_, unit)| unit.is_empty()) => Some(
-                Self::Rgb([parts[0].0, parts[1].0, parts[2].0].map(|n| n as u8)),
-            ),
-            "hsl" | "hsla" => Some(Self::Named(arguments.split_whitespace().collect())),
-            _ => None,
-        }
-    }
-
-    /// Black, white or gray, or so dark that a design uses it for black.
-    pub(super) fn is_usual(&self) -> bool {
-        let Self::Rgb(parts) = self else {
-            return false;
-        };
-        let max = parts.iter().max().copied().unwrap_or_default();
-        let min = parts.iter().min().copied().unwrap_or_default();
-        max - min <= 24 || max <= 80
-    }
-
-    /// White or nearly so.
-    pub(super) fn is_white(&self) -> bool {
-        matches!(self, Self::Rgb(parts) if parts.iter().all(|part| *part >= 0xf8))
-    }
-
-    pub(super) fn is_dark(&self) -> bool {
-        matches!(self, Self::Rgb(parts) if parts.iter().all(|part| *part < 0x80))
-    }
-
-    /// Whether text in one of the two can't be told from the other.
-    pub(super) fn is_like(&self, other: &Self) -> bool {
-        match (self, other) {
-            (Self::Rgb(a), Self::Rgb(b)) => a.iter().zip(b).all(|(a, b)| a.abs_diff(*b) < 12),
-            _ => self == other,
-        }
-    }
 }
 
 pub(super) fn escape_attribute(value: &str) -> String {

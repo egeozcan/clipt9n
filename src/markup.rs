@@ -1,6 +1,7 @@
 //! What copied HTML says about a selection.
 
 mod clean;
+mod color;
 mod template;
 
 pub use template::{parse, Template};

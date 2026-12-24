@@ -635,30 +635,42 @@ impl Template {
 pub fn loses_content(text: &str, html: Option<&str>) -> bool;  // §5.4
 ```
 
-`src/markup/template.rs` has the template, `src/markup/clean.rs` the list.
+`src/markup/template.rs` has the template, `src/markup/clean.rs` the list, `src/markup/color.rs` the colors.
 
 - What is sent is the plain text itself, blank lines included, with numbered tags put in. Every block or `<br>`-separated
-  piece is one line. A part of a line gets a tag only if it **looks** different from the rest: link, bold, italic, underlined,
-  struck out, code, raised, small, colored, highlighted. Another font or size makes none, nor does black, white or gray. The words without any
+  piece is one line. A part of a line gets a tag only if it **looks** different from the rest once it is pasted: link, bold, italic,
+  underlined, struck out, code, raised, small, other colors, or a size at least a quarter larger or a fifth smaller than most of the line. Another font
+  makes none. Headings are bold. A line of code that differs only in colors gets one of them and no tag. The words without any
   format have no tag; if all of a line has one, its most common format has none, but a link always does:
   `Bitte <1>heute</1> den <2>Bericht</2> lesen.` Link addresses, styles and attributes are **not sent**.
 - Lists, headings, quotes and whole lines in bold need no tag. Then the text sent is the plain text and no rule is added,
   and the formatting comes back by counting lines.
 - `parse` gives up on: unknown elements (scripts, tables, `o:p`), pictures, unknown entities, unbalanced tags, text that
   already contains `<digit>`, HTML text that differs from the plain flavour (ignoring white space, and a bullet that only the plain
-  text has), more than 256 KB, more than 24 tags, or more than 4 tags with fewer than 5 words per tag (this is what
-  excludes syntax colours). It also gives up if there is no formatting at all.
-- **Hidden text** ends it too: `display: none`, `visibility`, `opacity`, tiny or transparent text, text moved off the page, text in
-  the color of its background, white next to black. The user would send or paste what they can't see.
+  text has), more than 256 KB, more than 24 tags, or more than 4 tags in lines with several of them and fewer than 5 words per tag there (this is what
+  excludes syntax colors; a list in which every item begins with a bold word is fine). It also gives up if there is no formatting at all; black, white
+  and gray are the colors of a page, not a format. And it gives up on elements that a browser would move when it reads the paste: a link in a link, a block in
+  a `p`, a heading directly in a heading, an `li` in an `li` without a list between them.
+- **Hidden text** (`display: none`, `visibility`, `opacity` under 0.1, `clip`, `hidden`) is left out. If the plain flavour has it, the two no longer
+  match and all of it is plain text; words for screen readers only, which the plain flavour doesn't have either, cost nothing.
+- **A style never decides whether formatting is kept.** Whatever could make text hard to see is simply not pasted, and the words show in the usual way,
+  like in the plain flavour:
+  - *Colors* of a text and its background are pasted together and only if both are known (`#…`, `rgb()`, common names; half-transparent ones are
+    mixed with what is under them) and their contrast is at least 2 (WCAG's formula; orange on white has 2.1). With no background known, it is white.
+    Otherwise (`oklch()`, `var()`, gradients, white on nothing) both are left out. Dark text on white is left to the target.
+  - *Sizes* only from 6 to 100 px, also for `sub`, `sup` and `small` inside each other; *margins* only on blocks, up to 100 px, and up to 240 px from the sides
+    altogether; *line heights* from 0.9 to 3. Positions, indents and widths never.
 - **Kept attributes:** `href` with `http`, `https`, `mailto` or `tel` (read after decoding; other links become plain words), `start`, `type` and `value` of
   lists, Quill's `data-list` and indent class, `dir` as `auto`, and `style` with 17 properties whose values have a known form. No `url()`, no
-  negative numbers. Comments, ids, classes, titles and event handlers are left out.
+  negative numbers. A line break at the start of a `pre` is doubled, since browsers drop the first. Comments, ids, classes, titles and event handlers are left out.
 - An emoji image (§5.4) doesn't make it give up. The image is read as the character in its `alt`, which is also what Chrome puts
   into the plain text. It is sent and pasted back as that character; the formatting around it stays.
 - `merge` needs the same number of non-empty lines and each tag exactly once, on its own line, not nested, not
-  empty. Tags may change order within a line. A tag that swallowed its neighbours is refused by its length, and a link whose words are an address
-  must keep them, or it would show one address and lead to another. Text is escaped. The plain flavour is derived from the same segments and
-  the original separators, so both flavours always say the same thing.
+  empty. Tags may change order within a line. Refused are a tag that swallowed its neighbours (by its length), a tag with exactly the words of another one,
+  and a link whose words don't name exactly the same addresses as before (`https://…`, bare domains, IP and mail addresses, also inside longer words): it
+  would show one address and lead to another. Text is escaped. The plain flavour is derived from the same segments and
+  the original separators, so both flavours always say the same thing. Wide spaces at the start of a line (Chinese and Japanese indents, no-break
+  spaces) stay in both.
 - If `merge` refuses, `plain` is used: tags removed, and with an unchanged number of non-empty lines the **original separators**
   (blank lines, CRLF) are put back between them; otherwise the reply's own.
 
@@ -755,7 +767,9 @@ its format is kept because the control applies the format at the start of the se
 - `markup`: the exact HTML recorded in §2 and 15 more copies made in Chrome from pages with the markup of Gmail, Outlook, Slack,
   Google Docs and ProseMirror; everything that must not be pasted (§6); reordered tags; lost, doubled, nested and moved tags; separators put back
   when tags are lost; entities; each refusal; each `loses_content` element, U+FFFC; bold text with an emoji `img` keeps
-  the bold and the emoji; 10,000 seeded random inputs without a panic; `text(html) == plain`.
+  the bold and the emoji; 10,000 seeded random inputs without a panic; `text(html) == plain`, and whatever is pasted has only listed elements in places where a
+  browser leaves them, and a contrast of at least 2 between each word and its background. By hand: random pages copied in Chrome, the merged HTML
+  compared with the original in words, looks and the tree that Chrome reads.
 - `translator` (scripted provider): the tagged request sends no URL, uses plain text for the glossary, appends the rule once; a
   real `<b>` and a `{name}` inside a formatted selection pass the checks, and a missing `{name}` still causes a second attempt; a lost
   numbered tag causes none; 6,001 weight goes out plain in parts; plain requests are byte-identical to before.
