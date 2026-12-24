@@ -14,7 +14,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use super::edit_text::{with_crlf, EditText, LineBreaks};
 use super::wide_null_terminated;
-use crate::platform::selection::{replace_verified, with_lf, TextControl, WriteCall};
+use crate::platform::selection::{replace_verified, with_lf, Allowance, TextControl, WriteCall};
 use crate::platform::{NativeSelection, NativeWrite, SelectionRead};
 
 const EM_GETSEL: u32 = 0x00b0;
@@ -32,7 +32,8 @@ const SEL_MULTIOBJECT: usize = 8;
 const ANSWER: Duration = Duration::from_millis(300);
 /// How long a write may take. The app may have to lay out its text again.
 const WRITE: Duration = Duration::from_secs(1);
-/// How long reading or replacing may take altogether.
+/// How long reading may take altogether, and replacing up to the end of the
+/// write.
 const BUDGET: Duration = Duration::from_secs(2);
 
 /// Longer texts are left to the clipboard: each look at the control copies
@@ -42,7 +43,7 @@ const MAX_UNITS: usize = 1_000_000;
 pub(super) struct EditControl {
     window: isize,
     breaks: LineBreaks,
-    until: Instant,
+    allowance: Allowance,
 }
 
 impl EditControl {
@@ -50,11 +51,12 @@ impl EditControl {
         Self {
             window,
             breaks,
-            until: Instant::now() + BUDGET,
+            allowance: Allowance::new(Instant::now(), BUDGET),
         }
     }
 
-    /// Send a message and wait for the answer. The error is Windows'.
+    /// Send a message and wait for the answer, but no longer than
+    /// `patience`. The error is Windows'.
     ///
     /// # Safety
     /// `wparam` and `lparam` are what `message` takes. Pointers in them
@@ -66,8 +68,7 @@ impl EditControl {
         lparam: LPARAM,
         patience: Duration,
     ) -> Result<usize, u32> {
-        let left = self.until.saturating_duration_since(Instant::now());
-        let patience = patience.min(left).as_millis() as u32;
+        let patience = patience.as_millis() as u32;
         if patience == 0 {
             return Err(NOT_SENT);
         }
@@ -94,10 +95,14 @@ impl EditControl {
         }
     }
 
+    fn to_read(&self) -> Duration {
+        self.allowance.to_read(Instant::now(), ANSWER)
+    }
+
     /// Send a message that takes and returns plain numbers.
     fn ask(&self, message: u32, number: usize) -> Option<usize> {
         // SAFETY: only used for messages without pointers.
-        let answer = unsafe { self.send(message, number, 0, ANSWER) }.ok()?;
+        let answer = unsafe { self.send(message, number, 0, self.to_read()) }.ok()?;
         // Offsets are 32 bits wide; -1 means that there is none.
         Some(answer as u32 as usize).filter(|answer| *answer != u32::MAX as usize)
     }
@@ -115,7 +120,7 @@ impl EditControl {
         let (mut start, mut end) = (0u32, 0u32);
         let (wparam, lparam) = (&raw mut start as WPARAM, &raw mut end as LPARAM);
         // SAFETY: the message takes two places for 32-bit numbers.
-        unsafe { self.send(EM_GETSEL, wparam, lparam, ANSWER) }.ok()?;
+        unsafe { self.send(EM_GETSEL, wparam, lparam, self.to_read()) }.ok()?;
         Some((start as usize, end as usize))
     }
 
@@ -137,7 +142,7 @@ impl EditControl {
         let mut units = vec![0u16; expected + 2];
         let (size, buffer) = (units.len(), units.as_mut_ptr() as LPARAM);
         // SAFETY: the message takes a buffer and its size.
-        let len = unsafe { self.send(WM_GETTEXT, size, buffer, ANSWER) }.ok()?;
+        let len = unsafe { self.send(WM_GETTEXT, size, buffer, self.to_read()) }.ok()?;
         // The length asked for first may be more than there is.
         if len > expected {
             return None;
@@ -230,7 +235,8 @@ impl TextControl for EditControl {
         // SAFETY: the message takes a string that ends with a zero.
         let sent = unsafe {
             let text = text.as_ptr() as LPARAM;
-            self.send(EM_REPLACESEL, CAN_BE_UNDONE, text, WRITE)
+            let patience = self.allowance.to_write(Instant::now(), WRITE);
+            self.send(EM_REPLACESEL, CAN_BE_UNDONE, text, patience)
         };
         match sent {
             Ok(_) => WriteCall::Done,

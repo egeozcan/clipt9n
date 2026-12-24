@@ -102,6 +102,7 @@ or result text.
 | Window or selection changed, or a key is held | `Result copied` | `The window or the selection changed, so nothing was replaced. Paste the result where you need it.` |
 | Selection with pictures or tables | `Result copied` | `The selection contains pictures or tables that replacing would delete. Paste the result where you need it.` |
 | Editor with a built-in terminal (Windows, X11) | `Result copied` | `This app has a built-in terminal, so clipt9n doesn't paste here. Paste the result where you need it.` |
+| The app was asked twice what is selected and didn't answer | `Result copied` | `The app didn't answer, so nothing was replaced. Paste the result where you need it.` |
 | Terminal, or no check possible | `Result copied` | `clipt9n can't safely replace text here. Paste the result where you need it.` |
 | Pasted, but the old text is still selected | `Result copied` | `The app kept the old text. Paste the result where you need it.` |
 | Pasted, app can't confirm (browsers, X11). **Once per app and session** | `Result pasted` | `If the text did not change, paste it yourself. The result is on your clipboard.` |
@@ -178,7 +179,7 @@ pub enum Gestures {
     Neither,           // terminals on Windows and X11: Ctrl+C is an interrupt
 }
 /// Why nothing may be written; picks the notification.
-pub enum NoWrite { Unsafe, BuiltInTerminal, Objects }
+pub enum NoWrite { Unsafe, BuiltInTerminal, Objects, NoAnswer }
 pub enum NativeWrite {
     Replaced,     // read back and found
     NotWritten,   // provably unchanged; a paste may follow
@@ -191,6 +192,7 @@ pub struct RichClipboard(pub Vec<(String, Vec<u8>)>);
 
 // Platform trait, all with safe defaults:
 fn read_selection(&self) -> SelectionRead;                                          // Unavailable
+fn read_selection_patiently(&self) -> SelectionRead;                                // the same, with a longer wait
 fn gestures(&self) -> Gestures;                                                     // CopyAndPaste
 fn write_selection(&self, at: &DestinationIdentity, expected: &str, replacement: &str) -> NativeWrite; // NotWritten
 fn snapshot_rich_clipboard(&self) -> Option<(RichClipboard, Option<i64>)>;          // None; with its revision
@@ -240,13 +242,17 @@ pub(crate) fn replace_verified(
 ) -> NativeWrite
 ```
 
-1. Read selection, length and the text in that range. Anything missing, or text ≠ `expected` → `NotWritten`.
+1. Read selection, length and the text in that range. Anything missing, or text ≠ `expected`, or a range that isn't as long as
+   `expected` in UTF-16 units → `NotWritten`.
    This also proves that offsets mean what we think **before** anything is written.
 2. Write once.
 3. Poll for up to 250 ms. New length and new text at the old start → `Replaced`.
 4. Length, text and selection all as before, and the call was not `MayStillArrive` → `NotWritten`. This is the "reports
    success, does nothing" app.
 5. Anything else → `Unconfirmed`. There is no second write and no paste, so text is never inserted twice.
+
+`Allowance` is the time for all of this: the write ends after 2 s, and what it did may be looked at for 0.5 s more. Without that
+rest, a write that timed out could never be confirmed.
 
 ### 5.3 `desktop_io.rs`
 
@@ -285,13 +291,15 @@ trait DesktopIo {
 - `check_selection` waits for the keys first, then compares the identity: no keystroke goes to an app the user moved to.
   `Recheck::Copy` runs the copy route again, so it inherits its restore and foreign-write rules. No second
   clipboard state machine exists. A clipboard that can't be put back now, but could at capture, counts as `ClipboardChanged`;
-  a control that no longer answers the native read as `Different`.
+  A control that doesn't answer the native read is asked once more with 1 s instead of 0.3 to 0.4 s; after that it is
+  `No(NoAnswer)`, because silence says nothing about the selection.
+- `check_selection` also asks `gestures()` again: at capture the focus may still have been on its way to a terminal.
 - `paste_if_target_current` is `send_chord(Paste, identity)` and has no wait of its own, so no 500 ms can pass between the
   selection check and the paste.
 - `same_text(a, b)`: equal after CRLF/CR → LF and dropping one trailing line break. Native writes compare exactly.
 - After a paste with `Recheck::Native`, the OS is polled for 300 ms: source no longer selected or
-  `Empty` → `Confirmed`, still selected → `NotAccepted`, no answer → `Pasted`. The polling ends after 1 s at the latest,
-  however slowly the app answers. With `Recheck::Copy` the answer is `Pasted`: another copy could
+  `Empty` → `Confirmed`, still selected → `NotAccepted`, no answer → `Pasted`. No new look starts after 0.5 s, and
+  one that has begun can take 1 s more. With `Recheck::Copy` the answer is `Pasted`: another copy could
   overtake a slow paste, so none is sent.
 
 ### 5.4 Capture decision tree
@@ -380,7 +388,7 @@ check_selection
 - `writable`: not web, not a terminal, role `AXTextField`/`AXTextArea`/`AXComboBox`, range known, and
   `AXUIElementIsAttributeSettable(AXSelectedText)`.
 - `write_selection` works on the `AXUIElement` retained in the identity, not on "whatever has focus now", so a
-  late focus change can't redirect it. Write and read-back together have 2 s. `AxControl` implements `TextControl` with `AXNumberOfCharacters`,
+  late focus change can't redirect it. The write has 2 s, with the read-back 2.5 s (§5.2). `AxControl` implements `TextControl` with `AXNumberOfCharacters`,
   `AXStringForRange` and `AXSelectedText`; `kAXErrorCannotComplete` on the write is `MayStillArrive`.
 - Terminals by bundle id (Terminal, iTerm2, Alacritty, kitty, WezTerm, Ghostty, Warp, Hyper, Tabby) →
   `CopyOnly(Unsafe)`. Today a replacement there types the result into the shell. An app without a bundle id is judged by

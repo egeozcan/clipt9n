@@ -181,7 +181,11 @@ impl Platform for MacOsPlatform {
     }
 
     fn read_selection(&self) -> SelectionRead {
-        ax::read_selection(is_terminal)
+        ax::read_selection(ax::READ_BUDGET, is_terminal)
+    }
+
+    fn read_selection_patiently(&self) -> SelectionRead {
+        ax::read_selection(ax::PATIENT_BUDGET, is_terminal)
     }
 
     fn write_selection(

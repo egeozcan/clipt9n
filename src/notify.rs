@@ -105,6 +105,7 @@ impl Replacement {
             Self::NotHere(NoWrite::Unsafe) => "copied: no safe way to write",
             Self::NotHere(NoWrite::BuiltInTerminal) => "copied: app with a built-in terminal",
             Self::NotHere(NoWrite::Objects) => "copied: selection holds more than text",
+            Self::NotHere(NoWrite::NoAnswer) => "copied: app didn't answer",
             Self::NotAccepted => "copied: app kept the old text",
             Self::NothingToChange { .. } => "result equals the source",
             Self::Held { .. } => "held",
@@ -142,6 +143,9 @@ impl Replacement {
             }
             Self::NotHere(NoWrite::BuiltInTerminal) => {
                 copied("This app has a built-in terminal, so clipt9n doesn't paste here.")
+            }
+            Self::NotHere(NoWrite::NoAnswer) => {
+                copied("The app didn't answer, so nothing was replaced.")
             }
             Self::NotHere(NoWrite::Unsafe) => copied("clipt9n can't safely replace text here."),
             Self::NotAccepted => copied("The app kept the old text."),
@@ -353,6 +357,13 @@ mod tests {
                 Some((
                     "Result copied",
                     "This app has a built-in terminal, so clipt9n doesn't paste here. Paste the result where you need it.",
+                )),
+            ),
+            (
+                Replacement::NotHere(NoWrite::NoAnswer),
+                Some((
+                    "Result copied",
+                    "The app didn't answer, so nothing was replaced. Paste the result where you need it.",
                 )),
             ),
             (

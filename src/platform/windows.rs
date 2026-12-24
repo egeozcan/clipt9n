@@ -295,6 +295,24 @@ impl Destination {
     }
 }
 
+#[cfg(target_os = "windows")]
+fn read_focused_selection(patience: std::time::Duration) -> super::SelectionRead {
+    let Some(focus) = focus::Focus::now() else {
+        return super::SelectionRead::Unavailable;
+    };
+    let read = match control_kind(&focus.control_class()) {
+        ControlKind::Edit(breaks) => edit::EditControl::new(focus.control, breaks).read(),
+        ControlKind::Browser => super::SelectionRead::Unavailable,
+        ControlKind::Other => uia::read_selection(uia::At::Focus, patience),
+    };
+    // What was read belongs to a control that has the focus.
+    if focus::Focus::now() == Some(focus) {
+        read
+    } else {
+        super::SelectionRead::Unavailable
+    }
+}
+
 fn wide_null_terminated(value: &str) -> Vec<u16> {
     value.encode_utf16().chain(std::iter::once(0)).collect()
 }
@@ -398,20 +416,12 @@ impl Platform for WindowsPlatform {
 
     #[cfg(target_os = "windows")]
     fn read_selection(&self) -> super::SelectionRead {
-        let Some(focus) = focus::Focus::now() else {
-            return super::SelectionRead::Unavailable;
-        };
-        let read = match control_kind(&focus.control_class()) {
-            ControlKind::Edit(breaks) => edit::EditControl::new(focus.control, breaks).read(),
-            ControlKind::Browser => super::SelectionRead::Unavailable,
-            ControlKind::Other => uia::read_selection(uia::At::Focus),
-        };
-        // What was read belongs to a control that has the focus.
-        if focus::Focus::now() == Some(focus) {
-            read
-        } else {
-            super::SelectionRead::Unavailable
-        }
+        read_focused_selection(uia::READ)
+    }
+
+    #[cfg(target_os = "windows")]
+    fn read_selection_patiently(&self) -> super::SelectionRead {
+        read_focused_selection(uia::PATIENT)
     }
 
     #[cfg(target_os = "windows")]

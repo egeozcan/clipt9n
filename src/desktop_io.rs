@@ -276,6 +276,7 @@ impl DesktopIo for SystemDesktopIo {
                 target,
                 source,
                 &mut std::thread::sleep,
+                &Instant::now,
             )),
             not_sent => Ok(not_sent),
         }
@@ -722,18 +723,30 @@ pub(crate) fn check_selection_with<C: DesktopClipboard, P: Platform + ?Sized>(
         Some(current) if current != *identity => return SelectionCheck::Different,
         Some(_) => {}
     }
+    // Asked again: the first time the focus may still have been moving.
+    match platform.gestures() {
+        Gestures::CopyAndPaste => {}
+        Gestures::CopyOnly(why) => return SelectionCheck::No(why),
+        Gestures::Neither => return SelectionCheck::No(NoWrite::Unsafe),
+    }
     match target.recheck {
         Recheck::Never(why) => SelectionCheck::No(why),
-        // The control answered at capture. An answer that is missing now
-        // most likely means that nothing is selected any more.
-        Recheck::Native { range } => match platform.read_selection() {
-            SelectionRead::Text(now)
-                if now.focused && now.range == range && same_text(&now.text, source) =>
-            {
-                SelectionCheck::Same
+        Recheck::Native { range } => {
+            let read = match platform.read_selection() {
+                SelectionRead::Unavailable => platform.read_selection_patiently(),
+                answer => answer,
+            };
+            match read {
+                SelectionRead::Text(now)
+                    if now.focused && now.range == range && same_text(&now.text, source) =>
+                {
+                    SelectionCheck::Same
+                }
+                // It did answer at capture.
+                SelectionRead::Unavailable => SelectionCheck::No(NoWrite::NoAnswer),
+                _ => SelectionCheck::Different,
             }
-            _ => SelectionCheck::Different,
-        },
+        }
         Recheck::Copy => {
             let copied = open_clipboard().and_then(|mut clipboard| {
                 copy_selection(
@@ -797,8 +810,10 @@ pub(crate) fn write_selection_with<P: Platform + ?Sized>(
 /// How long an app may take to act on a paste, and how often to look.
 const PASTE_SETTLES: Duration = Duration::from_millis(300);
 const PASTE_SETTLES_POLL: Duration = Duration::from_millis(25);
-/// An app that is slow to answer doesn't get all those looks.
-const PASTE_ANSWER_LIMIT: Duration = Duration::from_secs(1);
+/// An app that is slow to answer doesn't get all those looks. One that has
+/// begun may still take as long as the OS waits for an answer, so all of
+/// it can last 1.5 s.
+const PASTE_ANSWER_LIMIT: Duration = Duration::from_millis(500);
 
 /// What became of a paste that was sent. Only the OS is asked: another
 /// synthetic copy could overtake a slow paste. An app that doesn't answer
@@ -808,16 +823,17 @@ fn paste_outcome<P: Platform + ?Sized>(
     target: &DesktopTarget,
     source: &str,
     sleep: &mut dyn FnMut(Duration),
+    now: &dyn Fn() -> Instant,
 ) -> PasteDisposition {
     let Recheck::Native { range } = target.recheck else {
         return PasteDisposition::Pasted;
     };
-    let started = Instant::now();
+    let started = now();
     let mut outcome = PasteDisposition::Pasted;
     let polls = PASTE_SETTLES.as_millis() / PASTE_SETTLES_POLL.as_millis();
     for _ in 0..polls {
         sleep(PASTE_SETTLES_POLL);
-        outcome = match platform.read_selection() {
+        let seen = match platform.read_selection() {
             SelectionRead::Text(now) if now.focused => {
                 if now.range == range && same_text(&now.text, source) {
                     PasteDisposition::NotAccepted
@@ -829,11 +845,15 @@ fn paste_outcome<P: Platform + ?Sized>(
             SelectionRead::Empty => PasteDisposition::Confirmed,
             _ => PasteDisposition::Pasted,
         };
+        if now() - started > PASTE_ANSWER_LIMIT {
+            break;
+        }
         if platform.active_destination_identity() != target.identity {
             // Whatever was read may belong to another app.
             return PasteDisposition::Pasted;
         }
-        if outcome == PasteDisposition::Confirmed || started.elapsed() > PASTE_ANSWER_LIMIT {
+        outcome = seen;
+        if outcome == PasteDisposition::Confirmed {
             break;
         }
     }

@@ -271,6 +271,10 @@ fn a_selection_that_may_not_be_replaced_gets_a_copied_result() {
             Replacement::NotHere(NoWrite::BuiltInTerminal),
         ),
         (
+            SelectionCheck::No(NoWrite::NoAnswer),
+            Replacement::NotHere(NoWrite::NoAnswer),
+        ),
+        (
             SelectionCheck::No(NoWrite::Unsafe),
             Replacement::NotHere(NoWrite::Unsafe),
         ),

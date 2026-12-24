@@ -10,7 +10,7 @@ use std::ffi::c_void;
 use std::ptr::null;
 use std::time::{Duration, Instant};
 
-use crate::platform::selection::{replace_verified, TextControl, WriteCall};
+use crate::platform::selection::{replace_verified, Allowance, TextControl, WriteCall};
 use crate::platform::{NativeSelection, NativeWrite, SelectionRead};
 
 type CFTypeRef = *const c_void;
@@ -90,11 +90,10 @@ const CANNOT_COMPLETE: i32 = -25204;
 
 /// How long the whole read of a selection may take. After that the copy
 /// route is the better choice.
-const READ_BUDGET: Duration = Duration::from_millis(300);
-/// How long finding the focused control may take. More patient: without an
-/// answer nothing can be replaced at all.
-const IDENTITY_BUDGET: Duration = Duration::from_secs(1);
-/// How long a write may take, with everything that is read around it.
+pub(super) const READ_BUDGET: Duration = Duration::from_millis(300);
+/// The same where an answer is needed: without one nothing is replaced.
+pub(super) const PATIENT_BUDGET: Duration = Duration::from_secs(1);
+/// How long a write may take, with everything that is read before it.
 const WRITE_BUDGET: Duration = Duration::from_secs(2);
 
 /// An owned Core Foundation object.
@@ -269,12 +268,8 @@ struct Session {
 
 impl Session {
     fn within(budget: Duration) -> Self {
-        Self::until(Instant::now() + budget)
-    }
-
-    fn until(deadline: Instant) -> Self {
         Self {
-            deadline,
+            deadline: Instant::now() + budget,
             over: Cell::new(false),
         }
     }
@@ -391,7 +386,7 @@ impl std::fmt::Debug for MacOsDestinationIdentity {
 /// unavailable (including missing Accessibility permission), refuse to create
 /// an identity so inline replacement degrades to clipboard-only.
 pub(super) fn focused_destination() -> Option<MacOsDestinationIdentity> {
-    let session = Session::within(IDENTITY_BUDGET);
+    let session = Session::within(PATIENT_BUDGET);
     let application = session.focused_application()?;
     Some(MacOsDestinationIdentity {
         process_id: application.process_id()?,
@@ -418,8 +413,11 @@ const WEB_ATTRIBUTES: &[&str] = &["AXDOMIdentifier", "AXDOMClassList"];
 
 /// Read the selected text of the focused control. `is_terminal` knows
 /// about a process.
-pub(super) fn read_selection(is_terminal: impl FnOnce(i32) -> bool) -> SelectionRead {
-    let session = Session::within(READ_BUDGET);
+pub(super) fn read_selection(
+    budget: Duration,
+    is_terminal: impl FnOnce(i32) -> bool,
+) -> SelectionRead {
+    let session = Session::within(budget);
     let read = read_focused(&session, is_terminal);
     // Whatever was missing for lack of time may have mattered.
     match read {
@@ -475,21 +473,21 @@ pub(super) fn write_selection(
 ) -> NativeWrite {
     let control = AxControl {
         element: &at.focused_ui_element,
-        until: Instant::now() + WRITE_BUDGET,
+        allowance: Allowance::new(Instant::now(), WRITE_BUDGET),
     };
     replace_verified(&control, expected, replacement, &mut std::thread::sleep)
 }
 
 struct AxControl<'a> {
     element: &'a Element,
-    until: Instant,
+    allowance: Allowance,
 }
 
 impl AxControl<'_> {
     /// Each call has its own chance: one that times out while the app
     /// works on the text must not end the search for the result.
     fn session(&self) -> Session {
-        Session::until(self.until.min(Instant::now() + READ_BUDGET))
+        Session::within(self.allowance.to_read(Instant::now(), READ_BUDGET))
     }
 
     fn attribute(&self, name: &str) -> Option<Cf> {
@@ -524,7 +522,8 @@ impl TextControl for AxControl<'_> {
         let Some(text) = Cf::string(text) else {
             return WriteCall::Refused;
         };
-        match Session::until(self.until).set(self.element, SELECTED_TEXT, &text) {
+        let time = self.allowance.to_write(Instant::now(), WRITE_BUDGET);
+        match Session::within(time).set(self.element, SELECTED_TEXT, &text) {
             Ok(()) => WriteCall::Done,
             Err(NoReply::Refused | NoReply::NotSent) => WriteCall::Refused,
             Err(NoReply::TimedOut) => WriteCall::MayStillArrive,
@@ -538,7 +537,7 @@ pub(super) mod test_support {
 
     /// Select a range in the focused control, as the mouse would.
     pub(in crate::platform::macos) fn select(start: usize, len: usize) -> bool {
-        let session = Session::within(IDENTITY_BUDGET);
+        let session = Session::within(PATIENT_BUDGET);
         let element = session
             .focused_application()
             .and_then(|application| session.element(&application, "AXFocusedUIElement"));
@@ -550,7 +549,7 @@ pub(super) mod test_support {
 
     /// All of the text in the focused control.
     pub(in crate::platform::macos) fn whole_text() -> Option<String> {
-        let session = Session::within(IDENTITY_BUDGET);
+        let session = Session::within(PATIENT_BUDGET);
         let application = session.focused_application()?;
         let element = session.element(&application, "AXFocusedUIElement")?;
         session.text(&element, "AXValue")

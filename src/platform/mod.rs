@@ -223,6 +223,11 @@ pub trait Platform {
         SelectionRead::Unavailable
     }
 
+    /// The same for an app that has answered before: worth a longer wait.
+    fn read_selection_patiently(&self) -> SelectionRead {
+        self.read_selection()
+    }
+
     /// Which keystrokes are harmless in the focused app.
     fn gestures(&self) -> Gestures {
         Gestures::CopyAndPaste

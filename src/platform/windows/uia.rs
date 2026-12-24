@@ -30,10 +30,9 @@ use crate::platform::{NativeSelection, SelectionRead};
 
 /// How long the read of a selection may take. After that the copy route is
 /// the better choice.
-const READ: Duration = Duration::from_millis(400);
-/// How long naming the focused control may take. More patient: without an
-/// answer nothing can be replaced at all.
-const IDENTITY: Duration = Duration::from_secs(1);
+pub(super) const READ: Duration = Duration::from_millis(400);
+/// The same where an answer is needed: without one nothing is replaced.
+pub(super) const PATIENT: Duration = Duration::from_secs(1);
 /// How long one app may keep a single call waiting.
 const APP_ANSWER_MS: u32 = 300;
 
@@ -45,9 +44,11 @@ pub(super) enum At {
     Window(isize),
 }
 
-pub(super) fn read_selection(at: At) -> SelectionRead {
+pub(super) fn read_selection(at: At, patience: Duration) -> SelectionRead {
     // SAFETY: `selection_of` gets a live element on the probe's thread.
-    let read = probe(READ, move |uia| unsafe { selection_of(&element(uia, at)?) });
+    let read = probe(patience, move |uia| unsafe {
+        selection_of(&element(uia, at)?)
+    });
     read.unwrap_or(SelectionRead::Unavailable)
 }
 
@@ -55,7 +56,7 @@ pub(super) fn read_selection(at: At) -> SelectionRead {
 /// exists.
 pub(super) fn focused_element_id() -> Option<Vec<i32>> {
     // SAFETY: as above.
-    probe(IDENTITY, |uia| unsafe {
+    probe(PATIENT, |uia| unsafe {
         runtime_id(&element(uia, At::Focus)?)
     })
 }

@@ -4,7 +4,7 @@
 //! Only types and logic without OS calls live here, so all of it is tested
 //! on every OS. The per-OS modules supply the calls.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Selected text as the OS reports it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,6 +53,8 @@ pub enum NoWrite {
     BuiltInTerminal,
     /// The selection contains more than text.
     Objects,
+    /// The app was asked again what is selected, and stayed silent.
+    NoAnswer,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -135,7 +137,9 @@ pub(crate) fn replace_verified(
         return NativeWrite::NotWritten;
     };
     let selected_as_expected = |start, len| {
+        // Otherwise the control counts in other units than we do.
         len > 0
+            && len == utf16_len(expected)
             && control
                 .text_in(start, len)
                 .is_some_and(|text| text == expected)
@@ -177,6 +181,38 @@ pub(crate) fn replace_verified(
         return NativeWrite::NotWritten;
     }
     NativeWrite::Unconfirmed
+}
+
+/// How long an app may take over one replacement, on the thread that has to
+/// wait for it. The write has the time it is given. What it did may be
+/// looked at for a while longer, because an app that was too slow to answer
+/// may have done it all the same.
+#[derive(Clone, Copy)]
+pub(crate) struct Allowance {
+    write_until: Instant,
+    read_until: Instant,
+}
+
+const TO_LOOK_AFTERWARDS: Duration = Duration::from_millis(500);
+
+impl Allowance {
+    pub(crate) fn new(now: Instant, to_write: Duration) -> Self {
+        let write_until = now + to_write;
+        Self {
+            write_until,
+            read_until: write_until + TO_LOOK_AFTERWARDS,
+        }
+    }
+
+    /// For a call that only reads, at most `limit`.
+    pub(crate) fn to_read(self, now: Instant, limit: Duration) -> Duration {
+        self.read_until.saturating_duration_since(now).min(limit)
+    }
+
+    /// For the write, at most `limit`.
+    pub(crate) fn to_write(self, now: Instant, limit: Duration) -> Duration {
+        self.write_until.saturating_duration_since(now).min(limit)
+    }
 }
 
 pub(crate) fn utf16_len(text: &str) -> usize {
@@ -555,6 +591,92 @@ mod tests {
             outcome(Behaviour::TimesOutHalfway),
             NativeWrite::Unconfirmed
         );
+    }
+
+    /// An app that needs a while for the write, and answers nothing
+    /// meanwhile. The clock is its own.
+    struct BusyApp {
+        field: Field,
+        write_takes: Duration,
+        allowance: Allowance,
+        now: Cell<Instant>,
+        done_at: Cell<Option<Instant>>,
+    }
+
+    impl BusyApp {
+        /// What it makes of a replacement, and how long that took.
+        fn replace(write_takes: Duration) -> (NativeWrite, Duration) {
+            let start = Instant::now();
+            let app = BusyApp {
+                field: Field::new("a Tag b", "Tag", Behaviour::Applies { after: 0 }),
+                write_takes,
+                allowance: Allowance::new(start, Duration::from_secs(2)),
+                now: Cell::new(start),
+                done_at: Cell::new(None),
+            };
+            let sleep = &mut |time| app.now.set(app.now.get() + time);
+            let outcome = replace_verified(&app, "Tag", "Day", sleep);
+            assert!(app.field.writes.get() <= 1);
+            (outcome, app.now.get() - start)
+        }
+
+        /// Whether it answers within `patience`.
+        fn answers(&self, patience: Duration) -> bool {
+            let now = self.now.get();
+            let free = self.done_at.get().unwrap_or(now).max(now);
+            let answers = !patience.is_zero() && free <= now + patience;
+            self.now.set(if answers { free } else { now + patience });
+            if answers && self.done_at.take().is_some() {
+                self.field.set_selected_text("Day");
+            }
+            answers
+        }
+
+        fn reads(&self) -> bool {
+            let limit = Duration::from_millis(300);
+            self.answers(self.allowance.to_read(self.now.get(), limit))
+        }
+    }
+
+    impl TextControl for BusyApp {
+        fn selection(&self) -> Option<(usize, usize)> {
+            self.reads().then(|| self.field.selection())?
+        }
+
+        fn len(&self) -> Option<usize> {
+            self.reads().then(|| self.field.len())?
+        }
+
+        fn text_in(&self, start: usize, len: usize) -> Option<String> {
+            self.reads().then(|| self.field.text_in(start, len))?
+        }
+
+        fn set_selected_text(&self, _: &str) -> WriteCall {
+            self.done_at.set(Some(self.now.get() + self.write_takes));
+            let patience = self.allowance.to_write(self.now.get(), Duration::MAX);
+            if self.answers(patience) {
+                WriteCall::Done
+            } else {
+                WriteCall::MayStillArrive
+            }
+        }
+    }
+
+    #[test]
+    fn a_write_that_outlasts_its_time_is_still_looked_for() {
+        for (takes, outcome) in [
+            (0, NativeWrite::Replaced),
+            (1_900, NativeWrite::Replaced),
+            // The write has been given up on by then.
+            (2_100, NativeWrite::Replaced),
+            (2_400, NativeWrite::Replaced),
+            (2_600, NativeWrite::Unconfirmed),
+            (60_000, NativeWrite::Unconfirmed),
+        ] {
+            let (is, took) = BusyApp::replace(Duration::from_millis(takes));
+            assert_eq!(is, outcome, "{takes} ms");
+            assert!(took < Duration::from_millis(3_000), "{took:?}");
+        }
     }
 
     #[test]

@@ -472,7 +472,7 @@ fn ui_automation_reads_the_selection_of_another_process() {
         let window = uia::At::Window(host.controls[at]);
         let mut read = SelectionRead::Unavailable;
         until("UI Automation answers", || {
-            read = uia::read_selection(window);
+            read = uia::read_selection(window, uia::PATIENT);
             read != SelectionRead::Unavailable
         });
         let SelectionRead::Text(read) = read else {
@@ -484,7 +484,7 @@ fn ui_automation_reads_the_selection_of_another_process() {
     host.fill(PASSWORD, "[secret]");
     let window = uia::At::Window(host.controls[PASSWORD]);
     until("the password field is recognized", || {
-        uia::read_selection(window) == SelectionRead::Protected
+        uia::read_selection(window, uia::PATIENT) == SelectionRead::Protected
     });
 }
 

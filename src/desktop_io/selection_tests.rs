@@ -24,6 +24,11 @@ struct DeskState {
     keys_down_after: Cell<Option<usize>>,
     /// What the OS says is selected.
     read: RefCell<SelectionRead>,
+    /// The same, if it is asked again with more patience.
+    read_patiently: RefCell<Option<SelectionRead>>,
+    /// How long the OS needs for that, on the clock of the paste.
+    read_takes: Cell<Duration>,
+    now: Cell<Instant>,
     gestures: Cell<Gestures>,
     /// What a copy puts on the clipboard; `None`: it does nothing.
     copied: RefCell<Option<(String, CopiedHtml)>>,
@@ -53,6 +58,9 @@ fn desk() -> Desk {
         focus_after_keys: Cell::new(None),
         keys_down_after: Cell::new(None),
         read: RefCell::new(SelectionRead::Unavailable),
+        read_patiently: RefCell::new(None),
+        read_takes: Cell::new(Duration::ZERO),
+        now: Cell::new(Instant::now()),
         gestures: Cell::new(Gestures::CopyAndPaste),
         copied: RefCell::new(Some((SOURCE.into(), CopiedHtml::None))),
         foreign_write: Cell::new(false),
@@ -129,7 +137,10 @@ impl Desk {
     fn paste(&self, target: &DesktopTarget) -> PasteDisposition {
         self.log.borrow_mut().clear();
         match paste_if_target_current_with(self, target).unwrap() {
-            PasteDisposition::Pasted => paste_outcome(self, target, SOURCE, &mut |_| {}),
+            PasteDisposition::Pasted => {
+                let sleep = &mut |time| self.now.set(self.now.get() + time);
+                paste_outcome(self, target, SOURCE, sleep, &|| self.now.get())
+            }
             not_sent => not_sent,
         }
     }
@@ -175,7 +186,14 @@ impl Platform for Desk {
 
     fn read_selection(&self) -> SelectionRead {
         self.note("read");
+        self.now.set(self.now.get() + self.read_takes.get());
         self.read.borrow().clone()
+    }
+
+    fn read_selection_patiently(&self) -> SelectionRead {
+        self.note("read patiently");
+        let patient = self.read_patiently.borrow().clone();
+        patient.unwrap_or_else(|| self.read.borrow().clone())
     }
 
     fn gestures(&self) -> Gestures {
@@ -891,8 +909,47 @@ fn a_native_check_needs_the_same_text_at_the_same_place() {
     assert_eq!(check(text(elsewhere)), SelectionCheck::Different);
     assert_eq!(check(text(highlighted(SOURCE))), SelectionCheck::Different);
     assert_eq!(check(SelectionRead::Empty), SelectionCheck::Different);
-    assert_eq!(check(SelectionRead::Unavailable), SelectionCheck::Different);
     assert_eq!(check(SelectionRead::Protected), SelectionCheck::Different);
+    // Silence says nothing about the selection.
+    assert_eq!(
+        check(SelectionRead::Unavailable),
+        SelectionCheck::No(NoWrite::NoAnswer)
+    );
+}
+
+#[test]
+fn an_app_that_is_busy_at_the_check_gets_a_second_chance() {
+    let desk = desk();
+    *desk.read_patiently.borrow_mut() = Some(SelectionRead::Text(live(SOURCE)));
+    assert_eq!(desk.check(&target(native())), SelectionCheck::Same);
+    assert_eq!(desk.count("read patiently"), 1);
+    *desk.read_patiently.borrow_mut() = Some(SelectionRead::Empty);
+    assert_eq!(desk.check(&target(native())), SelectionCheck::Different);
+    // An answer is an answer.
+    *desk.read.borrow_mut() = SelectionRead::Empty;
+    assert_eq!(desk.check(&target(native())), SelectionCheck::Different);
+    assert_eq!(desk.count("read patiently"), 0);
+}
+
+#[test]
+fn an_app_that_turns_out_to_be_a_terminal_gets_no_key() {
+    for recheck in [Recheck::Copy, native()] {
+        for (gestures, why) in [
+            (Gestures::Neither, NoWrite::Unsafe),
+            (Gestures::CopyOnly(NoWrite::Unsafe), NoWrite::Unsafe),
+            (
+                Gestures::CopyOnly(NoWrite::BuiltInTerminal),
+                NoWrite::BuiltInTerminal,
+            ),
+        ] {
+            let desk = desk();
+            desk.selects(live(SOURCE));
+            desk.gestures.set(gestures);
+            let answer = desk.check(&target(recheck.clone()));
+            assert_eq!(answer, SelectionCheck::No(why));
+            assert_eq!(desk.count("ctrl+c"), 0);
+        }
+    }
 }
 
 #[test]
@@ -995,8 +1052,19 @@ fn after_a_paste_the_os_says_whether_the_text_is_gone() {
         PasteDisposition::NotAccepted
     );
 
-    // The user has moved on: nothing can be said about this app.
+    // A slow app gets fewer looks, and what it said counts.
     let desk = desk();
+    desk.selects(live(SOURCE));
+    desk.read_takes.set(Duration::from_millis(200));
+    assert_eq!(desk.paste(&target), PasteDisposition::NotAccepted);
+    assert_eq!(desk.count("read"), 3);
+    // Its focus is unknown by the time this one answers.
+    desk.read_takes.set(Duration::from_millis(600));
+    assert_eq!(desk.paste(&target), PasteDisposition::Pasted);
+    assert_eq!(desk.count("read"), 1);
+
+    // The user has moved on: nothing can be said about this app.
+    let desk = self::desk();
     desk.selects(live(SOURCE));
     desk.focus_after_paste.set(Some(9));
     assert_eq!(desk.paste(&target), PasteDisposition::Pasted);
