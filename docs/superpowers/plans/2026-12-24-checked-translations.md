@@ -618,7 +618,8 @@ Rewrite of English text), on short text.
 
 **Known false alarms, accepted:** converted units and currencies (the number *is* different, and the user should look), a log line
 or citation deliberately left in the source language, a glossary term used in another sense ("in order to"), an address or `@name`
-that the model put right.
+that the model put right, a German genitive (`@anna's photos` ↔ `@annas Fotos`: `@annas` is another account), a word with an @ that is
+no account (`@lunch`), a time or date in words ("quarter to eight", "Christmas Eve"), and a sum of two numbers.
 
 ### 3.6 Orchestration (`translator.rs`, `translator/run.rs`, `translator/job.rs`)
 
@@ -892,9 +893,10 @@ A result without findings: no text in the window, notification or held list diff
    kittest, screenshots.
 9. **CLI** warning, smoke test. **Docs:** README, CHANGELOG, TESTING. README: long text; what is not compared for own templates
    and Custom; `timeout_seconds`; and in these words what the check can do: "Before clipt9n copies a result, it compares it with
-   your text. It notices most changed numbers, links, @names and placeholders, and most lost paragraphs (not in Rewrite, which may
-   join them); then it asks once more, and if that doesn't help, it warns you instead of copying. It doesn't notice a wrong word,
-   a changed name or a lost short sentence, so a text without a warning can still be wrong." The CHANGELOG calls it "a warning for
+   your text. It notices most changed numbers above 12, links, @names and placeholders, and most lost paragraphs (not in Rewrite,
+   which may join them); then it asks once more, and if that doesn't help, it warns you instead of copying. It doesn't notice a
+   wrong word, a changed name, a number up to 12, most changed times or a lost short sentence, so a text without a warning can
+   still be wrong." The CHANGELOG calls it "a warning for
    obvious damage", not "checked translations".
 
 3 and 4 need 2; 1 and 5 depend on nothing. If native-selection's markup step is already in, step 6 keeps its argument.

@@ -131,6 +131,8 @@ What the automated tests can't cover: real shortcuts, real keychains and screen 
 
 What the automated tests can't cover: real models and screen readers. Use a text of about 40,000 characters with numbers, links and several paragraphs, for example a long article.
 
+The warning never means that the rest is right: a wrong word, a changed name, a number up to 12, most changed times and a lost short sentence aren't noticed.
+
 | OS | Check | Expected | Result |
 |----|-------|----------|--------|
 | Any | Translate it with each provider you have a key for | Parts are counted up, the bar never goes back, all paragraphs are there and the wording is consistent across parts. Note false warnings | [ ] |

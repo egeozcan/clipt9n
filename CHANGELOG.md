@@ -7,11 +7,12 @@
   and the question before a large text how many requests it takes. If a part
   fails or you cancel, the finished parts are kept and Retry sends only the
   rest.
-- Before a result is copied, clipt9n compares it with your text. If a number, a
-  link, an @name, a placeholder or a paragraph seems to be missing or changed,
-  it asks the model once more. If that doesn't help, the result opens in Review
-  with a warning, or waits as held work, and never replaces a selection. A
-  wrong word or a changed name isn't noticed.
+- Before a result is copied, clipt9n compares it with your text. If a number
+  above 12, a link, an @name, a placeholder or a paragraph seems to be missing
+  or changed, it asks the model once more. If that doesn't help, the result
+  opens in Review with a warning, or waits as held work, and never replaces a
+  selection. A wrong word, a changed name, a number up to 12 and most changed
+  times aren't noticed.
 - `clipt9n` on the command line writes such a result and prints a warning to
   stderr.
 - With an edited prompt template and for your own instructions, texts are sent

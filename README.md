@@ -107,7 +107,7 @@ Saving in Settings rewrites the file. If that would drop comments, the old one i
 
 **Long texts**, from about 5,000 characters on (1,250 in Chinese, Japanese and Korean), go to the provider in parts, one after another. The progress window says which part is being worked on, and if clipt9n asks before it sends a large text, it says how many requests that takes. If a part fails or you cancel, the finished parts are kept as held work: **Retry** sends only the rest.
 
-**The check.** Before clipt9n copies a result, it compares it with your text. It notices most changed numbers, links, @names and placeholders, and most lost paragraphs (not in Rewrite, which may join them); then it asks once more, and if that doesn't help, it warns you instead of copying. It doesn't notice a wrong word, a changed name or a lost short sentence, so a text without a warning can still be wrong.
+**The check.** Before clipt9n copies a result, it compares it with your text. It notices most changed numbers above 12, links, @names and placeholders, and most lost paragraphs (not in Rewrite, which may join them); then it asks once more, and if that doesn't help, it warns you instead of copying. It doesn't notice a wrong word, a changed name, a number up to 12, most changed times or a lost short sentence, so a text without a warning can still be wrong.
 
 With a warning, the review window opens and lists what to look at. If you had switched to another app, the result waits as held work, and a notification tells you. Such a result never replaces a selection. If the only warning is about a glossary term and you copy the result anyway, clipt9n doesn't warn about that term again until the glossary changes or you quit.
 
