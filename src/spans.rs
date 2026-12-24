@@ -33,19 +33,18 @@ pub fn spans(text: &str) -> Vec<Span> {
     scan(text, fences.into_iter().map(|fence| fence.range))
 }
 
-/// The text with every span replaced by as many spaces as it has
-/// characters.
+/// The text with spaces instead of every span. Every byte keeps its place.
 pub fn mask(text: &str) -> String {
-    let text = unboxed(text);
-    let mut out = String::with_capacity(text.len());
-    let mut at = 0;
-    for span in spans(&text) {
-        out.push_str(&text[at..span.range.start]);
-        out.extend(text[span.range.clone()].chars().map(|_| ' '));
-        at = span.range.end;
+    let mut out = unboxed(text).into_owned();
+    for span in spans(&out) {
+        blank(&mut out, span.range);
     }
-    out.push_str(&text[at..]);
     out
+}
+
+fn blank(text: &mut String, range: Range<usize>) {
+    let spaces = " ".repeat(range.len());
+    text.replace_range(range, &spaces);
 }
 
 // ===================================================================
@@ -53,27 +52,45 @@ pub fn mask(text: &str) -> String {
 // ===================================================================
 
 /// Found spans, sorted and without overlap.
-struct Found(Vec<Span>);
+#[derive(Default)]
+struct Found {
+    spans: Vec<Span>,
+    /// Those of the kind being looked for, in the order of the text.
+    fresh: Vec<Span>,
+}
 
 impl Found {
     /// Take the range unless an earlier kind has a part of it.
     fn add(&mut self, range: Range<usize>, kind: SpanKind) {
-        let at = self.0.partition_point(|s| s.range.end <= range.start);
-        if self.0.get(at).is_none_or(|s| s.range.start >= range.end) {
-            self.0.insert(at, Span { range, kind });
+        let at = self.spans.partition_point(|s| s.range.end <= range.start);
+        if self
+            .spans
+            .get(at)
+            .is_none_or(|s| s.range.start >= range.end)
+        {
+            self.fresh.push(Span { range, kind });
+        }
+    }
+
+    /// The next kind begins.
+    fn settle(&mut self) {
+        if !self.fresh.is_empty() {
+            self.spans.append(&mut self.fresh);
+            self.spans.sort_by_key(|span| span.range.start);
         }
     }
 }
 
 fn scan(text: &str, fences: impl Iterator<Item = Range<usize>>) -> Vec<Span> {
-    let mut found = Found(Vec::new());
+    let mut found = Found::default();
     for range in fences {
         found.add(range, SpanKind::Fence);
     }
+    found.settle();
     if text.contains('`') {
         let mut from = 0;
         let mut gaps = Vec::new();
-        for fence in &found.0 {
+        for fence in &found.spans {
             gaps.push(from..fence.range.start);
             from = fence.range.end;
         }
@@ -81,12 +98,13 @@ fn scan(text: &str, fences: impl Iterator<Item = Range<usize>>) -> Vec<Span> {
         for gap in gaps {
             inline_code(text, gap, &mut found);
         }
+        found.settle();
     }
-    urls(text, &mut found);
-    emails(text, &mut found);
-    placeholders(text, &mut found);
-    tags(text, &mut found);
-    found.0
+    for find in [urls, emails, placeholders, tags] {
+        find(text, &mut found);
+        found.settle();
+    }
+    found.spans
 }
 
 /// A fenced code block.
@@ -129,13 +147,20 @@ fn fences(text: &str) -> Vec<Fence<'_>> {
         })
         .collect();
     let mut fences = Vec::new();
+    // From this many marks on, no closing line is left.
+    let mut unclosed = [usize::MAX; 2];
     let mut at = 0;
     while at < marks.len() {
         let (line, start, mark, count, info) = marks[at];
-        let closing = marks[at + 1..]
-            .iter()
-            .position(|(.., m, n, rest)| *m == mark && *n >= count && rest.trim().is_empty());
+        let unclosed = &mut unclosed[usize::from(mark == b'~')];
+        let mut rest = marks[at + 1..].iter();
+        let closing = if count < *unclosed {
+            rest.position(|(.., m, n, rest)| *m == mark && *n >= count && rest.trim().is_empty())
+        } else {
+            None
+        };
         let Some(closing) = closing.map(|i| at + 1 + i) else {
+            *unclosed = count.min(*unclosed);
             at += 1;
             continue;
         };
@@ -213,7 +238,7 @@ fn unboxed(text: &str) -> std::borrow::Cow<'_, str> {
     for fence in fences(text).iter().filter(|fence| !fence.holds_code()) {
         let out = out.get_or_insert_with(|| text.to_string());
         for mark in &fence.marks {
-            out.replace_range(mark.clone(), &" ".repeat(mark.len()));
+            blank(out, mark.clone());
         }
     }
     out.map_or(text.into(), Into::into)
@@ -315,9 +340,12 @@ fn url_length(text: &str) -> usize {
         })
         .unwrap_or(text.len());
     let mut url = &text[..end];
+    let count = |mark: char| url.matches(mark).count();
+    let mut unbalanced = count(')').saturating_sub(count('('));
     while let Some(last) = url.chars().next_back() {
-        let unbalanced = || last == ')' && url.matches('(').count() < url.matches(')').count();
-        if !(".,;:!?'\"*_".contains(last) || unbalanced()) {
+        if last == ')' && unbalanced > 0 {
+            unbalanced -= 1;
+        } else if !".,;:!?'\"*_".contains(last) {
             break;
         }
         url = &url[..url.len() - last.len_utf8()];
@@ -391,30 +419,43 @@ fn placeholders(text: &str, found: &mut Found) {
 }
 
 fn braces(rest: &str, before: Option<char>) -> Option<usize> {
-    let line = rest.find(['\r', '\n']).unwrap_or(rest.len());
-    let line = &rest[..line];
-    if let Some(end) = line.strip_prefix("{{").and_then(|rest| rest.find("}}")) {
+    let double = rest.strip_prefix("{{");
+    if let Some(end) = double.and_then(|rest| on_this_line(rest, "}}")) {
         return Some(2 + end + 2);
     }
     if before == Some('$') {
-        return line.find('}').map(|end| end + 1);
+        return on_this_line(rest, "}").map(|end| end + 1);
     }
     if before.is_some_and(|c| c.is_ascii_alphabetic()) {
         return None;
     }
-    let name = |c: char| c.is_ascii_alphanumeric() || c == '_';
-    let end = line[1..]
-        .find(|c: char| !(name(c) || matches!(c, '.' | ':' | '-')))
-        .map(|end| end + 1)?;
-    if line[end..].starts_with('}') && (2..=41).contains(&end) {
+    let name = |b: &u8| b.is_ascii_alphanumeric() || *b == b'_';
+    let length = |allowed: &dyn Fn(&u8) -> bool| {
+        let letters = rest.as_bytes()[1..].iter().take(41);
+        letters.take_while(|b| allowed(b)).count()
+    };
+    let end = 1 + length(&|b| name(b) || b".:-".contains(b));
+    if (2..=41).contains(&end) && rest[end..].starts_with('}') {
         return Some(end + 1);
     }
-    let word = 1 + line[1..].find(|c| !name(c))?;
+    let end = 1 + length(&name);
     [",plural,", ", plural,"]
         .iter()
-        .find(|rule| word > 1 && line[word..].starts_with(**rule))
-        .map(|rule| word + rule.len())
+        .find(|rule| end > 1 && rest[end..].starts_with(**rule))
+        .map(|rule| end + rule.len())
 }
+
+/// Where `end` begins. A placeholder is short and in one line.
+fn on_this_line(text: &str, end: &str) -> Option<usize> {
+    let line = text.bytes().take(MAX_PLACEHOLDER);
+    let line = line.take_while(|b| !matches!(b, b'\r' | b'\n')).count();
+    let bytes = &text.as_bytes()[..line];
+    bytes.windows(end.len()).position(|w| w == end.as_bytes())
+}
+
+/// In bytes. Without a limit, every open brace of a long line without
+/// closing ones would be followed to its end.
+const MAX_PLACEHOLDER: usize = 400;
 
 /// `%s %d %@ %1$s %.2f %(name)s`
 fn conversion(rest: &str) -> Option<usize> {
@@ -431,7 +472,7 @@ fn conversion(rest: &str) -> Option<usize> {
             (!word).then_some(2)
         }
         b'(' => {
-            let end = rest.find(')')?;
+            let end = on_this_line(rest, ")")?;
             let name = &rest[2..end];
             let named = name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
                 && name.chars().all(is_word);
@@ -479,7 +520,7 @@ fn tag_length(text: &str) -> Option<usize> {
     at += letters
         .take_while(|b| b.is_ascii_alphanumeric() || **b == b'-')
         .count();
-    loop {
+    for _ in 0..=MAX_ATTRIBUTES {
         let blank = blanks(at);
         let next = at + blank;
         match bytes.get(next)? {
@@ -501,7 +542,12 @@ fn tag_length(text: &str) -> Option<usize> {
         at += blanks(at);
         at += attribute_value(&text[at..])?;
     }
+    None
 }
+
+/// Without a limit, every `<` of a text with unbalanced quotes could be
+/// followed to its end.
+const MAX_ATTRIBUTES: usize = 40;
 
 fn attribute_value(text: &str) -> Option<usize> {
     let quote = text.chars().next()?;
@@ -1039,10 +1085,11 @@ mod tests {
     }
 
     #[test]
-    fn masking_keeps_every_character_in_its_place() {
-        let text = "Grüße 5 {name} `x_1` 7 – https://a.example/9 11";
+    fn masking_keeps_every_byte_in_its_place() {
+        let text = "Grüße 5 {name} `größe_1` 7 – https://a.example/9 11";
         let masked = mask(text);
-        assert_eq!(masked.chars().count(), text.chars().count());
+        assert_eq!(masked.len(), text.len());
+        assert_eq!(masked.find('–'), text.find('–'));
         assert_eq!(
             masked.split_whitespace().collect::<Vec<_>>(),
             ["Grüße", "5", "7", "–", "11"]
@@ -1189,5 +1236,24 @@ mod tests {
         ] {
             assert_eq!(repair(source, output), output, "{source}");
         }
+    }
+
+    /// Following every unclosed mark to the end of the text would take
+    /// minutes here.
+    #[test]
+    fn a_long_text_full_of_unclosed_marks_is_scanned_at_once() {
+        for piece in [
+            "{{aaa",
+            "%(aaaa ",
+            "<a b=\"x",
+            "```a\nb\n",
+            "~~~a\n",
+            "a ` ``",
+            "a@b",
+            "ab://",
+        ] {
+            spans(&piece.repeat(20_000));
+        }
+        spans(&format!("http://a.example/{}", ")".repeat(100_000)));
     }
 }
