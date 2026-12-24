@@ -33,6 +33,7 @@ enum DestinationIdentityInner {
     Test {
         process_id: i32,
         destination_id: u64,
+        exact: bool,
     },
 }
 
@@ -84,7 +85,33 @@ impl DestinationIdentity {
         Self(DestinationIdentityInner::Test {
             process_id,
             destination_id,
+            exact: true,
         })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn inexact_for_test(process_id: i32, destination_id: u64) -> Self {
+        Self(DestinationIdentityInner::Test {
+            process_id,
+            destination_id,
+            exact: false,
+        })
+    }
+
+    /// Whether it is as exact as this OS can be. Otherwise the app didn't
+    /// name its control: a copy may go there, but nothing may be written,
+    /// because another control of the same window would look the same.
+    pub fn is_exact(&self) -> bool {
+        match self.0 {
+            #[cfg(target_os = "macos")]
+            DestinationIdentityInner::MacOs(_) => true,
+            #[cfg(target_os = "linux")]
+            DestinationIdentityInner::X11(_) => true,
+            #[cfg(target_os = "windows")]
+            DestinationIdentityInner::Windows(ref destination) => destination.is_exact(),
+            #[cfg(test)]
+            DestinationIdentityInner::Test { exact, .. } => exact,
+        }
     }
 
     /// Names the app for the rest of this session, however many of its

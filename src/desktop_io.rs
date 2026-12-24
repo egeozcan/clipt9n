@@ -45,6 +45,13 @@ enum Recheck {
 }
 
 impl DesktopTarget {
+    /// Where something may be written, if that place can be found again.
+    fn exact_identity(&self) -> Option<&DestinationIdentity> {
+        self.identity
+            .as_ref()
+            .filter(|identity| identity.is_exact())
+    }
+
     /// The app this is in, for things to be said once per app.
     pub fn app_key(&self) -> Option<u64> {
         self.identity.as_ref().map(DestinationIdentity::app_key)
@@ -873,7 +880,7 @@ fn compare_selection<C: DesktopClipboard, P: Platform + ?Sized>(
     if let Recheck::Never(why) = target.recheck {
         return SelectionCheck::No(why);
     }
-    let Some(identity) = target.identity.as_ref() else {
+    let Some(identity) = target.exact_identity() else {
         return SelectionCheck::No(NoWrite::Unsafe);
     };
     let revision = platform.clipboard_revision();
@@ -882,6 +889,8 @@ fn compare_selection<C: DesktopClipboard, P: Platform + ?Sized>(
     }
     match platform.active_destination_identity() {
         None => return SelectionCheck::No(NoWrite::Unsafe),
+        // It did name its control at capture.
+        Some(current) if !current.is_exact() => return SelectionCheck::No(NoWrite::NoAnswer),
         Some(current) if current != *identity => return SelectionCheck::Different,
         Some(_) => {}
     }
@@ -953,7 +962,7 @@ pub(crate) fn write_selection_with<P: Platform + ?Sized>(
     source: &str,
     result: &str,
 ) -> NativeWrite {
-    let (Recheck::Native { range }, Some(identity)) = (&target.recheck, target.identity.as_ref())
+    let (Recheck::Native { range }, Some(identity)) = (&target.recheck, target.exact_identity())
     else {
         return NativeWrite::NotWritten;
     };
@@ -1385,7 +1394,7 @@ fn paste_if_target_current_with<P: Platform + ?Sized>(
     target: &DesktopTarget,
 ) -> Result<PasteDisposition, TranslateError> {
     let (Some(identity), Recheck::Native { .. } | Recheck::Copy) =
-        (target.identity.as_ref(), &target.recheck)
+        (target.exact_identity(), &target.recheck)
     else {
         return Ok(PasteDisposition::Unsupported);
     };

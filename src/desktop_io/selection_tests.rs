@@ -19,6 +19,8 @@ struct DeskState {
     log: RefCell<Vec<&'static str>>,
     /// Focused destination; `None`: the OS can't name it.
     focus: Cell<Option<u64>>,
+    /// The app names its control.
+    exact: Cell<bool>,
     /// `keys_released` says no this many times.
     keys_held_for: Cell<usize>,
     /// The focus moves here once the keys are up.
@@ -70,6 +72,7 @@ fn desk() -> Desk {
     Desk(Rc::new(DeskState {
         log: RefCell::default(),
         focus: Cell::new(Some(7)),
+        exact: Cell::new(true),
         keys_held_for: Cell::new(0),
         focus_after_keys: Cell::new(None),
         copied_before_release: RefCell::new(None),
@@ -313,9 +316,12 @@ impl Platform for Desk {
 
     fn active_destination_identity(&self) -> Option<DestinationIdentity> {
         self.note("identity");
-        self.focus
-            .get()
-            .map(|id| DestinationIdentity::for_test(41, id))
+        let name = if self.exact.get() {
+            DestinationIdentity::for_test
+        } else {
+            DestinationIdentity::inexact_for_test
+        };
+        self.focus.get().map(|id| name(41, id))
     }
 
     fn clipboard_revision(&self) -> Option<i64> {
@@ -1306,6 +1312,59 @@ fn no_key_goes_to_an_app_the_user_moved_to_or_that_has_no_name() {
         assert_eq!(desk.check(&nameless), SelectionCheck::No(NoWrite::Unsafe));
         assert_eq!(desk.count("ctrl+c"), 0);
         assert_eq!(desk.revision.get(), 1);
+    }
+}
+
+#[test]
+fn an_app_that_does_not_name_its_control_is_only_copied_from() {
+    for purpose in [CapturePurpose::Picker, CapturePurpose::Replace] {
+        let desk = desk();
+        desk.exact.set(false);
+        let snapshot = desk.capture(purpose).unwrap();
+        assert_eq!(snapshot.selected_text, SOURCE);
+
+        // The user has moved on to another app with a selection, while the
+        // slow one was asked.
+        desk.log.borrow_mut().clear();
+        desk.focus_after_read.set(Some(8));
+        assert!(matches!(
+            desk.capture(purpose),
+            Err(TranslateError::NoSelectedText)
+        ));
+        assert_eq!(desk.count("ctrl+c"), 0);
+    }
+    for recheck in [Recheck::Copy, native()] {
+        let desk = desk();
+        let unnamed = DesktopTarget {
+            identity: Some(DestinationIdentity::inexact_for_test(41, 7)),
+            recheck: recheck.clone(),
+        };
+        // Whether or not it says it now.
+        for exact in [false, true] {
+            desk.exact.set(exact);
+            desk.selects(NativeSelection {
+                writable: true,
+                ..live(SOURCE)
+            });
+            assert_eq!(desk.check(&unnamed), SelectionCheck::No(NoWrite::Unsafe));
+            assert_eq!(
+                write_selection_with(&desk, &unnamed, SOURCE, "Good morning"),
+                NativeWrite::NotWritten
+            );
+            assert_eq!(desk.paste(&unnamed), PasteDisposition::Unsupported);
+        }
+        // It did at capture, but not now.
+        desk.exact.set(false);
+        let named = target(recheck);
+        assert_eq!(desk.check(&named), SelectionCheck::No(NoWrite::NoAnswer));
+        assert_eq!(
+            write_selection_with(&desk, &named, SOURCE, "Good morning"),
+            NativeWrite::NotWritten
+        );
+        assert_eq!(desk.paste(&named), PasteDisposition::TargetChanged);
+        for key in ["ctrl+c", "ctrl+v", "write"] {
+            assert_eq!(desk.count(key), 0, "{key}");
+        }
     }
 }
 

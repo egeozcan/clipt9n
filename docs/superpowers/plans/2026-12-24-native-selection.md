@@ -486,8 +486,9 @@ check_selection
   main thread an STA, and UIA calls from a UI thread can deadlock. Only strings and the runtime id leave the
   thread, never COM pointers. One probe at a time (`AtomicBool`): a hung app costs one parked thread.
 - UIA read: `GetFocusedElement` → `CurrentIsPassword` → `Protected`; `TextPattern.GetSelection` with exactly one
-  range → `Text`, CR/CRLF normalised to LF. An empty selection is `Empty`, as on macOS. No runtime id → no identity →
-  no replacement.
+  range → `Text`, CR/CRLF normalised to LF. An empty selection is `Empty`, as on macOS. No runtime id, or a
+  focus that moved while it was asked for → an identity from the window handles alone (`is_exact()` is false). A copy goes there only
+  as long as these have the focus, so a switch to another app is noticed, and nothing is ever written there.
 - **Pictures in Windows apps.** A UIA range with embedded objects (`GetChildren`, or no answer to it) and a `RichEdit` selection
   with one (`EM_SELECTIONTYPE`) count as `web`: the copy has to tell, and without it nothing is replaced. A copy with RTF but
   without HTML is `Unreadable` if the RTF has `\pict`, `\object` or `\trowd`.
