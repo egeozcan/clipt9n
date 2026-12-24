@@ -79,12 +79,13 @@ pub enum Replacement {
     Unconfirmed {
         result_copied: bool,
     },
+    /// The old text was still selected a moment after the paste. The app
+    /// ignored it, or is slow.
+    NotAccepted,
     // For all others, the selection is untouched.
     /// Another window or selection, or a key is held.
     Changed,
     NotHere(NoWrite),
-    /// The app ignored the paste.
-    NotAccepted,
     NothingToChange {
         action: String,
     },
@@ -106,7 +107,7 @@ impl Replacement {
             Self::NotHere(NoWrite::BuiltInTerminal) => "copied: app with a built-in terminal",
             Self::NotHere(NoWrite::Objects) => "copied: selection holds more than text",
             Self::NotHere(NoWrite::NoAnswer) => "copied: app didn't answer",
-            Self::NotAccepted => "copied: app kept the old text",
+            Self::NotAccepted => "pasted, old text still selected",
             Self::NothingToChange { .. } => "result equals the source",
             Self::Held { .. } => "held",
         }
@@ -148,7 +149,11 @@ impl Replacement {
                 copied("The app didn't answer, so nothing was replaced.")
             }
             Self::NotHere(NoWrite::Unsafe) => copied("clipt9n can't safely replace text here."),
-            Self::NotAccepted => copied("The app kept the old text."),
+            Self::NotAccepted => Some((
+                "Check the replaced text",
+                "The app may not have accepted the paste. If the old text is still there, paste the result yourself."
+                    .into(),
+            )),
             Self::NothingToChange { action } => Some((
                 "Nothing to change",
                 format!("{action}: the text stays as it is."),
@@ -376,8 +381,8 @@ mod tests {
             (
                 Replacement::NotAccepted,
                 Some((
-                    "Result copied",
-                    "The app kept the old text. Paste the result where you need it.",
+                    "Check the replaced text",
+                    "The app may not have accepted the paste. If the old text is still there, paste the result yourself.",
                 )),
             ),
             (

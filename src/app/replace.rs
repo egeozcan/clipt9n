@@ -85,7 +85,11 @@ impl super::ClipApp {
                     .is_none_or(|app| self.paste_hinted.insert(app));
                 Replacement::Pasted { hint }
             }
-            Ok(PasteDisposition::NotAccepted) => Replacement::NotAccepted,
+            Ok(PasteDisposition::NotAccepted) => {
+                // It may still arrive.
+                self.last_replaced = Some(job.source_text);
+                Replacement::NotAccepted
+            }
             Ok(PasteDisposition::TargetChanged) => Replacement::Changed,
             Ok(PasteDisposition::Unsupported) => Replacement::NotHere(NoWrite::Unsafe),
             Err(error) => {

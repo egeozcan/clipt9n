@@ -104,7 +104,7 @@ or result text.
 | Editor with a built-in terminal (Windows, X11) | `Result copied` | `This app has a built-in terminal, so clipt9n doesn't paste here. Paste the result where you need it.` |
 | The app was asked twice what is selected and didn't answer | `Result copied` | `The app didn't answer, so nothing was replaced. Paste the result where you need it.` |
 | Terminal, or no check possible | `Result copied` | `clipt9n can't safely replace text here. Paste the result where you need it.` |
-| Pasted, but the old text is still selected | `Result copied` | `The app kept the old text. Paste the result where you need it.` |
+| Pasted, but the old text is still selected 0.3 s later (the app ignored it, or is slow) | `Check the replaced text` | `The app may not have accepted the paste. If the old text is still there, paste the result yourself.` |
 | Pasted, app can't confirm (browsers, X11). **Once per app and session** | `Result pasted` | `If the text did not change, paste it yourself. The result is on your clipboard.` |
 | Result equals the source | `Nothing to change` | `<action>: the text stays as it is.` |
 | Flagged by the checks | `Result not pasted` | as in checked translations; nothing is written |
@@ -358,7 +358,8 @@ check_selection
 ├─ ClipboardChanged               → hold
 ├─ any other                      → new clipboard mark if the check copied, write result (HTML + text if §6 produced it), history
 │    write failed / mark changed  → hold
-├─ Same                           → paste → Confirmed / Pasted / NotAccepted / TargetChanged; remember original if pasted
+├─ Same                           → paste → Confirmed / Pasted / NotAccepted / TargetChanged; remember original if the
+│                                    keystroke was sent (NotAccepted too: the paste may still arrive)
 ├─ Different                      → "The window or the selection changed…"
 └─ No(why)                        → "…pictures or tables…" / "…built-in terminal…" / "clipt9n can't safely replace…"
 ```

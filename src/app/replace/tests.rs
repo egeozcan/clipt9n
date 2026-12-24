@@ -299,7 +299,6 @@ fn a_paste_that_did_not_happen_is_no_replacement() {
             PasteDisposition::Unsupported,
             Replacement::NotHere(NoWrite::Unsafe),
         ),
-        (PasteDisposition::NotAccepted, Replacement::NotAccepted),
     ];
     for (disposition, expected) in rows {
         let mut f = fixture();
@@ -309,6 +308,17 @@ fn a_paste_that_did_not_happen_is_no_replacement() {
         assert_eq!(f.recorded(), ["Hello"]);
         assert!(!f.tray_offers_original());
     }
+}
+
+#[test]
+fn a_paste_that_may_still_arrive_keeps_the_original() {
+    let mut f = fixture();
+    f.set(|d| d.disposition = PasteDisposition::NotAccepted);
+    assert_eq!(f.deliver(), Replacement::NotAccepted);
+    assert_eq!(f.calls(), ["write", "check", "paste"], "pasted once");
+    assert_eq!(f.clipboard().as_deref(), Some("Hello"));
+    assert_eq!(f.recorded(), ["Hello"]);
+    assert!(f.tray_offers_original());
 }
 
 #[test]
