@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 use super::client::default_backoffs;
-use super::exchange::{exchange, Api, Call, Event, Patience};
-use super::{ChatRequest, Learned, LlmProvider, OnEvent};
+use super::exchange::{exchange, lenient, present, stop_event, Api, Call, Event, Patience};
+use super::{ChatReply, ChatRequest, Learned, LlmProvider, OnEvent};
 use crate::config::ProviderEndpoint;
 use crate::error::TranslateError;
 
@@ -91,35 +91,6 @@ struct AnthropicResponse {
     stop_reason: Option<String>,
 }
 
-impl AnthropicResponse {
-    /// The reply text, or why this response must not be used as a result.
-    /// `stop_reason` is checked before the content: at the output limit
-    /// the text is a well-formed *prefix* of the answer, which nothing
-    /// downstream could tell from a complete one.
-    fn into_text(self, status: u16) -> Result<String, TranslateError> {
-        check_stop_reason(self.stop_reason.as_deref())?;
-        let mut blocks = self.content.into_iter().filter(|c| c.kind == "text");
-        let Some(first) = blocks.next() else {
-            return Err(TranslateError::Provider {
-                status,
-                message: "no text content in response".into(),
-            });
-        };
-        Ok(blocks.fold(first.text, |text, block| text + &block.text))
-    }
-}
-
-fn check_stop_reason(reason: Option<&str>) -> Result<(), TranslateError> {
-    match reason {
-        Some("max_tokens" | "model_context_window_exceeded") => {
-            Err(TranslateError::IncompleteReply)
-        }
-        Some("refusal") => Err(TranslateError::Declined),
-        // `end_turn`, `stop_sequence`, absent, or a value added later.
-        _ => Ok(()),
-    }
-}
-
 #[derive(Deserialize)]
 struct AnthropicContent {
     #[serde(rename = "type")]
@@ -136,6 +107,7 @@ struct AnthropicContent {
 #[serde(tag = "type", rename_all = "snake_case")]
 enum AnthropicEvent {
     MessageStart {
+        #[serde(default, deserialize_with = "lenient")]
         message: AnthropicStart,
     },
     ContentBlockStart {
@@ -146,7 +118,7 @@ enum AnthropicEvent {
     },
     MessageDelta {
         delta: AnthropicStop,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "lenient")]
         usage: AnthropicUsage,
     },
     MessageStop,
@@ -157,17 +129,19 @@ enum AnthropicEvent {
     Other,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 struct AnthropicStart {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "present")]
+    stop_reason: Option<Option<String>>,
+    #[serde(default, deserialize_with = "lenient")]
     usage: AnthropicUsage,
 }
 
 #[derive(Deserialize, Default)]
 struct AnthropicUsage {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient")]
     input_tokens: u64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient")]
     output_tokens: u64,
 }
 
@@ -178,6 +152,7 @@ enum AnthropicDelta {
         text: String,
     },
     ThinkingDelta {
+        #[serde(default, deserialize_with = "lenient")]
         thinking: String,
     },
     #[serde(other)]
@@ -186,8 +161,8 @@ enum AnthropicDelta {
 
 #[derive(Deserialize)]
 struct AnthropicStop {
-    #[serde(default)]
-    stop_reason: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    stop_reason: Option<Option<String>>,
 }
 
 #[derive(Deserialize)]
@@ -208,8 +183,12 @@ impl Api for AnthropicProvider {
             .body(body)
     }
 
-    fn document(body: &[u8], status: u16) -> Result<String, TranslateError> {
-        super::exchange::parse::<AnthropicResponse>(body, status)?.into_text(status)
+    fn document(body: &[u8], status: u16) -> Result<Vec<Event>, TranslateError> {
+        let reply: AnthropicResponse = super::exchange::parse(body, status)?;
+        let blocks = reply.content.into_iter().filter(|c| c.kind == "text");
+        let mut events: Vec<Event> = blocks.map(|block| Event::Text(block.text)).collect();
+        events.push(stop_event(reply.stop_reason.as_deref()));
+        Ok(events)
     }
 
     fn events(data: &str) -> Result<Vec<Event>, serde_json::Error> {
@@ -217,8 +196,15 @@ impl Api for AnthropicProvider {
             input: usage.input_tokens,
             output: usage.output_tokens,
         };
+        let stop = |reason: Option<Option<String>>| {
+            reason.map(|reason: Option<String>| stop_event(reason.as_deref()))
+        };
         Ok(match serde_json::from_str(data)? {
-            AnthropicEvent::MessageStart { message } => vec![usage(message.usage)],
+            AnthropicEvent::MessageStart { message } => {
+                let mut events = vec![usage(message.usage)];
+                events.extend(stop(message.stop_reason));
+                events
+            }
             AnthropicEvent::ContentBlockStart { content_block } => {
                 let is_text = content_block.kind == "text";
                 let text = is_text.then_some(Event::Text(content_block.text));
@@ -233,10 +219,7 @@ impl Api for AnthropicProvider {
             },
             AnthropicEvent::MessageDelta { delta, usage: used } => {
                 let mut events = vec![usage(used)];
-                if delta.stop_reason.is_some() {
-                    let stop = check_stop_reason(delta.stop_reason.as_deref());
-                    events.push(Event::Stop(stop));
-                }
+                events.extend(stop(delta.stop_reason));
                 events
             }
             AnthropicEvent::MessageStop => vec![Event::End],
@@ -253,14 +236,15 @@ impl Api for AnthropicProvider {
 #[async_trait]
 impl LlmProvider for AnthropicProvider {
     async fn complete(&self, system: &str, user: &str) -> Result<String, TranslateError> {
-        self.stream(&ChatRequest::new(system, user), &|_| {}).await
+        let request = ChatRequest::new(system, user);
+        Ok(self.stream(&request, &|_| {}).await?.text)
     }
 
     async fn stream(
         &self,
         request: &ChatRequest<'_>,
         on: OnEvent<'_>,
-    ) -> Result<String, TranslateError> {
+    ) -> Result<ChatReply, TranslateError> {
         self.send(request, MAX_OUTPUT_TOKENS, &self.backoffs, true, on)
             .await
     }
@@ -272,10 +256,9 @@ impl LlmProvider for AnthropicProvider {
     /// One attempt with a small cap (required by the Messages API).
     async fn verify_sample(&self) -> Result<String, TranslateError> {
         let request = ChatRequest::new(super::VERIFY_SYSTEM, super::VERIFY_PROMPT);
-        let reply = self
-            .send(&request, VERIFY_MAX_OUTPUT_TOKENS, &[], false, &|_| {})
-            .await?;
-        super::non_empty_reply(reply, 200)
+        let max_tokens = VERIFY_MAX_OUTPUT_TOKENS;
+        let reply = self.send(&request, max_tokens, &[], false, &|_| {});
+        super::verified(reply.await)
     }
 }
 
@@ -287,7 +270,7 @@ impl AnthropicProvider {
         backoffs: &[Duration],
         stream: bool,
         on: OnEvent<'_>,
-    ) -> Result<String, TranslateError> {
+    ) -> Result<ChatReply, TranslateError> {
         let message = |role, content| AnthropicMessage { role, content };
         let body = |stream| {
             let mut messages = Vec::new();

@@ -4,6 +4,7 @@
 
 use std::cmp::Reverse;
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -12,7 +13,7 @@ use super::{post_process, Action, Translator};
 use crate::checks::{self, check, Checked, Finding, Issue, Level, Scope};
 use crate::error::TranslateError;
 use crate::llm::templates::render;
-use crate::llm::{ChatRequest, MaxWait, StreamEvent, MAX_REPLY_CHARS};
+use crate::llm::{ChatReply, ChatRequest, MaxWait, StreamEvent, MAX_REPLY_CHARS};
 use crate::scan::{is_cjk, is_unspaced};
 use crate::spans;
 use crate::split::{last_sentence, split, weight};
@@ -136,6 +137,7 @@ impl Translator<'_> {
                 start: before / all,
                 share: chars(&pieces[i..=i]) as f32 / all,
                 expected: chars(&pieces[i..=i]) as f32 * memory.ratio(piece),
+                second: AtomicBool::new(false),
             };
             shown.begin(i + 1);
             let context = i.checked_sub(1).and_then(|last| {
@@ -306,7 +308,7 @@ impl Asker<'_> {
             let reply = self.send(system, memory.works, &waiting).await;
             let waiting: Option<Instant> = waiting.into_inner().unwrap_or(None);
             let pause = match reply {
-                Ok(reply) => return self.read(&reply),
+                Ok(reply) => return self.read(reply),
                 // Before a part is done it can also mean that there is no
                 // credit, and waiting would only hide that.
                 Err(TranslateError::RateLimited)
@@ -328,6 +330,7 @@ impl Asker<'_> {
                 Err(error) => return Err(error),
             };
             tokio::time::sleep(pause).await;
+            self.shown.resume();
         }
     }
 
@@ -336,9 +339,10 @@ impl Asker<'_> {
         system: &str,
         works: bool,
         waiting: &Mutex<Option<Instant>>,
-    ) -> Result<String, TranslateError> {
+    ) -> Result<ChatReply, TranslateError> {
         let on = |event| match event {
             StreamEvent::Text(chars) => self.shown.text(chars),
+            StreamEvent::Resumed => self.shown.resume(),
             StreamEvent::Waiting { until } => {
                 if let Ok(mut waiting) = waiting.lock() {
                     *waiting = Some(until);
@@ -358,11 +362,11 @@ impl Asker<'_> {
         self.translator.provider.stream(&request, &on).await
     }
 
-    fn read(&self, reply: &str) -> Result<Attempt, TranslateError> {
+    fn read(&self, reply: ChatReply) -> Result<Attempt, TranslateError> {
         let Piece { source, scope, .. } = self.piece;
         // An own instruction may ask for a code block.
         let built_in = !matches!(scope.level, Level::OwnTemplate | Level::Custom);
-        let mut text = post_process(reply, source);
+        let mut text = post_process(&reply.text, source);
         if built_in {
             text = spans::without_fence(&text, source).trim().to_string();
         }
@@ -372,7 +376,13 @@ impl Asker<'_> {
         if built_in {
             text = spans::repair(source, &text);
         }
-        let checked = check(source, &text, scope);
+        let mut checked = check(source, &text, scope);
+        if !reply.sure {
+            checked.findings.push(Finding {
+                issue: Issue::UnknownEnd,
+                near: None,
+            });
+        }
         Ok(Attempt { text, checked })
     }
 }
@@ -401,6 +411,10 @@ impl Memory {
         let mut lines: Vec<String> = Vec::new();
         lines.extend(checked.again.map(|again| again.correction()));
         for finding in &checked.findings {
+            // The model can't do anything about it.
+            if finding.issue == Issue::UnknownEnd {
+                continue;
+            }
             let line = finding.issue.correction();
             if lines.len() == MOST || lines.contains(&line) {
                 continue;
@@ -445,6 +459,8 @@ struct Shown<'a> {
     share: f32,
     /// Letters its reply will have.
     expected: f32,
+    /// It is asked for a second time.
+    second: AtomicBool,
 }
 
 impl Shown<'_> {
@@ -457,7 +473,18 @@ impl Shown<'_> {
     }
 
     fn again(&self) {
-        self.parts.update(|progress| progress.phase = Phase::Again);
+        self.second.store(true, Ordering::Relaxed);
+        self.resume();
+    }
+
+    /// The request goes out, or a wait is over.
+    fn resume(&self) {
+        let phase = if self.second.load(Ordering::Relaxed) {
+            Phase::Again
+        } else {
+            Phase::Working
+        };
+        self.parts.update(|progress| progress.phase = phase);
     }
 
     fn waiting(&self, until: Instant) {
@@ -468,12 +495,8 @@ impl Shown<'_> {
     fn text(&self, chars: usize) {
         let received = (chars as f32 / self.expected.max(1.0)).min(0.95);
         let fraction = self.start + self.share * received;
-        self.parts.update(|progress| {
-            progress.fraction = progress.fraction.max(fraction);
-            if let Phase::Waiting { .. } = progress.phase {
-                progress.phase = Phase::Working;
-            }
-        });
+        self.parts
+            .update(|progress| progress.fraction = progress.fraction.max(fraction));
     }
 }
 

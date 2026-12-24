@@ -31,6 +31,8 @@ pub fn provider_http_client(timeout: Duration) -> Result<reqwest::Client, Transl
 }
 
 const PROVIDER_ERROR_BODY_BUDGET_BYTES: usize = 8 * 1024;
+/// The request has failed already; the rest only explains why.
+const PROVIDER_ERROR_BODY_TIME: Duration = Duration::from_secs(10);
 const PROVIDER_ERROR_MESSAGE_MAX_CHARS: usize = 2_000;
 
 /// Read a bounded portion of a provider error response and sanitize it before
@@ -38,8 +40,12 @@ const PROVIDER_ERROR_MESSAGE_MAX_CHARS: usize = 2_000;
 /// readable provider diagnostics; all other control characters are stripped.
 pub async fn bounded_provider_error(mut response: reqwest::Response) -> String {
     let mut body = Vec::with_capacity(PROVIDER_ERROR_BODY_BUDGET_BYTES);
+    let deadline = tokio::time::Instant::now() + PROVIDER_ERROR_BODY_TIME;
     while body.len() < PROVIDER_ERROR_BODY_BUDGET_BYTES {
-        match response.chunk().await {
+        let Ok(chunk) = tokio::time::timeout_at(deadline, response.chunk()).await else {
+            break;
+        };
+        match chunk {
             Ok(Some(chunk)) => {
                 let remaining = PROVIDER_ERROR_BODY_BUDGET_BYTES - body.len();
                 let retained = remaining.min(chunk.len());

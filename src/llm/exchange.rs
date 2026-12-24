@@ -4,18 +4,19 @@
 //! server that ignores `stream` and answers with one JSON document, or
 //! refuses it, works as well.
 
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use reqwest::{RequestBuilder, Response, StatusCode};
 use serde::de::DeserializeOwned;
+use serde::Deserialize;
 use tokio::time::Instant;
 
 use super::client::{
     bounded_provider_error, retry_after, sanitize_provider_error, with_retry_notify, AttemptOutcome,
 };
 use super::sse::SseDecoder;
-use super::{Learned, MaxWait, OnEvent, StreamEvent};
+use super::{ChatReply, Learned, MaxWait, OnEvent, StreamEvent};
 use crate::error::TranslateError;
 
 /// More reasoning than any model needs, in characters.
@@ -27,14 +28,14 @@ const MAX_DOCUMENT: usize = 32 * 1024 * 1024;
 pub(super) trait Api: Sync {
     fn post(&self, body: Vec<u8>) -> RequestBuilder;
 
-    /// The text of a reply that is one JSON document.
-    fn document(body: &[u8], status: u16) -> Result<String, TranslateError>;
+    /// What a reply that is one JSON document says.
+    fn document(body: &[u8], status: u16) -> Result<Vec<Event>, TranslateError>;
 
     /// What one event of a streamed reply says.
     fn events(data: &str) -> Result<Vec<Event>, serde_json::Error>;
 }
 
-/// A piece of a streamed reply.
+/// A piece of a reply.
 #[derive(Debug)]
 pub(super) enum Event {
     Text(String),
@@ -42,8 +43,10 @@ pub(super) enum Event {
     Thoughts(usize),
     /// The model says why it won't answer.
     Refusal,
-    /// The model has finished, or an error if its text must not be used.
-    Stop(Result<(), TranslateError>),
+    /// The server says when a reply is finished, and it isn't yet.
+    NotYet,
+    /// The reply is finished, for this reason.
+    Stop(String),
     /// Nothing follows.
     End,
     Usage {
@@ -66,7 +69,7 @@ pub(super) struct Patience {
     pub(super) silence: Duration,
     /// For text or reasoning, while only keep-alives arrive.
     pub(super) idle: Duration,
-    /// For the end of the stream once the reply is complete.
+    /// For the end of the stream after a reason that came without text.
     pub(super) after_stop: Duration,
 }
 
@@ -97,7 +100,7 @@ pub(super) async fn exchange<A: Api>(
     api: &A,
     call: &Call<'_>,
     body: impl Fn(bool) -> serde_json::Result<Vec<u8>>,
-) -> Result<String, TranslateError> {
+) -> Result<ChatReply, TranslateError> {
     let serialized = |stream| {
         body(stream).map_err(|e| TranslateError::Provider {
             status: 0,
@@ -105,11 +108,21 @@ pub(super) async fn exchange<A: Api>(
         })
     };
     let bodies = [serialized(false)?, serialized(true)?];
-    let on_wait = |until| (call.on)(StreamEvent::Waiting { until });
-    with_retry_notify(call.backoffs, &on_wait, || attempt(api, call, &bodies)).await
+    let waited = AtomicBool::new(false);
+    let on_wait = |until| {
+        waited.store(true, Ordering::Relaxed);
+        (call.on)(StreamEvent::Waiting { until });
+    };
+    let again = || {
+        if waited.swap(false, Ordering::Relaxed) {
+            (call.on)(StreamEvent::Resumed);
+        }
+        attempt(api, call, &bodies)
+    };
+    with_retry_notify(call.backoffs, &on_wait, again).await
 }
 
-type Outcome = AttemptOutcome<String, TranslateError>;
+type Outcome = AttemptOutcome<ChatReply, TranslateError>;
 
 async fn attempt<A: Api>(api: &A, call: &Call<'_>, bodies: &[Vec<u8>; 2]) -> Outcome {
     let no_stream = &call.learned.no_stream;
@@ -131,13 +144,18 @@ async fn attempt<A: Api>(api: &A, call: &Call<'_>, bodies: &[Vec<u8>; 2]) -> Out
             return rate_limited(call, retry_after(response.headers().get("Retry-After")));
         }
         let message = bounded_provider_error(response).await;
-        let refused = matches!(status.as_u16(), 400 | 422);
-        if stream && refused && message.to_ascii_lowercase().contains("stream") {
+        if stream && refuses_stream(status.as_u16(), &message) {
             stream = false;
             continue;
         }
         return provider_error(status.as_u16(), message);
     }
+}
+
+/// Whether the server can't send a reply in pieces. Asking once more is
+/// cheap, so a hint is enough.
+fn refuses_stream(status: u16, message: &str) -> bool {
+    matches!(status, 400 | 404 | 415 | 422 | 501) && message.to_ascii_lowercase().contains("stream")
 }
 
 fn provider_error(status: u16, message: String) -> Outcome {
@@ -235,7 +253,7 @@ async fn read<A: Api>(call: &Call<'_>, mut response: Response) -> Outcome {
             Ok(Ok(None)) => {
                 return at_end::<A>(call, reply, body);
             }
-            Ok(Err(_)) if reply.stopped => break,
+            Ok(Err(_)) if reply.finished() => break,
             Ok(Err(error)) if error.is_timeout() => {
                 return Outcome::Fatal(no_reply(call.patience.silence));
             }
@@ -268,16 +286,25 @@ async fn read<A: Api>(call: &Call<'_>, mut response: Response) -> Outcome {
                 }
             }
         };
-        if reply.stopped {
+        if reply.is_settled() {
             deadline = *reply
                 .leave_at
                 .get_or_insert_with(|| Instant::now() + call.patience.after_stop);
         } else if news {
-            deadline = Instant::now() + call.patience.idle;
+            reply.leave_at = None;
+            let wait = if reply.finished() {
+                call.patience.silence
+            } else {
+                call.patience.idle
+            };
+            deadline = Instant::now() + wait;
         }
     }
-    if reply.stopped || reply.ended {
-        reply.finish()
+    if reply.may_end() {
+        let broke_off = !reply.ended;
+        reply.finish(broke_off)
+    } else if reply.ended {
+        Outcome::Fatal(cut_off())
     } else {
         Outcome::Fatal(no_reply(call.patience.idle))
     }
@@ -288,18 +315,22 @@ fn at_end<A: Api>(call: &Call<'_>, mut reply: Reply, body: Body) -> Outcome {
     let mut decoder = match body {
         Body::Unknown => return Outcome::Fatal(unreadable(reply.status)),
         Body::Document(document) => {
-            return match A::document(&document, reply.status) {
-                Ok(text) => Outcome::Done(text),
-                Err(error) => Outcome::Fatal(error),
-            }
+            let taken = A::document(&document, reply.status)
+                .map_err(Outcome::Fatal)
+                .and_then(|events| reply.take_all(events))
+                .and_then(|()| reply.within_limits(call));
+            return match taken {
+                Ok(()) => reply.finish(false),
+                Err(outcome) => outcome,
+            };
         }
         Body::Events(decoder) => decoder,
     };
     if let Err(outcome) = reply.take::<A>(decoder.finish().into_iter().collect(), call) {
         return outcome;
     }
-    if reply.stopped || reply.ended {
-        reply.finish()
+    if reply.may_end() {
+        reply.finish(false)
     } else if reply.any {
         Outcome::Fatal(cut_off())
     } else {
@@ -314,21 +345,48 @@ fn without_blanks(bytes: &[u8]) -> &[u8] {
     &bytes[blanks..]
 }
 
-/// What a streamed reply has brought so far.
+/// What the server has said about the end of the reply.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Said {
+    /// Nothing. Some servers never give a reason.
+    Nothing,
+    NotYet,
+    /// It is finished.
+    Finished {
+        /// For a reason that means a complete reply.
+        known: bool,
+        /// No text came with the reason or after it. Otherwise the server
+        /// may give one with every piece, and more can follow.
+        last: bool,
+    },
+}
+
+/// What a reply has brought so far.
 struct Reply {
     status: u16,
     text: Option<String>,
     chars: usize,
     thoughts: usize,
+    /// Whether the text begins with thoughts.
+    think: Think,
     refused: bool,
     /// There was an event.
     any: bool,
-    /// The model has finished.
-    stopped: bool,
-    /// The stream has, too.
+    said: Said,
+    /// Nothing follows.
     ended: bool,
-    /// Don't wait for its end any longer than this.
+    /// Don't wait for the end any longer than this.
     leave_at: Option<Instant>,
+}
+
+/// Local servers without a parser for it send `<think>…</think>` as text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Think {
+    /// Too short to tell.
+    Unknown,
+    Open,
+    /// Over, or there was none.
+    Done,
 }
 
 impl Reply {
@@ -338,37 +396,66 @@ impl Reply {
             text: None,
             chars: 0,
             thoughts: 0,
+            think: Think::Unknown,
             refused: false,
             any: false,
-            stopped: false,
+            said: Said::Nothing,
             ended: false,
             leave_at: None,
         }
     }
 
-    /// Whether the events brought text or reasoning, or how the attempt
-    /// ends.
+    fn finished(&self) -> bool {
+        matches!(self.said, Said::Finished { .. })
+    }
+
+    /// Nothing that comes now can change the reply.
+    fn is_settled(&self) -> bool {
+        matches!(self.said, Said::Finished { last: true, .. })
+    }
+
+    /// Whether the stream may be over: `[DONE]` alone is enough only from
+    /// a server that never gives a reason. From any other it means that
+    /// the reply broke off.
+    fn may_end(&self) -> bool {
+        self.finished() || (self.ended && self.said == Said::Nothing)
+    }
+
+    fn length(&self) -> usize {
+        self.text.as_ref().map_or(0, String::len)
+    }
+
+    /// Whether the events brought text, reasoning or the end, or how the
+    /// attempt ends.
     fn take<A: Api>(&mut self, events: Vec<String>, call: &Call<'_>) -> Result<bool, Outcome> {
-        let before = (self.chars, self.thoughts);
+        let before = (self.chars, self.thoughts, self.said);
         for data in events {
             self.any = true;
-            let events = match A::events(&data) {
-                Ok(events) => events,
-                // Nothing after the stop can change the reply.
-                Err(_) if self.stopped => continue,
+            match A::events(&data) {
+                Ok(events) => self.take_all(events)?,
+                Err(_) if self.is_settled() => {}
                 Err(_) => return Err(Outcome::Fatal(unreadable(self.status))),
-            };
-            for event in events {
-                self.take_one(event)?;
             }
         }
-        if self.chars > call.max_reply_chars || self.thoughts > MAX_THOUGHTS {
-            return Err(Outcome::Fatal(TranslateError::IncompleteReply));
-        }
+        self.within_limits(call)?;
         if self.chars > before.0 {
             (call.on)(StreamEvent::Text(self.chars));
         }
-        Ok((self.chars, self.thoughts) != before)
+        Ok((self.chars, self.thoughts, self.said) != before)
+    }
+
+    /// Everything that came at once.
+    fn take_all(&mut self, events: Vec<Event>) -> Result<(), Outcome> {
+        let before = self.length();
+        for event in events {
+            self.take_one(event)?;
+        }
+        if let Said::Finished { last, .. } = &mut self.said {
+            if self.text.as_ref().map_or(0, String::len) > before {
+                *last = false;
+            }
+        }
+        Ok(())
     }
 
     fn take_one(&mut self, event: Event) -> Result<(), Outcome> {
@@ -377,15 +464,31 @@ impl Reply {
                 tracing::debug!(input, output, "tokens used");
             }
             Event::End => self.ended = true,
-            _ if self.stopped => {}
-            Event::Text(text) => {
-                self.chars += text.chars().count();
-                self.text.get_or_insert_default().push_str(&text);
-            }
+            Event::Text(text) => self.add(&text),
             Event::Thoughts(length) => self.thoughts += length,
             Event::Refusal => self.refused = true,
-            Event::Stop(Ok(())) => self.stopped = true,
-            Event::Stop(Err(error)) => return Err(Outcome::Fatal(error)),
+            Event::NotYet => {
+                if self.said == Said::Nothing {
+                    self.said = Said::NotYet;
+                }
+            }
+            Event::Stop(reason) => {
+                let known = match Stop::of(&reason) {
+                    Stop::Complete => true,
+                    Stop::Unknown => {
+                        warn_unknown(&reason);
+                        false
+                    }
+                    Stop::CutOff => return Err(Outcome::Fatal(TranslateError::IncompleteReply)),
+                    Stop::Declined => return Err(Outcome::Fatal(TranslateError::Declined)),
+                    Stop::Failed => {
+                        let message = "the provider stopped in the middle of the reply";
+                        return Err(provider_error(503, message.into()));
+                    }
+                };
+                self.said = Said::Finished { known, last: known };
+            }
+            Event::Error { .. } if self.is_settled() => {}
             Event::Error {
                 kind,
                 code,
@@ -395,16 +498,150 @@ impl Reply {
         Ok(())
     }
 
-    fn finish(self) -> Outcome {
-        match self.text {
-            Some(text) if !text.is_empty() || !self.refused => Outcome::Done(text),
-            _ if self.refused => Outcome::Fatal(TranslateError::Declined),
-            _ => Outcome::Fatal(TranslateError::Provider {
-                status: self.status,
-                message: "no text content in response".into(),
-            }),
+    /// Add to the text. Thoughts in it have their own, higher limit.
+    fn add(&mut self, piece: &str) {
+        const OPEN: &str = "<think>";
+        const CLOSE: &str = "</think>";
+        let text = self.text.get_or_insert_default();
+        // The mark can have begun in the piece before.
+        let mut from = text.len().saturating_sub(CLOSE.len() - 1);
+        while !text.is_char_boundary(from) {
+            from -= 1;
+        }
+        text.push_str(piece);
+        self.chars += piece.chars().count();
+        if self.think == Think::Unknown {
+            let start = text.trim_start();
+            if start.starts_with(OPEN) {
+                self.think = Think::Open;
+                from = 0;
+            } else if !OPEN.starts_with(start) {
+                self.think = Think::Done;
+            }
+        }
+        if self.think == Think::Open {
+            let close = text[from..].find(CLOSE);
+            let answer = close.map(|at| text[from + at + CLOSE.len()..].chars().count());
+            if answer.is_some() {
+                self.think = Think::Done;
+            }
+            let answer = answer.unwrap_or(0);
+            self.thoughts += self.chars - answer;
+            self.chars = answer;
         }
     }
+
+    fn within_limits(&self, call: &Call<'_>) -> Result<(), Outcome> {
+        if self.chars > call.max_reply_chars || self.thoughts > MAX_THOUGHTS {
+            return Err(Outcome::Fatal(TranslateError::IncompleteReply));
+        }
+        Ok(())
+    }
+
+    /// `broke_off`: nobody said that nothing follows.
+    fn finish(self, broke_off: bool) -> Outcome {
+        let sure = match self.said {
+            Said::Finished { known, last } => known && (last || !broke_off),
+            Said::Nothing | Said::NotYet => true,
+        };
+        Outcome::Fatal(match self.text {
+            Some(text) if !text.is_empty() => return Outcome::Done(ChatReply { text, sure }),
+            _ if self.refused => TranslateError::Declined,
+            None if !self.finished() => TranslateError::Provider {
+                status: self.status,
+                message: "no text content in response".into(),
+            },
+            _ => TranslateError::EmptyReply,
+        })
+    }
+}
+
+/// What the reason for the end of a reply means.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Stop {
+    Complete,
+    /// The text is only the start of the answer.
+    CutOff,
+    Declined,
+    /// The server gave up. It may work the next time.
+    Failed,
+    Unknown,
+}
+
+impl Stop {
+    /// One list for all servers, since gateways pass on the words of
+    /// others, in any spelling: `MAX_TOKENS`, `content_filter: SAFETY`.
+    fn of(reason: &str) -> Self {
+        const DECLINED: [&str; 11] = [
+            "contentfilter",
+            "refusal",
+            "safety",
+            "sensitive",
+            "recitation",
+            "prohibitedcontent",
+            "blocklist",
+            "spii",
+            "toxic",
+            "guardrail",
+            "moderation",
+        ];
+        let letters = reason.chars().filter(|c| c.is_alphanumeric());
+        let word: String = letters.flat_map(char::to_lowercase).collect();
+        match word.as_str() {
+            "stop" | "endturn" | "stopsequence" | "eos" | "eostoken" | "complete" => Self::Complete,
+            // The last one stands for a model that repeats itself.
+            "length"
+            | "maxtokens"
+            | "modellength"
+            | "modelcontextwindowexceeded"
+            | "continuation"
+            | "repetition" => Self::CutOff,
+            "error"
+            | "networkerror"
+            | "insufficientsystemresource"
+            | "abort"
+            | "serverinterrupted" => Self::Failed,
+            word if DECLINED.iter().any(|part| word.contains(part)) => Self::Declined,
+            _ => Self::Unknown,
+        }
+    }
+}
+
+/// The reason helps to complete the list above. It is logged only if it
+/// looks like one.
+fn warn_unknown(reason: &str) {
+    let is_name = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let name = reason.len() <= 40 && reason.chars().all(is_name);
+    let reason = if name { reason } else { "" };
+    tracing::warn!(reason, "the provider ended a reply for an unknown reason");
+}
+
+/// What the field for the reason says. Some servers fill it in only at the
+/// end, others write an empty or a `"null"` one until then.
+pub(super) fn stop_event(reason: Option<&str>) -> Event {
+    match reason {
+        None | Some("" | "null") => Event::NotYet,
+        Some(reason) => Event::Stop(reason.into()),
+    }
+}
+
+/// For fields that only feed the log: anything unexpected in one must not
+/// cost the reply.
+pub(super) fn lenient<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: DeserializeOwned + Default,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value(value).unwrap_or_default())
+}
+
+/// Tells a field that is `null` from one that isn't there.
+pub(super) fn present<'de, D>(deserializer: D) -> Result<Option<Option<String>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Option::deserialize(deserializer).map(Some)
 }
 
 /// An error after the status 200, treated like the status it would have

@@ -50,6 +50,9 @@ pub enum Issue {
     Marker(String),
     /// A part that couldn't be processed is still the original text.
     LeftInSource,
+    /// The provider's reason for ending the reply isn't known, so it can
+    /// be incomplete.
+    UnknownEnd,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1035,6 +1038,7 @@ impl Issue {
             Self::LeftInSource => {
                 "a part could not be processed and is still the original text".into()
             }
+            Self::UnknownEnd => "the provider ended the reply for an unknown reason".into(),
         }
     }
 
@@ -1050,7 +1054,11 @@ impl Issue {
             Self::Term { source, target } => {
                 format!("Use \"{}\" for \"{}\".", quoted(target), quoted(source))
             }
-            Self::Long | Self::Refusal | Self::Marker(_) | Self::LeftInSource => {
+            Self::Long
+            | Self::Refusal
+            | Self::Marker(_)
+            | Self::LeftInSource
+            | Self::UnknownEnd => {
                 "Return only the finished text. Don't answer it or comment on it.".into()
             }
         }

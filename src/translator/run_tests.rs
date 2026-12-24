@@ -8,7 +8,7 @@ use super::*;
 use crate::checks::{Finding, Issue};
 use crate::glossary::GlossaryEntry;
 use crate::llm::templates::render;
-use crate::llm::{ChatRequest, Learned, MaxWait, OnEvent, StreamEvent};
+use crate::llm::{ChatReply, ChatRequest, Learned, MaxWait, OnEvent, StreamEvent};
 
 /// What was sent.
 #[derive(Debug, Clone, PartialEq)]
@@ -76,7 +76,7 @@ impl LlmProvider for Scripted {
         &self,
         request: &ChatRequest<'_>,
         on: OnEvent<'_>,
-    ) -> Result<String, TranslateError> {
+    ) -> Result<ChatReply, TranslateError> {
         let earlier = request.earlier.iter();
         self.sent.lock().unwrap().push(Sent {
             system: request.system.into(),
@@ -96,9 +96,9 @@ impl LlmProvider for Scripted {
                     on(StreamEvent::Text(reply.chars().count() * part / 4));
                     self.look();
                 }
-                Ok(reply)
+                Ok(reply.into())
             }
-            Text(text) => Ok(text),
+            Text(text) => Ok(text.into()),
             Fails(error) => Err(error),
             Wait(time) => {
                 let until = Instant::now() + time;
@@ -762,7 +762,7 @@ async fn the_progress_only_grows() {
         Good,
         short(),
         Good,
-        Fails(TranslateError::RateLimited),
+        Wait(Duration::ZERO),
         Good,
         Fails(TranslateError::NoReply { seconds: 30 }),
     ]);

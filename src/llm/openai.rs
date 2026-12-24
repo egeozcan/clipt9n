@@ -12,8 +12,8 @@ use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 use super::client::default_backoffs;
-use super::exchange::{exchange, Api, Call, Event, Patience};
-use super::{ChatRequest, Learned, LlmProvider, OnEvent};
+use super::exchange::{exchange, lenient, present, stop_event, Api, Call, Event, Patience};
+use super::{ChatReply, ChatRequest, Learned, LlmProvider, OnEvent};
 use crate::config::ProviderEndpoint;
 use crate::error::TranslateError;
 
@@ -91,26 +91,6 @@ struct OpenAiChoice {
     finish_reason: Option<String>,
 }
 
-impl OpenAiChoice {
-    /// The reply text, or why this choice must not be used as a result.
-    /// `length` means the text is only the start of the answer.
-    fn into_text(self, status: u16) -> Result<String, TranslateError> {
-        match self.finish_reason.as_deref() {
-            Some("length") => return Err(TranslateError::IncompleteReply),
-            Some("content_filter") => return Err(TranslateError::Declined),
-            _ => {}
-        }
-        match (self.message.content, self.message.refusal) {
-            (Some(content), _) => Ok(content),
-            (None, Some(_)) => Err(TranslateError::Declined),
-            (None, None) => Err(TranslateError::Provider {
-                status,
-                message: "no text content in response".into(),
-            }),
-        }
-    }
-}
-
 #[derive(Deserialize)]
 struct OpenAiResponseMessage {
     /// `null` when the model declined or produced no text.
@@ -123,10 +103,10 @@ struct OpenAiResponseMessage {
 /// One event of a streamed reply.
 #[derive(Deserialize)]
 struct OpenAiChunk {
-    /// Empty in the last event, which only counts tokens.
+    /// Empty or `null` in the last event, which only counts tokens.
     #[serde(default)]
-    choices: Vec<OpenAiChunkChoice>,
-    #[serde(default)]
+    choices: Option<Vec<OpenAiChunkChoice>>,
+    #[serde(default, deserialize_with = "lenient")]
     usage: Option<OpenAiUsage>,
     #[serde(default)]
     error: Option<OpenAiError>,
@@ -136,8 +116,8 @@ struct OpenAiChunk {
 struct OpenAiChunkChoice {
     #[serde(default)]
     delta: Option<OpenAiDelta>,
-    #[serde(default)]
-    finish_reason: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    finish_reason: Option<Option<String>>,
 }
 
 #[derive(Deserialize)]
@@ -148,17 +128,17 @@ struct OpenAiDelta {
     refusal: Option<String>,
     /// DeepSeek
     #[serde(default)]
-    reasoning_content: Option<String>,
+    reasoning_content: serde_json::Value,
     /// Ollama, OpenRouter
     #[serde(default)]
-    reasoning: Option<String>,
+    reasoning: serde_json::Value,
 }
 
 #[derive(Deserialize)]
 struct OpenAiUsage {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient")]
     prompt_tokens: u64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient")]
     completion_tokens: u64,
 }
 
@@ -197,6 +177,15 @@ impl From<OpenAiError> for Event {
     }
 }
 
+/// Usually a text. Whatever else it is shows that the model is working.
+fn size_of_thoughts(thoughts: &serde_json::Value) -> usize {
+    match thoughts {
+        serde_json::Value::Null => 0,
+        serde_json::Value::String(text) => text.chars().count(),
+        other => other.to_string().chars().count(),
+    }
+}
+
 impl Api for OpenAiCompatibleProvider {
     fn post(&self, body: Vec<u8>) -> RequestBuilder {
         self.http
@@ -206,15 +195,19 @@ impl Api for OpenAiCompatibleProvider {
             .body(body)
     }
 
-    fn document(body: &[u8], status: u16) -> Result<String, TranslateError> {
+    fn document(body: &[u8], status: u16) -> Result<Vec<Event>, TranslateError> {
         let reply: OpenAiResponse = super::exchange::parse(body, status)?;
-        match reply.choices.into_iter().next() {
-            Some(choice) => choice.into_text(status),
-            None => Err(TranslateError::Provider {
+        let Some(choice) = reply.choices.into_iter().next() else {
+            return Err(TranslateError::Provider {
                 status,
                 message: "no choices in response".into(),
-            }),
-        }
+            });
+        };
+        let mut events = Vec::new();
+        events.extend(choice.message.content.map(Event::Text));
+        events.extend(choice.message.refusal.map(|_| Event::Refusal));
+        events.push(stop_event(choice.finish_reason.as_deref()));
+        Ok(events)
     }
 
     fn events(data: &str) -> Result<Vec<Event>, serde_json::Error> {
@@ -224,22 +217,16 @@ impl Api for OpenAiCompatibleProvider {
         let chunk: OpenAiChunk = serde_json::from_str(data)?;
         let mut events = Vec::new();
         events.extend(chunk.error.map(Event::from));
-        if let Some(choice) = chunk.choices.into_iter().next() {
+        if let Some(choice) = chunk.choices.into_iter().flatten().next() {
             if let Some(delta) = choice.delta {
                 for thoughts in [delta.reasoning_content, delta.reasoning] {
-                    let length = thoughts.map(|text| text.chars().count());
-                    events.extend(length.map(Event::Thoughts));
+                    events.push(Event::Thoughts(size_of_thoughts(&thoughts)));
                 }
                 events.extend(delta.content.map(Event::Text));
                 events.extend(delta.refusal.map(|_| Event::Refusal));
             }
-            events.extend(match choice.finish_reason.as_deref() {
-                // Some servers send an empty one with every event.
-                None | Some("") => None,
-                Some("length") => Some(Event::Stop(Err(TranslateError::IncompleteReply))),
-                Some("content_filter") => Some(Event::Stop(Err(TranslateError::Declined))),
-                Some(_) => Some(Event::Stop(Ok(()))),
-            });
+            let reason = choice.finish_reason;
+            events.extend(reason.map(|reason| stop_event(reason.as_deref())));
         }
         events.extend(chunk.usage.map(|usage| Event::Usage {
             input: usage.prompt_tokens,
@@ -252,14 +239,15 @@ impl Api for OpenAiCompatibleProvider {
 #[async_trait]
 impl LlmProvider for OpenAiCompatibleProvider {
     async fn complete(&self, system: &str, user: &str) -> Result<String, TranslateError> {
-        self.stream(&ChatRequest::new(system, user), &|_| {}).await
+        let request = ChatRequest::new(system, user);
+        Ok(self.stream(&request, &|_| {}).await?.text)
     }
 
     async fn stream(
         &self,
         request: &ChatRequest<'_>,
         on: OnEvent<'_>,
-    ) -> Result<String, TranslateError> {
+    ) -> Result<ChatReply, TranslateError> {
         self.send(request, &self.backoffs, true, on).await
     }
 
@@ -272,8 +260,7 @@ impl LlmProvider for OpenAiCompatibleProvider {
     /// tiny prompt is what keeps the reply short.
     async fn verify_sample(&self) -> Result<String, TranslateError> {
         let request = ChatRequest::new(super::VERIFY_SYSTEM, super::VERIFY_PROMPT);
-        let reply = self.send(&request, &[], false, &|_| {}).await?;
-        super::non_empty_reply(reply, 200)
+        super::verified(self.send(&request, &[], false, &|_| {}).await)
     }
 }
 
@@ -284,7 +271,7 @@ impl OpenAiCompatibleProvider {
         backoffs: &[Duration],
         stream: bool,
         on: OnEvent<'_>,
-    ) -> Result<String, TranslateError> {
+    ) -> Result<ChatReply, TranslateError> {
         let message = |role, content| OpenAiMessage { role, content };
         let body = |stream| {
             let mut messages = vec![message("system", request.system)];

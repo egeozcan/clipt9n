@@ -58,6 +58,30 @@ pub enum MaxWait {
     Full(Duration),
 }
 
+/// A finished reply. `Debug` shows its size only.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ChatReply {
+    pub text: String,
+    /// False if the reply ended in a way that doesn't tell whether it is
+    /// complete. The user has to be told.
+    pub sure: bool,
+}
+
+impl From<String> for ChatReply {
+    fn from(text: String) -> Self {
+        Self { text, sure: true }
+    }
+}
+
+impl std::fmt::Debug for ChatReply {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ChatReply")
+            .field("chars", &self.text.chars().count())
+            .field("sure", &self.sure)
+            .finish()
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StreamEvent {
     /// The reply has this many characters so far. Starts again at a low
@@ -66,6 +90,8 @@ pub enum StreamEvent {
     /// The server asked to wait until then. If that is too long the
     /// request fails at once.
     Waiting { until: Instant },
+    /// The wait is over, and the request goes out again.
+    Resumed,
 }
 
 pub type OnEvent<'a> = &'a (dyn Fn(StreamEvent) + Send + Sync);
@@ -99,6 +125,7 @@ impl Learned {
 
 #[async_trait]
 pub trait LlmProvider: Send + Sync {
+    /// The text alone, without a word about [`ChatReply::sure`].
     async fn complete(&self, system: &str, user: &str) -> Result<String, TranslateError>;
 
     /// Like [`Self::complete`], with earlier turns, limits and news of its
@@ -107,8 +134,9 @@ pub trait LlmProvider: Send + Sync {
         &self,
         request: &ChatRequest<'_>,
         _on: OnEvent<'_>,
-    ) -> Result<String, TranslateError> {
-        self.complete(request.system, request.user).await
+    ) -> Result<ChatReply, TranslateError> {
+        let text = self.complete(request.system, request.user).await?;
+        Ok(text.into())
     }
 
     fn learned(&self) -> Option<&Learned> {
@@ -134,6 +162,16 @@ pub trait LlmProvider: Send + Sync {
 /// endpoint exists but doesn't speak this provider's API.
 pub fn is_wrong_shape(error: &TranslateError) -> bool {
     matches!(error, TranslateError::Provider { status, .. } if (200..300).contains(status))
+}
+
+/// The reply to the test request, which must not be empty either way a
+/// provider reports that.
+fn verified(reply: Result<ChatReply, TranslateError>) -> Result<String, TranslateError> {
+    let text = match reply {
+        Err(TranslateError::EmptyReply) => String::new(),
+        reply => reply?.text,
+    };
+    non_empty_reply(text, 200)
 }
 
 pub(crate) fn non_empty_reply(reply: String, status: u16) -> Result<String, TranslateError> {

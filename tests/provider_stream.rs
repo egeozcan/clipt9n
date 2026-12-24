@@ -10,7 +10,7 @@ use clipt9n::config::ProviderEndpoint;
 use clipt9n::error::TranslateError;
 use clipt9n::llm::anthropic::AnthropicProvider;
 use clipt9n::llm::openai::OpenAiCompatibleProvider;
-use clipt9n::llm::{ChatRequest, LlmProvider, MaxWait, StreamEvent};
+use clipt9n::llm::{ChatReply, ChatRequest, LlmProvider, MaxWait, StreamEvent};
 use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -168,6 +168,11 @@ fn openai_text(text: &str) -> Step {
     data(json!({"choices": [{"index": 0, "delta": {"content": text}, "finish_reason": null}]}))
 }
 
+/// From a server that never says why a reply ends.
+fn openai_only_text(text: &str) -> Step {
+    data(json!({"choices": [{"index": 0, "delta": {"content": text}}]}))
+}
+
 fn openai_stop(reason: &str) -> Step {
     data(json!({"choices": [{"index": 0, "delta": {}, "finish_reason": reason}]}))
 }
@@ -244,6 +249,10 @@ fn anthropic_reply() -> Vec<Step> {
 
 fn no_events(_: StreamEvent) {}
 
+fn sure(text: &str) -> ChatReply {
+    text.to_string().into()
+}
+
 fn request() -> ChatRequest<'static> {
     ChatRequest::new("system", "user")
 }
@@ -272,14 +281,14 @@ async fn openai_puts_a_streamed_reply_together() {
     let chars = Mutex::new(Vec::new());
     let on = |event| match event {
         StreamEvent::Text(count) => chars.lock().unwrap().push(count),
-        StreamEvent::Waiting { .. } => panic!("nothing to wait for"),
+        StreamEvent::Waiting { .. } | StreamEvent::Resumed => panic!("nothing to wait for"),
     };
     let request = ChatRequest {
         earlier: &[("Good morning.", "Guten Morgen.")],
         ..request()
     };
     let reply = server.openai(TIMEOUT).stream(&request, &on).await.unwrap();
-    assert_eq!(reply, "Hallo, Welt.");
+    assert_eq!(reply, sure("Hallo, Welt."));
     let chars = chars.into_inner().unwrap();
     assert!(chars.is_sorted() && chars.last() == Some(&12), "{chars:?}");
     assert_eq!(
@@ -306,7 +315,7 @@ async fn anthropic_puts_a_streamed_reply_together() {
     };
     let provider = server.anthropic(TIMEOUT);
     let reply = provider.stream(&request, &no_events).await.unwrap();
-    assert_eq!(reply, "Hallo, Welt.");
+    assert_eq!(reply, sure("Hallo, Welt."));
     assert_eq!(
         server.requests(),
         [json!({
@@ -349,8 +358,8 @@ async fn a_reply_is_complete_once_the_model_has_stopped() {
         let reply = provider.complete("system", "user").await;
         assert_eq!(reply.unwrap(), "Hallo.");
     }
-    // The end of the stream also tells, without a reason.
-    let script = vec![Head(OK), openai_text("Hallo."), done(), Hold];
+    // From a server that never gives a reason the end is enough.
+    let script = vec![Head(OK), openai_only_text("Hallo."), done(), Hold];
     assert_eq!(openai_result(script).await.unwrap(), "Hallo.");
     // What a server gets wrong after the reply doesn't matter.
     let mut script = stopped();
@@ -392,9 +401,268 @@ async fn a_reply_that_must_not_be_used_is_an_error() {
         assert_eq!(matches!(error, TranslateError::IncompleteReply), incomplete);
         assert_eq!(matches!(error, TranslateError::Declined), !incomplete);
     }
-    let script = [vec![Head(OK)], anthropic_stop("end_turn"), vec![End]].concat();
-    let error = anthropic_result(script).await.unwrap_err();
-    assert!(error.to_string().contains("no text content"), "{error}");
+}
+
+/// The same in a stream and in one document.
+#[tokio::test]
+async fn the_reason_for_the_end_decides_what_a_reply_is_worth() {
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Worth {
+        Good,
+        Doubtful,
+        CutOff,
+        Declined,
+        /// Worth another try.
+        Failed,
+    }
+    use Worth::{CutOff, Declined, Doubtful, Failed, Good};
+    let read = |result: Result<ChatReply, TranslateError>| match result {
+        Ok(reply) => {
+            assert_eq!(reply.text, "Hallo.");
+            [Doubtful, Good][usize::from(reply.sure)]
+        }
+        Err(TranslateError::IncompleteReply) => CutOff,
+        Err(TranslateError::Declined) => Declined,
+        Err(TranslateError::Provider { status: 503, .. }) => Failed,
+        Err(error) => panic!("{error:?}"),
+    };
+    for (reason, worth) in [
+        ("stop", Good),
+        ("STOP", Good),
+        ("eos", Good),
+        ("eos_token", Good),
+        ("COMPLETE", Good),
+        ("end_turn", Good),
+        ("stop_sequence", Good),
+        ("length", CutOff),
+        ("MAX_TOKENS", CutOff),
+        ("maxTokens", CutOff),
+        ("model_length", CutOff),
+        ("model_context_window_exceeded", CutOff),
+        ("repetition", CutOff),
+        ("content_filter", Declined),
+        ("content_filter: SAFETY", Declined),
+        ("Content-Filter", Declined),
+        ("RECITATION", Declined),
+        ("PROHIBITED_CONTENT", Declined),
+        ("sensitive", Declined),
+        ("error", Failed),
+        ("insufficient_system_resource", Failed),
+        ("abort", Failed),
+        ("tool_calls", Doubtful),
+        ("OTHER", Doubtful),
+        ("something new", Doubtful),
+    ] {
+        let openai = json!({"message": {"content": "Hallo."}, "finish_reason": reason});
+        let openai = json!({ "choices": [openai] }).to_string();
+        let openai = [
+            vec![Head(OK), openai_text("Hallo."), openai_stop(reason), End],
+            vec![Head(OK), Send(openai), End],
+        ];
+        let anthropic =
+            json!({"content": [{"type": "text", "text": "Hallo."}], "stop_reason": reason});
+        let stream = vec![Head(OK), anthropic_text("Hallo.")];
+        let anthropic = [
+            [stream, anthropic_stop(reason), vec![End]].concat(),
+            vec![Head(OK), Send(anthropic.to_string()), End],
+        ];
+        let requests = if worth == Failed { 3 } else { 1 };
+        for script in openai {
+            let server = Server::start(vec![script; requests]).await;
+            let reply = server.openai(TIMEOUT).stream(&request(), &no_events).await;
+            assert_eq!(read(reply), worth, "{reason}");
+            assert_eq!(server.requests().len(), requests, "{reason}");
+        }
+        for script in anthropic {
+            let server = Server::start(vec![script; requests]).await;
+            let provider = server.anthropic(TIMEOUT);
+            assert_eq!(
+                read(provider.stream(&request(), &no_events).await),
+                worth,
+                "{reason}"
+            );
+            assert_eq!(server.requests().len(), requests, "{reason}");
+        }
+    }
+}
+
+/// A gateway that has lost the model still writes `[DONE]`.
+#[tokio::test]
+async fn the_end_of_a_stream_without_a_reason_is_no_end_of_the_reply() {
+    let closed = |error| match error {
+        TranslateError::Network(message) => {
+            assert_eq!(message, "connection closed before the reply was complete");
+        }
+        error => panic!("{error:?}"),
+    };
+    for not_yet in [json!(null), json!(""), json!("null")] {
+        let choice = json!({"delta": {"content": "Hal"}, "finish_reason": not_yet});
+        let first = data(json!({ "choices": [choice] }));
+        let script = vec![Head(OK), first, openai_only_text("lo"), done(), End];
+        closed(openai_result(script).await.unwrap_err());
+    }
+    let start = json!({"message": {"stop_reason": null, "usage": {"input_tokens": 5}}});
+    let script = vec![
+        Head(OK),
+        event("message_start", start),
+        anthropic_text("Hal"),
+        event("message_stop", json!({})),
+        End,
+    ];
+    closed(anthropic_result(script).await.unwrap_err());
+}
+
+/// Some servers give a reason with every piece.
+#[tokio::test]
+async fn text_after_a_reason_belongs_to_the_reply() {
+    let piece = |text: &str, reason: &str| {
+        data(json!({"choices": [{"delta": {"content": text}, "finish_reason": reason}]}))
+    };
+    let pieces = |rest: Vec<Step>| {
+        let pause = || Wait(Duration::from_millis(300));
+        let text = vec![
+            Head(OK),
+            piece("Hallo ", "stop"),
+            pause(),
+            piece("Anna, ", "stop"),
+            pause(),
+        ];
+        [text, rest].concat()
+    };
+    let last = || piece("bis bald.", "STOP");
+    let whole = "Hallo Anna, bis bald.";
+    let result = |script: Vec<Step>, timeout| async move {
+        let server = Server::start(vec![script]).await;
+        let provider = server.openai(timeout);
+        // The pauses are longer than what a lone reason is given.
+        let provider = provider.with_patience(TIMEOUT, Duration::from_millis(20));
+        provider.stream(&request(), &no_events).await
+    };
+    for rest in [vec![last(), done(), Hold], vec![last(), End]] {
+        assert_eq!(result(pieces(rest), TIMEOUT).await.unwrap(), sure(whole));
+    }
+    // The last word counts.
+    let cut = result(pieces(vec![piece("bis", "length"), End]), TIMEOUT).await;
+    assert!(matches!(cut, Err(TranslateError::IncompleteReply)));
+    let failed = data(json!({"error": {"message": "lost the model"}}));
+    let failed = result(pieces(vec![failed, End]), TIMEOUT).await;
+    assert!(matches!(failed, Err(TranslateError::Provider { .. })));
+    // The connection breaks, or stays open: that may be all, or not.
+    for (rest, timeout) in [(vec![last()], TIMEOUT), (vec![last(), Hold], SHORT_TIMEOUT)] {
+        let reply = result(pieces(rest), timeout).await.unwrap();
+        assert_eq!(reply.text, whole);
+        assert!(!reply.sure);
+    }
+}
+
+#[tokio::test]
+async fn an_empty_reply_is_its_own_error() {
+    let null = json!({"choices": [{"message": {"content": null}, "finish_reason": "stop"}]});
+    for script in [
+        vec![Head(OK), openai_text(""), openai_stop("stop"), done(), End],
+        vec![Head(OK), openai_stop("stop"), done(), End],
+        vec![Head(OK), Send(null.to_string()), End],
+    ] {
+        let error = openai_result(script).await.unwrap_err();
+        assert!(matches!(error, TranslateError::EmptyReply), "{error:?}");
+    }
+    let document = json!({"content": [], "stop_reason": "end_turn"});
+    for script in [
+        [vec![Head(OK)], anthropic_stop("end_turn"), vec![End]].concat(),
+        vec![Head(OK), Send(document.to_string()), End],
+    ] {
+        let error = anthropic_result(script.clone()).await.unwrap_err();
+        assert!(matches!(error, TranslateError::EmptyReply), "{error:?}");
+        // Setup explains it as an answer that is of no use.
+        let server = Server::start(vec![script]).await;
+        let error = server.anthropic(TIMEOUT).verify_sample().await.unwrap_err();
+        assert!(clipt9n::llm::is_wrong_shape(&error), "{error:?}");
+    }
+}
+
+/// Local servers send the thoughts of a model as part of its text.
+#[tokio::test]
+async fn thoughts_in_the_text_have_their_own_limit() {
+    let thoughts = format!("<think>\n{}</think>\n\n", "Hm, let me see. ".repeat(1_000));
+    let limited = |text: String| async move {
+        // In pieces that cut the marks.
+        let letters: Vec<char> = text.chars().collect();
+        let pieces = letters
+            .chunks(5)
+            .map(|piece| openai_text(&piece.iter().collect::<String>()));
+        let end = [openai_stop("stop"), done(), End];
+        let stream: Vec<Step> = [Head(OK)].into_iter().chain(pieces).chain(end).collect();
+        let document = json!({"choices": [{"message": {"content": text}}]});
+        let document = vec![Head(OK), Send(document.to_string()), End];
+        let mut results = Vec::new();
+        for script in [stream, document] {
+            let server = Server::start(vec![script]).await;
+            let seen = Mutex::new(0);
+            let on = |event| {
+                if let StreamEvent::Text(chars) = event {
+                    *seen.lock().unwrap() = chars;
+                }
+            };
+            let request = ChatRequest {
+                max_reply_chars: 2_000,
+                ..request()
+            };
+            let result = server.openai(TIMEOUT).stream(&request, &on).await;
+            results.push((result, seen.into_inner().unwrap()));
+        }
+        results
+    };
+    let text = format!("{thoughts}Hallo Anna.");
+    let results = limited(text.clone()).await;
+    // The progress counts the answer only.
+    assert_eq!(results[0].1, "\n\nHallo Anna.".len());
+    for (result, _) in results {
+        assert_eq!(result.unwrap(), sure(&text));
+    }
+    for text in [
+        format!("{thoughts}{}", "Hallo Anna. ".repeat(200)),
+        "Hallo Anna. ".repeat(200),
+        format!("<think>{}", "Hm. ".repeat(101_000)),
+    ] {
+        for (result, _) in limited(text).await {
+            assert!(matches!(result, Err(TranslateError::IncompleteReply)));
+        }
+    }
+}
+
+/// Fields that only feed the log can hold anything.
+#[tokio::test]
+async fn an_odd_side_field_does_not_cost_the_reply() {
+    let usage = json!({"prompt_tokens": null, "completion_tokens": 1.5});
+    let odd = json!({"content": null, "reasoning": {"text": "hm"}, "reasoning_content": ["hm"]});
+    let script = vec![
+        Head(OK),
+        data(json!({"choices": [{"delta": odd, "finish_reason": null}], "usage": "none"})),
+        openai_text("Hallo."),
+        openai_stop("stop"),
+        data(json!({"choices": null, "usage": usage})),
+        done(),
+        End,
+    ];
+    assert_eq!(openai_result(script).await.unwrap(), "Hallo.");
+    let thoughts = json!({"type": "thinking_delta", "thinking": null});
+    let stop = json!({"stop_reason": "end_turn"});
+    let script = vec![
+        Head(OK),
+        event("message_start", json!({"message": {"usage": null}})),
+        event(
+            "content_block_delta",
+            json!({"index": 0, "delta": thoughts}),
+        ),
+        anthropic_text("Hallo."),
+        event(
+            "message_delta",
+            json!({"delta": stop, "usage": {"input_tokens": null}}),
+        ),
+        event("message_stop", json!({})),
+        End,
+    ];
+    assert_eq!(anthropic_result(script).await.unwrap(), "Hallo.");
 }
 
 #[tokio::test]
@@ -410,7 +678,7 @@ async fn a_document_instead_of_a_stream_is_read_too() {
     let script = vec![
         Head(head),
         Send("\u{feff}".into()),
-        openai_text("Hallo."),
+        openai_only_text("Hallo."),
         done(),
         End,
     ];
@@ -487,6 +755,16 @@ async fn an_error_inside_a_stream_counts_like_its_status() {
 async fn a_server_that_refuses_streams_is_asked_without() {
     let refused = "HTTP/1.1 400 Bad Request";
     let refuse = |text: &str| vec![Head(refused), Send(text.into()), End];
+    for head in [
+        "HTTP/1.1 404 Not Found",
+        "HTTP/1.1 415 Unsupported Media Type",
+        "HTTP/1.1 501 Not Implemented",
+    ] {
+        let refuse = vec![Head(head), Send("streaming is not supported".into()), End];
+        let server = Server::start(vec![refuse, openai_reply()]).await;
+        let reply = server.openai(TIMEOUT).complete("system", "user").await;
+        assert_eq!(reply.unwrap(), "Hallo, Welt.");
+    }
     let document = json!({"choices": [{"message": {"content": "Hallo."}}]});
     let whole = vec![Head(OK), Send(document.to_string()), End];
     let scripts = vec![
@@ -684,6 +962,21 @@ async fn a_requested_wait_is_capped_or_taken_in_full() {
             assert!(matches!(result, Err(TranslateError::RateLimited)));
         }
     }
+}
+
+#[tokio::test]
+async fn the_end_of_a_wait_is_told() {
+    let limited = "HTTP/1.1 429 Too Many Requests\r\nretry-after: 0";
+    let server = Server::start(vec![vec![Head(limited), End], openai_reply()]).await;
+    let events = Mutex::new(Vec::new());
+    let on = |event| events.lock().unwrap().push(event);
+    let reply = server.openai(TIMEOUT).stream(&request(), &on).await;
+    assert_eq!(reply.unwrap(), sure("Hallo, Welt."));
+    let events = events.into_inner().unwrap();
+    assert!(matches!(events[0], StreamEvent::Waiting { .. }));
+    assert_eq!(events[1], StreamEvent::Resumed);
+    let text = |event: &StreamEvent| matches!(event, StreamEvent::Text(_));
+    assert!(events.len() > 2 && events[2..].iter().all(text));
 }
 
 #[tokio::test]
