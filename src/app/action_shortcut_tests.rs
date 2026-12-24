@@ -5,6 +5,7 @@
 use std::sync::{Arc, Mutex};
 
 use global_hotkey::hotkey::HotKey;
+use global_hotkey::{GlobalHotKeyEvent, HotKeyState};
 
 use super::action_tests::{app_on_file, ctx, Fixture, Sent, TEXT};
 use super::channels::HotkeyAction;
@@ -586,4 +587,136 @@ fn a_shortcut_given_up_on_the_hotkeys_page_is_free_after_a_restart() {
         "not a refusal of the system"
     );
     assert_eq!(letters(&system), "KM", "still held by Replace");
+}
+
+const GATEWAY: &str = "https://gateway.example/v1";
+
+/// "Private" on K with its own provider, and two actions of the main
+/// provider on the letters the app presses itself.
+fn private(output: &str) -> String {
+    format!(
+        "[[action]]\nid = \"private\"\nname = \"Private\"\ndoes = \"rewrite\"\n\
+         provider = \"openai\"\nmodel = \"small\"\n{output}{}\
+         [[action]]\nid = \"fix_grammar\"\n{}[[action]]\nid = \"rewrite\"\n{}\
+         [[connection]]\ntype = \"openai\"\nbase_url = \"{GATEWAY}\"\n\
+         [connection.api_key]\nsource = \"env\"\nenv_var = \"CLIPT9N_OWN_KEYS_KEY\"\n",
+        hotkey("K"),
+        hotkey("C"),
+        hotkey("V"),
+    )
+}
+
+/// A system on which the shortcuts are pressed for real: the ids of K, C
+/// and V, and where their events go.
+struct Pressed {
+    f: Fixture,
+    system: crossbeam_channel::Sender<GlobalHotKeyEvent>,
+    k: u32,
+    c: u32,
+    v: u32,
+}
+
+fn pressed(actions: &str) -> Pressed {
+    std::env::set_var("CLIPT9N_OWN_KEYS_KEY", "sk-private");
+    let (mut f, _) = app(actions, "");
+    let (system, events) = crossbeam_channel::unbounded();
+    f.app.hotkey_rx = events;
+    let ids = f.app.action_hotkeys.ids();
+    let id_of = |action: &str| {
+        let is = |id: &&u32| f.app.action_hotkeys.action(**id) == Some(action);
+        *ids.iter().find(is).unwrap()
+    };
+    let (k, c, v) = (id_of("private"), id_of("fix_grammar"), id_of("rewrite"));
+    Pressed { f, system, k, c, v }
+}
+
+impl Pressed {
+    /// The next keys the app presses set off this shortcut.
+    fn sets_off(&mut self, id: u32) {
+        self.f.desktop.lock().unwrap().fires = Some((self.system.clone(), id));
+    }
+
+    fn press(&mut self, id: u32) {
+        let state = HotKeyState::Pressed;
+        self.system.send(GlobalHotKeyEvent { id, state }).unwrap();
+        self.f.app.drain_channels(&ctx());
+    }
+
+    fn receivers(&self) -> Vec<String> {
+        self.f.sent().into_iter().map(|sent| sent.to).collect()
+    }
+}
+
+/// On X11 the user still holds the modifiers when the app presses Ctrl+C:
+/// the system sees the shortcut on C.
+#[test]
+fn the_apps_own_copy_keys_run_no_other_action() {
+    for selected in [None, Some(SELECTED)] {
+        let mut p = pressed(&private(""));
+        p.f.desktop.lock().unwrap().selection = selected.map(String::from);
+        p.sets_off(p.c);
+        p.press(p.k);
+        // The system may also report it a little later.
+        p.press(p.c);
+        assert_eq!(p.f.desktop.lock().unwrap().captures, 1, "{selected:?}");
+        if selected.is_some() {
+            settle(&mut p.f.app);
+        }
+        let expected = selected.map(|_| GATEWAY.to_string());
+        assert_eq!(p.receivers(), Vec::from_iter(expected));
+    }
+}
+
+/// The shortcuts of config.toml read the selection the same way.
+#[test]
+fn the_copy_keys_of_the_built_in_shortcuts_run_no_action() {
+    for replace in [true, false] {
+        let mut p = pressed(&private(""));
+        let id = Some(77);
+        if replace {
+            p.f.app.replace_hotkey_id = id;
+        } else {
+            p.f.app.selection_hotkey_id = id;
+        }
+        p.f.desktop.lock().unwrap().selection = None;
+        p.sets_off(p.c);
+        p.press(77);
+        p.press(p.c);
+        p.f.app.app_state = AppState::Idle;
+        p.press(p.c);
+        assert_eq!(p.f.desktop.lock().unwrap().captures, 1);
+        assert_eq!(p.receivers(), Vec::<String>::new());
+    }
+}
+
+/// The paste comes when the user may be holding a shortcut again.
+#[test]
+fn the_apps_own_paste_keys_run_no_other_action() {
+    let mut p = pressed(&private("output = \"replace\"\n"));
+    p.press(p.k);
+    p.f.app.last_translation_at = None;
+    p.sets_off(p.v);
+    settle(&mut p.f.app);
+    p.press(p.v);
+    assert_eq!(p.f.pastes(), 1);
+    assert!(matches!(p.f.app.app_state, AppState::Idle));
+    assert_eq!(p.f.desktop.lock().unwrap().captures, 1);
+    assert_eq!(p.receivers(), [GATEWAY]);
+}
+
+/// Only for a moment: then the shortcuts work again.
+#[test]
+fn a_shortcut_works_again_after_the_apps_own_keys() {
+    let mut p = pressed(&private(""));
+    p.f.desktop.lock().unwrap().selection = None;
+    p.press(p.k);
+    p.f.desktop.lock().unwrap().selection = Some(SELECTED.into());
+    let long_ago = std::time::Instant::now() - std::time::Duration::from_secs(1);
+    p.f.app.own_keys_at = Some(long_ago);
+    p.press(p.c);
+    assert_eq!(p.receivers(), Vec::<String>::new(), "too soon after a try");
+    p.f.app.last_translation_at = Some(long_ago);
+    p.press(p.c);
+    settle(&mut p.f.app);
+    assert_eq!(p.receivers(), ["main"]);
 }

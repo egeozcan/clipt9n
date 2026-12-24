@@ -8,6 +8,7 @@ use std::sync::{mpsc, Arc, Mutex, RwLock};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use global_hotkey::{GlobalHotKeyEvent, HotKeyState};
 
 use super::AppState;
 
@@ -72,6 +73,11 @@ pub(super) struct FakeDesktop {
     /// The clipboard *before* the copy holds delayed-rendered text: the
     /// first read of it renders it and advances the revision once.
     pub(super) initial_delayed_render: bool,
+    /// How often the app pressed the copy keys.
+    pub(super) captures: usize,
+    /// The shortcut the system sees when the app next presses its copy or
+    /// paste keys, while the user still holds modifiers.
+    pub(super) fires: Option<(crossbeam_channel::Sender<GlobalHotKeyEvent>, u32)>,
 }
 
 impl Default for FakeDesktop {
@@ -96,6 +102,8 @@ impl Default for FakeDesktop {
             torn_read: false,
             delayed_render: false,
             initial_delayed_render: false,
+            captures: 0,
+            fires: None,
         }
     }
 }
@@ -105,6 +113,15 @@ impl FakeDesktop {
     pub(super) fn external_copy(&mut self, text: &str) {
         self.text = Some(text.to_string());
         self.revision = self.revision.map(|r| r + 1);
+    }
+
+    /// The app pressed keys itself.
+    fn own_keys(&mut self) {
+        if let Some((system, id)) = self.fires.take() {
+            for state in [HotKeyState::Pressed, HotKeyState::Released] {
+                system.send(GlobalHotKeyEvent { id, state }).unwrap();
+            }
+        }
     }
 
     /// A late copy by the copied-from app lands now.
@@ -177,6 +194,8 @@ impl crate::desktop_io::DesktopClipboard for FakeCapture {
 impl crate::platform::Platform for FakeCapture {
     fn copy_selection_to_clipboard(&self) -> Result<(), crate::error::TranslateError> {
         let mut d = self.0.lock().unwrap();
+        d.captures += 1;
+        d.own_keys();
         if d.late_selection {
             d.pending_selection = d.selection.clone();
         } else if let Some(selection) = d.selection.clone() {
@@ -302,6 +321,7 @@ impl crate::desktop_io::DesktopIo for FakeDesktopIo {
         let mut d = self.0.lock().unwrap();
         if d.disposition == crate::desktop_io::PasteDisposition::Pasted {
             d.pastes += 1;
+            d.own_keys();
         }
         Ok(d.disposition)
     }
@@ -348,6 +368,8 @@ pub(super) fn test_app(glossary_path: PathBuf) -> super::ClipApp {
         glossary_malformed: std::sync::atomic::AtomicBool::new(true),
         runtime,
         hotkey_rx,
+        hotkey_backlog: Default::default(),
+        own_keys_at: None,
         result_tx,
         result_rx,
         // Never the real clipboard in tests.

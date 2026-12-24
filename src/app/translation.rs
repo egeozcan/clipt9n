@@ -480,7 +480,9 @@ impl super::ClipApp {
                     }
                     return;
                 }
-                match self.desktop_io.paste_if_target_current(&target) {
+                let pasted = self.desktop_io.paste_if_target_current(&target);
+                self.after_own_keys();
+                match pasted {
                     Ok(PasteDisposition::Pasted) => {}
                     Ok(PasteDisposition::TargetChanged | PasteDisposition::Unsupported) => {
                         if let Err(e) = crate::notify::inline_result_ready_for_manual_paste() {

@@ -51,10 +51,9 @@ impl super::ClipApp {
     }
 
     pub(super) fn show_window_from_selection(&mut self, ctx: &egui::Context) {
-        let copy_delay = Duration::from_millis(self.cfg.hotkey.selection.copy_delay_ms);
         self.prompt_model.notice = None;
         self.prompt_model.clipboard_offer = false;
-        match self.desktop_io.capture_selection(copy_delay) {
+        match self.capture_selection(self.cfg.hotkey.selection.copy_delay_ms) {
             Ok(snapshot) => {
                 self.prompt_model.clipboard_text = snapshot.selected_text;
                 self.prompt_model.source_kind = prompt::SourceKind::Selection;
@@ -110,8 +109,7 @@ impl super::ClipApp {
     }
 
     pub(super) fn replace_selection_inline(&mut self, ctx: &egui::Context) {
-        let copy_delay = Duration::from_millis(self.cfg.hotkey.replace.copy_delay_ms);
-        match self.desktop_io.capture_selection(copy_delay) {
+        match self.capture_selection(self.cfg.hotkey.replace.copy_delay_ms) {
             Ok(snapshot) => {
                 let slot = pure::inline_slot(self.state.last_slot, &self.cfg);
                 let run = self.standard_run(slot);
@@ -154,6 +152,7 @@ impl super::ClipApp {
             }
             Err(e) => {
                 tracing::warn!(error = %e, "replace selection inline text capture failed");
+                self.last_translation_at = Some(std::time::Instant::now());
                 if let Err(notify_err) = crate::notify::selection_capture_failed(&e) {
                     tracing::warn!(error = %notify_err, "notification failed");
                 }

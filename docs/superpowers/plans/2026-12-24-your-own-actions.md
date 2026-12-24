@@ -117,7 +117,8 @@ work, whatever the output says.
 | Selection over `[ui] confirm_size_threshold` | Straight to the size question for this action, with its destination. For Replace its result line is native-selection's: `The selection stays as it is. The result is copied to your clipboard`. |
 | A request is running | Its progress window is shown. Nothing new is sent. |
 | Another clipt9n window is open | It comes to the front. Nothing is sent. |
-| Pressed again within 500 ms | Ignored |
+| Pressed again within 500 ms, also after a capture that failed | Ignored |
+| Another shortcut arrives while clipt9n presses Ctrl+C or Ctrl+V itself, or up to 300 ms later | Ignored, whichever shortcut it is. On X11 the user's modifiers are still down then, so the system sees Ctrl+Alt+Shift+C and would run the action on it, at that action's provider. |
 | Action asks for an instruction | The Custom editor opens with the selection |
 
 ### 2.3 Settings › Actions (replaces the Languages page)
@@ -441,6 +442,7 @@ config.toml.bak.` If `actions.toml` is a symlink, its target is written.
 |---|---|
 | checked-translations | `Action` is unchanged, so its levels apply: translate / grammar / rewrite as for the standard ones; own instructions like Custom: one request, never split, markers only. With a base prompt the user has changed, nothing is split either. `glossary.enabled = false` in the effective config also switches off the glossary check. |
 | Long selections | settled in native-selection §4: above `confirm_size_threshold` straight to the size question for the action asked for, on every path. Action shortcuts follow it. |
+| native-selection waits until all keys are up | Until it is merged, a shortcut held for more than about 0.05 s often finds nothing on X11 (as with today's Selection shortcut), and the guard in §2.2 keeps the simulated Ctrl+C from running another action. **Check at that merge, on X11:** with an action on K and another on C (each its own provider), K held for 0.05, 0.1, 0.3 and 1 s runs K every time and C never; the same for the built-in Replace and Selection shortcuts, and for an action on V while a replacement is pasted. |
 | native-selection §5.4, `last_highlighted` | text from the X11 highlight only goes to the picker, also for action shortcuts (§2.2) |
 | native-selection §4: original stays reachable; Replace card | the same code for actions that replace; its card text is extended (§2.4) |
 | [screen-text](2026-12-24-screen-text.md): key `E` for Edit text | works with up to nine actions; above that, letters go to the field and the button stays |

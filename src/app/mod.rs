@@ -297,6 +297,10 @@ pub struct ClipApp {
 
     runtime: Runtime,
     hotkey_rx: CrossbeamReceiver<GlobalHotKeyEvent>,
+    /// Taken from `hotkey_rx`, to be handled before what is still in it.
+    hotkey_backlog: std::collections::VecDeque<GlobalHotKeyEvent>,
+    /// When the app last pressed Ctrl+C or Ctrl+V itself.
+    own_keys_at: Option<std::time::Instant>,
     result_tx: mpsc::Sender<translation::TranslationOutcome>,
     result_rx: mpsc::Receiver<translation::TranslationOutcome>,
 
@@ -579,6 +583,8 @@ impl ClipApp {
             glossary_malformed: std::sync::atomic::AtomicBool::new(false),
             runtime,
             hotkey_rx,
+            hotkey_backlog: Default::default(),
+            own_keys_at: None,
             result_tx,
             result_rx,
             desktop_io: Box::new(SystemDesktopIo),

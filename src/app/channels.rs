@@ -8,8 +8,10 @@ use global_hotkey::{GlobalHotKeyEvent, HotKeyState};
 
 use super::pure;
 use super::AppState;
+use crate::desktop_io::SelectionSnapshot;
 use crate::error::TranslateError;
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum HotkeyAction {
@@ -22,6 +24,10 @@ pub(super) enum HotkeyAction {
     Unknown(u32),
 }
 
+/// How long after keys the app pressed itself a shortcut counts as pressed
+/// by them. X11 reports a shortcut up to 50 ms late.
+const OWN_KEYS_ECHO: Duration = Duration::from_millis(300);
+
 #[derive(Debug, Clone)]
 struct HotkeyIds {
     prompt: Option<u32>,
@@ -31,46 +37,32 @@ struct HotkeyIds {
     actions: Vec<u32>,
 }
 
-fn drain_hotkey_actions(
-    receiver: &crossbeam_channel::Receiver<GlobalHotKeyEvent>,
-    ids: HotkeyIds,
-) -> Vec<HotkeyAction> {
-    let mut actions = Vec::new();
-    while let Ok(event) = receiver.try_recv() {
-        if event.state != HotKeyState::Pressed {
-            continue;
-        }
-        let action = if ids.prompt == Some(event.id) {
+impl HotkeyIds {
+    fn action(&self, id: u32) -> HotkeyAction {
+        if self.prompt == Some(id) {
             HotkeyAction::Prompt
-        } else if ids.history == Some(event.id) {
+        } else if self.history == Some(id) {
             HotkeyAction::History
-        } else if ids.selection == Some(event.id) {
+        } else if self.selection == Some(id) {
             HotkeyAction::Selection
-        } else if ids.replace == Some(event.id) {
+        } else if self.replace == Some(id) {
             HotkeyAction::Replace
-        } else if ids.actions.contains(&event.id) {
-            HotkeyAction::Action(event.id)
+        } else if self.actions.contains(&id) {
+            HotkeyAction::Action(id)
         } else {
-            HotkeyAction::Unknown(event.id)
-        };
-        actions.push(action);
+            HotkeyAction::Unknown(id)
+        }
     }
-    actions
+}
+
+fn log_echo() {
+    tracing::info!("shortcut ignored: it came with keys the app pressed itself");
 }
 
 impl super::ClipApp {
     pub(super) fn drain_channels(&mut self, ctx: &egui::Context) {
-        // Hotkey events. Released events are discarded before ID routing,
-        // so one physical key press can dispatch at most one app action.
-        let ids = HotkeyIds {
-            prompt: self.prompt_hotkey_id,
-            history: self.history_hotkey_id,
-            selection: self.selection_hotkey_id,
-            replace: self.replace_hotkey_id,
-            actions: self.action_hotkeys.ids(),
-        };
-        for action in drain_hotkey_actions(&self.hotkey_rx, ids) {
-            self.on_hotkey(ctx, action);
+        while let Some(event) = self.next_hotkey_event() {
+            self.on_hotkey_event(ctx, event);
         }
         // Translation results
         while let Ok(outcome) = self.result_rx.try_recv() {
@@ -84,6 +76,65 @@ impl super::ClipApp {
         if reload_requested {
             self.reload_glossary();
         }
+    }
+
+    fn next_hotkey_event(&mut self) -> Option<GlobalHotKeyEvent> {
+        let waiting = self.hotkey_backlog.pop_front();
+        waiting.or_else(|| self.hotkey_rx.try_recv().ok())
+    }
+
+    /// Only a press starts something, so one physical key press runs at
+    /// most one app action.
+    fn on_hotkey_event(&mut self, ctx: &egui::Context, event: GlobalHotKeyEvent) {
+        if event.state != HotKeyState::Pressed {
+            return;
+        }
+        if self
+            .own_keys_at
+            .is_some_and(|at| at.elapsed() < OWN_KEYS_ECHO)
+        {
+            log_echo();
+            return;
+        }
+        let action = self.hotkey_ids().action(event.id);
+        self.on_hotkey(ctx, action);
+    }
+
+    fn hotkey_ids(&self) -> HotkeyIds {
+        HotkeyIds {
+            prompt: self.prompt_hotkey_id,
+            history: self.history_hotkey_id,
+            selection: self.selection_hotkey_id,
+            replace: self.replace_hotkey_id,
+            actions: self.action_hotkeys.ids(),
+        }
+    }
+
+    /// The app just pressed Ctrl+C or Ctrl+V itself. If the user still
+    /// holds the modifiers of their shortcut, the system sees another
+    /// shortcut, and the action on it would send the text to its own
+    /// provider: presses since then, and for a moment from now on, are not
+    /// the user's.
+    pub(super) fn after_own_keys(&mut self) {
+        self.own_keys_at = Some(Instant::now());
+        for event in self.hotkey_rx.try_iter() {
+            if event.state == HotKeyState::Released {
+                self.hotkey_backlog.push_back(event);
+            } else {
+                log_echo();
+            }
+        }
+    }
+
+    /// Read the selected text by pressing Ctrl+C in the app in front.
+    pub(super) fn capture_selection(
+        &mut self,
+        copy_delay_ms: u64,
+    ) -> Result<SelectionSnapshot, TranslateError> {
+        let copy_delay = Duration::from_millis(copy_delay_ms);
+        let captured = self.desktop_io.capture_selection(copy_delay);
+        self.after_own_keys();
+        captured
     }
 
     /// Route one hotkey press. A hidden running job is re-shown by either
@@ -326,7 +377,7 @@ mod tests {
     use super::*;
     use std::sync::Arc;
 
-    use super::super::test_support::test_app;
+    use super::super::test_support::{test_app, FakeDesktop, FakeDesktopIo};
 
     /// An app parked mid-translation, with the on-disk glossary the
     /// wizard's keychain probe path expects to exist.
@@ -383,55 +434,42 @@ mod tests {
     }
 
     #[test]
-    fn pressed_then_released_dispatches_one_action() {
-        let (tx, rx) = crossbeam_channel::unbounded();
-        tx.send(GlobalHotKeyEvent {
-            id: 10,
-            state: HotKeyState::Pressed,
-        })
-        .unwrap();
-        tx.send(GlobalHotKeyEvent {
-            id: 10,
-            state: HotKeyState::Released,
-        })
-        .unwrap();
-
-        let actions = drain_hotkey_actions(
-            &rx,
-            HotkeyIds {
-                prompt: Some(10),
-                history: Some(11),
-                selection: Some(12),
-                replace: Some(13),
-                actions: vec![14],
-            },
-        );
-
-        assert_eq!(actions, vec![HotkeyAction::Prompt]);
-    }
-
-    #[test]
-    fn the_shortcut_of_an_action_is_told_from_the_others() {
-        let (tx, rx) = crossbeam_channel::unbounded();
-        for id in [14, 11, 15] {
-            let state = HotKeyState::Pressed;
-            tx.send(GlobalHotKeyEvent { id, state }).unwrap();
-        }
+    fn a_shortcuts_id_names_what_it_does() {
         let ids = HotkeyIds {
-            prompt: None,
+            prompt: Some(10),
             history: Some(11),
-            selection: None,
-            replace: None,
+            selection: Some(12),
+            replace: Some(13),
             actions: vec![13, 14],
         };
         assert_eq!(
-            drain_hotkey_actions(&rx, ids),
+            [10, 11, 12, 13, 14, 15].map(|id| ids.action(id)),
             [
-                HotkeyAction::Action(14),
+                HotkeyAction::Prompt,
                 HotkeyAction::History,
+                HotkeyAction::Selection,
+                HotkeyAction::Replace,
+                HotkeyAction::Action(14),
                 HotkeyAction::Unknown(15),
             ]
         );
+    }
+
+    #[test]
+    fn pressed_then_released_dispatches_one_action() {
+        let (_dir, mut app) = app_translating(AppState::Idle);
+        let (tx, rx) = crossbeam_channel::unbounded();
+        app.hotkey_rx = rx;
+        app.replace_hotkey_id = Some(10);
+        let captures = Arc::new(std::sync::Mutex::new(FakeDesktop::default()));
+        app.desktop_io = Box::new(FakeDesktopIo(Arc::clone(&captures)));
+        for state in [HotKeyState::Pressed, HotKeyState::Released] {
+            tx.send(GlobalHotKeyEvent { id: 10, state }).unwrap();
+        }
+
+        app.drain_channels(&egui::Context::default());
+
+        assert_eq!(captures.lock().unwrap().captures, 1);
     }
 
     #[test]

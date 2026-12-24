@@ -183,11 +183,12 @@ impl super::ClipApp {
             Output::Replace => self.cfg.hotkey.replace.copy_delay_ms,
             Output::Copy | Output::Review => self.cfg.hotkey.selection.copy_delay_ms,
         };
-        let copy_delay = Duration::from_millis(copy_delay);
-        let snapshot = match self.desktop_io.capture_selection(copy_delay) {
+        let snapshot = match self.capture_selection(copy_delay) {
             Ok(snapshot) => snapshot,
             Err(e) => {
                 tracing::warn!(error = %e, "selected text capture for an action failed");
+                // No other shortcut runs right after it, as after a request.
+                self.last_translation_at = Some(std::time::Instant::now());
                 notified(crate::notify::selection_capture_failed(&e));
                 return;
             }
