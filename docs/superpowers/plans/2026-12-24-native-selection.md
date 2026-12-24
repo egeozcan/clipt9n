@@ -399,6 +399,8 @@ check_selection
 └─ No(why)                        → "…pictures or tables…" / "…built-in terminal…" / "clipt9n can't safely replace…"
 ```
 
+- **An empty result is a failed request**, for every action (`EmptyReply`, as in checked translations). `""` or a bare
+  `Translation:` leaves nothing after the clean-up, and written in place it would delete the selection.
 - **White space around the selection stays.** The provider's reply is trimmed, so in place of a whole line it would be joined with
   the next one. What is written in place or pasted gets the source's leading and trailing white space. History, Review, held work
   and a result that is only copied stay trimmed. After a paste the clipboard keeps the text as it was pasted, because the app may
