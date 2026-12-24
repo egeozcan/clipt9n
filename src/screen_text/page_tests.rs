@@ -1,11 +1,12 @@
 //! Whole pages, read from the recorded answers of the engines.
 //!
 //! `tests/fixtures/screen/pages` holds the pages, `words` what Tesseract
-//! answered to every look at their pictures, `text` what comes out. `vision` and
-//! `windows` hold the same for some pages, from GitHub's computers. The known
-//! mistakes are in the expected texts too, so that every change is seen.
-//! Whether it is a change for the better or the worse stands in `scores.txt`:
-//! how much of what is on the page (`truth.txt`) is found, and in order.
+//! answered to every look at their pictures, `text` what comes out. `vision`,
+//! `windows` and `windows-ja` hold the same for some pages, from GitHub's
+//! computers. The known mistakes are in the expected texts too, so that every
+//! change is seen. Whether it is one for the better or the worse stands in
+//! `scores.txt`: how much of what is on the page (`truth.txt`) is found, and in
+//! order.
 //! `scripts/record-screen-fixtures.sh` makes `words`, `text` and `scores.txt`
 //! again; with `CLIPT9N_UPDATE_SCREEN_TEXTS=1` the tests write the last two.
 
@@ -44,6 +45,13 @@ const WINDOWS: Computer = Computer {
     at_once: 1,
     tells_quality: false,
 };
+
+const WINDOWS_JAPANESE: Computer = Computer {
+    folder: "windows-ja/",
+    installed: "en ja",
+    ..WINDOWS
+};
+const COMPUTERS: [Computer; 4] = [TESSERACT, VISION, WINDOWS, WINDOWS_JAPANESE];
 
 pub(crate) fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/screen")
@@ -192,7 +200,7 @@ fn is_updating() -> bool {
 #[test]
 fn recorded_pages_become_the_expected_texts() {
     let mut wrong = Vec::new();
-    for computer in [TESSERACT, VISION, WINDOWS] {
+    for computer in COMPUTERS {
         for name in computer.pictures() {
             let text = computer.text_of(&name);
             let file = format!("{}text/{name}.txt", computer.folder);
@@ -278,10 +286,7 @@ const LOSS: f64 = 95.0;
 
 #[test]
 fn no_page_gets_worse_and_no_loss_is_forgotten() {
-    let wrong: Vec<String> = [TESSERACT, VISION, WINDOWS]
-        .iter()
-        .flat_map(compare_scores)
-        .collect();
+    let wrong: Vec<String> = COMPUTERS.iter().flat_map(compare_scores).collect();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 

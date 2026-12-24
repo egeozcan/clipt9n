@@ -167,6 +167,23 @@ pub fn from_tag(tag: &str) -> Option<&'static str> {
     find(code).map(|l| l.code)
 }
 
+/// Both ways to write Chinese are one language here. For an engine that reads
+/// only one of them at a time, that of the user comes first.
+pub fn put_users_chinese_first(tags: &mut [String], users: &[String]) {
+    let is_traditional = |tag: &String| {
+        let has = |names: &[&str]| {
+            let mut parts = tag.split(['-', '_']);
+            parts.any(|part| names.iter().any(|name| part.eq_ignore_ascii_case(name)))
+        };
+        has(&["Hant", "TW", "HK", "MO"]) && !has(&["Hans"])
+    };
+    let is_chinese = |tag: &&String| from_tag(tag) == Some("zh");
+    if let Some(theirs) = users.iter().find(is_chinese) {
+        let theirs = is_traditional(theirs);
+        tags.sort_by_key(|tag| is_chinese(&tag) && is_traditional(tag) != theirs);
+    }
+}
+
 /// The language of an ISO 639-3 code from the detector.
 pub fn from_detected(iso3: &str) -> Option<&'static str> {
     LANGUAGES
@@ -458,6 +475,24 @@ mod tests {
             ("", None),
         ] {
             assert_eq!(from_tag(tag), code, "{tag}");
+        }
+    }
+
+    #[test]
+    fn the_users_way_to_write_chinese_comes_first() {
+        let first = |users: &str| {
+            let mut tags = codes("en-US zh-Hans-CN zh-Hant-TW ja");
+            put_users_chinese_first(&mut tags, &codes(users));
+            tags.into_iter().find(|tag| tag.starts_with("zh")).unwrap()
+        };
+        for (users, tag) in [
+            ("de-DE zh-Hant-HK en-US", "zh-Hant-TW"),
+            ("zh-TW", "zh-Hant-TW"),
+            ("zh-Hans-HK zh-Hant-TW", "zh-Hans-CN"),
+            ("zh-CN", "zh-Hans-CN"),
+            ("de-DE", "zh-Hans-CN"),
+        ] {
+            assert_eq!(first(users), tag, "{users}");
         }
     }
 

@@ -195,6 +195,7 @@ fn single_digits_beside_a_word_are_missed() {
     assert_eq!(digits(4, 200, 0), 4);
     assert_eq!(digits(3, 200, 0), 0, "more often parts of an icon");
     assert_eq!(digits(4, 200, 8), 0, "on no baseline");
+    assert_eq!(digits(4, 77, 0), 0, "a tick behind the time of a message");
 
     // Its box ends somewhere below the letters.
     let whole_line = |row| {

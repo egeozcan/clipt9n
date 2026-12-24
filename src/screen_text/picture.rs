@@ -417,7 +417,8 @@ impl Contrast {
 }
 
 /// How many of `shapes` can be the single digits of a table or a short word: as
-/// high and wide as a digit, on the baseline of a word. Fewer than four are
+/// high and wide as a digit, on the baseline of a word but not close behind it,
+/// where a chat has its ticks for messages that were read. Fewer than four are
 /// more often the parts of an icon, but one below or above a number is missing
 /// from its column, which is as bad as a missing word.
 fn lone_digits(shapes: &[Rect], covered: &[Rect], lines: &[OcrLine], em: f32) -> usize {
@@ -435,12 +436,21 @@ fn lone_digits(shapes: &[Rect], covered: &[Rect], lines: &[OcrLine], em: f32) ->
             ends.get(ends.len() / 2).copied()
         })
         .collect();
+    let follows_a_word = |s: &Rect| {
+        words().any(|word| {
+            let (word, height) = (word.rect, s.b - s.t);
+            word.b.min(s.b) - word.t.max(s.t) > 0.5 * height
+                && word.r < s.r
+                && s.l - word.r < 0.6 * em
+        })
+    };
     let can_be = |s: &&Rect| {
         let (w, h) = (s.r - s.l, s.b - s.t);
         h > 0.5 * em
             && h < 0.85 * em
             && w < 0.75 * em
             && baselines.iter().any(|base| (s.b - base).abs() < 0.12 * em)
+            && !follows_a_word(s)
     };
     let digits: Vec<&Rect> = shapes.iter().filter(can_be).collect();
     let is_number = |word: &&OcrWord| {

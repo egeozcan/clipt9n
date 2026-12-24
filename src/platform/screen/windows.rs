@@ -50,11 +50,13 @@ pub fn open_language_settings() -> Result<(), TranslateError> {
 
 /// The user's languages, the most wanted first.
 pub fn system_languages() -> Vec<String> {
-    let tags = GlobalizationPreferences::Languages().map(|tags| {
-        let tags = tags.into_iter().map(|tag| tag.to_string());
-        codes_of(tags)
-    });
-    tags.unwrap_or_default()
+    codes_of(user_tags().into_iter())
+}
+
+fn user_tags() -> Vec<String> {
+    let tags = GlobalizationPreferences::Languages();
+    tags.map(|tags| tags.into_iter().map(|tag| tag.to_string()).collect())
+        .unwrap_or_default()
 }
 
 fn codes_of(tags: impl Iterator<Item = String>) -> Vec<String> {
@@ -601,6 +603,7 @@ fn abilities() -> windows::core::Result<(Vec<String>, usize)> {
     for language in OcrEngine::AvailableRecognizerLanguages()? {
         tags.push(language.LanguageTag()?.to_string());
     }
+    languages::put_users_chinese_first(&mut tags, &user_tags());
     Ok((tags, OcrEngine::MaxImageDimension()? as usize))
 }
 

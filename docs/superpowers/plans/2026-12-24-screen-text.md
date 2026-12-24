@@ -480,7 +480,7 @@ On macOS steps 2 and 3 only lead to the note: Vision gets every language at once
   levels, with a height of 0.35–1.3 and a width of 0.08–1.6 of the font size (13 points if nothing was read); minus those
   that a word's box covers; counted only in rows of 4 or more (gaps under 0.6 font sizes, overlapping heights). Shorter rows
   count if there are four shapes as high as a digit on the baseline of a word, or one of them stands above or below a number:
-  Tesseract leaves out the single digits of a table. Lists with an icon in front of every line may get the note for nothing.
+  Tesseract and Vision leave out the single digits of a table. Those close behind a word don't count: the ticks of a chat. Lists with an icon in front of every line may get the note for nothing.
 
 Each takes time linear in the pixels and no dependency. `image` 0.25 (PNG only) decodes what the macOS and Linux tools deliver and
 encodes for Vision; it is already compiled in through `eframe` and `arboard` and becomes a direct dependency.
@@ -705,7 +705,7 @@ There is no language setting, threshold, tool path or engine option: each would 
   In the repo: the HTML, Tesseract's word boxes for every look at 1x and 2x (one line per word, about 290 KB in all) and the
   expected text, checked by eye. The replay fails if another look is asked for than the recorded one. Known mistakes stay
   in the expected files, so a change is seen. Whether it is one for the better stands in `scores.txt`: the share of the page's
-  words (`truth.txt`) that is found, and in order. `vision` and `windows` hold the same for some pages, as macOS 15 and Windows
+  words (`truth.txt`) that is found, and in order. `vision`, `windows` and `windows-ja` hold the same for some pages, as macOS 15 and Windows
   Server 2025 read them. The test fails if either drops, and if under 95 % come without a note and
   the file doesn't say why. No page from the web, no picture made by others, no font file: the pages name
   free fonts (Liberation, Noto CJK, DejaVu, Inter, Carlito …) that the recording computer has. Who made what is in the README there.
@@ -759,7 +759,7 @@ same X server. On Windows they are a run of their own, because their overlay tak
 |---|---|
 | `test-linux` (Xvfb, `CLIPT9N_DESKTOP_TESTS=1`, `maim`, `tesseract` with eng, deu, tur, jpn; `tests/screen_text_x11.rs` draws the windows and moves the pointer through `x11rb`, a dev-dependency) | `ScratchPicture`: modes, `take`, drop on panic, sweep ignores foreign folders and symlinks. `run_tool`: cancel, timeout, pipe held open by a grandchild, output limit. End to end: window with known text → drag → expected text; Esc; no text; shortcut held for 2 s; missing tools via an empty `PATH`. **Under load:** with two busy threads per core, three pictures of the fixtures are read within a generous limit (with four threads of Tesseract they don't finish in a minute). Every test says `X11: RAN` or `X11: SKIPPED`; the job fails if one was skipped or didn't run |
 | `test-macos`, separate step `--ignored vision_` | prints macOS version and `supportedRecognitionLanguages`. Reads five PNG fixtures (15–25 KB each): English prose in two columns, a German letter, Turkish, Japanese, a dark chat (no page is German in two columns). Turkish: exact text if listed, else `not_installed`. Two of them at 2x as well. Prints how much of each text is right, with and without signs and line breaks, into the job summary, and fails under 95 % |
-| `test-windows`, separate step `platform::screen::` | overlay opens on a real desktop, takes posted mouse messages, returns the area; a click doesn't end it; Esc, right click, cancel and the time limit do; a copy of the screen shows the area bright and the rest dimmed; no handles leak over 50 runs. A step before it tries `Add-WindowsCapability -Online -Name Language.OCR~~~en-US~0.0.1.0` (may fail). The test then reads the pictures it has a language for and prints `Windows OCR: read the fixture` or `Windows OCR: NOT RUN, no language installed` and the step writes that line into the job summary. If the language could be installed and nothing was read, the job fails. German and Turkish were read there once (0.99 and 1.00 of the letters right); installing them takes eleven minutes each, so CI does without |
+| `test-windows`, separate step `platform::screen::` | overlay opens on a real desktop, takes posted mouse messages, returns the area; a click doesn't end it; Esc, right click, cancel and the time limit do; a copy of the screen shows the area bright and the rest dimmed; no handles leak over 50 runs. A step before it tries `Add-WindowsCapability -Online -Name Language.OCR~~~en-US~0.0.1.0` (may fail). The test then reads the pictures it has a language for and prints `Windows OCR: read the fixture` or `Windows OCR: NOT RUN, no language installed` and the step writes that line into the job summary. If the language could be installed and nothing was read, the job fails. German, Turkish and Japanese were read there once (0.99, 1.00 and 0.99 of the letters right); installing one takes eleven to fifteen minutes, so CI does without |
 
 ### 9.3 Existing tests
 
