@@ -18,9 +18,15 @@ pub(super) fn with_undo(
 ) -> TranslateError {
     match undone {
         Ok(()) => error,
-        Err(undo) => TranslateError::Config(format!(
-            "{error}; putting back what was already saved failed too ({undo})"
-        )),
+        Err(undo) => {
+            // "nothing was saved: …" isn't true any more.
+            let error = error
+                .to_string()
+                .replace("nothing was saved", "saving failed");
+            TranslateError::Config(format!(
+                "{error}; putting back what was already saved failed too ({undo})"
+            ))
+        }
     }
 }
 
@@ -340,5 +346,25 @@ impl super::ClipApp {
             .as_deref()
             .and_then(|id| self.row_of(id))
             .or_else(last_slot)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_save_taken_back_only_in_part_does_not_say_that_nothing_was_saved() {
+        let error = || TranslateError::Config("nothing was saved: the key (locked)".into());
+        let undo = || Err(TranslateError::Config("read-only".into()));
+        assert!(with_undo(error(), Ok(()))
+            .to_string()
+            .contains("nothing was saved: the key (locked)"));
+        for error in [error(), TranslateError::FileConflict("actions.toml".into())] {
+            let both = with_undo(error, undo()).to_string();
+            assert!(!both.contains("nothing was saved"), "{both}");
+            assert!(both.contains("saving failed"), "{both}");
+            assert!(both.contains("read-only"), "{both}");
+        }
     }
 }

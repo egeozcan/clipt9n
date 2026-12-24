@@ -1666,9 +1666,10 @@ default_slot = 3
         cfg.hotkey.selection.key = "K".into();
         cfg.glossary.matching = "substring".into();
         cfg.history.store_text = false;
-        let f = NamedTempFile::new().unwrap();
-        cfg.persist(f.path()).unwrap();
-        let loaded = Config::load(f.path()).unwrap();
+        // Windows doesn't replace a file that is held open.
+        let path = NamedTempFile::new().unwrap().into_temp_path();
+        cfg.persist(&path).unwrap();
+        let loaded = Config::load(&path).unwrap();
         assert_eq!(loaded.provider.kind, "gemini");
         assert_eq!(loaded.provider.api_key.source, "keychain");
         assert!(!loaded.hotkey.history.enabled);
@@ -2059,9 +2060,10 @@ code = "fr"
         cfg.provider.kind = "openai".into();
         cfg.provider.api_key.source = "keychain".into();
         cfg.provider.api_key.account = "openai".into();
-        let f = NamedTempFile::new().unwrap();
-        cfg.persist(f.path()).unwrap();
-        let reloaded = Config::load(f.path()).unwrap();
+        // Windows doesn't replace a file that is held open.
+        let path = NamedTempFile::new().unwrap().into_temp_path();
+        cfg.persist(&path).unwrap();
+        let reloaded = Config::load(&path).unwrap();
         assert_eq!(reloaded.provider.kind, "openai");
         assert_eq!(reloaded.provider.api_key.source, "keychain");
         assert_eq!(reloaded.provider.api_key.account, "openai");

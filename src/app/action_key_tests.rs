@@ -82,6 +82,17 @@ impl Fixture {
         }
     }
 
+    /// A new main key for a place that can't be written: the last part of
+    /// the save fails.
+    fn main_key_cannot_be_stored(&self, model: &mut SettingsModel) {
+        std::fs::write(self.dir.path().join("a-file"), "").unwrap();
+        model.key_storage = KeyStorage::File;
+        let path = self.dir.path().join("a-file/key");
+        model.cfg.provider.api_key.path = path.to_string_lossy().into_owned();
+        model.api_key = zeroize::Zeroizing::new("sk-main-new".into());
+        model.key_draft_for = Some(model.draft_connection());
+    }
+
     fn file(&self, name: &str) -> Option<String> {
         std::fs::read_to_string(self.dir.path().join(name)).ok()
     }
@@ -179,20 +190,28 @@ fn a_failed_save_puts_the_keys_back() {
     let mut model = f.settings();
     f.edit(&mut model, &list(GATEWAY, "keychain"));
     model.actions.type_key("openai", "sk-new");
-    std::fs::write(f.dir.path().join("a-file"), "").unwrap();
-    model.key_storage = KeyStorage::File;
-    model.cfg.provider.api_key.path = f
-        .dir
-        .path()
-        .join("a-file/key")
-        .to_string_lossy()
-        .into_owned();
-    model.api_key = zeroize::Zeroizing::new("sk-main-new".into());
-    model.key_draft_for = Some(model.draft_connection());
+    f.main_key_cannot_be_stored(&mut model);
     assert!(!f.refused(model).is_empty());
     assert_eq!(stored(service, "openai-actions").unwrap(), "sk-old");
     assert_eq!((f.file(FILE), f.file("config.toml")), before);
     assert_eq!(f.run(1), (OPENAI.into(), "sk-old".into()));
+}
+
+/// A new key for the same address goes back out too: the save it came with
+/// failed.
+#[test]
+fn a_failed_save_puts_a_key_of_the_same_address_back() {
+    if !crate::platform::secure_file_storage_supported_for_test() {
+        return;
+    }
+    let service = "clipt9n-key-back";
+    store(service, "openai-actions", "sk-old");
+    let mut f = app(service, &list(OPENAI, "keychain"));
+    let mut model = f.settings();
+    model.actions.type_key("openai", "sk-new");
+    f.main_key_cannot_be_stored(&mut model);
+    assert!(!f.refused(model).is_empty());
+    assert_eq!(stored(service, "openai-actions").unwrap(), "sk-old");
 }
 
 /// The same address keeps its key; a new key alone rewrites no file.

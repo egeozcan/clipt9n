@@ -2900,7 +2900,8 @@ glossary = false
     /// The example in the README is what people start from.
     #[test]
     fn the_example_in_the_readme_works() {
-        let readme = include_str!("../README.md");
+        // A checkout on Windows has CRLF.
+        let readme = include_str!("../README.md").replace("\r\n", "\n");
         let section = readme.split("## Your Own Actions").nth(1).unwrap();
         let example = section.split("```toml\n").nth(1).unwrap();
         let example = example.split("```").next().unwrap();

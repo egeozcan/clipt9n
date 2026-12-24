@@ -744,6 +744,70 @@ impl Pressed {
     }
 }
 
+/// What the app writes to the log of this thread.
+#[derive(Clone, Default)]
+struct Written(Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for Written {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// A name or an instruction can say what the user works on.
+#[test]
+fn no_name_of_an_action_is_in_the_log() {
+    let written = Written::default();
+    let writer = written.clone();
+    let log = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::TRACE)
+        .with_ansi(false)
+        .with_writer(move || writer.clone())
+        .finish();
+    // While there is only one, a log line that another test reaches first
+    // is switched off for every thread.
+    let _second = tracing::Dispatch::new(tracing_subscriber::registry());
+    let _logging = tracing::subscriber::set_default(log);
+    let secret = "Project Falcon";
+    let list = |more: &str| {
+        mail(more)
+            .replace("\"Mail\"", &format!("\"{secret}\""))
+            .replace("Shorten it.", &format!("{secret}: shorten it."))
+    };
+    for (more, foreign) in [
+        ("", ""),
+        ("", "K"),
+        ("output = \"review\"\n", ""),
+        ("output = \"replace\"\n", ""),
+        // No connection of that type: it can't run.
+        ("provider = \"openai\"\nmodel = \"m\"\n", ""),
+    ] {
+        let (mut f, _) = app(&list(more), foreign);
+        if foreign.is_empty() {
+            f.press_shortcut();
+            if !more.starts_with("provider") {
+                settle(&mut f.app);
+            }
+            // Nothing is selected.
+            f.desktop.lock().unwrap().selection = None;
+            f.app.app_state = AppState::Idle;
+            f.press_shortcut();
+        }
+        f.app.app_state = AppState::Idle;
+        f.pick(1);
+    }
+    let log = String::from_utf8(written.0.lock().unwrap().clone()).unwrap();
+    for part in ["actions loaded", "shortcut unavailable", "can't run"] {
+        assert!(log.contains(part), "{part}: {log}");
+    }
+    assert!(!log.contains("Falcon"), "{log}");
+}
+
 /// Whatever the keys of the app itself set off in the system is not the
 /// user's shortcut on C.
 #[test]
