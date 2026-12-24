@@ -3,6 +3,8 @@
 //! prompt-window state machine. All UI is paint-only (`src/ui/prompt.rs`);
 //! input handling lives in the sub-modules.
 
+#[cfg(test)]
+mod action_key_tests;
 mod action_list;
 #[cfg(test)]
 mod action_settings_tests;

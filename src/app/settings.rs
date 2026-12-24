@@ -1,6 +1,7 @@
 //! Settings editor — open, update loop, and the save transaction.
 //! The view (`src/ui/settings.rs`) is pure; every effect lands here.
 
+use super::action_list::with_undo;
 use super::atomic::FileBaseline;
 use crate::error::TranslateError;
 use crate::platform::Platform;
@@ -125,6 +126,7 @@ impl super::ClipApp {
         // The file may describe another connection (another tenant on the
         // same host): the banner and its actions don't carry over to it.
         crate::ui::settings::sync_repair(&mut fresh);
+        fresh.actions.keep_repair(&mut model.actions);
         fresh
     }
 
@@ -279,6 +281,16 @@ impl super::ClipApp {
                 self.open_actions_file();
                 self.app_state = super::AppState::Settings { model };
             }
+            // Unsaved changes were asked about; the form is given up here.
+            Some(SettingsOutcome::EditTemplates(kind)) => {
+                drop(model);
+                self.dispatch_edit_templates(ctx);
+                if let super::AppState::ShowingTemplates { model } = &mut self.app_state {
+                    if let Some(at) = model.slots.iter().position(|s| s.kind == kind) {
+                        model.selected = at;
+                    }
+                }
+            }
             Some(SettingsOutcome::OpenConfigFile) => {
                 self.dispatch_open_config();
                 self.app_state = super::AppState::Settings { model };
@@ -334,17 +346,18 @@ impl super::ClipApp {
         }
     }
 
-    /// Write what changed, each part to its own file: the list to
-    /// actions.toml, everything else (the languages of the standard
-    /// actions included) to config.toml. Every file to be written is
-    /// compared with the version the form was loaded from before anything
-    /// is stored; if config.toml fails, actions.toml is put back.
+    /// Write what changed, each part to its own place: the list to
+    /// actions.toml and the keys of its connections to theirs, everything
+    /// else (the languages of the standard actions included) to
+    /// config.toml. Every file to be written is compared with the version
+    /// the form was loaded from before anything is stored; if a later step
+    /// fails, the earlier ones are taken back.
     fn apply_settings(&mut self, model: &mut SettingsModel) -> Result<(), TranslateError> {
         if !model.actions.dirty() {
             let prepared = self.prepare_config(model)?;
             return self.commit_config(model, prepared);
         }
-        let list = self.checked_actions(model)?;
+        let mut list = self.checked_actions(model)?;
         let mut config = None;
         if crate::ui::settings::config_dirty(model) {
             let disk = super::atomic::current_baseline(self.config_path()).map_err(|e| {
@@ -357,16 +370,33 @@ impl super::ClipApp {
             }
             config = Some(self.prepare_config(model)?);
         }
-        let (_, saved_over) = list.save(&self.config_dir()?, &model.actions.baseline)?;
-        if let Some(prepared) = config {
-            if let Err(e) = self.commit_config(model, prepared) {
-                return Err(match saved_over.undo() {
-                    Ok(()) => e,
-                    Err(undo) => TranslateError::Config(format!(
-                        "{e}; putting the old actions.toml back failed too ({undo})"
-                    )),
-                });
-            }
+        let keys = self.store_action_keys(model, &mut list)?;
+        // Storing a key can change where it is kept.
+        let changed = model.actions.list_changed() || list != *model.actions.list();
+        let written = (|| {
+            let saved_over = if changed {
+                Some(list.save(&self.config_dir()?, &model.actions.baseline)?.1)
+            } else {
+                None
+            };
+            let Some(prepared) = config else {
+                return Ok(());
+            };
+            self.commit_config(model, prepared)
+                .map_err(|e| match saved_over {
+                    Some(saved_over) => with_undo(e, saved_over.undo()),
+                    None => e,
+                })
+        })();
+        if let Err(e) = written {
+            return Err(match e {
+                // Named by its path: `save_settings` shows the banner.
+                TranslateError::FileConflict(path) => match keys.undo() {
+                    Ok(()) => TranslateError::FileConflict(path),
+                    undone => with_undo(TranslateError::FileConflict(path), undone),
+                },
+                e => with_undo(e, keys.undo()),
+            });
         }
         self.publish_actions(model);
         Ok(())

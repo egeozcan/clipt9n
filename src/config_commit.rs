@@ -206,13 +206,139 @@ impl AtomicConfigStore for DiskAtomicConfig {
 #[derive(Debug, Clone)]
 pub struct SystemCredentialStore {
     config_dir: PathBuf,
+    /// Name in the key file written when the keychain doesn't keep a key.
+    /// `None`: the provider's, which is the main connection's.
+    place: Option<String>,
 }
 
 impl SystemCredentialStore {
     pub fn new(config_dir: impl Into<PathBuf>) -> Self {
         Self {
             config_dir: config_dir.into(),
+            place: None,
         }
+    }
+
+    fn fallback_file(&self, provider: &str) -> PathBuf {
+        let place = self.place.as_deref().unwrap_or(provider);
+        crate::secrets::FileSecrets::keyfile_path(&self.config_dir, place)
+    }
+
+    /// Delete what the keychain account and the key file called `place`
+    /// hold.
+    fn forget(
+        &self,
+        service: &str,
+        place: &str,
+    ) -> Result<SystemCredentialRollback, TranslateError> {
+        let entry = crate::secrets::KeychainSecrets::new(service, place);
+        // Without a keychain nothing can be stored in it, or read from it.
+        let reachable = crate::secrets::keychain_probe(service);
+        let previous = if reachable {
+            entry.snapshot_api_key()?
+        } else {
+            None
+        };
+        let had_key = previous.is_some();
+        let file = if crate::platform::secure_file_storage_supported() {
+            let path = crate::secrets::FileSecrets::keyfile_path(&self.config_dir, place);
+            snapshot_secret_file(&path)?.map(|bytes| (path, Some(bytes)))
+        } else {
+            None
+        };
+        let path = file.as_ref().map(|(path, _)| path.clone());
+        let rollback = if had_key {
+            SystemCredentialRollbackState::Keychain {
+                service: service.into(),
+                account: place.into(),
+                previous,
+                fallback: file,
+            }
+        } else {
+            match file {
+                Some((path, previous)) => SystemCredentialRollbackState::File { path, previous },
+                None => SystemCredentialRollbackState::None,
+            }
+        };
+        let rollback = SystemCredentialRollback(rollback);
+        let deleted = (|| {
+            if had_key {
+                entry.restore_api_key(None)?;
+            }
+            match path {
+                Some(path) => restore_secret_file(&path, None),
+                None => Ok(()),
+            }
+        })();
+        match deleted {
+            Ok(()) => Ok(rollback),
+            Err(error) => Err(after_rollback(error, self.rollback(rollback))),
+        }
+    }
+}
+
+fn after_rollback(error: TranslateError, rollback: Result<(), TranslateError>) -> TranslateError {
+    match rollback {
+        Ok(()) => error,
+        Err(rollback_error) => TranslateError::Config(format!(
+            "{error}; restoring the previous credential also failed ({rollback_error})"
+        )),
+    }
+}
+
+/// The key changes one save makes for the connections of actions
+/// (`actions::credential_place`), so that they can be taken back when a
+/// file can't be written.
+pub struct ActionKeys {
+    store: SystemCredentialStore,
+    done: Vec<SystemCredentialRollback>,
+}
+
+impl ActionKeys {
+    pub fn new(config_dir: impl Into<PathBuf>) -> Self {
+        Self {
+            store: SystemCredentialStore::new(config_dir),
+            done: Vec::new(),
+        }
+    }
+
+    /// Delete the stored key of provider type `kind`: it belongs to an
+    /// address the type no longer has.
+    pub fn forget(&mut self, service: &str, kind: &str) -> Result<(), TranslateError> {
+        let place = crate::actions::credential_place(kind);
+        let rollback = self.store.forget(service, &place)?;
+        self.done.push(rollback);
+        Ok(())
+    }
+
+    /// Store `key` for `connection`. If the keychain doesn't keep it, it
+    /// goes to a key file and the connection says so afterwards.
+    pub fn store(
+        &mut self,
+        connection: &mut crate::config::ProviderConfig,
+        key: Zeroizing<String>,
+    ) -> Result<(), TranslateError> {
+        self.store.place = Some(crate::actions::credential_place(&connection.kind));
+        let mut candidate = Config {
+            provider: connection.clone(),
+            ..Config::default()
+        };
+        let rollback = self.store.store(&mut candidate, Credential::Store(key))?;
+        self.done.push(rollback);
+        *connection = candidate.provider;
+        Ok(())
+    }
+
+    /// Put every key back, the last change first. All are tried.
+    pub fn undo(self) -> Result<(), TranslateError> {
+        let Self { store, done } = self;
+        let mut result = Ok(());
+        for rollback in done.into_iter().rev() {
+            if let Err(error) = store.rollback(rollback) {
+                result = Err(error);
+            }
+        }
+        result
     }
 }
 
@@ -307,10 +433,7 @@ impl CredentialStore for SystemCredentialStore {
                 let entry = crate::secrets::KeychainSecrets::new(&service, &account);
                 let previous = entry.snapshot_api_key()?;
                 let fallback = if crate::platform::secure_file_storage_supported() {
-                    let path = crate::secrets::FileSecrets::keyfile_path(
-                        &self.config_dir,
-                        &candidate.provider.kind,
-                    );
+                    let path = self.fallback_file(&candidate.provider.kind);
                     let previous = snapshot_secret_file(&path)?;
                     Some((path, previous))
                 } else {
@@ -334,10 +457,7 @@ impl CredentialStore for SystemCredentialStore {
                                 "keychain write did not persist and secure file fallback is unavailable on this platform".into(),
                             ));
                         }
-                        let keyfile = crate::secrets::FileSecrets::keyfile_path(
-                            &self.config_dir,
-                            &candidate.provider.kind,
-                        );
+                        let keyfile = self.fallback_file(&candidate.provider.kind);
                         crate::secrets::FileSecrets::new(keyfile.clone()).set_api_key(key)?;
                         candidate.provider.api_key.source = "file".into();
                         candidate.provider.api_key.path = keyfile.to_string_lossy().into_owned();
@@ -790,5 +910,40 @@ mod tests {
             .unwrap();
         assert_eq!(committed.config.provider.kind, "openai");
         assert!(fs.contents().contains("type = \"openai\""));
+    }
+
+    /// When the keychain doesn't keep a key, the file it goes to instead is
+    /// never the main connection's.
+    #[test]
+    fn the_fallback_file_belongs_to_the_connection() {
+        let mut store = SystemCredentialStore::new("/config");
+        let name = |store: &SystemCredentialStore| store.fallback_file("openai");
+        assert_eq!(name(&store), Path::new("/config/api-key-openai"));
+        store.place = Some(crate::actions::credential_place("openai"));
+        assert_eq!(name(&store), Path::new("/config/api-key-openai-actions"));
+    }
+
+    #[test]
+    fn action_keys_are_put_back_in_reverse_order() {
+        let service = "clipt9n-action-keys";
+        let entry = crate::secrets::KeychainSecrets::new(service, "openai-actions");
+        entry.set_api_key(Zeroizing::new("sk-old".into())).unwrap();
+        let mut connection = Config::default().provider;
+        connection.kind = "openai".into();
+        connection.api_key.source = "keychain".into();
+        connection.api_key.service = service.into();
+        connection.api_key.account = "openai-actions".into();
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut keys = ActionKeys::new(dir.path());
+        keys.forget(service, "openai").unwrap();
+        assert!(entry.get_api_key().is_err());
+        for key in ["sk-new", "sk-newer"] {
+            let key = Zeroizing::new(key.to_string());
+            keys.store(&mut connection, key).unwrap();
+        }
+        assert_eq!(*entry.get_api_key().unwrap(), "sk-newer");
+        keys.undo().unwrap();
+        assert_eq!(*entry.get_api_key().unwrap(), "sk-old");
     }
 }

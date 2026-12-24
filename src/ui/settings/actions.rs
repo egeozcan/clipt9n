@@ -9,20 +9,27 @@ use egui::{
     pos2, vec2, Align2, FontId, Margin, Rect, Role, Sense, Stroke, TextEdit, UiBuilder, WidgetInfo,
 };
 
-use super::{field_width, note, Form, SettingsModel, SettingsOutcome, FIELD_MAX};
+use super::{field_width, note, request_leave, Form, SettingsModel, SettingsOutcome, FIELD_MAX};
 use crate::actions::{self, Actions, Does, Entry, Item, Loaded, Output, Problem};
 use crate::app::atomic::FileBaseline;
-use crate::config::Config;
+use crate::config::{Config, ConnectionId};
+use crate::llm::templates::TemplateKind;
 use crate::ui::conflict::FileConflict;
 use crate::ui::theme::{self, size, space, text, RADIUS_CARD, RADIUS_CONTROL};
 use crate::ui::widgets::{self, Icon, Kind, Tone};
+
+mod connections;
 
 /// First character of a provisional id.
 const PROVISIONAL: char = '+';
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Focus {
+    /// The row itself, of an action or a connection.
     Row(u64),
+    /// The address and the key field of a connection.
+    Address(u64),
+    Key(u64),
     /// The first field to fill in the open row.
     Fields,
     Undo,
@@ -51,9 +58,14 @@ pub struct ActionsForm {
     pub conflict: Option<FileConflict>,
     /// The file has comments: what is said about the copy a Save leaves.
     pub backup_note: Option<String>,
+    /// The list whose connections the stored keys belong to: the last good
+    /// one if the file is gone.
+    pub keys_of: Actions,
     /// Identity of each row while the form is open: focus, the open row
     /// and the undo history of its fields follow it when it moves.
     keys: Vec<u64>,
+    /// The same for the rows of the connections.
+    connection_keys: Vec<u64>,
     next_key: u64,
     open: Option<u64>,
     /// Newest last; Undo works through all of them.
@@ -63,6 +75,9 @@ pub struct ActionsForm {
     reveal: bool,
     /// Said by screen readers when it changes.
     announcement: String,
+    drafts: Vec<connections::Draft>,
+    /// The connection a request failed on, and what is said about it.
+    repair: Option<(ConnectionId, String)>,
 }
 
 impl Default for ActionsForm {
@@ -77,12 +92,14 @@ impl Default for ActionsForm {
 impl ActionsForm {
     pub fn new(loaded: Loaded) -> Self {
         let rows = loaded.actions.rows.len() as u64;
+        let all = rows + loaded.actions.connections.len() as u64;
         let conflict = loaded
             .problem
             .as_ref()
             .and_then(|problem| problem.file_conflict(loaded.baseline));
         Self {
             original: loaded.actions.clone(),
+            keys_of: loaded.actions.clone(),
             list: loaded.actions,
             baseline: loaded.baseline,
             overwrite: false,
@@ -90,21 +107,29 @@ impl ActionsForm {
             conflict,
             backup_note: None,
             keys: (0..rows).collect(),
-            next_key: rows,
+            connection_keys: (rows..all).collect(),
+            next_key: all,
             open: None,
             deleted: Vec::new(),
             focus: None,
             reveal: false,
             announcement: String::new(),
+            drafts: Vec::new(),
+            repair: None,
         }
     }
 
     /// The list as if it had been edited to `list`.
     #[cfg(test)]
     pub(crate) fn set_list(&mut self, list: Actions) {
-        self.keys = (0..list.rows.len() as u64).collect();
-        self.next_key = self.keys.len() as u64;
-        self.list = list;
+        let fresh = Self::new(Loaded {
+            actions: list,
+            ..Loaded::default()
+        });
+        self.keys = fresh.keys;
+        self.connection_keys = fresh.connection_keys;
+        self.next_key = fresh.next_key;
+        self.list = fresh.list;
     }
 
     pub fn list(&self) -> &Actions {
@@ -112,6 +137,11 @@ impl ActionsForm {
     }
 
     pub fn dirty(&self) -> bool {
+        self.list_changed() || self.has_typed_key()
+    }
+
+    /// Whether Save writes actions.toml. A new key alone doesn't.
+    pub fn list_changed(&self) -> bool {
         self.overwrite || self.list != self.original
     }
 
@@ -143,21 +173,43 @@ impl ActionsForm {
         list
     }
 
-    /// The first action that isn't complete: its row, and what to say.
-    /// Rows that were broken in the file are kept as they are and don't
-    /// count.
-    pub fn first_problem(&self, cfg: &Config) -> Option<(usize, String)> {
-        self.list.rows.iter().enumerate().find_map(|(i, row)| {
+    /// The first action or connection that isn't complete, and what to
+    /// say. What was broken in the file is kept as it is and doesn't
+    /// count. `cfg` is the main config as Save would write it.
+    pub fn first_problem(&self, cfg: &Config) -> Option<String> {
+        self.problem_at(cfg).map(|(_, why)| why)
+    }
+
+    /// The same, unless the fields it is about are open and say it.
+    pub(super) fn problem_out_of_sight(&self, cfg: &Config) -> Option<String> {
+        self.problem_at(cfg)
+            .filter(|(key, _)| {
+                let shown = self.open == Some(*key) || self.open_with_connection(*key);
+                !shown
+            })
+            .map(|(_, why)| why)
+    }
+
+    fn problem_at(&self, cfg: &Config) -> Option<(u64, String)> {
+        let mut rows = self.list.rows.iter().zip(&self.keys);
+        let incomplete = rows.find_map(|(row, key)| {
             let entry = row.ok()?;
             let why = entry.problem()?;
-            Some((i, format!("{}: {why}", entry.display_name(cfg))))
-        })
+            Some((*key, format!("{}: {why}", entry.display_name(cfg))))
+        });
+        incomplete.or_else(|| self.connection_problem(cfg))
     }
 
     /// Open `row` and put the keyboard on it.
     pub fn open_row(&mut self, row: usize) {
-        self.open = self.keys.get(row).copied();
-        self.focus = self.open.map(Focus::Row);
+        if let Some(key) = self.keys.get(row).copied() {
+            self.open_key(key);
+        }
+    }
+
+    fn open_key(&mut self, key: u64) {
+        self.open = Some(key);
+        self.focus = Some(Focus::Row(key));
         self.reveal = true;
     }
 
@@ -281,12 +333,24 @@ impl ActionsForm {
 /// What a click on the page changes, once its rows are drawn.
 enum Change {
     Toggle(u64),
-    Shift { row: usize, down: bool },
+    Open(u64),
+    Shift {
+        row: usize,
+        down: bool,
+    },
     Duplicate(usize),
     Delete(usize),
     Undo,
     Add(Box<Entry>),
     RestoreStandard,
+    SendTo {
+        row: usize,
+        kind: Option<&'static str>,
+    },
+    SetUp(&'static str),
+    /// Set up a provider in the open action, where its fields appear.
+    SetUpHere(&'static str),
+    RemoveConnection(usize),
 }
 
 pub(super) fn draw(
@@ -298,6 +362,7 @@ pub(super) fn draw(
     let mut change = None;
     let cfg = &model.config_as_saved();
     draw_problem(ui, model, outcome);
+    connections::draw_missing(ui, &model.actions, cfg, &mut change);
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = 2.0;
         let undo_at = model.actions.deleted.last().map(|d| d.at);
@@ -320,8 +385,10 @@ pub(super) fn draw(
     });
     ui.add_space(space::XS);
     draw_list_buttons(ui, model, &mut change, outcome);
+    connections::draw(ui, f, model, cfg, &mut change, outcome);
     announce(ui, &model.actions.announcement);
 
+    let dir = model.config_dir.clone().unwrap_or_default();
     let form = &mut model.actions;
     match change {
         None => {}
@@ -335,6 +402,22 @@ pub(super) fn draw(
         Some(Change::Undo) => form.undo(),
         Some(Change::Add(entry)) => form.add(*entry),
         Some(Change::RestoreStandard) => form.restore_standard(),
+        Some(Change::SendTo { row, kind }) => form.send_to(row, kind, &dir, cfg),
+        Some(Change::SetUp(kind)) => {
+            if let Some(key) = form.set_up(kind, &dir, cfg) {
+                form.open_key(key);
+            }
+        }
+        Some(Change::SetUpHere(kind)) => {
+            form.focus = form.set_up(kind, &dir, cfg).map(Focus::Address);
+        }
+        Some(Change::Open(key)) => form.open_key(key),
+        Some(Change::RemoveConnection(at)) => {
+            form.remove_connection(at, &dir, cfg);
+            let next = form.connection_keys.get(at).or(form.connection_keys.last());
+            form.focus = next.or(form.keys.last()).copied().map(Focus::Row);
+            form.announcement = "Removed the connection".into();
+        }
     }
 }
 
@@ -369,6 +452,150 @@ fn draw_problem(
         });
     }
     ui.add_space(space::S);
+}
+
+/// A row and, when it is open, its fields on a card.
+fn card(ui: &mut egui::Ui, open: bool, reveal: bool, add: impl FnOnce(&mut egui::Ui)) {
+    let p = theme::palette(ui);
+    let frame = if open {
+        egui::Frame::new()
+            .fill(p.surface_2)
+            .stroke(Stroke::new(1.0, p.border_soft))
+            .corner_radius(RADIUS_CARD)
+    } else {
+        // The same outer size, so rows don't shift sideways.
+        egui::Frame::new().stroke(Stroke::new(1.0, egui::Color32::TRANSPARENT))
+    };
+    let card = frame.show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.spacing_mut().item_spacing.y = 0.0;
+        add(ui);
+    });
+    // A row that follows an open one needs air, or the card looks cut.
+    if open {
+        if reveal {
+            let card = card.response.rect.expand(widgets::FOCUS_RING_OUTSET);
+            // Of a card that doesn't fit, the top.
+            let align = (card.height() > ui.clip_rect().height()).then_some(egui::Align::TOP);
+            ui.scroll_to_rect(card, align);
+        }
+        ui.add_space(space::XS);
+    }
+}
+
+/// Notes under the name of a row.
+fn note_frame(ui: &mut egui::Ui, left: f32, open: bool, add: impl FnOnce(&mut egui::Ui)) {
+    egui::Frame::new()
+        .inner_margin(Margin {
+            left: left as i8,
+            right: space::S as i8,
+            // Below the focus ring of the row.
+            top: if open { space::S } else { space::XS } as i8,
+            bottom: space::S as i8,
+        })
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = space::XS;
+            add(ui);
+        });
+}
+
+/// What the button of a row shows and says.
+struct Head<'a> {
+    /// Its number in the list, from 1.
+    number: Option<usize>,
+    name: &'a str,
+    /// It can't be used.
+    dim: bool,
+    /// Address it sends to.
+    destination: Option<&'a str>,
+    /// Short marks at the right, in monospace, right to left.
+    marks: &'a [&'a str],
+    /// Muted text at the right.
+    text: &'a str,
+    /// Its accessible name.
+    spoken: &'a str,
+}
+
+/// The button that opens and closes the fields of a row.
+fn row_head(ui: &mut egui::Ui, id: egui::Id, open: bool, head: &Head<'_>) -> egui::Response {
+    let p = theme::palette(ui);
+    let height = theme::control_height(ui.ctx()) + 2.0;
+    let (_, rect) = ui.allocate_space(vec2(ui.available_width(), height));
+    let resp = ui.interact(rect, id, Sense::click());
+    let enabled = ui.is_enabled();
+    resp.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, head.spoken));
+    widgets::mark_disclosure(ui.ctx(), id, open != resp.clicked());
+    if !ui.is_rect_visible(rect) {
+        return resp;
+    }
+    let painter = ui.painter();
+    if resp.hovered() && !open {
+        painter.rect_filled(rect, RADIUS_CONTROL, p.surface_3);
+    }
+    let y = rect.center().y;
+    if let Some(number) = head.number {
+        painter.text(
+            pos2(rect.left() + NAME_X - space::M, y),
+            Align2::RIGHT_CENTER,
+            number,
+            FontId::monospace(size::SMALL),
+            if number <= crate::ui::prompt::metrics::DIGITS {
+                p.ink_2
+            } else {
+                p.ink_3
+            },
+        );
+    }
+    // From the right: the chevron, where it sends, then the marks.
+    let mut x = rect.right() - space::S;
+    let icon = if open {
+        Icon::ChevronDown
+    } else {
+        Icon::ChevronRight
+    };
+    widgets::paint_icon(
+        painter,
+        icon,
+        Rect::from_center_size(pos2(x - 7.0, y), vec2(14.0, 14.0)),
+        p.ink_3,
+    );
+    x -= 14.0 + space::S;
+    let name_x = head.number.map_or(space::M, |_| NAME_X);
+    let left = rect.left() + name_x;
+    let mut mark = |galley: std::sync::Arc<egui::Galley>, must: bool| {
+        let from = x - galley.size().x;
+        // The name keeps at least a third of the row.
+        if !must && from < left + (rect.width() - name_x) / 3.0 {
+            return;
+        }
+        painter.galley(
+            pos2(from, y - galley.size().y / 2.0).round(),
+            galley,
+            p.ink_3,
+        );
+        x = from - space::M;
+    };
+    if let Some(label) = head.destination {
+        let width = (rect.width() - name_x) * 0.5;
+        mark(
+            crate::ui::prompt::destination_galley(ui, label, p.ink_2, width),
+            true,
+        );
+    }
+    let marks = head
+        .marks
+        .iter()
+        .map(|m| (*m, FontId::monospace(size::SMALL)));
+    let text = (head.text, FontId::proportional(size::SMALL));
+    for (label, font) in marks.chain([text]).filter(|(label, _)| !label.is_empty()) {
+        mark(painter.layout_no_wrap(label.into(), font, p.ink_3), false);
+    }
+    let ink = if head.dim { p.ink_3 } else { p.ink };
+    let font = FontId::proportional(size::BODY);
+    let galley = crate::ui::prompt::elided(ui, head.name, font, ink, x - left, 1);
+    painter.galley(pos2(left, y - galley.size().y / 2.0).round(), galley, ink);
+    widgets::focus_ring(ui, &resp);
+    resp
 }
 
 fn draw_undo(ui: &mut egui::Ui, form: &mut ActionsForm, change: &mut Option<Change>) {
@@ -532,22 +759,11 @@ fn draw_row(
     change: &mut Option<Change>,
     outcome: &mut Option<SettingsOutcome>,
 ) {
-    let p = theme::palette(ui);
     let open = model.actions.is_open(row);
-    let frame = if open {
-        egui::Frame::new()
-            .fill(p.surface_2)
-            .stroke(Stroke::new(1.0, p.border_soft))
-            .corner_radius(RADIUS_CARD)
-    } else {
-        // The same outer size, so rows don't shift sideways.
-        egui::Frame::new().stroke(Stroke::new(1.0, egui::Color32::TRANSPARENT))
-    };
-    let card = frame.show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.spacing_mut().item_spacing.y = 0.0;
+    let reveal = open && std::mem::take(&mut model.actions.reveal);
+    card(ui, open, reveal, |ui| {
         draw_row_head(ui, model, cfg, row, open, change);
-        draw_row_notes(ui, &model.actions.list, cfg, row, open);
+        draw_row_notes(ui, &model.actions, cfg, row, open);
         if open {
             egui::Frame::new()
                 .inner_margin(Margin {
@@ -562,7 +778,7 @@ fn draw_row(
                         model.actions.list.rows[row].clone(),
                         model.cfg.languages.clone(),
                     );
-                    draw_fields(ui, f, model, cfg, row);
+                    draw_fields(ui, f, model, cfg, row, change, outcome);
                     if before.0 != model.actions.list.rows[row] || before.1 != model.cfg.languages {
                         // The head above shows it from the next pass on.
                         ui.ctx().request_repaint();
@@ -575,16 +791,6 @@ fn draw_row(
                 });
         }
     });
-    // A row that follows an open one needs air, or the card looks cut.
-    if open {
-        if std::mem::take(&mut model.actions.reveal) {
-            let card = card.response.rect.expand(widgets::FOCUS_RING_OUTSET);
-            // Of a card that doesn't fit, the top.
-            let align = (card.height() > ui.clip_rect().height()).then_some(egui::Align::TOP);
-            ui.scroll_to_rect(card, align);
-        }
-        ui.add_space(space::XS);
-    }
 }
 
 /// The row itself: a button that opens and closes its fields.
@@ -596,29 +802,8 @@ fn draw_row_head(
     open: bool,
     change: &mut Option<Change>,
 ) {
-    let p = theme::palette(ui);
     let form = &mut model.actions;
     let key = form.keys[row];
-    let height = theme::control_height(ui.ctx()) + 2.0;
-    let (_, rect) = ui.allocate_space(vec2(ui.available_width(), height));
-    let id = model.session.field_id(("action.row", key));
-    let resp = ui.interact(rect, id, Sense::click());
-    if form.focus == Some(Focus::Row(key)) {
-        form.focus = None;
-        widgets::focus_and_reveal(ui, &resp);
-    }
-    if resp.clicked() {
-        *change = Some(Change::Toggle(key));
-    }
-    if resp.has_focus() {
-        for (down, arrow) in [(false, egui::Key::ArrowUp), (true, egui::Key::ArrowDown)] {
-            if ui.input_mut(|i| i.consume_key(egui::Modifiers::ALT, arrow)) {
-                *change = Some(Change::Shift { row, down });
-                ui.ctx().request_repaint();
-            }
-        }
-    }
-
     let name = form.name(row, cfg);
     let entry = form.list.rows[row].ok();
     let destination = entry.and_then(|e| {
@@ -650,95 +835,51 @@ fn draw_row_head(
         spoken.push_str(&format!(", shortcut {combo}"));
     }
     spoken.push_str(&format!(", position {} of {}", row + 1, form.keys.len()));
-    let enabled = ui.is_enabled();
-    resp.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, &spoken));
-    widgets::mark_disclosure(ui.ctx(), id, open != resp.clicked());
-
-    if !ui.is_rect_visible(rect) {
-        return;
-    }
-    let painter = ui.painter();
-    if resp.hovered() && !open {
-        painter.rect_filled(rect, RADIUS_CONTROL, p.surface_3);
-    }
-    let y = rect.center().y;
-    painter.text(
-        pos2(rect.left() + NAME_X - space::M, y),
-        Align2::RIGHT_CENTER,
-        row + 1,
-        FontId::monospace(size::SMALL),
-        if row < crate::ui::prompt::metrics::DIGITS {
-            p.ink_2
-        } else {
-            p.ink_3
+    let id = model.session.field_id(("action.row", key));
+    let resp = row_head(
+        ui,
+        id,
+        open,
+        &Head {
+            number: Some(row + 1),
+            name: &name,
+            dim: entry.is_none(),
+            destination: destination.as_ref().map(|(label, _)| label.as_str()),
+            marks: &[&hotkey_shown, &code],
+            text: "",
+            spoken: &spoken,
         },
     );
-    // From the right: the chevron, the shortcut, where it sends, the code.
-    let mut x = rect.right() - space::S;
-    let icon = if open {
-        Icon::ChevronDown
-    } else {
-        Icon::ChevronRight
-    };
-    widgets::paint_icon(
-        painter,
-        icon,
-        Rect::from_center_size(pos2(x - 7.0, y), vec2(14.0, 14.0)),
-        p.ink_3,
-    );
-    x -= 14.0 + space::S;
-    let left = rect.left() + NAME_X;
-    let mut mark = |galley: std::sync::Arc<egui::Galley>, must: bool| {
-        let from = x - galley.size().x;
-        // The name keeps at least a third of the row.
-        if !must && from < left + (rect.width() - NAME_X) / 3.0 {
-            return;
-        }
-        painter.galley(
-            pos2(from, y - galley.size().y / 2.0).round(),
-            galley,
-            p.ink_3,
-        );
-        x = from - space::M;
-    };
-    if let Some((label, _)) = &destination {
-        let width = (rect.width() - NAME_X) * 0.5;
-        mark(
-            crate::ui::prompt::destination_galley(ui, label, p.ink_2, width),
-            true,
-        );
+    if form.focus == Some(Focus::Row(key)) {
+        form.focus = None;
+        widgets::focus_and_reveal(ui, &resp);
     }
-    for label in [&hotkey_shown, &code] {
-        if !label.is_empty() {
-            mark(
-                painter.layout_no_wrap(label.clone(), FontId::monospace(size::SMALL), p.ink_3),
-                false,
-            );
+    if resp.clicked() {
+        *change = Some(Change::Toggle(key));
+    }
+    if resp.has_focus() {
+        for (down, arrow) in [(false, egui::Key::ArrowUp), (true, egui::Key::ArrowDown)] {
+            if ui.input_mut(|i| i.consume_key(egui::Modifiers::ALT, arrow)) {
+                *change = Some(Change::Shift { row, down });
+                ui.ctx().request_repaint();
+            }
         }
     }
-    let ink = if entry.is_some() { p.ink } else { p.ink_3 };
-    let galley = crate::ui::prompt::elided(
-        ui,
-        &name,
-        FontId::proportional(size::BODY),
-        ink,
-        x - left,
-        1,
-    );
-    painter.galley(pos2(left, y - galley.size().y / 2.0).round(), galley, ink);
-    widgets::focus_ring(ui, &resp);
 }
 
 /// Why the action can't run or be saved, and what of it has no effect.
-fn draw_row_notes(ui: &mut egui::Ui, list: &Actions, cfg: &Config, row: usize, open: bool) {
+fn draw_row_notes(ui: &mut egui::Ui, form: &ActionsForm, cfg: &Config, row: usize, open: bool) {
     let mut notes: Vec<(Tone, String)> = Vec::new();
-    match &list.rows[row] {
+    match &form.list.rows[row] {
         Item::Broken { why, .. } => notes.push((Tone::Warn, why.clone())),
         Item::Ok(entry) => {
             if let Some(why) = entry.problem() {
                 notes.push((Tone::Warn, why));
-            } else if let Err(why) = list.destination(entry, cfg) {
-                notes.push((Tone::Warn, format!("{why}.")));
+            } else if let Err(why) = form.list.destination(entry, cfg) {
+                // A connection set up right here says it at its own field.
+                if !(open && form.sets_up_here(entry)) {
+                    notes.push((Tone::Warn, format!("{why}.")));
+                }
             }
             notes.extend(entry.notes().into_iter().map(|n| (Tone::Neutral, n)));
         }
@@ -746,20 +887,11 @@ fn draw_row_notes(ui: &mut egui::Ui, list: &Actions, cfg: &Config, row: usize, o
     if notes.is_empty() {
         return;
     }
-    egui::Frame::new()
-        .inner_margin(Margin {
-            left: NAME_X as i8,
-            right: space::S as i8,
-            // Below the focus ring of the row.
-            top: if open { space::S } else { space::XS } as i8,
-            bottom: space::S as i8,
-        })
-        .show(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = space::XS;
-            for (tone, message) in notes {
-                note(ui, tone, &message);
-            }
-        });
+    note_frame(ui, NAME_X, open, |ui| {
+        for (tone, message) in notes {
+            note(ui, tone, &message);
+        }
+    });
 }
 
 fn draw_row_buttons(
@@ -827,7 +959,15 @@ const CODE_WIDTH: f32 = 84.0;
 const LANGUAGE_HELP: &str = "You can add a style, such as \"German, informal\".";
 const CODE_HELP: &str = "Used for the glossary and history.";
 
-fn draw_fields(ui: &mut egui::Ui, f: Form, model: &mut SettingsModel, cfg: &Config, row: usize) {
+fn draw_fields(
+    ui: &mut egui::Ui,
+    f: Form,
+    model: &mut SettingsModel,
+    cfg: &Config,
+    row: usize,
+    change: &mut Option<Change>,
+    outcome: &mut Option<SettingsOutcome>,
+) {
     let session = model.session;
     let form = &mut model.actions;
     let key = form.keys[row];
@@ -938,6 +1078,16 @@ fn draw_fields(ui: &mut egui::Ui, f: Form, model: &mut SettingsModel, cfg: &Conf
             resp
         });
     }
+    if form.focus == Some(Focus::Fields) {
+        form.focus = None;
+        if let Some(resp) = first {
+            widgets::focus_and_reveal(ui, &resp);
+        }
+    }
+    connections::draw_send_to(ui, f, model, cfg, row, change, outcome);
+    let Item::Ok(entry) = &mut model.actions.list.rows[row] else {
+        return;
+    };
     if matches!(kind, Does::Instruction | Does::Ask) {
         let mut on = entry.uses_glossary();
         let resp = f.check(
@@ -953,12 +1103,34 @@ fn draw_fields(ui: &mut egui::Ui, f: Form, model: &mut SettingsModel, cfg: &Conf
     }
     draw_result(ui, f, entry);
 
-    if form.focus == Some(Focus::Fields) {
-        form.focus = None;
-        if let Some(resp) = first {
-            widgets::focus_and_reveal(ui, &resp);
-        }
-    }
+    // The template is shared by every action of its kind, so it has its
+    // own window.
+    let template = match kind {
+        Does::Translate => TemplateKind::Translate,
+        Does::FixGrammar => TemplateKind::FixGrammar,
+        Does::Rewrite => TemplateKind::Rewrite,
+        Does::Instruction | Does::Ask => TemplateKind::Custom,
+    };
+    f.row_plain(ui, "", None, |ui| {
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = space::XS;
+            let p = theme::palette(ui);
+            let uses = format!("Uses the \"{}\" base prompt.", template.label());
+            ui.add(egui::Label::new(text::small(uses).color(p.ink_3)).selectable(false));
+            let link = ui.add(egui::Link::new(
+                text::small("Edit base prompts…").color(p.accent_text),
+            ));
+            widgets::focus_ring(ui, &link);
+            if link.clicked() {
+                if let Some(leave) = request_leave(model, SettingsOutcome::EditTemplates(template))
+                {
+                    *outcome = Some(leave);
+                }
+            }
+            link
+        })
+        .inner
+    });
 }
 
 /// Where the result goes.

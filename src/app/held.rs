@@ -342,6 +342,34 @@ fn floats_only_when_focused(state: &AppState) -> bool {
     )
 }
 
+/// Turn `model` to the connection of an action that a request failed on.
+/// `false` if there is none like that in the list.
+fn repair_action_connection(
+    model: &mut crate::ui::settings::SettingsModel,
+    cause: &ProblemCause,
+    origin: &str,
+    connection: &crate::config::ConnectionId,
+) -> bool {
+    use crate::ui::settings::{key_missing_banner, key_rejected_banner, KeyStorage, SettingsTab};
+    let storage = KeyStorage::from_source(&connection.storage);
+    let var = &connection.credential;
+    let banner = match cause {
+        ProblemCause::KeyRejected => key_rejected_banner(origin, storage, var),
+        ProblemCause::KeyMissing => key_missing_banner(origin, storage, var),
+        _ => format!(
+            "{origin}: model or endpoint not found (404). Check the model and the address, then \
+             Save."
+        ),
+    };
+    let key = matches!(cause, ProblemCause::KeyRejected | ProblemCause::KeyMissing)
+        && storage != KeyStorage::Env;
+    let found = model.actions.repair(connection, banner, key);
+    if found {
+        model.tab = SettingsTab::Actions;
+    }
+    found
+}
+
 impl super::ClipApp {
     // ------------------------------------------------------------------
     // Capture & jobs
@@ -433,7 +461,7 @@ impl super::ClipApp {
         self.held.insert(at, item);
     }
 
-    fn take_held(&mut self, id: u64) -> Option<HeldWork> {
+    pub(super) fn take_held(&mut self, id: u64) -> Option<HeldWork> {
         let at = self.held.iter().position(|h| h.id == id)?;
         Some(self.held.remove(at))
     }
@@ -1080,6 +1108,12 @@ impl super::ClipApp {
             return;
         }
         let mut model = self.build_settings_model();
+        if *connection != self.cfg.connection_id()
+            && repair_action_connection(&mut model, cause, origin, connection)
+        {
+            self.show_settings_model(ctx, Box::new(model));
+            return;
+        }
         self.bind_repair_to_running(&mut model);
         model.tab = crate::ui::settings::SettingsTab::Provider;
         let now = self.current_origin();

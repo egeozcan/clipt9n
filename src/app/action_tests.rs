@@ -17,15 +17,15 @@ use crate::actions::Actions;
 use crate::error::TranslateError;
 use crate::ui::held::ProblemOutcome;
 
-const TEXT: &str = "Hallo Welt";
+pub(super) const TEXT: &str = "Hallo Welt";
 
 /// One request as the provider saw it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Sent {
+pub(super) struct Sent {
     /// `main`, or the base URL of an action's own connection.
-    to: String,
-    model: String,
-    key: String,
+    pub(super) to: String,
+    pub(super) model: String,
+    pub(super) key: String,
     system: String,
     text: String,
 }
@@ -53,20 +53,20 @@ impl crate::llm::LlmProvider for Fake {
     }
 }
 
-struct Fixture {
-    app: ClipApp,
-    desktop: Arc<Mutex<FakeDesktop>>,
+pub(super) struct Fixture {
+    pub(super) app: ClipApp,
+    pub(super) desktop: Arc<Mutex<FakeDesktop>>,
     log: Log,
-    dir: tempfile::TempDir,
+    pub(super) dir: tempfile::TempDir,
 }
 
-fn ctx() -> egui::Context {
+pub(super) fn ctx() -> egui::Context {
     egui::Context::default()
 }
 
 /// An app with this actions.toml, the clipboard holding [`TEXT`], and
 /// fakes for the main connection and for every other one.
-fn app_with(actions: &str) -> Fixture {
+pub(super) fn app_with(actions: &str) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
     let (mut app, desktop) = test_app_with_desktop(dir.path().join("glossary.toml"));
     app.actions = Actions::parse(actions, dir.path(), &app.cfg).unwrap();
@@ -96,7 +96,7 @@ fn app_with(actions: &str) -> Fixture {
 }
 
 /// The same with the list in the file, read the way the app does it.
-fn app_on_file(actions: &str) -> Fixture {
+pub(super) fn app_on_file(actions: &str) -> Fixture {
     let mut f = app_with("[[action]]\nid = \"slot_1\"");
     f.write(actions);
     f.app.reload_actions();
@@ -117,17 +117,17 @@ fn own(n: usize) -> String {
 
 impl Fixture {
     /// Open the picker and run the action at `position`.
-    fn pick(&mut self, position: u8) {
+    pub(super) fn pick(&mut self, position: u8) {
         self.app.last_translation_at = None;
         self.app.on_hotkey(&ctx(), HotkeyAction::Prompt);
         self.app.dispatch(&ctx(), position);
     }
 
-    fn sent(&self) -> Vec<Sent> {
+    pub(super) fn sent(&self) -> Vec<Sent> {
         self.log.lock().unwrap().clone()
     }
 
-    fn write(&self, actions: &str) {
+    pub(super) fn write(&self, actions: &str) {
         std::fs::write(self.dir.path().join("actions.toml"), actions).unwrap();
     }
 
@@ -139,7 +139,7 @@ impl Fixture {
         }
     }
 
-    fn rows(&self) -> Vec<&str> {
+    pub(super) fn rows(&self) -> Vec<&str> {
         let rows = &self.app.prompt_model.actions;
         rows.iter().map(|row| row.name.as_str()).collect()
     }

@@ -156,6 +156,8 @@ pub struct SettingsModel {
     /// "Discard unsaved changes?" is up (Esc / Cancel / native close on a
     /// dirty form).
     pub confirm_discard: bool,
+    /// What to do instead of closing once the changes are discarded.
+    pub after_discard: Option<SettingsOutcome>,
     /// Banner at the top of the Provider tab when Settings was opened to
     /// repair a rejected key or a missing model/endpoint (B6). Empty → no
     /// banner. Its wording depends on where the key is stored.
@@ -212,7 +214,7 @@ impl SettingsModel {
 
     /// The working copy as Save would write it: with the key storage
     /// chosen on the Provider page.
-    fn config_as_saved(&self) -> Config {
+    pub(crate) fn config_as_saved(&self) -> Config {
         let mut cfg = self.cfg.clone();
         if KeyStorage::from_source(&cfg.provider.api_key.source) != self.key_storage {
             cfg.provider.api_key.source = self.key_storage.as_source().into();
@@ -425,10 +427,21 @@ pub fn historical_failure_banner(
 pub fn request_close(model: &mut SettingsModel) -> Option<SettingsOutcome> {
     if settings_dirty(model) {
         model.confirm_discard = true;
+        model.after_discard = None;
         None
     } else {
         Some(SettingsOutcome::Cancel)
     }
+}
+
+/// The same for a link that leaves the form for `next`.
+fn request_leave(model: &mut SettingsModel, next: SettingsOutcome) -> Option<SettingsOutcome> {
+    let dirty = settings_dirty(model);
+    if dirty {
+        model.confirm_discard = true;
+        model.after_discard = Some(next);
+    }
+    (!dirty).then_some(next)
 }
 
 pub fn settings_dirty(model: &SettingsModel) -> bool {
@@ -463,6 +476,8 @@ pub enum SettingsOutcome {
     BringBackActions,
     /// actions.toml is gone: write the standard list, which settles it.
     KeepStandardActions,
+    /// "Edit base prompts…": the template editor, at this one.
+    EditTemplates(crate::llm::templates::TemplateKind),
     /// "Get your API key" link.
     OpenProviderKeyUrl(&'static str),
 }
@@ -555,7 +570,11 @@ pub fn save_enabled(model: &SettingsModel) -> bool {
     // A part that isn't written can't block the other one.
     let config_ok = !config_dirty(model)
         || save_enabled_with_file_storage(model, crate::platform::secure_file_storage_supported());
-    let actions_ok = !model.actions.dirty() || model.actions.first_problem(&model.cfg).is_none();
+    let actions_ok = !model.actions.dirty()
+        || model
+            .actions
+            .first_problem(&model.config_as_saved())
+            .is_none();
     config_ok && actions_ok
 }
 
@@ -576,6 +595,7 @@ pub fn draw(ui: &mut egui::Ui, model: &mut SettingsModel) -> Option<SettingsOutc
     sync_key_draft(model);
     sync_repair(model);
     sync_stored_key(model);
+    model.actions.sync_key_drafts();
     let mut outcome: Option<SettingsOutcome> = None;
     let dirty = settings_dirty(model);
     let can_save = dirty && save_enabled(model);
@@ -607,10 +627,14 @@ pub fn draw(ui: &mut egui::Ui, model: &mut SettingsModel) -> Option<SettingsOutc
             },
         ) {
             ConfirmOutcome::Open => {}
-            ConfirmOutcome::Cancelled => model.confirm_discard = false,
+            ConfirmOutcome::Cancelled => {
+                model.confirm_discard = false;
+                model.after_discard = None;
+            }
             ConfirmOutcome::Confirmed => {
                 model.confirm_discard = false;
-                outcome = Some(SettingsOutcome::Cancel);
+                let next = model.after_discard.take();
+                outcome = Some(next.unwrap_or(SettingsOutcome::Cancel));
             }
         }
     }
@@ -665,6 +689,7 @@ pub fn draw(ui: &mut egui::Ui, model: &mut SettingsModel) -> Option<SettingsOutc
     sync_key_draft(model);
     sync_repair(model);
     sync_stored_key(model);
+    model.actions.sync_key_drafts();
 
     outcome
 }
@@ -784,7 +809,7 @@ fn draw_content(
             .actions
             .backup_note
             .clone()
-            .filter(|_| model.actions.dirty()),
+            .filter(|_| model.actions.list_changed()),
     ]
     .into_iter()
     .flatten()
@@ -792,9 +817,12 @@ fn draw_content(
     // Why Save is off, unless the row that says so is open on this page.
     let incomplete = model
         .actions
-        .first_problem(&model.cfg)
-        .filter(|(row, _)| model.tab != SettingsTab::Actions || !model.actions.is_open(*row))
-        .map(|(_, why)| why);
+        .dirty()
+        .then(|| model.config_as_saved())
+        .and_then(|cfg| match model.tab {
+            SettingsTab::Actions => model.actions.problem_out_of_sight(&cfg),
+            _ => model.actions.first_problem(&cfg),
+        });
     let has_messages = !model.err_msg.is_empty()
         || !restart.is_empty()
         || incomplete.is_some()
@@ -1255,6 +1283,15 @@ fn draw_provider_tab(
             .response
     });
 
+    for (_, message) in model
+        .actions
+        .missing_providers(&model.cfg, "the Actions page")
+    {
+        f.row_plain(ui, "", None, |ui| {
+            ui.scope(|ui| note(ui, Tone::Warn, &message)).response
+        });
+    }
+
     f.row(ui, "Model", None, |ui| {
         ui.add(
             TextEdit::singleline(&mut model.cfg.provider.model)
@@ -1430,6 +1467,42 @@ fn draw_provider_tab(
     );
 }
 
+/// A field for a key and the button that reveals it.
+fn key_input(
+    ui: &mut egui::Ui,
+    id: egui::Id,
+    key: &mut String,
+    show: &mut bool,
+    focus: bool,
+    hint: &str,
+) -> egui::Response {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = space::XS;
+        let h = theme::control_height(ui.ctx());
+        let input = ui.add(
+            TextEdit::singleline(key)
+                .id(id)
+                .password(!*show)
+                .font(egui::TextStyle::Monospace)
+                .desired_width(field_width(ui, FIELD_MAX) - h - space::XS)
+                .hint_text(hint),
+        );
+        if focus {
+            widgets::focus_and_reveal(ui, &input);
+        }
+        let (glyph, hover) = if *show {
+            (Icon::EyeOff, "Hide key (mask as password)")
+        } else {
+            (Icon::Eye, "Show key (reveal as plain text)")
+        };
+        if widgets::icon_button(ui, glyph, hover).clicked() {
+            *show = !*show;
+        }
+        input
+    })
+    .inner
+}
+
 /// The write-only "New key" row (Keychain / file storage only): we never
 /// render an existing secret, only accept a replacement.
 fn draw_new_key_field(ui: &mut egui::Ui, f: Form, model: &mut SettingsModel) {
@@ -1440,38 +1513,18 @@ fn draw_new_key_field(ui: &mut egui::Ui, f: Form, model: &mut SettingsModel) {
     let binding = model.draft_connection();
     let session = model.session;
     f.row(ui, "New key", None, |ui| {
-        let input = ui
-            .horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = space::XS;
-                let h = theme::control_height(ui.ctx());
-                let key_str: &mut String = &mut model.api_key;
-                let input = ui.add(
-                    TextEdit::singleline(key_str)
-                        .id(session.field_id(("api_key.new", &binding)))
-                        .password(!model.show_key)
-                        .font(egui::TextStyle::Monospace)
-                        .desired_width(field_width(ui, FIELD_MAX) - h - space::XS)
-                        .hint_text(if has_stored {
-                            "leave blank to keep current key"
-                        } else {
-                            "sk-…"
-                        }),
-                );
-                if model.focus_key_field {
-                    widgets::focus_and_reveal(ui, &input);
-                    model.focus_key_field = false;
-                }
-                let (glyph, hover) = if model.show_key {
-                    (Icon::EyeOff, "Hide key (mask as password)")
-                } else {
-                    (Icon::Eye, "Show key (reveal as plain text)")
-                };
-                if widgets::icon_button(ui, glyph, hover).clicked() {
-                    model.show_key = !model.show_key;
-                }
-                input
-            })
-            .inner;
+        let input = key_input(
+            ui,
+            session.field_id(("api_key.new", &binding)),
+            &mut model.api_key,
+            &mut model.show_key,
+            std::mem::take(&mut model.focus_key_field),
+            if has_stored {
+                "leave blank to keep current key"
+            } else {
+                "sk-…"
+            },
+        );
         if model.key_draft_cleared && model.api_key.is_empty() {
             note(
                 ui,

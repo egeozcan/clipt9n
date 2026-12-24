@@ -540,15 +540,35 @@ fn address(provider: &ProviderConfig) -> String {
     ConnectionId::new(provider, &provider.api_key.source).base_url
 }
 
-/// Whether an action's connection reads the variable the main connection
-/// uses for another address: that key must not go to a second host.
+/// Whether an action's connection reads the key the main connection uses
+/// for another address: that key must not go to a second host. Only a
+/// variable can be shared, unless the main account or key file was given
+/// the name of an action's ([`credential_place`]).
 pub fn uses_main_key(entry: &ConnectionId, main: &ConnectionId) -> bool {
     // "prompt" is read from the variable too.
-    let from_env = |c: &ConnectionId| c.storage == "env" || c.storage == "prompt";
-    from_env(entry)
-        && from_env(main)
+    let place = |c: &ConnectionId| match c.storage.as_str() {
+        "prompt" => "env".to_string(),
+        storage => storage.to_string(),
+    };
+    place(entry) == place(main)
         && entry.credential == main.credential
         && entry.base_url != main.base_url
+}
+
+/// What to do about [`uses_main_key`].
+pub fn main_key_in_use(entry: &ProviderConfig, main: &ProviderConfig) -> String {
+    let origin = origin_label(main);
+    if entry.api_key.source == "env" {
+        format!(
+            "{} is also used for {origin}. Name another variable",
+            entry.api_key.env_var
+        )
+    } else {
+        format!(
+            "Its key is also used for {origin}. Give the connection on the Provider page \
+             another place for its key"
+        )
+    }
 }
 
 impl Actions {
@@ -638,11 +658,7 @@ impl Actions {
         let mut provider = if let Some(connection) = self.connection(kind) {
             let id = ConnectionId::new(connection, &connection.api_key.source);
             if uses_main_key(&id, &cfg.connection_id()) {
-                return Err(format!(
-                    "{} is also used for {}. Name another variable",
-                    connection.api_key.env_var,
-                    origin_label(&cfg.provider)
-                ));
+                return Err(main_key_in_use(connection, &cfg.provider));
             }
             connection.clone()
         } else if let Some(why) = self.broken_connection(kind) {
@@ -1082,6 +1098,29 @@ impl Actions {
         self.connections = parse_connections(raw, dir, cfg);
     }
 
+    /// Take a connection out. One that was refused only because of it can
+    /// be used again.
+    pub fn remove_connection(&mut self, index: usize, dir: &Path, cfg: &Config) {
+        let removed = self.connections.remove(index);
+        let Some((kind, _)) = item_address(&removed) else {
+            return;
+        };
+        let raw: Vec<toml::Value> = self
+            .connections
+            .iter()
+            .filter_map(|item| match item {
+                Item::Broken { raw, .. } if raw_kind(raw) == Some(&kind) => Some(raw.clone()),
+                _ => None,
+            })
+            .collect();
+        let mut judged = parse_connections(raw, dir, cfg).into_iter();
+        for item in &mut self.connections {
+            if matches!(item, Item::Broken { raw, .. } if raw_kind(raw) == Some(&kind)) {
+                *item = judged.next().expect("one for each");
+            }
+        }
+    }
+
     pub fn to_toml(&self) -> Result<String, TranslateError> {
         #[derive(Serialize)]
         #[serde(untagged)]
@@ -1433,7 +1472,7 @@ fn connection_value(connection: &ProviderConfig) -> toml::Value {
 /// The provider types whose stored key must be deleted before `new` is
 /// saved over `old`. A key belongs to one address: it stays when the
 /// entries of that type don't change, or when all of them, old and new,
-/// have the same address.
+/// have the same address. It goes with the last entry of its type.
 pub fn stale_keys(old: &Actions, new: &Actions) -> Vec<String> {
     fn of_kind<'a>(
         actions: &'a Actions,
@@ -1445,11 +1484,21 @@ pub fn stale_keys(old: &Actions, new: &Actions) -> Vec<String> {
         })
     }
     let mut kinds: Vec<String> = Vec::new();
-    for (kind, address) in new.connections.iter().filter_map(item_address) {
+    let gone = |kind: &str| of_kind(new, kind).next().is_none();
+    let left = old
+        .connections
+        .iter()
+        .filter_map(item_address)
+        .filter(|(kind, _)| gone(kind));
+    for (kind, address) in new.connections.iter().filter_map(item_address).chain(left) {
+        if crate::llm::profiles::provider_profile(&kind).is_err() {
+            continue;
+        }
         let unchanged = of_kind(old, &kind)
             .map(|(item, _)| item)
             .eq(of_kind(new, &kind).map(|(item, _)| item));
-        let same_address = of_kind(old, &kind).next().is_some()
+        let same_address = !gone(&kind)
+            && of_kind(old, &kind).next().is_some()
             && of_kind(old, &kind)
                 .chain(of_kind(new, &kind))
                 .all(|(_, a)| a == address);
@@ -2313,7 +2362,7 @@ glossary = false
         assert!(!deleted(&[A], &[A]), "unchanged");
         assert!(deleted(&[A], &[B]), "moved");
         assert!(deleted(&[], &[A]), "left over from a removed connection");
-        assert!(!deleted(&[A], &[]), "removing writes no new address");
+        assert!(deleted(&[A], &[]), "removed with its connection");
         assert!(!deleted(&[A, A], &[A]), "one of two equal ones removed");
         assert!(deleted(&[A, B], &[A]), "it may belong to either");
         assert!(!deleted(&[A, B], &[A, B]), "nothing changed here");

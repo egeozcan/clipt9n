@@ -4,11 +4,25 @@
 use std::path::PathBuf;
 
 use super::atomic;
-use crate::actions::{self, Actions, Problem};
+use crate::actions::{self, Actions, Item, Problem};
+use crate::config_commit::ActionKeys;
 use crate::error::TranslateError;
 use crate::platform::Platform;
 use crate::ui::conflict::{ConflictAction, FileConflict};
 use crate::ui::settings::{ActionsForm, SettingsModel};
+
+/// `error`, and what went wrong when taking back what was already done.
+pub(super) fn with_undo(
+    error: TranslateError,
+    undone: Result<(), TranslateError>,
+) -> TranslateError {
+    match undone {
+        Ok(()) => error,
+        Err(undo) => TranslateError::Config(format!(
+            "{error}; putting back what was already saved failed too ({undo})"
+        )),
+    }
+}
 
 impl super::ClipApp {
     /// Where actions.toml is: next to config.toml.
@@ -53,7 +67,13 @@ impl super::ClipApp {
     /// The Actions page of Settings, from the file as it is now. `cfg` is
     /// the config the same form shows.
     pub(super) fn actions_form(&self, cfg: &crate::config::Config) -> ActionsForm {
-        let mut form = ActionsForm::new(Actions::load(&self.actions_dir(), cfg));
+        let dir = self.actions_dir();
+        let mut form = ActionsForm::new(Actions::load(&dir, cfg));
+        if form.problem == Some(Problem::Gone) {
+            if let Some(list) = Actions::last_good(&dir, cfg) {
+                form.keys_of = list;
+            }
+        }
         form.backup_note = std::fs::read(self.actions_path())
             .ok()
             .and_then(|bytes| atomic::planned_backup(&self.actions_path(), &bytes))
@@ -76,13 +96,54 @@ impl super::ClipApp {
         if !disk.same_content(&model.actions.baseline) {
             return Err(conflict());
         }
-        if let Some((_, why)) = model.actions.first_problem(&model.cfg) {
+        if let Some(why) = model.actions.first_problem(&model.config_as_saved()) {
             return Err(TranslateError::Config(why));
+        }
+        for (connection, stored) in model.actions.edited_connections() {
+            if !stored {
+                continue;
+            }
+            crate::llm::factory::connection_key(&connection).map_err(|e| match e {
+                TranslateError::MissingApiKey { .. } => TranslateError::Config(format!(
+                    "{}: there is no key for {} yet. Enter one.",
+                    actions::provider_name(&connection.kind),
+                    actions::origin_label(&connection)
+                )),
+                e => e,
+            })?;
         }
         Ok(model.actions.candidate(&model.cfg))
     }
 
-    /// The saved list is the one in use from now on.
+    /// Delete the stored keys whose address is no longer in `list`, then
+    /// store the typed ones. All or nothing; the caller takes them back if
+    /// a file can't be written.
+    pub(super) fn store_action_keys(
+        &self,
+        model: &mut SettingsModel,
+        list: &mut Actions,
+    ) -> Result<ActionKeys, TranslateError> {
+        let mut keys = ActionKeys::new(self.config_dir()?);
+        let service = model.cfg.provider.api_key.service.clone();
+        let changed = (|| {
+            for kind in model.actions.stale_keys() {
+                keys.forget(&service, &kind)?;
+            }
+            for (kind, key) in model.actions.typed_keys() {
+                let mut connections = list.connections.iter_mut().filter_map(Item::ok_mut);
+                if let Some(connection) = connections.find(|c| c.kind == kind) {
+                    keys.store(connection, key)?;
+                }
+            }
+            Ok(())
+        })();
+        match changed {
+            Ok(()) => Ok(keys),
+            Err(e) => Err(with_undo(e, keys.undo())),
+        }
+    }
+
+    /// The saved list and its keys are in use from now on.
     pub(super) fn publish_actions(&mut self, model: &mut SettingsModel) {
         self.providers.clear();
         self.reload_actions();
@@ -140,8 +201,21 @@ impl super::ClipApp {
     /// Write `list` over the version the form was loaded from, without
     /// saving anything else that was edited in the form.
     pub(super) fn write_actions_at_once(&mut self, model: &mut SettingsModel, list: Actions) {
-        match list.save(&self.actions_dir(), &model.actions.baseline) {
-            Ok(_) => {
+        let written = (|| {
+            let mut keys = ActionKeys::new(self.config_dir()?);
+            let service = &model.cfg.provider.api_key.service;
+            for kind in actions::stale_keys(&model.actions.keys_of, &list) {
+                if let Err(e) = keys.forget(service, &kind) {
+                    return Err(with_undo(e, keys.undo()));
+                }
+            }
+            match list.save(&self.actions_dir(), &model.actions.baseline) {
+                Ok(_) => Ok(()),
+                Err(e) => Err(with_undo(e, keys.undo())),
+            }
+        })();
+        match written {
+            Ok(()) => {
                 model.err_msg.clear();
                 self.publish_actions(model);
             }

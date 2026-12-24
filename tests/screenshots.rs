@@ -879,6 +879,53 @@ fn render_actions_page() {
             h.get_by_label("Delete").click();
         },
     );
+    let plain: String = clipt9n::actions::STANDARD_IDS
+        .iter()
+        .map(|id| format!("[[action]]\nid = \"{id}\"\n"))
+        .collect();
+    let choose = |h: &mut Harness<'_>, provider: &str| {
+        use egui::accesskit::Role;
+        h.get_by_role_and_label(Role::ComboBox, "Send to").click();
+        h.run_steps(3);
+        h.get_by_label(provider).click();
+        h.run_steps(3);
+    };
+    shoot_settings_after("31_actions_new_connection", page(&plain, Some(6)), |h| {
+        choose(h, "OpenAI")
+    });
+    let gateway = |h: &mut Harness<'_>, provider: &str| {
+        use egui::accesskit::Role;
+        choose(h, provider);
+        h.get_by_role_and_label(Role::TextInput, "Address").focus();
+        h.run_steps(1);
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+        h.run_steps(1);
+        h.event(egui::Event::Text("https://llm.example.com/openai".into()));
+    };
+    shoot_settings_after(
+        "31b_actions_connection_consent",
+        page(&plain, Some(6)),
+        |h| gateway(h, "OpenAI"),
+    );
+    shoot_settings_after("31c_actions_ollama", page(&plain, Some(6)), |h| {
+        choose(h, "Ollama (local)")
+    });
+    shoot_settings_after("31d_actions_connection_list", page(&broken, Some(5)), |h| {
+        h.get_by_label("Edit the OpenAI connection").click();
+    });
+    let mut repair = page(&actions_toml(8), None);
+    let openai = repair.actions.list().connection("openai").unwrap();
+    let failed = clipt9n::config::ConnectionId::new(openai, &openai.api_key.source);
+    let banner =
+        ui::settings::key_missing_banner("api.openai.com", ui::settings::KeyStorage::File, "");
+    assert!(repair.actions.repair(&failed, banner, true));
+    shoot("31f_actions_repair", repair);
+    let mut away = page(&plain, None);
+    let toml = "[[action]]\nid = \"slot_1\"\n[[action]]\nid = \"rewrite\"\nprovider = \"gemini\"\n\
+                [[action]]\nid = \"fix_grammar\"\nprovider = \"gemini\"\n\
+                [[action]]\nid = \"custom\"\nprovider = \"deepseek\"\n";
+    away.actions = actions_form(&[(clipt9n::actions::FILE, toml)], &away.cfg);
+    shoot("31e_actions_not_set_up", away);
     use clipt9n::actions::{FILE, LAST_GOOD_FILE};
     let mut gone = settings_model(SettingsTab::Actions);
     gone.actions = actions_form(&[(LAST_GOOD_FILE, &list)], &gone.cfg);

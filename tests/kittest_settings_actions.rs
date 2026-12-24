@@ -482,3 +482,275 @@ fn the_page_keeps_connections_it_does_not_show() {
     let page = page(&[(FILE, toml)]);
     assert_eq!(page.list().connections.len(), parsed.connections.len());
 }
+
+// --- where actions send, and with which key ---
+
+/// A page whose main connection reads `var` for `address`.
+fn page_with_main_variable(var: &str, address: &str, toml: &str) -> Rig {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join(FILE), toml).unwrap();
+    let mut cfg = Config::default();
+    cfg.provider.kind = "openai".into();
+    cfg.provider.base_url = address.into();
+    cfg.provider.api_key.source = "env".into();
+    cfg.provider.api_key.env_var = var.into();
+    rig(SettingsModel {
+        actions: ActionsForm::new(Actions::load(dir.path(), &cfg)),
+        original: cfg.clone(),
+        cfg,
+        tab: SettingsTab::Actions,
+        key_storage: KeyStorage::Env,
+        keychain_available: true,
+        ..Default::default()
+    })
+}
+
+impl Rig {
+    fn choose(&mut self, field: &str, option: &str) {
+        self.harness
+            .get_by_role_and_label(Role::ComboBox, field)
+            .click();
+        self.harness.run();
+        self.click(option);
+    }
+
+    /// Replace the text of a field.
+    fn fill(&mut self, field: &str, text: &str) {
+        self.input(field).focus();
+        self.harness.run();
+        self.press(Modifiers::COMMAND, Key::A);
+        if text.is_empty() {
+            self.press(Modifiers::NONE, Key::Backspace);
+        } else {
+            self.type_text(text);
+        }
+    }
+
+    fn input<'a>(&'a self, field: &'a str) -> egui_kittest::Node<'a> {
+        [
+            Role::TextInput,
+            Role::PasswordInput,
+            Role::MultilineTextInput,
+        ]
+        .into_iter()
+        .find_map(|role| self.harness.query_by_role_and_label(role, field))
+        .unwrap_or_else(|| panic!("no field {field}"))
+    }
+
+    fn connection(&self, kind: &str) -> Option<clipt9n::config::ProviderConfig> {
+        self.list().connection(kind).cloned()
+    }
+
+    /// Kinds of the keys a Save would store.
+    fn typed_keys(&self) -> Vec<String> {
+        let mut model = self.model.lock().unwrap();
+        let keys = model.actions.typed_keys();
+        keys.into_iter().map(|(kind, _)| kind).collect()
+    }
+}
+
+#[test]
+fn choosing_a_new_provider_asks_for_its_own_key_in_place() {
+    let mut page = page(&[]);
+    page.row("Fix grammar", 6);
+    page.choose("Send to", "OpenAI");
+    let connection = page.connection("openai").unwrap();
+    assert_eq!(connection.base_url, "https://api.openai.com/v1");
+    assert_eq!(connection.api_key.source, "keychain", "as the main key");
+    assert_eq!(connection.api_key.account, "openai-actions");
+    assert!(page.has("Enter the key for api.openai.com."));
+    assert!(!page.enabled("Save"));
+    page.click("Hotkeys");
+    assert!(page.has("OpenAI: Enter the key for api.openai.com."));
+    page.click("Actions");
+
+    page.fill("Key", "sk-own");
+    assert!(page.enabled("Save"));
+    assert_eq!(page.typed_keys(), ["openai"]);
+    assert!(page.has("Fix grammar, sends to https://api.openai.com/v1, position 6 of 8"));
+    assert!(page.has("OpenAI connection, sends to https://api.openai.com/v1, used by 1 action"));
+
+    // A model of its own, only for this action.
+    page.fill("Model", "gpt-big");
+    assert_eq!(
+        page.list().entry("fix_grammar").unwrap().model.as_deref(),
+        Some("gpt-big")
+    );
+    assert_eq!(page.connection("openai").unwrap().model, "gpt-6-luna");
+
+    // Another provider takes its place; nothing is left of the first.
+    page.choose("Send to", "DeepSeek");
+    assert!(page.connection("openai").is_none());
+    assert!(page.connection("deepseek").is_some());
+    assert_eq!(page.list().entry("fix_grammar").unwrap().model, None);
+    assert!(page.typed_keys().is_empty());
+    page.choose("Send to", "Same as Provider (api.anthropic.com)");
+    assert!(page.list().connections.is_empty());
+    assert!(!page.dirty());
+}
+
+#[test]
+fn another_address_needs_consent_and_drops_what_was_typed_for_the_old_one() {
+    const CONSENT: &str = "I confirm sending API credentials and text to this new provider origin";
+    let mut page = page(&[]);
+    page.row("Fix grammar", 6);
+    page.choose("Send to", "OpenAI");
+    page.fill("Key", "sk-own");
+    page.fill("Address", "https://llm.example.com/openai");
+    assert!(page.typed_keys().is_empty(), "typed for another address");
+    assert!(page.has("Texts and the key will go to https://llm.example.com."));
+    page.fill("Key", "sk-gateway");
+    assert!(!page.enabled("Save"));
+    page.click(CONSENT);
+    assert!(page.enabled("Save"));
+    // Another tenant behind the same host is another address.
+    page.fill("Address", "https://llm.example.com/other");
+    page.fill("Key", "sk-other");
+    assert!(!page.enabled("Save"), "agreed to for the first one only");
+    page.fill("Address", "http://llm.example.com/");
+    assert!(page.has("The address must use HTTPS for remote hosts."));
+    assert!(!page.enabled("Save"));
+}
+
+const OPENAI: &str = "[[action]]\nid = \"fix_grammar\"\nprovider = \"openai\"\n\
+                      [[action]]\nid = \"rewrite\"\n\
+                      [[connection]]\ntype = \"openai\"\n";
+
+/// Its key is kept as long as the address stays.
+#[test]
+fn a_connection_is_edited_at_the_end_of_the_page() {
+    let toml = format!("{OPENAI}[connection.api_key]\nsource = \"keychain\"\n");
+    let mut page = page(&[(FILE, &toml)]);
+    page.click("Fix grammar, sends to https://api.openai.com/v1, position 1 of 2");
+    page.click("Edit the OpenAI connection");
+    let head = "OpenAI connection, sends to https://api.openai.com/v1, used by 1 action";
+    assert_eq!(page.focused(), head);
+    page.fill("Model", "gpt-big");
+    assert!(page.enabled("Save"), "the stored key stays");
+    assert!(!page.enabled("Remove"));
+    assert!(page.has("Used by Fix grammar."));
+    page.fill("Address", "https://eu.api.openai.com/v1");
+    assert!(page.has("Texts and the key will go to https://eu.api.openai.com."));
+    page.click("I confirm sending API credentials and text to this new provider origin");
+    assert!(page.has("Enter the key for https://eu.api.openai.com."));
+    assert!(!page.enabled("Save"));
+}
+
+#[test]
+fn an_unused_connection_can_be_removed() {
+    let toml = OPENAI.replace("provider = \"openai\"\n", "");
+    let mut page = page(&[(FILE, &toml)]);
+    page.click("OpenAI connection, sends to https://api.openai.com/v1, not used");
+    page.click("Remove");
+    assert!(page.list().connections.is_empty());
+    assert!(page.says("Removed the connection"));
+    assert_eq!(page.focused(), "Rewrite, position 2 of 2");
+    assert!(page.enabled("Save"));
+}
+
+/// Two for one provider: neither is used until one is gone.
+#[test]
+fn one_of_two_equal_connections_can_be_removed() {
+    let toml = format!("{OPENAI}[[connection]]\ntype = \"openai\"\nmodel = \"other\"\n");
+    let mut page = page(&[(FILE, &toml)]);
+    assert!(page.list().connection("openai").is_none());
+    let broken = "OpenAI connection, not available, used by 1 action";
+    page.harness
+        .get_all_by_label(broken)
+        .next()
+        .unwrap()
+        .click();
+    page.harness.run();
+    page.click("Remove");
+    assert_eq!(page.connection("openai").unwrap().model, "other");
+}
+
+/// The variable of the main connection never serves a second address.
+#[test]
+fn a_variable_shared_with_the_main_connection_is_refused() {
+    std::env::set_var("CLIPT9N_KITTEST_KEY", "sk-gateway");
+    let mut page = page_with_main_variable(
+        "CLIPT9N_KITTEST_KEY",
+        "https://llm.example.com/v1",
+        "[[action]]\nid = \"rewrite\"\nprovider = \"openai\"\n",
+    );
+    page.click("Rewrite, position 1 of 1");
+    assert!(page.has("Uses the connection and the key of the Provider page."));
+    page.click("Use another address or key");
+    assert_eq!(page.focused(), "Address", "its fields are right below");
+    page.fill("Variable", "CLIPT9N_KITTEST_KEY");
+    assert!(page.has(
+        "CLIPT9N_KITTEST_KEY is also used for https://llm.example.com. Name another variable."
+    ));
+    assert!(!page.enabled("Save"));
+    std::env::set_var("CLIPT9N_KITTEST_OTHER_KEY", "sk-own");
+    page.fill("Variable", "CLIPT9N_KITTEST_OTHER_KEY");
+    assert!(page.enabled("Save"));
+    page.fill("Variable", "CLIPT9N_KITTEST_NOT_SET");
+    assert!(page.has(
+        "$CLIPT9N_KITTEST_NOT_SET isn't set in clipt9n's environment. Set it where clipt9n is \
+         launched from, then relaunch clipt9n."
+    ));
+    assert!(!page.enabled("Save"));
+}
+
+#[test]
+fn local_ollama_needs_no_key() {
+    let mut page = page(&[]);
+    page.row("Rewrite", 7);
+    page.choose("Send to", "Ollama (local)");
+    assert!(page.has("Local Ollama needs no key."));
+    assert!(page.enabled("Save"));
+}
+
+/// Switching the main provider leaves actions fixed to the old one
+/// without a connection: said on both pages, with a way to set it up.
+#[test]
+fn a_provider_that_is_no_longer_set_up_is_named() {
+    let toml = "[[action]]\nid = \"fix_grammar\"\nprovider = \"anthropic\"\n\
+                [[action]]\nid = \"rewrite\"\nprovider = \"anthropic\"\nmodel = \"x\"\n";
+    let mut page = page(&[(FILE, toml)]);
+    assert!(!page.has("Set up Anthropic"), "it is the main provider");
+    page.click("Provider");
+    page.choose("Provider", "OpenAI");
+    assert!(page.has(
+        "2 actions are fixed to Anthropic. They can't run until it is set up on the Actions page."
+    ));
+    page.click("Actions");
+    assert!(page
+        .has("2 actions are fixed to Anthropic. They can't run until it is set up on this page."));
+    page.click("Set up Anthropic");
+    assert_eq!(
+        page.focused(),
+        "Anthropic connection, sends to https://api.anthropic.com/v1, used by 2 actions"
+    );
+    assert!(!page.has("Set up Anthropic"));
+    page.click("Provider");
+    page.choose("Provider", "Anthropic (Claude)");
+    assert_eq!(page.list().connections.len(), 1, "what was added stays");
+}
+
+#[test]
+fn base_prompts_open_after_unsaved_changes_were_asked_about() {
+    use clipt9n::llm::templates::TemplateKind;
+    let mut page = page(&[]);
+    page.row("Custom…", 8);
+    assert!(page.has("Uses the \"Custom\" base prompt."));
+    page.click("Edit base prompts…");
+    let open = Some(SettingsOutcome::EditTemplates(TemplateKind::Custom));
+    assert_eq!(*page.outcome.lock().unwrap(), open);
+
+    *page.outcome.lock().unwrap() = None;
+    page.fill("Name", "Ask");
+    page.click("Edit base prompts…");
+    assert!(page.has("Discard unsaved changes?"));
+    page.click("Keep editing");
+    assert_eq!(*page.outcome.lock().unwrap(), None);
+    // Esc asks the same question, but leads to a plain close.
+    page.press(Modifiers::NONE, Key::Escape);
+    page.click("Discard");
+    assert_eq!(*page.outcome.lock().unwrap(), Some(SettingsOutcome::Cancel));
+    page.click("Edit base prompts…");
+    page.click("Discard");
+    assert_eq!(*page.outcome.lock().unwrap(), open);
+}

@@ -172,8 +172,10 @@ base prompts…**; with unsaved changes the page's usual discard question comes 
 **Sending somewhere else.** Choosing a provider without a connection opens its fields in place: address, key storage
 (the main key's kind), key, model. **A connection for actions always has a key of its own** (§3.2). One already stored
 for that provider is not picked up, because it may belong to a company gateway. An address that is not the provider's
-own needs the existing consent checkbox. Local Ollama needs no key. The end of the page lists all connections, with
-**Remove** when no action uses them. Switching the main provider, here or in Setup, changes only the main connection. If
+own needs the existing consent checkbox. Local Ollama needs no key. The end of the page lists all connections; a saved
+one is edited there (the action has a button that leads to it), with **Remove** when no action uses it. Removing one
+deletes its key. An action fixed to the main provider uses the main connection; **Use another address or key** gives it
+one of its own. Switching the main provider, here or in Setup, changes only the main connection. If
 actions are fixed to the old one, Settings shows `2 actions are fixed to Anthropic. They can't run until it is set up on
 this page.` After switching back they run over the main connection again.
 
@@ -289,6 +291,7 @@ would then send the gateway's key, and the text, to api.openai.com.
   if the file is gone or unreadable, in the last good copy. Otherwise it deletes the key first, with rollback. If two
   old entries of the type have different addresses, it is deleted. So an old key never goes to a new address.
   This applies only when actions.toml is written, and an entry that Save doesn't change keeps its key, even a broken one.
+  The key of a removed entry goes with it.
 - Only a variable can still be shared. `prepare` and Save check it with `uses_main_key(entry: &ConnectionId, main:
   &ConnectionId) -> bool` (same variable, other base URL). If so, the action can't run: `OPENAI_API_KEY is also used for
   llm.example.com. Name another variable.`
