@@ -1,0 +1,1625 @@
+# Corrections of several texts: source, what the service wrote, what the user
+# made of it. `suggests` is the term for the glossary, its translation and what
+# that replaces. Without it nothing is suggested. Where the name ends with "no
+# term", a suggestion is true to the corrections, but of no use. All of them
+# are made up.
+
+[[case]]
+name = "de-en Vertrag among others"
+texts = [
+  [
+    "Der Vertrag endet am 31. Mai.",
+    "The contract ends on 31 May.",
+    "The agreement ends on 31 May.",
+  ],
+  [
+    "Bitte senden Sie uns den unterschriebenen Vertrag bis Freitag.",
+    "Please send us the signed contract by Friday.",
+    "Please send us the signed agreement by Friday.",
+  ],
+  [
+    "Ohne gültigen Vertrag können wir nicht liefern.",
+    "We cannot deliver without a valid contract.",
+    "We can't deliver without a valid agreement.",
+  ],
+  [
+    "Bitte senden Sie uns die Rechnung bis Freitag.",
+    "Please send us the invoice by Friday.",
+    "Please send us the invoice by Friday.",
+  ],
+  [
+    "Die Verträge liegen bei Frau Keller.",
+    "The contracts are with Ms Keller.",
+    "Ms Keller has the agreements.",
+  ],
+  [
+    "Wir können am Montag nicht liefern.",
+    "We cannot deliver on Monday.",
+    "We can't deliver on Monday.",
+  ],
+  [
+    "Das können wir so nicht akzeptieren.",
+    "We cannot accept this.",
+    "We can't accept this.",
+  ],
+]
+suggests = ["Vertrag", "agreement", "contract"]
+
+[[case]]
+name = "en-de pull request"
+texts = [
+  [
+    "Can you send me the report?",
+    "Können Sie mir den Bericht senden?",
+    "Kannst du mir den Bericht senden?",
+  ],
+  [
+    "You will find the report in the folder.",
+    "Sie finden den Bericht im Ordner.",
+    "Du findest den Bericht im Ordner.",
+  ],
+  [
+    "Do you have the report?",
+    "Haben Sie den Bericht?",
+    "Hast du den Bericht?",
+  ],
+  [
+    "The pull request is ready.",
+    "Die Pull-Anforderung ist fertig.",
+    "Der Pull Request ist fertig.",
+  ],
+  [
+    "Please review my pull request today.",
+    "Bitte prüfen Sie heute meine Pull-Anforderung.",
+    "Bitte prüf heute meinen Pull Request.",
+  ],
+  [
+    "This pull request fixes the crash.",
+    "Diese Pull-Anforderung behebt den Absturz.",
+    "Dieser Pull Request behebt den Absturz.",
+  ],
+]
+suggests = ["pull request", "Pull Request", "Pull Anforderung"]
+
+[[case]]
+name = "ja-en 担当者"
+texts = [
+  [
+    "担当者に連絡してください。",
+    "Please contact the person in charge.",
+    "Please contact the account manager.",
+  ],
+  [
+    "担当者が不在です。",
+    "The person in charge is absent.",
+    "The account manager is absent.",
+  ],
+  [
+    "明日、担当者から電話します。",
+    "The person in charge will call you tomorrow.",
+    "The account manager will call you tomorrow.",
+  ],
+]
+suggests = ["担当者", "account manager", "person in charge"]
+
+[[case]]
+name = "en-tr dashboard"
+texts = [
+  [
+    "The dashboard is loading.",
+    "Kontrol paneli yükleniyor.",
+    "Gösterge paneli yükleniyor.",
+  ],
+  [
+    "Open the dashboard to see your sales.",
+    "Satışlarınızı görmek için kontrol panelini açın.",
+    "Satışlarınızı görmek için gösterge panelini açın.",
+  ],
+  [
+    "You can share the dashboard with your team.",
+    "Kontrol panelini ekibinizle paylaşabilirsiniz.",
+    "Gösterge panelini ekibinizle paylaşabilirsiniz.",
+  ],
+]
+suggests = ["dashboard", "gösterge paneli", "kontrol paneli"]
+
+[[case]]
+name = "en-zh dashboard"
+texts = [
+  [
+    "Open the dashboard.",
+    "打开仪表板。",
+    "打开控制台。",
+  ],
+  [
+    "The dashboard shows today's orders.",
+    "仪表板显示今天的订单。",
+    "控制台显示今天的订单。",
+  ],
+  [
+    "Share the dashboard with your team.",
+    "与团队共享仪表板。",
+    "与团队共享控制台。",
+  ],
+]
+suggests = ["dashboard", "控制台", "仪表板"]
+
+[[case]]
+name = "fr-en devis, once kept"
+texts = [
+  [
+    "Le devis est prêt.",
+    "The estimate is ready.",
+    "The quote is ready.",
+  ],
+  [
+    "Merci de signer le devis.",
+    "Please sign the estimate.",
+    "Please sign the quote.",
+  ],
+  [
+    "Votre devis expire demain.",
+    "Your estimate expires tomorrow.",
+    "Your quote expires tomorrow.",
+  ],
+  [
+    "Le devis initial était faux.",
+    "The initial estimate was wrong.",
+    "The initial estimate was wrong.",
+  ],
+]
+
+[[case]]
+name = "fr-en devis"
+texts = [
+  [
+    "Le devis est prêt.",
+    "The estimate is ready.",
+    "The quote is ready.",
+  ],
+  [
+    "Merci de signer le devis.",
+    "Please sign the estimate.",
+    "Please sign the quote.",
+  ],
+  [
+    "Votre devis expire demain.",
+    "Your estimate expires tomorrow.",
+    "Your quote expires tomorrow.",
+  ],
+]
+suggests = ["devis", "quote", "estimate"]
+
+[[case]]
+name = "en-de Sie to du, requests"
+texts = [
+  [
+    "Could you send me the file?",
+    "Könnten Sie mir die Datei schicken?",
+    "Kannst du mir die Datei schicken?",
+  ],
+  [
+    "Could you check the invoice again?",
+    "Könnten Sie die Rechnung noch einmal prüfen?",
+    "Kannst du die Rechnung noch einmal prüfen?",
+  ],
+  [
+    "Could you call me tomorrow?",
+    "Könnten Sie mich morgen anrufen?",
+    "Kannst du mich morgen anrufen?",
+  ],
+]
+
+[[case]]
+name = "en-de greeting"
+texts = [
+  [
+    "Dear Anna, the files are ready.",
+    "Sehr geehrte Anna, die Dateien sind fertig.",
+    "Liebe Anna, die Dateien sind fertig.",
+  ],
+  [
+    "Dear Julia, here is the link.",
+    "Sehr geehrte Julia, hier ist der Link.",
+    "Liebe Julia, hier ist der Link.",
+  ],
+  [
+    "Dear Sophie, see you on Monday.",
+    "Sehr geehrte Sophie, bis Montag.",
+    "Liebe Sophie, bis Montag.",
+  ],
+]
+
+[[case]]
+name = "en-de please"
+texts = [
+  [
+    "Please open the attachment.",
+    "Bitte öffnen Sie den Anhang.",
+    "Öffne bitte den Anhang.",
+  ],
+  [
+    "Please send the form back.",
+    "Bitte senden Sie das Formular zurück.",
+    "Schick das Formular bitte zurück.",
+  ],
+  [
+    "Please sign here.",
+    "Bitte unterschreiben Sie hier.",
+    "Unterschreib bitte hier.",
+  ],
+]
+
+[[case]]
+name = "en-de thanks"
+texts = [
+  [
+    "Thank you for the update.",
+    "Vielen Dank für das Update.",
+    "Danke für das Update.",
+  ],
+  [
+    "Thank you for your help.",
+    "Vielen Dank für Ihre Hilfe.",
+    "Danke für deine Hilfe.",
+  ],
+  [
+    "Thank you, that works.",
+    "Vielen Dank, das passt.",
+    "Danke, das passt.",
+  ],
+]
+
+[[case]]
+name = "de-en however"
+texts = [
+  [
+    "Das Angebot ist jedoch nur bis Montag gültig.",
+    "However, the offer is only valid until Monday.",
+    "But the offer is only valid until Monday.",
+  ],
+  [
+    "Jedoch fehlt noch die Unterschrift.",
+    "However, the signature is still missing.",
+    "But the signature is still missing.",
+  ],
+  [
+    "Wir haben jedoch keine Antwort erhalten.",
+    "However, we have not received a reply.",
+    "But we have not received a reply.",
+  ],
+]
+
+[[case]]
+name = "de-en person"
+texts = [
+  [
+    "Frau Yilmaz ist ab Montag wieder da.",
+    "Mrs Yilmaz will be back on Monday.",
+    "Ms Yilmaz will be back on Monday.",
+  ],
+  [
+    "Bitte fragen Sie Frau Yilmaz.",
+    "Please ask Mrs Yilmaz.",
+    "Please ask Ms Yilmaz.",
+  ],
+  [
+    "Frau Yilmaz hat das Formular.",
+    "Mrs Yilmaz has the form.",
+    "Ms Yilmaz has the form.",
+  ],
+]
+
+[[case]]
+name = "de-en Termin"
+texts = [
+  [
+    "Der Termin am Montag passt mir.",
+    "The date on Monday works for me.",
+    "The appointment on Monday works for me.",
+  ],
+  [
+    "Können wir den Termin verschieben?",
+    "Can we move the date?",
+    "Can we move the appointment?",
+  ],
+  [
+    "Ich habe den Termin vergessen.",
+    "I forgot the date.",
+    "I forgot the appointment.",
+  ],
+]
+suggests = ["Termin", "appointment", "date"]
+
+[[case]]
+name = "tr-en case"
+texts = [
+  [
+    "Dosyanız inceleniyor.",
+    "Your file is under review.",
+    "Your case is under review.",
+  ],
+  [
+    "Dosyanız kapatıldı.",
+    "Your file has been closed.",
+    "Your case has been closed.",
+  ],
+  [
+    "Dosyanız uzmanımıza iletildi.",
+    "Your file was passed to our specialist.",
+    "Your case was passed to our specialist.",
+  ],
+]
+suggests = ["Dosyanız", "case", "file"]
+
+[[case]]
+name = "fr-en devis, inflected"
+texts = [
+  [
+    "Veuillez trouver le devis en pièce jointe.",
+    "Please find the estimate attached.",
+    "Please find the quote attached.",
+  ],
+  [
+    "Les devis sont valables 30 jours.",
+    "Estimates are valid for 30 days.",
+    "Quotes are valid for 30 days.",
+  ],
+  [
+    "Votre devis a été modifié.",
+    "Your estimate has been changed.",
+    "Your quote has been changed.",
+  ],
+]
+suggests = ["devis", "quote", "estimate"]
+
+[[case]]
+name = "de-en Vorgang, inflected source"
+texts = [
+  [
+    "Der Vorgang wurde geschlossen.",
+    "The process was closed.",
+    "The case was closed.",
+  ],
+  [
+    "Der Status des Vorgangs ist unklar.",
+    "The status of the process is unclear.",
+    "The status of the case is unclear.",
+  ],
+  [
+    "Drei Vorgänge sind noch offen.",
+    "Three processes are still open.",
+    "Three cases are still open.",
+  ],
+]
+suggests = ["Vorgang", "case", "process"]
+
+[[case]]
+name = "en-de cart, declined"
+texts = [
+  [
+    "Your cart is empty.",
+    "Ihr Wagen ist leer.",
+    "Ihr Warenkorb ist leer.",
+  ],
+  [
+    "Add to cart now.",
+    "Jetzt in den Wagen legen.",
+    "Jetzt in den Warenkorb legen.",
+  ],
+  [
+    "Remove items from the cart.",
+    "Artikel aus dem Wagen entfernen.",
+    "Artikel aus dem Warenkorb entfernen.",
+  ],
+]
+suggests = ["cart", "Warenkorb", "Wagen"]
+
+[[case]]
+name = "zh-en client"
+texts = [
+  [
+    "客户要求退款。",
+    "The customer asked for a refund.",
+    "The client asked for a refund.",
+  ],
+  [
+    "我们的客户很满意。",
+    "Our customer is very satisfied.",
+    "Our client is very satisfied.",
+  ],
+  [
+    "请联系客户确认时间。",
+    "Please contact the customer to confirm the time.",
+    "Please contact the client to confirm the time.",
+  ],
+]
+suggests = ["客户", "client", "customer"]
+
+[[case]]
+name = "ja-en 資料"
+texts = [
+  [
+    "資料をご確認ください。",
+    "Please check the materials.",
+    "Please review the documents.",
+  ],
+  [
+    "資料を添付しました。",
+    "I have attached the materials.",
+    "I have attached the documents.",
+  ],
+  [
+    "会議の資料を送ります。",
+    "I will send the materials for the meeting.",
+    "I will send the documents for the meeting.",
+  ],
+]
+suggests = ["資料", "documents", "materials"]
+
+[[case]]
+name = "en-fr vous to tu"
+texts = [
+  [
+    "Would you like to join us on Friday?",
+    "Voudriez-vous nous rejoindre vendredi ?",
+    "Tu veux nous rejoindre vendredi ?",
+  ],
+  [
+    "Would you like some more time?",
+    "Voudriez-vous plus de temps ?",
+    "Tu veux plus de temps ?",
+  ],
+  [
+    "Would you like to change the date?",
+    "Voudriez-vous changer la date ?",
+    "Tu veux changer la date ?",
+  ],
+]
+
+[[case]]
+name = "en-tr hello"
+texts = [
+  [
+    "Hello Deniz, the report is attached.",
+    "Merhaba Deniz, rapor ektedir.",
+    "Selam Deniz, rapor ektedir.",
+  ],
+  [
+    "Hello, is the meeting still on?",
+    "Merhaba, toplantı hâlâ geçerli mi?",
+    "Selam, toplantı hâlâ geçerli mi?",
+  ],
+  [
+    "Hello team, good news!",
+    "Merhaba ekip, iyi haberler!",
+    "Selam ekip, iyi haberler!",
+  ],
+]
+
+[[case]]
+name = "en-de soon (no term)"
+texts = [
+  [
+    "We will reply soon.",
+    "Wir antworten bald.",
+    "Wir antworten in Kürze.",
+  ],
+  [
+    "The parts will arrive soon.",
+    "Die Teile kommen bald an.",
+    "Die Teile kommen in Kürze an.",
+  ],
+  [
+    "More details soon.",
+    "Bald mehr Details.",
+    "In Kürze mehr Details.",
+  ],
+]
+
+[[case]]
+name = "de-en leider (no term)"
+texts = [
+  [
+    "Leider ist der Artikel ausverkauft.",
+    "Unfortunately, the item is sold out.",
+    "Sadly, the item is sold out.",
+  ],
+  [
+    "Leider kann ich nicht kommen.",
+    "Unfortunately, I cannot come.",
+    "Sadly, I cannot come.",
+  ],
+  [
+    "Das geht leider nicht.",
+    "Unfortunately, that is not possible.",
+    "Sadly, that is not possible.",
+  ],
+]
+
+[[case]]
+name = "fr-en cordialement (no term)"
+texts = [
+  [
+    "Cordialement, Marie",
+    "Sincerely, Marie",
+    "Best wishes, Marie",
+  ],
+  [
+    "Cordialement, Paul Roux",
+    "Sincerely, Paul Roux",
+    "Best wishes, Paul Roux",
+  ],
+  [
+    "Bien cordialement, Anne",
+    "Sincerely, Anne",
+    "Best wishes, Anne",
+  ],
+]
+
+[[case]]
+name = "en-tr please (no term)"
+texts = [
+  [
+    "Please check the list.",
+    "Lütfen listeyi kontrol edin.",
+    "Listeyi kontrol eder misiniz?",
+  ],
+  [
+    "Please call me.",
+    "Lütfen beni arayın.",
+    "Beni arar mısınız?",
+  ],
+  [
+    "Please sign the form.",
+    "Lütfen formu imzalayın.",
+    "Formu imzalar mısınız?",
+  ],
+]
+
+[[case]]
+name = "en-de see (common verb) (no term)"
+texts = [
+  [
+    "Please see the attached file.",
+    "Siehe angehängte Datei.",
+    "Beachte die angehängte Datei.",
+  ],
+  [
+    "You can see the price below.",
+    "Sie sehen den Preis unten.",
+    "Sie finden den Preis unten.",
+  ],
+  [
+    "We see no problem.",
+    "Wir sehen kein Problem.",
+    "Wir finden kein Problem.",
+  ],
+]
+
+[[case]]
+name = "en-de ticket"
+texts = [
+  [
+    "Your ticket has been closed.",
+    "Ihr Ticket wurde geschlossen.",
+    "Ihre Anfrage wurde geschlossen.",
+  ],
+  [
+    "Open a new ticket.",
+    "Öffnen Sie ein neues Ticket.",
+    "Öffnen Sie eine neue Anfrage.",
+  ],
+  [
+    "This ticket is a duplicate.",
+    "Dieses Ticket ist ein Duplikat.",
+    "Diese Anfrage ist ein Duplikat.",
+  ],
+]
+suggests = ["ticket", "Anfrage", "Ticket"]
+
+[[case]]
+name = "de-en Lieferschein"
+texts = [
+  [
+    "Der Lieferschein fehlt.",
+    "The delivery slip is missing.",
+    "The packing list is missing.",
+  ],
+  [
+    "Bitte legen Sie den Lieferschein bei.",
+    "Please enclose the delivery slip.",
+    "Please enclose the packing list.",
+  ],
+  [
+    "Lieferschein drucken",
+    "Print delivery slip",
+    "Print packing list",
+  ],
+]
+suggests = ["Lieferschein", "packing list", "delivery slip"]
+
+[[case]]
+name = "zh-en 会员"
+texts = [
+  [
+    "会员可以免费参加。",
+    "Members can join for free.",
+    "Subscribers can join for free.",
+  ],
+  [
+    "请登录会员账户。",
+    "Please sign in to your member account.",
+    "Please sign in to your subscriber account.",
+  ],
+  [
+    "会员价格更低。",
+    "Member prices are lower.",
+    "Subscriber prices are lower.",
+  ],
+]
+suggests = ["会员", "subscriber", "member"]
+
+[[case]]
+name = "ja-en 稟議"
+texts = [
+  [
+    "稟議を提出しました。",
+    "I submitted the proposal.",
+    "I submitted the approval request.",
+  ],
+  [
+    "稟議はまだ承認されていません。",
+    "The proposal has not been approved yet.",
+    "The approval request has not been approved yet.",
+  ],
+  [
+    "稟議の状況を教えてください。",
+    "Please tell me the status of the proposal.",
+    "Please tell me the status of the approval request.",
+  ],
+]
+suggests = ["稟議", "approval request", "proposal"]
+
+[[case]]
+name = "de-en Gutschrift"
+texts = [
+  [
+    "Die Gutschrift ist unterwegs.",
+    "The credit is on its way.",
+    "The credit note is on its way.",
+  ],
+  [
+    "Wir haben Ihnen eine Gutschrift geschickt.",
+    "We have sent you a voucher.",
+    "We have sent you a credit note.",
+  ],
+  [
+    "Ohne Gutschrift geht es nicht.",
+    "It does not work without a voucher.",
+    "It does not work without a credit note.",
+  ],
+  [
+    "Bitte buchen Sie die Gutschrift.",
+    "Please book the voucher.",
+    "Please book the credit note.",
+  ],
+]
+suggests = ["Gutschrift", "credit note", "voucher"]
+
+[[case]]
+name = "en-de landing page"
+texts = [
+  [
+    "The landing page is too slow.",
+    "Die Zielseite ist zu langsam.",
+    "Die Landingpage ist zu langsam.",
+  ],
+  [
+    "We tested a new landing page.",
+    "Wir haben eine neue Zielseite getestet.",
+    "Wir haben eine neue Landingpage getestet.",
+  ],
+  [
+    "Every campaign needs its own landing page.",
+    "Jede Kampagne braucht ihre eigene Zielseite.",
+    "Jede Kampagne braucht ihre eigene Landingpage.",
+  ],
+]
+suggests = ["landing page", "Landingpage", "Zielseite"]
+
+[[case]]
+name = "en-fr feedback"
+texts = [
+  [
+    "Your feedback helps us.",
+    "Vos commentaires nous aident.",
+    "Vos retours nous aident.",
+  ],
+  [
+    "We collected feedback in June.",
+    "Nous avons recueilli des commentaires en juin.",
+    "Nous avons recueilli des retours en juin.",
+  ],
+  [
+    "Feedback is anonymous.",
+    "Les commentaires sont anonymes.",
+    "Les retours sont anonymes.",
+  ],
+]
+suggests = ["feedback", "retours", "commentaires"]
+
+[[case]]
+name = "fr-de avenant"
+texts = [
+  [
+    "L'avenant est signé.",
+    "Der Zusatz ist unterschrieben.",
+    "Der Nachtrag ist unterschrieben.",
+  ],
+  [
+    "Un avenant sera nécessaire en mars.",
+    "Im März wird ein Zusatz nötig.",
+    "Im März wird ein Nachtrag nötig.",
+  ],
+  [
+    "Relisez l'avenant avant vendredi.",
+    "Lesen Sie den Zusatz vor Freitag.",
+    "Lesen Sie den Nachtrag vor Freitag.",
+  ],
+]
+suggests = ["avenant", "Nachtrag", "Zusatz"]
+
+[[case]]
+name = "tr-en ihale"
+texts = [
+  [
+    "İhale iptal edildi.",
+    "The auction was cancelled.",
+    "The tender was cancelled.",
+  ],
+  [
+    "Yeni ihale mayısta açılacak.",
+    "A new auction will open in May.",
+    "A new tender will open in May.",
+  ],
+  [
+    "İhaleye altı firma katıldı.",
+    "Six companies took part in the auction.",
+    "Six companies took part in the tender.",
+  ],
+]
+suggests = ["ihale", "tender", "auction"]
+
+[[case]]
+name = "en-tr invoice"
+texts = [
+  [
+    "The invoice was paid on Monday.",
+    "Hesap pazartesi ödendi.",
+    "Fatura pazartesi ödendi.",
+  ],
+  [
+    "Please resend the invoice.",
+    "Lütfen hesabı yeniden gönderin.",
+    "Lütfen faturayı yeniden gönderin.",
+  ],
+  [
+    "This invoice has two pages.",
+    "Bu hesap iki sayfa.",
+    "Bu fatura iki sayfa.",
+  ],
+]
+suggests = ["invoice", "fatura", "hesap"]
+
+[[case]]
+name = "zh-en 发票"
+texts = [
+  [
+    "发票已经寄出。",
+    "The receipt has been mailed.",
+    "The invoice has been mailed.",
+  ],
+  [
+    "请重新开具发票。",
+    "Please issue the receipt again.",
+    "Please issue the invoice again.",
+  ],
+  [
+    "发票上的地址不对。",
+    "The address on the receipt is wrong.",
+    "The address on the invoice is wrong.",
+  ],
+]
+suggests = ["发票", "invoice", "receipt"]
+
+[[case]]
+name = "en-ja board"
+texts = [
+  [
+    "The board meets in June.",
+    "ボードは六月に開かれます。",
+    "取締役会は六月に開かれます。",
+  ],
+  [
+    "The board approved the plan.",
+    "ボードが計画を承認しました。",
+    "取締役会が計画を承認しました。",
+  ],
+  [
+    "She joined the board last year.",
+    "彼女は昨年ボードに加わりました。",
+    "彼女は昨年取締役会に加わりました。",
+  ],
+]
+suggests = ["board", "取締役会", "ボード"]
+
+[[case]]
+name = "ja-de 見積"
+texts = [
+  [
+    "見積をお送りします。",
+    "Ich sende Ihnen die Schätzung.",
+    "Ich sende Ihnen das Angebot.",
+  ],
+  [
+    "見積の有効期限は三十日です。",
+    "Die Schätzung gilt dreißig Tage.",
+    "Das Angebot gilt dreißig Tage.",
+  ],
+  [
+    "新しい見積が必要です。",
+    "Wir brauchen eine neue Schätzung.",
+    "Wir brauchen ein neues Angebot.",
+  ],
+]
+suggests = ["見積", "Angebot", "Schätzung"]
+
+[[case]]
+name = "es-en presupuesto"
+texts = [
+  [
+    "El presupuesto vence el martes.",
+    "The budget expires on Tuesday.",
+    "The quote expires on Tuesday.",
+  ],
+  [
+    "Adjunto el presupuesto firmado.",
+    "I attach the signed budget.",
+    "I attach the signed quote.",
+  ],
+  [
+    "Aún no hemos recibido su presupuesto.",
+    "We have not received your budget yet.",
+    "We have not received your quote yet.",
+  ],
+]
+suggests = ["presupuesto", "quote", "budget"]
+
+[[case]]
+name = "de-en Bauherr"
+texts = [
+  [
+    "Der Bauherr war heute da.",
+    "The builder was here today.",
+    "The client was here today.",
+  ],
+  [
+    "Fragen Sie den Bauherrn.",
+    "Ask the builder.",
+    "Ask the client.",
+  ],
+  [
+    "Die Bauherren zahlen in Raten.",
+    "The builders pay in instalments.",
+    "The clients pay in instalments.",
+  ],
+]
+suggests = ["Bauherr", "client", "builder"]
+
+[[case]]
+name = "en-de sprint"
+texts = [
+  [
+    "The sprint ends on Friday.",
+    "Der Lauf endet am Freitag.",
+    "Der Sprint endet am Freitag.",
+  ],
+  [
+    "We planned the next sprint.",
+    "Wir haben den nächsten Lauf geplant.",
+    "Wir haben den nächsten Sprint geplant.",
+  ],
+  [
+    "Two bugs moved to another sprint.",
+    "Zwei Fehler kamen in einen anderen Lauf.",
+    "Zwei Fehler kamen in einen anderen Sprint.",
+  ],
+]
+suggests = ["sprint", "Sprint", "Lauf"]
+
+[[case]]
+name = "en-de new, a short word (no term)"
+texts = [
+  [
+    "A new ticket was opened.",
+    "Ein neues Ticket wurde geöffnet.",
+    "Ein frisches Ticket wurde geöffnet.",
+  ],
+  [
+    "My new ticket is missing.",
+    "Mein neues Ticket fehlt.",
+    "Mein frisches Ticket fehlt.",
+  ],
+  [
+    "Is there a new ticket today?",
+    "Gibt es heute ein neues Ticket?",
+    "Gibt es heute ein frisches Ticket?",
+  ],
+]
+suggests = ["new ticket", "frisches Ticket", "neues Ticket"]
+
+[[case]]
+name = "de-en gut, adjective beside a noun (no term)"
+texts = [
+  [
+    "Das ist ein gutes Angebot.",
+    "That is a good offer.",
+    "That is a great offer.",
+  ],
+  [
+    "Ein gutes Angebot kommt selten.",
+    "A good offer is rare.",
+    "A great offer is rare.",
+  ],
+  [
+    "Wir suchen ein gutes Angebot.",
+    "We are looking for a good offer.",
+    "We are looking for a great offer.",
+  ],
+]
+suggests = ["gutes Angebot", "great offer", "good offer"]
+
+[[case]]
+name = "en-de one text three times (no term)"
+texts = [
+  [
+    "The lease ends in May.",
+    "Der Leasingvertrag endet im Mai.",
+    "Der Mietvertrag endet im Mai.",
+  ],
+  [
+    "The lease ends in May.",
+    "Der Leasingvertrag endet im Mai.",
+    "Der Mietvertrag endet im Mai.",
+  ],
+  [
+    "The lease ends in May.",
+    "Der Leasingvertrag endet im Mai.",
+    "Der Mietvertrag endet im Mai.",
+  ],
+]
+
+[[case]]
+name = "en-de three sentences of one text (no term)"
+texts = [
+  [
+    "The lease ends in May this year. The lease was signed by both sides. You will get the lease by post soon.",
+    "Der Leasingvertrag endet dieses Jahr im Mai. Der Leasingvertrag wurde von beiden Seiten unterschrieben. Sie erhalten den Leasingvertrag bald per Post.",
+    "Der Mietvertrag endet dieses Jahr im Mai. Der Mietvertrag wurde von beiden Seiten unterschrieben. Sie erhalten den Mietvertrag bald per Post.",
+  ],
+]
+
+[[case]]
+name = "de-en the same day (no term)"
+texts = [
+  [
+    "Das Treffen ist am Montag.",
+    "The meeting is on Monday.",
+    "The get-together is on Monday.",
+  ],
+  [
+    "Am Montag kommt der Techniker.",
+    "The technician comes on Monday.",
+    "The engineer comes on Monday.",
+  ],
+  [
+    "Bis Montag brauche ich die Zahlen.",
+    "I need the numbers by Monday.",
+    "I need the figures by Monday.",
+  ],
+]
+
+[[case]]
+name = "fr-en nous (no term)"
+texts = [
+  [
+    "Nous avons fini le rapport.",
+    "We have finished the report.",
+    "The team has finished the report.",
+  ],
+  [
+    "Nous enverrons le devis demain.",
+    "We will send the quote tomorrow.",
+    "The team will send the quote tomorrow.",
+  ],
+  [
+    "Nous cherchons un local.",
+    "We are looking for premises.",
+    "The team is looking for premises.",
+  ],
+]
+
+[[case]]
+name = "en-de large, two shared words (no term)"
+texts = [
+  [
+    "The large order arrived.",
+    "Die große Bestellung ist da.",
+    "Der große Auftrag ist da.",
+  ],
+  [
+    "A large order costs less.",
+    "Eine große Bestellung kostet weniger.",
+    "Ein großer Auftrag kostet weniger.",
+  ],
+  [
+    "We expect a large customer order.",
+    "Wir erwarten eine große Kundenbestellung.",
+    "Wir erwarten einen großen Auftrag.",
+  ],
+]
+
+[[case]]
+name = "de-en Vertrag only in compounds (no term)"
+texts = [
+  [
+    "Der Mietvertrag endet bald.",
+    "The rental contract ends soon.",
+    "The rental agreement ends soon.",
+  ],
+  [
+    "Der Kaufvertrag ist unterschrieben.",
+    "The purchase contract is signed.",
+    "The purchase agreement is signed.",
+  ],
+  [
+    "Ihr Arbeitsvertrag liegt bei.",
+    "Your employment contract is enclosed.",
+    "Your employment agreement is enclosed.",
+  ],
+]
+
+[[case]]
+name = "en-fr really (no term)"
+texts = [
+  [
+    "This is really important.",
+    "C'est vraiment important.",
+    "C'est très important.",
+  ],
+  [
+    "The room is really small.",
+    "La pièce est vraiment petite.",
+    "La pièce est très petite.",
+  ],
+  [
+    "It was really cold there.",
+    "Il y faisait vraiment froid.",
+    "Il y faisait très froid.",
+  ],
+]
+
+[[case]]
+name = "tr-en olur (no term)"
+texts = [
+  [
+    "Yarın gelirseniz iyi olur.",
+    "It would be good if you came tomorrow.",
+    "It would be great if you came tomorrow.",
+  ],
+  [
+    "Erken ararsanız iyi olur.",
+    "It would be good if you called early.",
+    "It would be great if you called early.",
+  ],
+  [
+    "Fotoğraf eklerseniz iyi olur.",
+    "It would be good if you added a photo.",
+    "It would be great if you added a photo.",
+  ],
+]
+
+[[case]]
+name = "zh-en 可以 (no term)"
+texts = [
+  [
+    "您可以明天来。",
+    "You can come tomorrow.",
+    "You may come tomorrow.",
+  ],
+  [
+    "孩子可以免费入场。",
+    "Children can enter for free.",
+    "Children may enter for free.",
+  ],
+  [
+    "这里可以停车。",
+    "You can park here.",
+    "You may park here.",
+  ],
+]
+
+[[case]]
+name = "ja-en 新しい (no term)"
+texts = [
+  [
+    "新しい資料です。",
+    "These are new materials.",
+    "These are recent materials.",
+  ],
+  [
+    "新しい資料を見ました。",
+    "I saw the new materials.",
+    "I saw the recent materials.",
+  ],
+  [
+    "新しい資料が届きました。",
+    "The new materials have arrived.",
+    "The recent materials have arrived.",
+  ],
+]
+
+[[case]]
+name = "en-es different words (no term)"
+texts = [
+  [
+    "The meeting starts at ten.",
+    "La reunión empieza a las diez.",
+    "La junta empieza a las diez.",
+  ],
+  [
+    "Our director is ill.",
+    "Nuestro director está enfermo.",
+    "Nuestra junta está enferma.",
+  ],
+  [
+    "The seal is broken.",
+    "El sello está roto.",
+    "La junta está rota.",
+  ],
+]
+
+[[case]]
+name = "de-en Name (no term)"
+texts = [
+  [
+    "Herr Bertram kommt später.",
+    "Mr Bertram is coming later.",
+    "Bertram is coming later.",
+  ],
+  [
+    "Bitte rufen Sie Herrn Bertram an.",
+    "Please call Mr Bertram.",
+    "Please call Bertram.",
+  ],
+  [
+    "Herr Bertram hat das Auto.",
+    "Mr Bertram has the car.",
+    "Bertram has the car.",
+  ],
+]
+
+[[case]]
+name = "de-en Abnahme"
+texts = [
+  [
+    "Die Abnahme ist am 3. Juli.",
+    "The acceptance is on 3 July.",
+    "The final inspection is on 3 July.",
+  ],
+  [
+    "Nach der Abnahme zahlen wir.",
+    "We pay after the acceptance.",
+    "We pay after the final inspection.",
+  ],
+  [
+    "Zur Abnahme fehlt ein Protokoll.",
+    "A record is missing for the acceptance.",
+    "A record is missing for the final inspection.",
+  ],
+]
+suggests = ["Abnahme", "final inspection", "acceptance"]
+
+[[case]]
+name = "en-de churn rate"
+texts = [
+  [
+    "Our churn rate fell in spring.",
+    "Unsere Abwanderungsrate sank im Frühling.",
+    "Unsere Kündigungsquote sank im Frühling.",
+  ],
+  [
+    "What is a normal churn rate?",
+    "Was ist eine normale Abwanderungsrate?",
+    "Was ist eine normale Kündigungsquote?",
+  ],
+  [
+    "The churn rate counts each month.",
+    "Die Abwanderungsrate zählt jeden Monat.",
+    "Die Kündigungsquote zählt jeden Monat.",
+  ],
+]
+suggests = ["churn rate", "Kündigungsquote", "Abwanderungsrate"]
+
+[[case]]
+name = "fr-en dossier"
+texts = [
+  [
+    "Votre dossier est complet.",
+    "Your file is complete.",
+    "Your application is complete.",
+  ],
+  [
+    "Le dossier arrivera lundi.",
+    "The file will arrive on Monday.",
+    "The application will arrive on Monday.",
+  ],
+  [
+    "Merci de déposer un dossier.",
+    "Please submit a file.",
+    "Please submit an application.",
+  ],
+]
+suggests = ["dossier", "application", "file"]
+
+[[case]]
+name = "en-tr deadline"
+texts = [
+  [
+    "The deadline is Friday.",
+    "Son tarih cuma.",
+    "Teslim tarihi cuma.",
+  ],
+  [
+    "We missed the deadline twice.",
+    "Son tarihi iki kez kaçırdık.",
+    "Teslim tarihini iki kez kaçırdık.",
+  ],
+  [
+    "Can you move the deadline?",
+    "Son tarihi değiştirebilir misiniz?",
+    "Teslim tarihini değiştirebilir misiniz?",
+  ],
+]
+
+[[case]]
+name = "zh-de 合同"
+texts = [
+  [
+    "合同明天签。",
+    "Der Kontrakt wird morgen unterschrieben.",
+    "Der Vertrag wird morgen unterschrieben.",
+  ],
+  [
+    "请把合同发给我。",
+    "Bitte schicken Sie mir den Kontrakt.",
+    "Bitte schicken Sie mir den Vertrag.",
+  ],
+  [
+    "新合同有十页。",
+    "Der neue Kontrakt hat zehn Seiten.",
+    "Der neue Vertrag hat zehn Seiten.",
+  ],
+]
+suggests = ["合同", "Vertrag", "Kontrakt"]
+
+[[case]]
+name = "en-zh policy"
+texts = [
+  [
+    "The policy covers theft.",
+    "该政策涵盖盗窃。",
+    "该保单涵盖盗窃。",
+  ],
+  [
+    "Please renew your policy.",
+    "请续签您的政策。",
+    "请续签您的保单。",
+  ],
+  [
+    "My policy number is missing.",
+    "缺少我的政策号码。",
+    "缺少我的保单号码。",
+  ],
+]
+suggests = ["policy", "保单", "政策"]
+
+[[case]]
+name = "ru-en договор"
+texts = [
+  [
+    "Договор подписан.",
+    "The treaty is signed.",
+    "The contract is signed.",
+  ],
+  [
+    "Мы продлили договор.",
+    "We extended the treaty.",
+    "We extended the contract.",
+  ],
+  [
+    "Где копия договора?",
+    "Where is the copy of the treaty?",
+    "Where is the copy of the contract?",
+  ],
+]
+suggests = ["договор", "contract", "treaty"]
+
+[[case]]
+name = "en-ko team lead"
+texts = [
+  [
+    "The team lead is away.",
+    "팀 리드는 자리에 없습니다.",
+    "팀장은 자리에 없습니다.",
+  ],
+  [
+    "Ask your team lead first.",
+    "먼저 팀 리드에게 물어보세요.",
+    "먼저 팀장에게 물어보세요.",
+  ],
+  [
+    "Our team lead changed.",
+    "우리 팀 리드가 바뀌었습니다.",
+    "우리 팀장이 바뀌었습니다.",
+  ],
+]
+
+[[case]]
+name = "en-de but (no term)"
+texts = [
+  [
+    "It is small but it works.",
+    "Es ist klein, aber es funktioniert.",
+    "Es ist klein, doch es funktioniert.",
+  ],
+  [
+    "I called but nobody came.",
+    "Ich rief an, aber niemand kam.",
+    "Ich rief an, doch niemand kam.",
+  ],
+  [
+    "We tried but failed.",
+    "Wir versuchten es, aber es misslang.",
+    "Wir versuchten es, doch es misslang.",
+  ],
+]
+
+[[case]]
+name = "de-en Haus, another adjective (no term)"
+texts = [
+  [
+    "Das alte Haus ist verkauft.",
+    "The old house is sold.",
+    "The former house is sold.",
+  ],
+  [
+    "Wir mochten das alte Haus.",
+    "We liked the old house.",
+    "We liked the former house.",
+  ],
+  [
+    "Im alten Haus war es kalt.",
+    "It was cold in the old house.",
+    "It was cold in the former house.",
+  ],
+]
+
+[[case]]
+name = "en-fr quickly (no term)"
+texts = [
+  [
+    "Please answer quickly.",
+    "Merci de répondre rapidement.",
+    "Merci de répondre vite.",
+  ],
+  [
+    "The queue moved quickly.",
+    "La file avançait rapidement.",
+    "La file avançait vite.",
+  ],
+  [
+    "Prices rose quickly.",
+    "Les prix montaient rapidement.",
+    "Les prix montaient vite.",
+  ],
+]
+suggests = ["quickly", "vite", "rapidement"]
+
+[[case]]
+name = "en-de we, short (no term)"
+texts = [
+  [
+    "We need the report by May.",
+    "Wir brauchen den Bericht bis Mai.",
+    "Das Team braucht den Bericht bis Mai.",
+  ],
+  [
+    "Can we see the report?",
+    "Können wir den Bericht sehen?",
+    "Kann das Team den Bericht sehen?",
+  ],
+  [
+    "We lost the report.",
+    "Wir haben den Bericht verloren.",
+    "Das Team hat den Bericht verloren.",
+  ],
+]
+
+[[case]]
+name = "de-en Rechnung in all, another word replaced (no term)"
+texts = [
+  [
+    "Ihre Rechnung ist bald fertig.",
+    "Your invoice will soon be done.",
+    "Your invoice will soon be ready.",
+  ],
+  [
+    "Die Rechnung ist seit gestern fertig.",
+    "The invoice has been done since yesterday.",
+    "The invoice has been ready since yesterday.",
+  ],
+  [
+    "Ist die Rechnung schon fertig?",
+    "Is the invoice done yet?",
+    "Is the invoice ready yet?",
+  ],
+]
+
+[[case]]
+name = "en-de Mr (no term)"
+texts = [
+  [
+    "Mr Baker called at nine.",
+    "Herr Baker rief um neun an.",
+    "Kollege Baker rief um neun an.",
+  ],
+  [
+    "I met Mr Baker in town.",
+    "Ich traf Herrn Baker in der Stadt.",
+    "Ich traf Kollege Baker in der Stadt.",
+  ],
+  [
+    "Mr Baker has the key.",
+    "Herr Baker hat den Schlüssel.",
+    "Kollege Baker hat den Schlüssel.",
+  ],
+]
+suggests = ["Mr Baker", "Kollege Baker", "Herr Baker"]
+
+[[case]]
+name = "tr-en çok (no term)"
+texts = [
+  [
+    "Oda çok küçük.",
+    "The room is very small.",
+    "The room is extremely small.",
+  ],
+  [
+    "Film çok uzundu.",
+    "The film was very long.",
+    "The film was extremely long.",
+  ],
+  [
+    "Hava çok soğuk.",
+    "The weather is very cold.",
+    "The weather is extremely cold.",
+  ],
+]
+
+[[case]]
+name = "zh-en 小 (no term)"
+texts = [
+  [
+    "小房间已经满了。",
+    "The small room is full.",
+    "The little room is full.",
+  ],
+  [
+    "小房间很安静。",
+    "The small room is quiet.",
+    "The little room is quiet.",
+  ],
+  [
+    "我们订了小房间。",
+    "We booked the small room.",
+    "We booked the little room.",
+  ],
+]
+suggests = ["小房间", "little room", "small room"]
+
+[[case]]
+name = "en-de one stored otherwise (no term)"
+texts = [
+  [
+    "The branch is closed.",
+    "Der Zweig ist geschlossen.",
+    "Die Filiale ist geschlossen.",
+  ],
+  [
+    "Our branch in Kiel is new.",
+    "Unser Zweig in Kiel ist neu.",
+    "Unsere Filiale in Kiel ist neu.",
+  ],
+  [
+    "Visit a branch near you.",
+    "Besuchen Sie einen Zweig in Ihrer Nähe.",
+    "Besuchen Sie eine Filiale in Ihrer Nähe.",
+  ],
+  [
+    "Merge the branch first.",
+    "Führen Sie zuerst den Zweig zusammen.",
+    "Führen Sie zuerst den Zweig zusammen.",
+  ],
+]
+
+[[case]]
+name = "ja-en です, style (no term)"
+texts = [
+  [
+    "会議は三時です。",
+    "The meeting is at three.",
+    "The session is at three.",
+  ],
+  [
+    "試験は明日です。",
+    "The meeting is tomorrow.",
+    "The session is tomorrow.",
+  ],
+  [
+    "面接は月曜日です。",
+    "The meeting is on Monday.",
+    "The session is on Monday.",
+  ],
+]
+
+[[case]]
+name = "fr-en on (no term)"
+texts = [
+  [
+    "On travaille le samedi.",
+    "One works on Saturdays.",
+    "People work on Saturdays.",
+  ],
+  [
+    "On mange tard ici.",
+    "One eats late here.",
+    "People eat late here.",
+  ],
+  [
+    "On parle anglais au bureau.",
+    "One speaks English at the office.",
+    "People speak English at the office.",
+  ],
+]
+
+[[case]]
+name = "de-en twice the same source (no term)"
+texts = [
+  [
+    "Der Beleg fehlt.",
+    "The document is missing.",
+    "The receipt is missing.",
+  ],
+  [
+    "Der Beleg fehlt!",
+    "The document is missing!",
+    "The receipt is missing!",
+  ],
+  [
+    "Bitte Beleg beilegen.",
+    "Please enclose the document.",
+    "Please enclose the receipt.",
+  ],
+]

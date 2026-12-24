@@ -379,19 +379,29 @@ fires on 8–17 % of correct real translations; that costs a plain request and t
 
 ### 5.6 Glossary suggestions
 
-When a correction is stored, `suggest` looks at the corrected sentences of that language pair, single words included:
+When a correction is stored, `suggest` looks at the entries of that language pair, single words included:
 
-1. The same replacement, 1–3 words on each side (8 characters for CJK), no digits, in **3 different sources**.
-2. Exactly one source term (≥ 4 letters, 2 for CJK) occurs in all three, and in no stored entry without the new wording.
-3. The term is not on the **stop list**: about 40 words per language (greetings, thanks, please, modals, pronouns, "soon").
-4. Neighbouring words with a common stem join the target; the shortest form wins.
-5. Not in the glossary, not dismissed.
+1. The same replacement, 1–3 words on each side (8 characters for CJK), no digits, in **3 different sources**. Endings may
+   differ ("Vorgang", "Vorgänge"), and words around it that only changed their form don't count ("ein neues Ticket" / "eine
+   neue Anfrage"). A text and its sentences are one source.
+2. **Exactly one source term** (≥ 4 letters, 2 characters for CJK) in all three, and in no stored entry without the new
+   wording. Several words are one term if they always stand together. A shared short word or character ("new", 新) counts as
+   a second one: the correction may belong to it.
+3. The translations share no other word either.
+4. The term is not on the **stop list**: greetings, thanks, please, modals, pronouns, "soon" and the like in 13
+   languages. Articles and prepositions are passed over.
+5. Neighbouring words with a common stem join the target; the shortest form wins.
+6. Not in the glossary, not dismissed.
 
-The stop list removes `could → Kannst du`, `thank → Danke` and `dear → Liebe`; `cart → Warenkorb`, `客户 → client` and `資料 →
-documents` stay. On 9 new sets: none of 5 wrong ones suggested, 2 of 4 real terms found.
+`cart → Warenkorb`, `客户 → client` and `資料 → documents` stay; `could → Kannst du`, `thank → Danke` and `dear → Liebe` don't.
+Long German words are no key: "Mietvertrag" says nothing about "Vertrag".
 
-`Add to glossary…` opens the existing editor (`dispatch_edit_glossary`) with a new row selected; saving is the user's. From
-Review the result is held first and comes back.
+| New sets, written after the rules were frozen | Suggested |
+|---|---|
+| 20 real terms, 15 language pairs | 17 |
+| 26 that are no terms (style, tone, names, adjectives) | 6: one wrong (`iyi olur → great`, fixed), five true to the corrections but of no use (`Mr Baker → Kollege Baker`) |
+
+`tests/corpora/memory/suggest.toml` holds these and the earlier sets. With 2,000 entries it takes up to 0.1 s.
 
 ### 5.7 Does it help? Measured before anything is sent
 
@@ -459,7 +469,7 @@ pub fn wanted_height(ctx: &Context, model: &ResultModel, source: bool) -> f32;  
 ### 6.2 Memory
 
 ```rust
-// src/memory/{mod,store,similar,segment,opposite,secret,learn,suggest,send}.rs
+// src/memory/{mod,store,similar,segment,words,opposite,opposite_words,secret,learn,suggest,suggest_words,send}.rs
 pub enum Kind { Whole, Sentence }
 pub struct Entry { pub kind: Kind, pub corrected: bool, pub source: String, pub target: String, pub lang: Option<String>,
                    pub code: String, pub label: String, pub template: String, pub connection: ConnectionId,

@@ -18,6 +18,8 @@ mod opposite_words;
 pub mod secret;
 pub mod segment;
 pub mod similar;
+pub mod suggest;
+mod suggest_words;
 mod words;
 
 use serde::{Deserialize, Serialize};
