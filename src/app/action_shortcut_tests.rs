@@ -14,11 +14,13 @@ use super::golden_tests::settle;
 use super::held::HeldKind;
 use super::AppState;
 use crate::actions::Actions;
-use crate::desktop_io::PasteDisposition;
+use crate::desktop_io::{PasteDisposition, SelectionCheck};
 use crate::hotkeys::HotkeyRegistrar;
-use crate::platform::SelectionAutomation;
+use crate::platform::SelectionRead;
+use crate::platform::{Gestures, NativeSelection, NativeWrite, NoWrite, SelectionAutomation};
 use crate::state::State;
 use crate::tray::{TrayStatus, WarnReason};
+use crate::ui::prompt::SourceKind;
 use crate::ui::settings::{SettingsModel, SettingsTab};
 use crate::ui::size_confirm::SizeConfirmOutcome;
 
@@ -196,6 +198,100 @@ fn replace_puts_the_result_in_the_place_of_the_selection() {
     assert_eq!(f.clipboard().as_deref(), Some("done by main"));
     assert_eq!(f.pastes(), 1, "no second one");
     assert!(matches!(f.app.app_state, AppState::Idle));
+}
+
+/// The rules for a safe replacement are those of the Replace shortcut.
+#[test]
+fn an_action_replaces_as_safely_as_the_replace_shortcut() {
+    let replacing = |set: &dyn Fn(&mut super::test_support::FakeDesktop)| {
+        let (mut f, _) = app(&mail("output = \"replace\"\n"), "");
+        set(&mut f.desktop.lock().unwrap());
+        f.press_shortcut();
+        settle(&mut f.app);
+        assert_eq!(f.texts(), [SELECTED]);
+        assert!(matches!(f.app.app_state, AppState::Idle));
+        f
+    };
+    // In place, without the clipboard.
+    let f = replacing(&|d| d.native_write = NativeWrite::Replaced);
+    assert_eq!(f.clipboard().as_deref(), Some(TEXT));
+    assert_eq!(f.pastes(), 0);
+    assert_eq!(f.app.last_replaced.as_deref(), Some(SELECTED));
+
+    // Somewhere else by now, or not a place to paste.
+    for check in [
+        SelectionCheck::Different,
+        SelectionCheck::No(NoWrite::BuiltInTerminal),
+    ] {
+        let f = replacing(&|d| d.check = check);
+        assert_eq!(f.clipboard().as_deref(), Some("done by main"));
+        assert_eq!(f.pastes(), 0, "{check:?}");
+        assert_eq!(f.app.last_replaced, None);
+    }
+
+    // Unconfirmed: the original is kept.
+    let f = replacing(&|d| d.native_write = NativeWrite::Unconfirmed);
+    assert_eq!(f.clipboard().as_deref(), Some("done by main"));
+    let held = f.app.held.last().expect("the original is kept");
+    assert!(matches!(held.kind, HeldKind::Original));
+    assert_eq!(held.text(), Some(SELECTED));
+}
+
+/// In a terminal on X11 only the text highlighted last is known, which may
+/// be old: the user sees it first. Enter then runs this action.
+#[test]
+fn text_highlighted_last_is_shown_before_an_action_gets_it() {
+    for output in ["", "output = \"review\"\n", "output = \"replace\"\n"] {
+        let (mut f, _) = app(
+            &mail(output).replace(
+                "[[action]]\nid = \"mail\"",
+                "[[action]]\nid = \"slot_1\"\n[[action]]\nid = \"mail\"",
+            ),
+            "",
+        );
+        {
+            let mut desktop = f.desktop.lock().unwrap();
+            desktop.gestures = Gestures::Neither;
+            desktop.native = SelectionRead::Text(NativeSelection {
+                text: "ls -l".into(),
+                range: None,
+                focused: false,
+                writable: false,
+                web: false,
+                may_be_cut: false,
+            });
+        }
+        f.press_shortcut();
+        assert!(matches!(f.app.app_state, AppState::Showing), "{output}");
+        assert_eq!(f.app.prompt_model.clipboard_text, "ls -l");
+        assert_eq!(f.app.prompt_model.source_kind, SourceKind::LastHighlighted);
+        assert_eq!(
+            f.desktop.lock().unwrap().captures,
+            0,
+            "no keys in a terminal"
+        );
+        assert!(f.sent().is_empty(), "{output}");
+
+        let ctx = ctx();
+        frame(&mut f.app, &ctx, vec![]);
+        frame(&mut f.app, &ctx, vec![]);
+        f.press(&ctx, egui::Key::Enter);
+        settle(&mut f.app);
+        assert_eq!(f.texts(), ["ls -l"]);
+        let sent = f.sent().remove(0);
+        assert!(sent.system.contains("Shorten it."), "{}", sent.system);
+        assert_eq!(f.pastes(), 0);
+    }
+}
+
+#[test]
+fn a_protected_field_is_not_sent_anywhere() {
+    let (mut f, _) = app(&mail(""), "");
+    f.desktop.lock().unwrap().native = SelectionRead::Protected;
+    f.press_shortcut();
+    assert!(matches!(f.app.app_state, AppState::Idle));
+    assert_eq!(f.desktop.lock().unwrap().captures, 0);
+    assert!(f.sent().is_empty());
 }
 
 #[test]
@@ -647,8 +743,8 @@ impl Pressed {
     }
 }
 
-/// On X11 the user still holds the modifiers when the app presses Ctrl+C:
-/// the system sees the shortcut on C.
+/// Whatever the keys of the app itself set off in the system is not the
+/// user's shortcut on C.
 #[test]
 fn the_apps_own_copy_keys_run_no_other_action() {
     for selected in [None, Some(SELECTED)] {
@@ -656,8 +752,7 @@ fn the_apps_own_copy_keys_run_no_other_action() {
         p.f.desktop.lock().unwrap().selection = selected.map(String::from);
         p.sets_off(p.c);
         p.press(p.k);
-        // The system may also report it a little later.
-        p.press(p.c);
+        p.f.app.drain_channels(&ctx());
         assert_eq!(p.f.desktop.lock().unwrap().captures, 1, "{selected:?}");
         if selected.is_some() {
             settle(&mut p.f.app);
@@ -681,9 +776,8 @@ fn the_copy_keys_of_the_built_in_shortcuts_run_no_action() {
         p.f.desktop.lock().unwrap().selection = None;
         p.sets_off(p.c);
         p.press(77);
-        p.press(p.c);
         p.f.app.app_state = AppState::Idle;
-        p.press(p.c);
+        p.f.app.drain_channels(&ctx());
         assert_eq!(p.f.desktop.lock().unwrap().captures, 1);
         assert_eq!(p.receivers(), Vec::<String>::new());
     }
@@ -697,26 +791,28 @@ fn the_apps_own_paste_keys_run_no_other_action() {
     p.f.app.last_translation_at = None;
     p.sets_off(p.v);
     settle(&mut p.f.app);
-    p.press(p.v);
+    p.f.app.drain_channels(&ctx());
     assert_eq!(p.f.pastes(), 1);
     assert!(matches!(p.f.app.app_state, AppState::Idle));
     assert_eq!(p.f.desktop.lock().unwrap().captures, 1);
     assert_eq!(p.receivers(), [GATEWAY]);
 }
 
-/// Only for a moment: then the shortcuts work again.
+/// Whoever lets go of the keys too late, or has nothing selected, tries
+/// again at once, or opens the picker instead.
 #[test]
-fn a_shortcut_works_again_after_the_apps_own_keys() {
+fn a_shortcut_works_right_after_a_try_that_read_nothing() {
     let mut p = pressed(&private(""));
     p.f.desktop.lock().unwrap().selection = None;
     p.press(p.k);
+    assert_eq!(p.receivers(), Vec::<String>::new());
+    p.f.app.prompt_hotkey_id = Some(78);
+    p.press(78);
+    assert!(matches!(p.f.app.app_state, AppState::Showing));
+    p.f.app.dismiss_to_idle(&ctx());
+
     p.f.desktop.lock().unwrap().selection = Some(SELECTED.into());
-    let long_ago = std::time::Instant::now() - std::time::Duration::from_secs(1);
-    p.f.app.own_keys_at = Some(long_ago);
-    p.press(p.c);
-    assert_eq!(p.receivers(), Vec::<String>::new(), "too soon after a try");
-    p.f.app.last_translation_at = Some(long_ago);
-    p.press(p.c);
+    p.press(p.k);
     settle(&mut p.f.app);
-    assert_eq!(p.receivers(), ["main"]);
+    assert_eq!(p.receivers(), [GATEWAY]);
 }

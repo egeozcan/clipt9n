@@ -27,7 +27,8 @@ pub struct SizeConfirmModel {
     pub destination: String,
     /// The result will be reviewed before it's copied.
     pub review: bool,
-    /// The action was asked to replace the selection.
+    /// It was to replace the selection, but this window took the focus from
+    /// there, so nothing is replaced.
     pub replaces: bool,
     /// The source is selected text (vs. the clipboard).
     pub selection: bool,
@@ -102,9 +103,19 @@ pub fn result_line(review: bool) -> &'static str {
     }
 }
 
-/// The same for a selection that was to be replaced: with this window
-/// open, the focus isn't there any more.
-const NOT_REPLACED: &str = "The selection stays as it is. The result is copied to your clipboard";
+/// Also says what becomes of a selection that was to be replaced: with this
+/// window open, the focus isn't there any more.
+fn result_text(model: &SizeConfirmModel) -> String {
+    let line = match (model.replaces, model.review) {
+        (true, false) => "The result is copied to your clipboard",
+        (_, review) => result_line(review),
+    };
+    if model.replaces {
+        format!("The selection stays as it is. {line}")
+    } else {
+        line.to_string()
+    }
+}
 
 /// What the last frame of confirmation `confirm_id` measured.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -274,18 +285,15 @@ fn body(ui: &mut egui::Ui, model: &SizeConfirmModel) -> bool {
         // The window size and Send both follow this; settle next frame.
         ui.ctx().request_repaint();
     }
-    let result = if model.replaces && !model.review {
-        NOT_REPLACED
-    } else {
-        result_line(model.review)
-    };
     ui.scope_builder(
         UiBuilder::new()
             .max_rect(line.shrink2(vec2(space::L, 0.0)))
             .layout(Layout::right_to_left(Align::Center)),
         |ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
-            ui.add(egui::Label::new(text::small(result).color(p.ink_3)).selectable(false));
+            ui.add(
+                egui::Label::new(text::small(result_text(model)).color(p.ink_3)).selectable(false),
+            );
             widgets::icon(
                 ui,
                 if model.review { Icon::Eye } else { Icon::Copy },
@@ -365,6 +373,17 @@ mod tests {
         assert_eq!(
             result_line(true),
             "You'll review the result before it's copied"
+        );
+        assert_eq!(result_text(&m), result_line(false));
+        m.replaces = true;
+        assert_eq!(
+            result_text(&m),
+            "The selection stays as it is. The result is copied to your clipboard"
+        );
+        m.review = true;
+        assert_eq!(
+            result_text(&m),
+            "The selection stays as it is. You'll review the result before it's copied"
         );
     }
 

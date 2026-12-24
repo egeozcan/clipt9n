@@ -122,13 +122,13 @@ work, whatever the output says.
 
 | Case | What happens |
 |---|---|
-| Nothing selected, protected field, keys still held | Notification `No selected text read` with the reason (until native-selection lands, today's `No selected text copied`). The clipboard is never used instead. |
+| Nothing selected, protected field, keys still held | Notification `No selected text read` with the reason. The clipboard is never used instead. The shortcut can be tried again at once. |
 | Only the last highlighted text is known (X11, native-selection §5.4) | The picker opens with that text, labelled `Last highlighted text`, and the focus on this action. Nothing is sent unseen. |
 | Selection over `[ui] confirm_size_threshold` | Straight to the size question for this action, with its destination. For Replace its result line is native-selection's: `The selection stays as it is. The result is copied to your clipboard`. |
 | A request is running | Its progress window is shown. Nothing new is sent. |
 | Another clipt9n window is open | It comes to the front. Nothing is sent. |
-| Pressed again within 500 ms, also after a capture that failed | Ignored |
-| Another shortcut arrives while clipt9n presses Ctrl+C or Ctrl+V itself, or up to 300 ms later | Ignored, whichever shortcut it is. On X11 the user's modifiers are still down then, so the system sees Ctrl+Alt+Shift+C and would run the action on it, at that action's provider. |
+| Pressed again within 500 ms of sending | Ignored |
+| A shortcut on the C or V key arrives while clipt9n presses Ctrl+C or Ctrl+V itself, or up to 300 ms later | Ignored: it may be our own keystroke (native-selection §5.3, `own_keys.rs`), and would send the text to that action's provider. Any other shortcut is the user's. |
 | Action asks for an instruction | The Custom editor opens with the selection |
 
 ### 2.3 Settings › Actions (replaces the Languages page)
@@ -396,9 +396,10 @@ pub fn reconcile(live: &[(HotKey, String)], list: &Actions, cfg: &Config, taken:
 | Wayland | No shortcuts, as today, but registering can report success: the library returns `Ok` when its thread has ended, and XWayland accepts the grab. So `Platform::selection_automation()` decides; if unsupported, nothing is registered and no warning is set. |
 
 Running one: `replace` calls native-selection's Replace capture and `start_translation_inline`; the others use the
-Picker capture and `submit_job` with a hidden (copy) or visible (review) `Translating` state. All go through `summon`,
-which shows a running job or focuses an open window. A press within 500 ms of the last send is ignored **before** the
-capture: `submit_job` would otherwise switch from Idle to `Showing` without opening a window (translation.rs:73–87).
+Picker capture and `start_job` with a hidden (copy) or visible (review) `Translating` state. `send_selection` chooses,
+and asks first if the text is long. All go through `summon`, which shows a running job or focuses an open window. A
+press within 500 ms of the last send is ignored **before** the capture: `submit_job` would otherwise switch from Idle to
+`Showing` without opening a window.
 
 ### 3.6 Loading
 
@@ -469,9 +470,9 @@ config.toml.bak.` If `actions.toml` is a symlink, its target is written.
 |---|---|
 | checked-translations | `Action` is unchanged, so its levels apply: translate / grammar / rewrite as for the standard ones; own instructions like Custom: one request, never split, markers only. With a base prompt the user has changed, nothing is split either. `glossary.enabled = false` in the effective config also switches off the glossary check. |
 | Long selections | settled in native-selection §4: above `confirm_size_threshold` straight to the size question for the action asked for, on every path. Action shortcuts follow it. |
-| native-selection waits until all keys are up | Until it is merged, a shortcut held for more than about 0.05 s often finds nothing on X11 (as with today's Selection shortcut), and the guard in §2.2 keeps the simulated Ctrl+C from running another action. **Check at that merge, on X11:** with an action on K and another on C (each its own provider), K held for 0.05, 0.1, 0.3 and 1 s runs K every time and C never; the same for the built-in Replace and Selection shortcuts, and for an action on V while a replacement is pasted. |
+| native-selection reads and replaces | One way for all shortcuts: `capture_selection` with the purpose Replace for `output = "replace"`, otherwise Picker; then `send_selection`, which asks if the text is long and else starts the request. It waits until the keys are up, so its own Ctrl+C can't become Ctrl+Alt+Shift+C, the shortcut of another action. Checked on X11 with an action on K and another on C, each with its own provider: K held for 0.05 to 1 s runs K and never C, and a paste never runs an action on V. |
 | native-selection §5.4, `last_highlighted` | text from the X11 highlight only goes to the picker, also for action shortcuts (§2.2) |
-| native-selection §4: original stays reachable; Replace card | the same code for actions that replace; its card text is extended (§2.4) |
+| native-selection §4: original stays reachable; Replace card | the same code (`deliver_replacement`) for actions that replace, so the same checks, notifications, held work and **Copy last replaced text**; the card's text is extended (§2.4) |
 | [screen-text](2026-12-24-screen-text.md): key `E` for Edit text | works with up to nine actions; above that, letters go to the field and the button stays |
 | screen-text: fifth shortcut, `HotkeyIds` | joins `taken`; whichever plan lands second adapts the list |
 | [review-that-learns](2026-12-24-review-that-learns.md) | gets `action_id`, `Action` and the effective config from `Job`; reuses the preset `Shorten` |
@@ -648,9 +649,9 @@ VoiceOver and NVDA.
 
 ## 10. Steps
 
-Each compiles, lints and passes on its own. This feature is built first; checked-translations and native-selection adapt
-to it at the points of §3.8. Until they land: the length estimate uses its own small `weight()`, shortcuts use today's
-selection capture, `replace` uses today's `start_translation_inline`, and there is no highlighted-text case.
+Each compiles, lints and passes on its own. This feature was built first and then merged with native-selection, which
+landed before it; checked-translations adapts to it at the points of §3.8. Until that lands, the length estimate uses
+its own small `weight()`.
 
 1. Golden files and fixtures from the current code. `backup_if_lossy`, used for config.toml.
 2. `actions.rs`: types, standard list, load, last good copy, save, `uses_main_key`. Not used yet.

@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use egui::{Key, ViewportCommand};
 
+use crate::desktop_io::{CapturePurpose, SelectionSnapshot};
 use crate::translator::Action;
 use crate::ui::{custom_prompt as prompt_custom, prompt, result, size_confirm, translating};
 
@@ -53,16 +54,12 @@ impl super::ClipApp {
     pub(super) fn show_window_from_selection(&mut self, ctx: &egui::Context) {
         self.prompt_model.notice = None;
         self.prompt_model.clipboard_offer = false;
-        match self.capture_selection(self.cfg.hotkey.selection.copy_delay_ms) {
-            Ok(snapshot) => {
-                self.prompt_model.clipboard_text = snapshot.selected_text;
-                self.prompt_model.source_kind = prompt::SourceKind::Selection;
-                // The capture restored the previous clipboard; mark *that*
-                // so a copy made later (e.g. while drafting Custom) counts.
-                self.source_mark = self.capture_clipboard_mark();
-                self.capture_previous_app();
-                self.show_window_with_current_prompt_text(ctx);
-            }
+        let copy_delay = Duration::from_millis(self.cfg.hotkey.selection.copy_delay_ms);
+        match self
+            .desktop_io
+            .capture_selection(CapturePurpose::Picker, copy_delay)
+        {
+            Ok(snapshot) => self.open_picker_with(ctx, snapshot),
             Err(e) => {
                 // Fail closed, but never silently: nothing is armed
                 // against the clipboard (the picker opens empty), and the
@@ -76,9 +73,7 @@ impl super::ClipApp {
                     .read_clipboard_text()
                     .is_ok_and(|t| !t.trim().is_empty());
                 let notice = if matches!(e, crate::error::TranslateError::ClipboardNotPlain) {
-                    tracing::info!(
-                        "selection capture skipped: clipboard holds more than plain text"
-                    );
+                    tracing::info!("selection capture skipped: clipboard can't be put back");
                     self.keep_clipboard_notice(offer)
                 } else {
                     tracing::warn!(error = %e, "selected text capture failed");
@@ -94,6 +89,24 @@ impl super::ClipApp {
         }
     }
 
+    /// The picker with captured text, which is marked against the
+    /// clipboard as it is now.
+    pub(super) fn open_picker_with(&mut self, ctx: &egui::Context, snapshot: SelectionSnapshot) {
+        self.prompt_model.notice = None;
+        self.prompt_model.clipboard_offer = false;
+        self.prompt_model.clipboard_text = snapshot.selected_text;
+        self.prompt_model.source_kind = if snapshot.last_highlighted {
+            prompt::SourceKind::LastHighlighted
+        } else {
+            prompt::SourceKind::Selection
+        };
+        // The capture restored the previous clipboard; mark *that* so a
+        // copy made later (e.g. while drafting Custom) counts.
+        self.source_mark = self.capture_clipboard_mark();
+        self.capture_previous_app();
+        self.show_window_with_current_prompt_text(ctx);
+    }
+
     /// Banner for a selected-text capture that failed for any reason other
     /// than a rich clipboard: what happened, then the way forward.
     pub(super) fn selection_failed_notice(
@@ -101,15 +114,38 @@ impl super::ClipApp {
         e: &crate::error::TranslateError,
         offer: bool,
     ) -> String {
+        if matches!(
+            e,
+            crate::error::TranslateError::ProtectedField
+                | crate::error::TranslateError::SelectionUnsupported(_)
+        ) {
+            // Selecting it again would change nothing.
+            let why = crate::notify::capitalize(&e.to_string());
+            return format!("{}.", why.trim_end_matches('.'));
+        }
+        if matches!(
+            e,
+            crate::error::TranslateError::AccessibilityPermissionDenied
+        ) {
+            return "No selected text was read, because clipt9n doesn't have the Accessibility \
+                    permission. Turn it on in System Settings → Privacy & Security → Accessibility."
+                .into();
+        }
         format!(
-            "No selected text was copied ({}). Select the text and try again — {}",
+            "No selected text was read ({}). Select the text and try again — {}",
             crate::notify::error_presentation(e),
             lowercase_first(&self.keep_clipboard_notice(offer))
         )
     }
 
     pub(super) fn replace_selection_inline(&mut self, ctx: &egui::Context) {
-        match self.capture_selection(self.cfg.hotkey.replace.copy_delay_ms) {
+        let copy_delay = Duration::from_millis(self.cfg.hotkey.replace.copy_delay_ms);
+        match self
+            .desktop_io
+            .capture_selection(CapturePurpose::Replace, copy_delay)
+        {
+            // Not known to be selected now: the user sees it first.
+            Ok(snapshot) if snapshot.last_highlighted => self.open_picker_with(ctx, snapshot),
             Ok(snapshot) => {
                 let slot = pure::inline_slot(self.state.last_slot, &self.cfg);
                 let run = self.standard_run(slot);
@@ -119,7 +155,7 @@ impl super::ClipApp {
                         pure::Intent::Translate {
                             action,
                             action_label,
-                            ..
+                            overlay_label,
                         },
                     )) => {
                         // The capture restored the previous clipboard:
@@ -128,11 +164,14 @@ impl super::ClipApp {
                         let mark = self.capture_clipboard_mark();
                         let request = Request {
                             action,
-                            overlay_label: action_label.clone(),
                             action_label,
+                            overlay_label,
                         };
-                        let job = Job::new(run, request, snapshot.selected_text, mark);
-                        self.start_translation_inline(ctx, job, snapshot.target);
+                        let job = Job {
+                            replaces: true,
+                            ..Job::new(run, request, snapshot.selected_text, mark)
+                        };
+                        self.send_selection(ctx, job, snapshot.target);
                     }
                     _ => {
                         tracing::warn!(
@@ -152,7 +191,6 @@ impl super::ClipApp {
             }
             Err(e) => {
                 tracing::warn!(error = %e, "replace selection inline text capture failed");
-                self.last_translation_at = Some(std::time::Instant::now());
                 if let Err(notify_err) = crate::notify::selection_capture_failed(&e) {
                     tracing::warn!(error = %notify_err, "notification failed");
                 }
@@ -461,7 +499,7 @@ impl super::ClipApp {
             destination: job.origin.clone(),
             review: job.review,
             replaces: job.replaces,
-            selection: self.prompt_model.source_kind == prompt::SourceKind::Selection,
+            selection: self.prompt_model.source_kind != prompt::SourceKind::Clipboard,
             large: pure::requires_size_confirm(&job.source_text, &self.cfg),
             origin_change: retry_origin_change(&job, retry_of.as_deref()),
             confirm_id: self.size_confirm_seq,
@@ -640,12 +678,13 @@ impl super::ClipApp {
         banner: Option<String>,
     ) {
         let ctx = &ui.ctx().clone();
-        let super::held::HeldKind::Result { text, .. } = &item.kind else {
+        let Some(text) = item.text() else {
             self.show_item(item, banner);
             return;
         };
         let model = result::ResultModel {
-            result_text: text.clone(),
+            original: matches!(item.kind, super::held::HeldKind::Original),
+            result_text: text.to_string(),
             action_label: item.job.action_label.clone(),
             source_char_count: item.job.source_text.chars().count(),
             source_text: item.job.source_text.clone(),

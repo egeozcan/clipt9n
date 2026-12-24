@@ -321,24 +321,24 @@ impl super::ClipApp {
         self.prompt_model.last_slot = self.last_row();
     }
 
+    /// Number of the picker's row for action `id`.
+    pub(super) fn row_of(&self, id: &str) -> Option<u8> {
+        let mut rows = self.prompt_model.actions.iter();
+        let at = rows.position(|row| row.id == id)?;
+        u8::try_from(at + 1).ok()
+    }
+
     /// Number of the row that was used last. `last_action` is missing after
     /// an older version ran, and may name an action that was deleted.
     fn last_row(&self) -> Option<u8> {
-        let row_of = |id: &str| {
-            self.prompt_model
-                .actions
-                .iter()
-                .position(|row| row.id == id)
-                .and_then(|i| u8::try_from(i + 1).ok())
-        };
         let last_slot = || {
             let i = usize::from(self.state.last_slot?).checked_sub(1)?;
-            row_of(actions::STANDARD_IDS.get(i)?)
+            self.row_of(actions::STANDARD_IDS.get(i)?)
         };
         self.state
             .last_action
             .as_deref()
-            .and_then(row_of)
+            .and_then(|id| self.row_of(id))
             .or_else(last_slot)
     }
 }

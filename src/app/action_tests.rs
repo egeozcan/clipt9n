@@ -27,7 +27,7 @@ pub(super) struct Sent {
     pub(super) to: String,
     pub(super) model: String,
     pub(super) key: String,
-    system: String,
+    pub(super) system: String,
     pub(super) text: String,
 }
 
@@ -133,7 +133,7 @@ impl Fixture {
     }
 
     /// Press and release `key` in the window.
-    fn press(&mut self, ctx: &egui::Context, key: egui::Key) {
+    pub(super) fn press(&mut self, ctx: &egui::Context, key: egui::Key) {
         for pressed in [true, false] {
             let event = key_event(key, pressed, egui::Modifiers::NONE);
             frame(&mut self.app, ctx, vec![event]);

@@ -26,6 +26,7 @@ mod keys;
 mod prompt;
 mod providers;
 mod pure;
+mod replace;
 mod settings;
 mod setup;
 mod templates;
@@ -299,8 +300,6 @@ pub struct ClipApp {
     hotkey_rx: CrossbeamReceiver<GlobalHotKeyEvent>,
     /// Taken from `hotkey_rx`, to be handled before what is still in it.
     hotkey_backlog: std::collections::VecDeque<GlobalHotKeyEvent>,
-    /// When the app last pressed Ctrl+C or Ctrl+V itself.
-    own_keys_at: Option<std::time::Instant>,
     result_tx: mpsc::Sender<translation::TranslationOutcome>,
     result_rx: mpsc::Receiver<translation::TranslationOutcome>,
 
@@ -493,6 +492,13 @@ pub struct ClipApp {
     held: Vec<held::HeldWork>,
     /// Source of `HeldWork::id`s (monotonic).
     next_held_id: u64,
+
+    /// The text before the last replacement, until the next one or quit
+    /// (tray "Copy last replaced text").
+    last_replaced: Option<String>,
+    /// Apps (`DesktopTarget::app_key`) whose user was told that they can't
+    /// confirm a paste.
+    paste_hinted: std::collections::HashSet<u64>,
     /// Clipboard state when the current picker source was captured; jobs
     /// copy it so completion can tell whether the user copied something
     /// newer meanwhile.
@@ -562,6 +568,7 @@ impl ClipApp {
         let (setup_check_tx, setup_check_rx) =
             std::sync::mpsc::channel::<crate::ui::setup::SetupCheckResult>();
         let state = State::load(&state_path);
+        let desktop_io = Box::new(SystemDesktopIo::new(state.selection));
 
         // Cache the OS reduced-motion preference once at startup. Spec
         // a11y baseline accepts a one-shot read.
@@ -590,10 +597,9 @@ impl ClipApp {
             runtime,
             hotkey_rx,
             hotkey_backlog: Default::default(),
-            own_keys_at: None,
             result_tx,
             result_rx,
-            desktop_io: Box::new(SystemDesktopIo),
+            desktop_io,
             glossary_reload_rx,
             history,
             history_disabled: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(
@@ -639,6 +645,8 @@ impl ClipApp {
             native_close_pending: false,
             held: Vec::new(),
             next_held_id: 0,
+            last_replaced: None,
+            paste_hinted: std::collections::HashSet::new(),
             source_mark: held::ClipboardMark::default(),
             key_arming: keys::KeyArming::default(),
             pending_commands: Vec::new(),

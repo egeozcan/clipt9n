@@ -16,6 +16,31 @@
   line.
 - Settings now keeps your `config.toml` as `config.toml.bak` before a save
   that would drop comments. Until now they were lost without a copy.
+- **Replace a selection on Windows and Linux.** The result now takes the place
+  of the selected text there as well; until now it was only copied. On Linux
+  this needs an X11 session, and `xdotool` is no longer needed.
+- **Select and replace without the clipboard.** In macOS text fields that allow
+  it, and in Notepad and similar Windows fields, clipt9n now reads and replaces
+  the selected text directly. This is new: if an app misbehaves, start once
+  with `clipt9n --selection=copy` to always copy and paste instead.
+- **Safer replacing.** A selection is replaced only if the same text is still
+  selected in the same window. Until now, only the text field was checked.
+  In terminals, remote desktops and virtual machines, and if the selection
+  contains pictures or tables, the result is copied instead; on Windows and
+  Linux also in editors with a built-in terminal. A notification says why.
+- Selected text can be read while the clipboard holds formatted text or web
+  content, which is then put back, on Linux also a picture. Password fields are
+  not read.
+- The tray menu has **Copy last replaced text**. If an app doesn't confirm a
+  change, the old text is kept as held work.
+- Replacing a long selection (`[ui] confirm_size_threshold`, 2,000 characters)
+  asks before anything is sent. Its result is copied.
+- White space around the selected text is kept when it is replaced.
+- Fixed (Windows, Linux): in terminals, the selection shortcuts pressed `Ctrl+C`,
+  which could stop the running command. On Linux, the picker now shows the text
+  highlighted last there.
+- Fixed (Linux): the selection shortcuts worked only if you let go of the keys
+  almost at once.
 - Fixed: a reply cut off at the model's output limit was treated as complete,
   so a partial translation could be copied, or pasted over a selection, with
   no warning. Cut-off and declined replies are now kept as a failed request
@@ -44,7 +69,6 @@
   database. Only you can read the file now. The texts were always encrypted.
 - Fixed: when History was full, entries made within the same second could be
   removed newest first.
-- README: describes inline replacement, and on which systems it pastes.
 
 ## 0.2.0 - 2026-12-04
 

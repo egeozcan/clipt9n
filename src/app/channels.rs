@@ -8,10 +8,8 @@ use global_hotkey::{GlobalHotKeyEvent, HotKeyState};
 
 use super::pure;
 use super::AppState;
-use crate::desktop_io::SelectionSnapshot;
 use crate::error::TranslateError;
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum HotkeyAction {
@@ -23,10 +21,6 @@ pub(super) enum HotkeyAction {
     Action(u32),
     Unknown(u32),
 }
-
-/// How long after keys the app pressed itself a shortcut counts as pressed
-/// by them. X11 reports a shortcut up to 50 ms late.
-const OWN_KEYS_ECHO: Duration = Duration::from_millis(300);
 
 #[derive(Debug, Clone)]
 struct HotkeyIds {
@@ -53,10 +47,6 @@ impl HotkeyIds {
             HotkeyAction::Unknown(id)
         }
     }
-}
-
-fn log_echo() {
-    tracing::info!("shortcut ignored: it came with keys the app pressed itself");
 }
 
 impl super::ClipApp {
@@ -89,13 +79,6 @@ impl super::ClipApp {
         if event.state != HotKeyState::Pressed {
             return self.on_hotkey_released(event.id);
         }
-        if self
-            .own_keys_at
-            .is_some_and(|at| at.elapsed() < OWN_KEYS_ECHO)
-        {
-            log_echo();
-            return;
-        }
         let action = self.hotkey_ids().action(event.id);
         self.on_hotkey(ctx, action);
     }
@@ -126,33 +109,6 @@ impl super::ClipApp {
             replace: self.replace_hotkey_id,
             actions: self.action_hotkeys.ids(),
         }
-    }
-
-    /// The app just pressed Ctrl+C or Ctrl+V itself. If the user still
-    /// holds the modifiers of their shortcut, the system sees another
-    /// shortcut, and the action on it would send the text to its own
-    /// provider: presses since then, and for a moment from now on, are not
-    /// the user's.
-    pub(super) fn after_own_keys(&mut self) {
-        self.own_keys_at = Some(Instant::now());
-        for event in self.hotkey_rx.try_iter() {
-            if event.state == HotKeyState::Released {
-                self.hotkey_backlog.push_back(event);
-            } else {
-                log_echo();
-            }
-        }
-    }
-
-    /// Read the selected text by pressing Ctrl+C in the app in front.
-    pub(super) fn capture_selection(
-        &mut self,
-        copy_delay_ms: u64,
-    ) -> Result<SelectionSnapshot, TranslateError> {
-        let copy_delay = Duration::from_millis(copy_delay_ms);
-        let captured = self.desktop_io.capture_selection(copy_delay);
-        self.after_own_keys();
-        captured
     }
 
     /// Route one hotkey press. A hidden running job is re-shown by either
@@ -307,6 +263,7 @@ impl super::ClipApp {
             crate::tray::ID_JOB_SHOW => self.dispatch_show_job(ctx),
             crate::tray::ID_JOB_CANCEL => self.dispatch_cancel_job(ctx),
             crate::tray::ID_HELD => self.dispatch_open_held(ctx),
+            crate::tray::ID_REPLACED_COPY => self.copy_last_replaced(),
             other => {
                 tracing::debug!(id = %other, "tray menu event (handler not yet wired)");
             }

@@ -6,8 +6,8 @@ Copy some text, press `Cmd+Option+T`, choose what you want, and clipt9n replaces
 
 You can also work from a selection in another app:
 
-- `Cmd+Option+Y` opens the picker with the selected text as the source. The result goes to your clipboard; pasting it is up to you.
-- `Cmd+Option+U` (`Super+Alt+U` on Windows and Linux) sends the selection straight to your last-used action and replaces it in place. The automatic paste works on macOS, and only while the same text field still has focus. Everywhere else the result is copied and a notification tells you to paste it.
+- `Cmd+Option+Y` (`Super+Alt+Y` on Windows and Linux) opens the picker with the selected text as the source. The result goes to your clipboard; pasting it is up to you.
+- `Cmd+Option+U` (`Super+Alt+U` on Windows and Linux) sends the selection straight to your last-used action and replaces it in place. Where clipt9n can't replace it safely, it copies the result and a notification says why. See [Selected Text](#selected-text).
 
 <p>
   <img src="docs/images/prompt.png" width="520" alt="clipt9n picker, dark theme">
@@ -57,7 +57,7 @@ When the request finishes, clipt9n shows a metadata-only completion notification
 
 **Result.** Each action copies its result, opens it in Review, or replaces the selection. Replacing needs a shortcut, because only then is the selection still where it was; from the picker such an action copies.
 
-**Shortcut.** An action's own shortcut runs it on the selected text without the picker, right after you save. If the text is long, clipt9n asks first. If nothing is selected, nothing is sent: the clipboard is not used instead. If another app already has the keys, Settings says so and the action still works in the picker.
+**Shortcut.** An action's own shortcut runs it on the selected text without the picker, right after you save. If the text is long, clipt9n asks first. If nothing is selected, nothing is sent: the clipboard is not used instead. Selections are read and replaced as described under [Selected Text](#selected-text). If another app already has the keys, Settings says so and the action still works in the picker.
 
 **Another provider or model.** An action can use another model, or another provider with a connection and a key of its own. The picker marks such actions with the address they send to. An action that can't reach its provider never falls back to your main one: it says what is missing. The `Cmd+Option+U` shortcut always uses your main provider and model.
 
@@ -103,6 +103,32 @@ Saving in Settings rewrites the file. If that would drop comments, the old one i
 
 **Going back to 0.2.0** is safe: it ignores `actions.toml` and shows its eight actions with the languages in `config.toml`. Your list is there again after the next update.
 
+## Selected Text
+
+The two selection shortcuts and those of your own actions work on macOS, on Windows, and on Linux in an X11 session.
+
+Where an app makes its text available, for example TextEdit or Notepad, clipt9n reads and replaces the selection without touching your clipboard. In browsers, Slack and most other apps, and in every app on Linux, it copies the selection and puts your clipboard back, including formatted text and web content. To replace the selection there it pastes the result, which then stays on your clipboard.
+
+Text is replaced only if the same text is still selected in the same window when the result arrives; clipt9n looks again right before it writes. Otherwise it copies the result. If you copied something else in the meantime, your copy stays and the result becomes held work.
+
+Undo in the app normally brings the old text back. **Copy last replaced text** in the menu bar has it too, until the next replacement or until you quit. If an app doesn't confirm a change, the old text is kept as held work.
+
+The most common cases in which clipt9n copies the result instead of replacing the selection:
+
+- in terminals, remote desktops and virtual machines
+- on Windows and Linux, in editors with a built-in terminal, such as VS Code and the JetBrains editors
+- if the selection contains pictures or tables
+- if the selection is longer than 2,000 characters (`[ui] confirm_size_threshold`). clipt9n then asks before it sends anything.
+
+Good to know:
+
+- The result is inserted as plain text. Bold words, links and lists inside the selection lose their formatting.
+- Password fields are not read.
+- If the clipboard holds something clipt9n can't put back, such as files or an entry from a password manager, clipt9n leaves it alone and tells you. In apps where the selection has to be copied, copy the text yourself then and press `Cmd+Option+T`.
+- On Windows, some web editors (Obsidian, Overleaf) copy the whole line when nothing is selected, and clipt9n can't tell. The result is then inserted at the caret; one undo removes it.
+- On Windows, apps that run as administrator can't be read.
+- clipt9n doesn't recognize a terminal inside a web page, a remote desktop or a virtual machine. A copy there can interrupt the running command, so don't use the selection shortcuts in one, and don't switch to one while a replacement is running.
+
 ## First Launch
 
 On first launch, clipt9n opens a setup wizard. Choose a provider, choose where the key should be stored (Keychain or an environment variable), paste your API key, and optionally send one short test request to confirm the provider answers. Model and base URL live under **Advanced**; sending your key to a non-default address asks for explicit confirmation.
@@ -123,6 +149,7 @@ On macOS, clipt9n can store API keys in Keychain. If Keychain is not available, 
 clipt9n runs quietly in the menu bar. From the menu, you can:
 
 - Translate the clipboard.
+- Copy the text that was last replaced in another app.
 - Open history.
 - Edit the glossary in a built-in editor.
 - Open the glossary file in your own editor.
@@ -139,6 +166,8 @@ If you hide the icon and later want it back, launch clipt9n with:
 ```bash
 clipt9n --show-tray
 ```
+
+Without the icon there is no **Copy last replaced text**. The old text of a replacement is then only in the app's own undo and, if it is on, in History.
 
 ## History
 
@@ -256,7 +285,7 @@ it before you quit.
 
 ## macOS Permissions
 
-The global keyboard shortcut needs Accessibility permission on macOS.
+The global keyboard shortcuts need Accessibility permission on macOS, and so does reading and replacing selected text in other apps.
 
 If `Cmd+Option+T` does not open clipt9n:
 
@@ -290,9 +319,8 @@ Tagged GitHub releases are Developer ID signed, notarized by Apple, and stapled,
 
 ## Install On Linux
 
-The Linux package requires `xdg-open` for opening files and `xdotool` for
-selected-text copy on X11. Install both with your distribution package manager
-before packaging:
+The Linux package requires `xdg-open` for opening files. Install it with your
+distribution package manager before packaging:
 
 ```bash
 scripts/package-linux.sh
@@ -304,17 +332,27 @@ KDE Plasma, Xfce and Cinnamon. GNOME needs the
 Without a tray icon, `clipt9n --settings` opens Settings, and History has its
 own shortcut (`Super+Alt+H`).
 
-On Linux, inline replacement copies the result and asks you to paste it:
-clipt9n can't yet confirm there that the original text field still has focus,
-so it never pastes blindly.
+Reading and replacing selected text needs an X11 session. On Wayland, the
+selection shortcuts tell you so and leave your clipboard alone; translating the
+clipboard still works.
 
-`xdotool` cannot automate native Wayland applications. On a native Wayland
-session, clipt9n explicitly disables selected-text copy and inline replacement
-with an actionable error; clipboard-only translation remains available. Log in
-to an X11 session to use those automation shortcuts until a portal or
-compositor adapter is implemented. The shortcuts of your own actions don't
-work there either; add one in your desktop's keyboard settings that runs
-`clipt9n --action <name>`, which works on the clipboard.
+In terminals clipt9n never presses `Ctrl+C`. There the selection shortcuts, those
+of your own actions too, open the picker with the text you highlighted last,
+labeled **Last highlighted text**, and nothing is sent before you pick an action.
+`Super+Alt+Y` does the same in other apps while the clipboard holds something
+clipt9n can't put back, such as files or LibreOffice content.
+
+A picture on the clipboard is put back as a picture. Of a copy from Chrome or
+Firefox, the text and its HTML are put back, but not the extra data the browser
+adds; a list item or table cell copied in Firefox can lose its list or table.
+
+If your keyboard layouts are set only in `xorg.conf.d`, run `setxkbmap` with the
+same layouts at login. Otherwise reading or replacing a selection can switch you
+back to the first one.
+
+On Wayland the shortcuts of your own actions don't work either. Add one in your
+desktop's keyboard settings that runs `clipt9n --action <name>`; it works on the
+clipboard.
 
 ## Command Line Use
 
@@ -442,6 +480,16 @@ Open System Settings, go to Notifications, choose clipt9n, and make sure notific
 **Translations are not using my glossary**
 
 Open **Edit glossary…** from the menu bar. It shows a parse error if the file is malformed, and lets you check that each entry's language pairs match the translation you are running. Saving from there reloads the glossary for you; if you edited the file outside clipt9n, choose **Reload glossary** instead.
+
+**Reading or replacing selected text goes wrong in an app**
+
+Quit clipt9n and start it once with:
+
+```bash
+clipt9n --selection=copy
+```
+
+It then always copies and pastes, now and at later starts. `clipt9n --selection=auto` brings the normal behavior back.
 
 **The menu bar icon is hidden**
 

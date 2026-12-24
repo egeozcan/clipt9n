@@ -239,6 +239,7 @@ fn other_transient_views_never_overlap() {
         source_text: "Guten Morgen. Bitte sende mir die Rechnung.".into(),
         banner: Some(ui::result::COPY_FAILED.into()),
         item_id: 1,
+        original: false,
     };
     check_view("review", 380.0, move |ui| {
         let _ = ui::result::draw(ui, &rm);
@@ -255,14 +256,21 @@ fn other_transient_views_never_overlap() {
     });
 
     let long = "Lorem ipsum dolor sit amet, consectetur adipiscing elit. ".repeat(80);
-    for origin_change in [None, Some(("a.example.com".into(), "b.example.com".into()))] {
+    for (origin_change, replace) in [
+        (None, false),
+        (None, true),
+        (
+            Some(("a.example.com".into(), "b.example.com".into())),
+            false,
+        ),
+    ] {
         let sm = ui::size_confirm::SizeConfirmModel {
             char_count: long.chars().count(),
             preview: ui::size_confirm::format_preview(&long),
             action_label: "Translate to English".into(),
             destination: "api.anthropic.com".into(),
             review: true,
-            replaces: false,
+            replaces: replace,
             selection: true,
             large: true,
             origin_change,

@@ -10,12 +10,12 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use super::held::{HeldKind, HeldWork, Job, ProblemCause, Request};
+use super::held::{ClipboardMark, HeldKind, HeldWork, Job, ProblemCause, Request};
 use super::providers::ProviderCache;
 use super::pure;
 use crate::actions::Prepared;
 use crate::config::Config;
-use crate::desktop_io::{DesktopTarget, PasteDisposition};
+use crate::desktop_io::DesktopTarget;
 use crate::error::TranslateError;
 use crate::history::store::NewEntry;
 use crate::llm::LlmProvider;
@@ -348,23 +348,22 @@ impl super::ClipApp {
     fn deliver_result(&mut self, ctx: &egui::Context, job: Job, text: String, visible: bool) {
         tracing::info!(slot = job.slot, "translation complete");
         let review = job.review;
-        let item = self.held_item(job, HeldKind::Result { text, reason: None });
         if review {
+            let item = self.held_item(job, HeldKind::Result { text, reason: None });
             self.present_or_hold(ctx, item, None, visible, "Result ready");
             return;
         }
-        match self.write_result_if_unchanged(&item) {
+        match self.write_result_if_unchanged(&job.clipboard_mark, &text) {
             Ok(()) => {
-                if let HeldKind::Result { text, .. } = &item.kind {
-                    let job = &item.job;
-                    let label = &job.action_label;
-                    if let Err(e) = crate::notify::result_copied(&job.action, label, text) {
-                        tracing::warn!(error = %e, "notification failed");
-                    }
+                self.schedule_history_insert(&job, &text);
+                let label = &job.action_label;
+                if let Err(e) = crate::notify::result_copied(&job.action, label, &text) {
+                    tracing::warn!(error = %e, "notification failed");
                 }
                 self.dismiss_to_idle(ctx);
             }
             Err(reason) => {
+                let item = self.held_item(job, HeldKind::Result { text, reason: None });
                 self.present_or_hold(ctx, item, Some(reason), visible, "Result held");
             }
         }
@@ -372,15 +371,16 @@ impl super::ClipApp {
 
     /// The one automatic result write, shared by the picker path and
     /// inline replacement: only when the clipboard still holds what it
-    /// held when the source was captured (`job.clipboard_mark`). Success
-    /// notifies and records history; otherwise the reason the result
-    /// must be held (`CLIPBOARD_CHANGED` / `COPY_FAILED`) is returned and
-    /// nothing was written.
-    fn write_result_if_unchanged(&mut self, item: &HeldWork) -> Result<(), &'static str> {
-        let HeldKind::Result { text, .. } = &item.kind else {
-            unreachable!("only results are written");
-        };
-        if !self.clipboard_unchanged(&item.job.clipboard_mark) {
+    /// held when the source was captured (`mark`). Otherwise the reason
+    /// the result must be held (`CLIPBOARD_CHANGED` / `COPY_FAILED`) is
+    /// returned and nothing was written. History is the caller's: one row
+    /// per delivery, however it was made.
+    pub(super) fn write_result_if_unchanged(
+        &mut self,
+        mark: &ClipboardMark,
+        text: &str,
+    ) -> Result<(), &'static str> {
+        if !self.clipboard_unchanged(mark) {
             tracing::info!("clipboard changed since capture; result held");
             return Err(CLIPBOARD_CHANGED);
         }
@@ -388,9 +388,6 @@ impl super::ClipApp {
             tracing::error!(error = %e, "clipboard write failed; result kept");
             return Err(COPY_FAILED);
         }
-        // History insert: best-effort, AFTER clipboard write succeeds,
-        // NEVER blocks the user's primary outcome.
-        self.schedule_history_insert(&item.job, text);
         Ok(())
     }
 
@@ -437,7 +434,7 @@ impl super::ClipApp {
             (HeldKind::Problem { cause, .. }, None) => {
                 crate::notify::failure_body(&item.job.action_label, &cause.notification_category())
             }
-            (HeldKind::Result { .. }, None) => item.job.action_label.clone(),
+            (HeldKind::Result { .. } | HeldKind::Original, None) => item.job.action_label.clone(),
         };
         self.hold(item);
         if let Err(e) = crate::notify::held_work(summary, &body) {
@@ -459,37 +456,15 @@ impl super::ClipApp {
         let TranslationOutcome { result, job, .. } = outcome;
         match result {
             Ok(translated) => {
-                tracing::info!(slot = job.slot, "inline replacement complete");
-                let item = self.held_item(
-                    job,
-                    HeldKind::Result {
-                        text: translated,
-                        reason: None,
-                    },
+                let slot = job.slot;
+                let outcome = self.deliver_replacement(job, translated, &target);
+                tracing::info!(
+                    slot,
+                    outcome = outcome.name(),
+                    "inline replacement finished"
                 );
-                // Same rule as the picker path: never overwrite a copy
-                // the user made while the request ran — and with the
-                // clipboard not holding the result, nothing is pasted.
-                if let Err(reason) = self.write_result_if_unchanged(&item) {
-                    let body = format!("{} — {reason}", item.job.action_label);
-                    self.hold(super::held::with_reason(item, Some(reason.to_string())));
-                    if let Err(e) = crate::notify::held_work("Result held", &body) {
-                        tracing::warn!(error = %e, "notification failed");
-                    }
-                    return;
-                }
-                let pasted = self.desktop_io.paste_if_target_current(&target);
-                self.after_own_keys();
-                match pasted {
-                    Ok(PasteDisposition::Pasted) => {}
-                    Ok(PasteDisposition::TargetChanged | PasteDisposition::Unsupported) => {
-                        if let Err(e) = crate::notify::inline_result_ready_for_manual_paste() {
-                            tracing::warn!(error = %e, "notification failed");
-                        }
-                    }
-                    Err(e) => {
-                        tracing::error!(error = %e, "inline replacement paste failed");
-                    }
+                if let Err(e) = crate::notify::replacement(&outcome) {
+                    tracing::warn!(error = %e, "notification failed");
                 }
             }
             Err(e) => {
@@ -538,6 +513,8 @@ impl super::ClipApp {
         }
     }
 
+    /// Record a delivered result: once per delivery, after it succeeded.
+    /// Best-effort, never in the way of the delivery itself.
     pub(super) fn schedule_history_insert(&self, job: &Job, translated: &str) {
         let entry = build_history_entry(
             &job.source_text,

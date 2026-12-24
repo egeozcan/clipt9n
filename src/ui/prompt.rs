@@ -40,6 +40,9 @@ pub enum SourceKind {
     #[default]
     Clipboard,
     Selection,
+    /// The last text highlighted with the mouse (X11's `PRIMARY`), which
+    /// need not be selected any more.
+    LastHighlighted,
 }
 
 impl SourceKind {
@@ -47,6 +50,7 @@ impl SourceKind {
         match self {
             SourceKind::Clipboard => "Clipboard",
             SourceKind::Selection => "Selected text",
+            SourceKind::LastHighlighted => "Last highlighted text",
         }
     }
 }
@@ -2319,6 +2323,7 @@ mod tests {
     fn source_kind_labels() {
         assert_eq!(SourceKind::Clipboard.label(), "Clipboard");
         assert_eq!(SourceKind::Selection.label(), "Selected text");
+        assert_eq!(SourceKind::LastHighlighted.label(), "Last highlighted text");
     }
 }
 

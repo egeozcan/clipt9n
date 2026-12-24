@@ -11,6 +11,7 @@ use super::pure::{self, Intent};
 use super::AppState;
 use crate::actions::{Output, Prepared};
 use crate::config::NativeCombo;
+use crate::desktop_io::{CapturePurpose, DesktopTarget};
 use crate::hotkeys::{self, HotkeyRegistrar, Taken};
 use crate::platform::{Platform, SelectionAutomation};
 use crate::ui::custom_prompt::CustomPromptModel;
@@ -180,16 +181,25 @@ impl super::ClipApp {
                 return;
             }
         };
-        let copy_delay = match run.output {
-            Output::Replace => self.cfg.hotkey.replace.copy_delay_ms,
-            Output::Copy | Output::Review => self.cfg.hotkey.selection.copy_delay_ms,
+        let hotkey = &self.cfg.hotkey;
+        let (purpose, copy_delay) = match run.output {
+            Output::Replace => (CapturePurpose::Replace, hotkey.replace.copy_delay_ms),
+            Output::Copy | Output::Review => {
+                (CapturePurpose::Picker, hotkey.selection.copy_delay_ms)
+            }
         };
-        let snapshot = match self.capture_selection(copy_delay) {
+        let copy_delay = Duration::from_millis(copy_delay);
+        let snapshot = match self.desktop_io.capture_selection(purpose, copy_delay) {
+            // Not known to be selected now: the user sees it first, and
+            // Enter runs this action on it.
+            Ok(snapshot) if snapshot.last_highlighted => {
+                self.open_picker_with(ctx, snapshot);
+                self.picker_focus = self.row_of(id);
+                return;
+            }
             Ok(snapshot) => snapshot,
             Err(e) => {
                 tracing::warn!(error = %e, "selected text capture for an action failed");
-                // No other shortcut runs right after it, as after a request.
-                self.last_translation_at = Some(std::time::Instant::now());
                 notified(crate::notify::selection_capture_failed(&e));
                 return;
             }
@@ -197,7 +207,6 @@ impl super::ClipApp {
         // The capture restored the previous clipboard: mark *that*, so a
         // copy made while the request runs is never overwritten.
         let mark = self.capture_clipboard_mark();
-        self.prompt_model.source_kind = SourceKind::Selection;
         let request = match run.intent.clone() {
             Intent::Translate {
                 action,
@@ -211,6 +220,7 @@ impl super::ClipApp {
             Intent::EnterCustom => {
                 self.source_mark = mark;
                 self.prompt_model.clipboard_text = snapshot.selected_text;
+                self.prompt_model.source_kind = SourceKind::Selection;
                 self.capture_previous_app();
                 let review = run.output == Output::Review;
                 self.enter_custom(run, review);
@@ -218,29 +228,35 @@ impl super::ClipApp {
                 return;
             }
         };
-        let output = run.output;
         let job = Job {
-            review: output == Output::Review,
+            review: run.output == Output::Review,
             // The picker keeps starting on the action last used there.
             remember: false,
-            replaces: output == Output::Replace,
+            replaces: run.output == Output::Replace,
             ..Job::new(&run, request, snapshot.selected_text, mark)
         };
         self.last_translation_at = Some(std::time::Instant::now());
+        self.send_selection(ctx, job, snapshot.target);
+    }
+
+    /// Send a selection that a shortcut has read from `target`: at once, or
+    /// after the question if it is long. That takes the focus away from the
+    /// selection, so the result can only be copied: from there on it is an
+    /// ordinary picker job.
+    pub(super) fn send_selection(&mut self, ctx: &egui::Context, job: Job, target: DesktopTarget) {
         if pure::requires_size_confirm(&job.source_text, &self.cfg) {
+            self.prompt_model.source_kind = SourceKind::Selection;
             self.capture_previous_app();
             self.confirm_size(job, None, None);
             self.raise_window(ctx);
-            return;
-        }
-        match output {
-            Output::Replace => self.start_translation_inline(ctx, job, snapshot.target),
-            Output::Copy => self.start_job(ctx, job, None, false),
-            Output::Review => {
-                self.capture_previous_app();
-                self.start_job(ctx, job, None, true);
-                self.raise_window(ctx);
-            }
+        } else if job.replaces {
+            self.start_translation_inline(ctx, job, target);
+        } else if job.review {
+            self.capture_previous_app();
+            self.start_job(ctx, job, None, true);
+            self.raise_window(ctx);
+        } else {
+            self.start_job(ctx, job, None, false);
         }
     }
 
