@@ -35,6 +35,8 @@ pub struct Tools {
     pub switches_to_next: bool,
     /// Letters do nothing for a moment: somebody is typing.
     pub waits: bool,
+    /// Nor does Enter.
+    pub enter_waits: bool,
 }
 
 /// A change that the service makes to the text on screen.

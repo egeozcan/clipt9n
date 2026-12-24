@@ -49,7 +49,7 @@ is hidden. Otherwise Ctrl+S after editing would send the text as `Shorter`: toda
 modifiers. The same after Ctrl was let go and the held S repeats. A letter is what the key writes, not where it is (Dvorak,
 Turkish F, no AltGr+E); layouts without Latin letters have it where the Latin one is, as for Ctrl+C. A letter that acted is
 disarmed until its release, so a held E types nothing into the editor. (`mute_letter` isn't enough: it ends after 500 ms, and
-X11 waits 660 ms before the first repeat.) If Enter and a letter come in one frame, Enter counts, unless it has to wait (see below).
+X11 waits 660 ms before the first repeat.) If Enter and a letter come in one frame, the first of them counts.
 
 **Whoever is typing presses no button.** The window can appear under the hands of somebody who goes on writing. So a letter
 acts only 500 ms after the last key, and 1.5 s after a letter that did nothing. Keys pressed in the progress window count, and
@@ -58,8 +58,10 @@ held work, another version). `B` once more goes back at once: that changes nothi
 `E` works at once), nor a letter whose button is off, nor what is typed into a field, nor the few keys with which one reads
 here: `↑`, `↓`, Tab, Page Up and Page Down. Everything else from the keyboard does, also copy, paste, `End` and what an input
 method writes: elsewhere, Enter often follows them. If several keys come in one frame, only the first can be a letter that
-acts. `Enter` waits in the same way while a warning is on screen, and only then: nobody has read it yet. If a key was held
-back, the footer says `A–Z after a pause` (and `Enter after a pause`) for that time.
+acts. `Enter` waits in the same way while a warning is on screen: nobody has read it yet. Without one, it waits only for the
+end of what somebody types: it does nothing if one of these keys came in the 500 ms before it. That a text has just appeared
+doesn't matter then, so whoever waited for the result copies it at once. If a key was held back, the footer says
+`A–Z after a pause` (and `Enter after a pause`) for that time.
 
 **Scrolling.** While nothing has the focus, the arrow keys, Page Up and Down, Home and End scroll the text. Changes, text and
 editor share the place in the text. When Changes opens at the start of the text and the first change is out of sight, it

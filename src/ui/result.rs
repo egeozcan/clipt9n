@@ -130,13 +130,14 @@ pub fn draw(ui: &mut egui::Ui, model: &mut ResultModel) -> Option<ResultOutcome>
             .data_mut(|d| d.insert_temp(tools_shown_id(), rows.tools));
         let editing = model.tools.as_ref().is_some_and(|t| t.editing.is_some());
         let waits = model.tools.as_ref().is_some_and(|t| t.waits);
+        let enter_waits = model.tools.as_ref().is_some_and(|t| t.enter_waits);
         let has_tools = rows.tools != Shown::None;
         // The last ones go when there is no room.
         let hints: &[widgets::Hint<'_>] = if editing {
             &[("Esc", "done"), ("Cmd+Enter", "copy")]
-        } else if waits && model.check.is_some() && !has_tools {
+        } else if enter_waits && !has_tools {
             &[("Enter", "after a pause"), ("Esc", "later")]
-        } else if waits && model.check.is_some() {
+        } else if enter_waits {
             &[
                 ("Enter", "after a pause"),
                 ("A–Z", "after a pause"),
@@ -350,9 +351,10 @@ fn announce(ui: &mut egui::Ui, model: &ResultModel, rows: Rows) {
     }
     say(ui, "status", &status);
     if tools.waits {
-        let waits = match &model.check {
-            Some(_) => "Enter and letters work after a pause",
-            None => "Letters work after a pause",
+        let waits = if tools.enter_waits {
+            "Enter and letters work after a pause"
+        } else {
+            "Letters work after a pause"
         };
         say(ui, "waits", waits);
     }

@@ -451,14 +451,89 @@ fn a_letter_held_from_the_progress_window_does_nothing() {
     assert!(!item.is_edited_now());
 }
 
-/// A press and Enter in one frame: the text is copied, not opened.
+/// Of a letter and Enter in one frame, the first counts. Behind the letter,
+/// Enter can be the end of a word.
 #[test]
-fn enter_goes_before_a_letter_of_the_same_frame() {
+fn a_letter_and_enter_in_one_frame_are_one_command() {
+    let letter = || down(Key::E, None, Modifiers::NONE, "e");
     let mut review = Review::of("Hello");
-    let mut events = down(Key::E, None, Modifiers::NONE, "e");
-    events.push(enter(true));
-    review.frame(events);
+    review.frame([vec![enter(true)], letter()].concat());
     assert_eq!(review.copied(), ["Hello"]);
+
+    let mut review = Review::of("Hello");
+    review.frame([letter(), vec![enter(true)]].concat());
+    assert!(review.copied().is_empty());
+    assert!(review.editing());
+    review.frame(vec![enter(false)]);
+    assert_eq!(review.text(), "Hello");
+}
+
+/// The result appears while somebody writes: what they end with Enter is
+/// not this text. But who waited for it copies it at once.
+#[test]
+fn enter_copies_at_once_but_not_for_somebody_who_types() {
+    let appear = |typed: &str, before: u64, after: u64| {
+        let (dir, mut app, desktop) = new_app();
+        translating(&mut app, job("Hallo", true), true);
+        let ctx = super::flow_tests::ctx();
+        frame(&mut app, &ctx, vec![]);
+        app.key_arming.let_pass(Duration::from_secs(5));
+        for c in typed.chars() {
+            let key = letter_key(c);
+            frame(
+                &mut app,
+                &ctx,
+                down(key, None, Modifiers::NONE, &c.to_string()),
+            );
+            frame(&mut app, &ctx, vec![key_event(key, false, Modifiers::NONE)]);
+        }
+        app.key_arming.let_pass(Duration::from_millis(before));
+        finish(&mut app, Ok("Hello".into()));
+        let mut review = Review {
+            _dir: dir,
+            app,
+            desktop,
+            ctx,
+        };
+        review.frame(vec![]);
+        review.app.key_arming.let_pass(Duration::from_millis(after));
+        review
+    };
+    for (typed, before, after, copies) in [
+        ("", 0, 0, true),
+        ("", 1_000, 0, true),
+        ("wor", 100, 100, false),
+        ("wor", 0, 400, false),
+        ("wor", 400, 0, false),
+        ("wor", 300, 300, true),
+        ("wor", 600, 0, true),
+    ] {
+        let mut review = appear(typed, before, after);
+        review.press(Key::Enter, "");
+        let case = format!("{typed:?} {before} {after}");
+        if copies {
+            assert_eq!(review.copied(), ["Hello"], "{case}");
+            continue;
+        }
+        assert!(review.copied().is_empty(), "{case}");
+        // The window says so, and the next one copies.
+        let labels = review.labels();
+        let hint = labels.iter().any(|label| label.contains("after a pause"));
+        assert!(hint, "{case}: {labels:?}");
+        review.pause(500);
+        review.press(Key::Enter, "");
+        assert_eq!(review.copied(), ["Hello"], "{case}");
+    }
+
+    // A letter that did something is no typing, and typing here counts, too.
+    let mut review = Review::of_job(grammar(WRONG), RIGHT);
+    review.letter('c');
+    review.press(Key::Enter, "");
+    assert_eq!(review.copied(), [RIGHT]);
+    let mut review = Review::of("Hello");
+    review.letter('x');
+    review.press(Key::Enter, "");
+    assert!(review.copied().is_empty());
 }
 
 // ---------------------------------------------------------------------

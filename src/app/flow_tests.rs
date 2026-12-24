@@ -690,7 +690,14 @@ fn an_enter_typed_in_translating_never_copies_the_review_that_replaced_it() {
     );
     assert!(desktop.lock().unwrap().writes.is_empty(), "nothing copied");
 
+    // Nor does one right behind it: the user may still be typing.
+    frame(&mut app, &ctx, vec![enter(true)]);
+    frame(&mut app, &ctx, vec![enter(false)]);
+    assert!(desktop.lock().unwrap().writes.is_empty(), "nothing copied");
+
     // A fresh Enter in Review copies.
+    app.key_arming
+        .let_pass(std::time::Duration::from_millis(500));
     frame(&mut app, &ctx, vec![enter(true)]);
     frame(&mut app, &ctx, vec![enter(false)]);
     assert_eq!(desktop.lock().unwrap().writes, ["Hello"]);
