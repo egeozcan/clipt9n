@@ -1205,9 +1205,28 @@ fn selection_shortcut_passes_a_resting_text() {
 fn replace_shortcut_passes_a_resting_text() {
     for mut t in resting() {
         t.desktop.lock().unwrap().selection = Some("the selection".into());
+        t.app.cfg.ui.confirm_size_threshold = 1000;
         t.app.on_hotkey(&ctx(BEHIND), HotkeyAction::Replace);
         assert_eq!(t.state(), "translating_inline");
         assert_eq!(t.app.last_sent_visible, Some(false));
+    }
+}
+
+#[test]
+fn a_large_selection_to_replace_is_not_taken_for_the_screen_text() {
+    for mut t in resting() {
+        t.desktop.lock().unwrap().selection = Some("the selection".into());
+        t.app.cfg.ui.confirm_size_threshold = 10;
+        t.app.last_translation_at = None;
+        t.app.on_hotkey(&ctx(BEHIND), HotkeyAction::Replace);
+        let AppState::ConfirmingSize { job, .. } = &t.app.app_state else {
+            panic!("{}", t.state());
+        };
+        assert_eq!(job.source_text, "the selection");
+        assert_eq!(t.app.replace_confirm, Some(t.app.size_confirm_seq));
+        assert_eq!(t.app.prompt_model.source_kind, SourceKind::Selection);
+        assert_eq!(t.app.prompt_model.source_note, None);
+        assert_eq!(t.desktop.lock().unwrap().pastes, 0);
     }
 }
 

@@ -30,6 +30,9 @@ pub struct SizeConfirmModel {
     pub review: bool,
     /// Where the text comes from.
     pub source: SourceKind,
+    /// The Replace shortcut asked, but this window took the focus from the
+    /// selection, so nothing is replaced.
+    pub replace: bool,
     /// Over the size threshold (the "Large …" banner). A retry whose
     /// origin changed asks even when it isn't.
     pub large: bool,
@@ -84,7 +87,7 @@ pub fn banner_text(model: &SizeConfirmModel) -> String {
     format!(
         "Large {} — {} characters",
         match model.source {
-            SourceKind::Selection => "selection",
+            SourceKind::Selection | SourceKind::LastHighlighted => "selection",
             SourceKind::Clipboard => "clipboard",
             SourceKind::Screen => "screen text",
         },
@@ -98,6 +101,18 @@ pub fn result_line(review: bool) -> &'static str {
         "You'll review the result before it's copied"
     } else {
         "Result is copied to your clipboard"
+    }
+}
+
+fn result_text(model: &SizeConfirmModel) -> String {
+    let line = match (model.replace, model.review) {
+        (true, false) => "The result is copied to your clipboard",
+        (_, review) => result_line(review),
+    };
+    if model.replace {
+        format!("The selection stays as it is. {line}")
+    } else {
+        line.to_string()
     }
 }
 
@@ -276,8 +291,7 @@ fn body(ui: &mut egui::Ui, model: &SizeConfirmModel) -> bool {
         |ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             ui.add(
-                egui::Label::new(text::small(result_line(model.review)).color(p.ink_3))
-                    .selectable(false),
+                egui::Label::new(text::small(result_text(model)).color(p.ink_3)).selectable(false),
             );
             widgets::icon(
                 ui,
@@ -361,6 +375,17 @@ mod tests {
             result_line(true),
             "You'll review the result before it's copied"
         );
+        assert_eq!(result_text(&m), result_line(false));
+        m.replace = true;
+        assert_eq!(
+            result_text(&m),
+            "The selection stays as it is. The result is copied to your clipboard"
+        );
+        m.review = true;
+        assert_eq!(
+            result_text(&m),
+            "The selection stays as it is. You'll review the result before it's copied"
+        );
     }
 
     #[test]
@@ -373,6 +398,7 @@ mod tests {
             destination: "api.anthropic.com".into(),
             review: false,
             source: SourceKind::Clipboard,
+            replace: false,
             large: true,
             origin_change: None,
             confirm_id: 0,

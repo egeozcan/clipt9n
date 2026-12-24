@@ -607,6 +607,7 @@ fn render_transient_windows() {
             .into(),
         banner: None,
         item_id: 1,
+        original: false,
     };
     shoot_themed("05_review", Vec2::new(520.0, 380.0), {
         let rm = rm.clone();
@@ -635,6 +636,7 @@ fn render_transient_windows() {
         destination: "api.anthropic.com".into(),
         review: false,
         source: SourceKind::Clipboard,
+        replace: false,
         large: true,
         origin_change: None,
         confirm_id: 0,

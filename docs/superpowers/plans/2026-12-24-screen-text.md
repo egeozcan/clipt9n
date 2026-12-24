@@ -173,7 +173,8 @@ text, for a message (§3.3) and for the progress window:
   at the end of the drag (or at the command), the window opens without taking the focus. It is on top of the others until it
   had the focus once, and a click, the picker shortcut or the tray item lead into it.
 - *Its keyboard is dead at first.* Every key is dropped, whatever it is, held or released, and what it writes too, until none has
-  arrived for 500 ms in the focused window. A key that is held without repeating extends this to 1 s. The mouse works at once, and
+  arrived for 500 ms in the focused window. On X11, which tells whether a key is down, one that is held without repeating extends
+  this to 1 s; elsewhere a key starts to repeat within the 500 ms, unless the user has chosen a longer delay. The mouse works at once, and
   so does the keyboard after a click that leads somewhere or after the picker shortcut.
 
 | System | What is in front | Opening without the focus |
@@ -572,7 +573,7 @@ height and page. A line's sides are 0.4 em further in. Two lines count as the sa
    lost. Under 1.0 em and before a small letter it becomes "I". Drop also a word of two or more characters that is more than twice as high as wide and as the font: icons or numbers
    below each other. What it says is never right, and its box would join all the rows beside it.
 2. **Pieces and rows:** cut lines at gaps over 1.5 em. Pieces that share a height form a row. A row that leaves the first column
-   empty and follows closely continues the row above (wrapped cells), unless it is as far away as the rows are from each other
+   empty and follows closely continues the row above (wrapped cells), unless it is (almost, boxes are uneven) as far away as the rows are from each other
    and has several cells that all start with a capital or a digit: then it is a row that doesn't repeat the first column.
 3. **Columns:** find the longest run of rows with one empty strip of at least 1.1 em in common.
      Rows that lie on one side only don't end the run; they may narrow the strip.
@@ -718,7 +719,7 @@ There is no language setting, threshold, tool path or engine option: each would 
   dialog, sheet, dark mail, board; fonts Liberation Sans and Inter, both under the OFL) with expected counts 0 or ≥ 4.
 - **Shifted crop:** the board PNG is 8 px larger than the crop. Cropped at all 64 starting points (0–7 px in x and y), the
   distance inside the five labels differs by at most 1 grey level (prototype 0.5; first rule 163), and nothing is left of
-  their rim. In `screen-text-linux` Tesseract reads eight of these crops, one per pixel on the diagonal, and finds `Office`,
+  their rim. In `test-linux` Tesseract reads eight of these crops, one per pixel on the diagonal, and finds `Office`,
   `Urgent`, `Text`, `Outside` and `Safety` in each.
 - `read` with a scripted engine: every numbered step of §5.4 taken and not taken; never more than six looks; 39 and 40
   letters; `not_installed` only when `installed()` lacks the language; added words never overlap; cancel between looks; time
@@ -751,16 +752,14 @@ There is no language setting, threshold, tool path or engine option: each would 
 
 ### 9.2 Against the real thing
 
-The Linux and the Windows tests have jobs of their own (`screen-text-linux`, `screen-text-windows`), so that they don't
-depend on native-selection, which adds `test-linux` and `test-windows`. **When both are on `main`**, `test-linux` runs every test with `CLIPT9N_DESKTOP_TESTS=1` and
-needs the packages of `screen-text-linux`, or leaves out `--test screen_text_x11`; `test-windows` runs the overlay tests too,
-because of its filter `platform::`.
+The tests are in the jobs that native-selection has added. On Linux they run with all the others, one after the other on the
+same X server. On Windows they are a run of their own, because their overlay takes the focus from the windows of the others.
 
 | Where | What |
 |---|---|
-| `screen-text-linux` (Xvfb, `CLIPT9N_DESKTOP_TESTS=1`, `maim`, `tesseract` with eng, deu, tur, jpn; `tests/screen_text_x11.rs` draws the windows and moves the pointer through `x11rb`, a dev-dependency) | `ScratchPicture`: modes, `take`, drop on panic, sweep ignores foreign folders and symlinks. `run_tool`: cancel, timeout, pipe held open by a grandchild, output limit. End to end: window with known text → drag → expected text; Esc; no text; shortcut held for 2 s; missing tools via an empty `PATH`. **Under load:** with two busy threads per core, three pictures of the fixtures are read within a generous limit (with four threads of Tesseract they don't finish in a minute). Every test says `X11: RAN` or `X11: SKIPPED`; the job fails if one was skipped |
+| `test-linux` (Xvfb, `CLIPT9N_DESKTOP_TESTS=1`, `maim`, `tesseract` with eng, deu, tur, jpn; `tests/screen_text_x11.rs` draws the windows and moves the pointer through `x11rb`, a dev-dependency) | `ScratchPicture`: modes, `take`, drop on panic, sweep ignores foreign folders and symlinks. `run_tool`: cancel, timeout, pipe held open by a grandchild, output limit. End to end: window with known text → drag → expected text; Esc; no text; shortcut held for 2 s; missing tools via an empty `PATH`. **Under load:** with two busy threads per core, three pictures of the fixtures are read within a generous limit (with four threads of Tesseract they don't finish in a minute). Every test says `X11: RAN` or `X11: SKIPPED`; the job fails if one was skipped or didn't run |
 | `test-macos`, separate step `--ignored vision_` | prints macOS version and `supportedRecognitionLanguages`. Reads five PNG fixtures (15–25 KB each): English prose in two columns, a German letter, Turkish, Japanese, a dark chat (no page is German in two columns). Turkish: exact text if listed, else `not_installed`. Two of them at 2x as well. Prints how much of each text is right, with and without signs and line breaks, into the job summary, and fails under 95 % |
-| `screen-text-windows` | overlay opens on a real desktop, takes posted mouse messages, returns the area; a click doesn't end it; Esc, right click, cancel and the time limit do; a copy of the screen shows the area bright and the rest dimmed; no handles leak over 50 runs. A step before it tries `Add-WindowsCapability -Online -Name Language.OCR~~~en-US~0.0.1.0` (may fail). The test then reads the pictures it has a language for and prints `Windows OCR: read the fixture` or `Windows OCR: NOT RUN, no language installed` and the step writes that line into the job summary. If the language could be installed and nothing was read, the job fails. German and Turkish were read there once (0.99 and 1.00 of the letters right); installing them takes eleven minutes each, so CI does without |
+| `test-windows`, separate step `platform::screen::` | overlay opens on a real desktop, takes posted mouse messages, returns the area; a click doesn't end it; Esc, right click, cancel and the time limit do; a copy of the screen shows the area bright and the rest dimmed; no handles leak over 50 runs. A step before it tries `Add-WindowsCapability -Online -Name Language.OCR~~~en-US~0.0.1.0` (may fail). The test then reads the pictures it has a language for and prints `Windows OCR: read the fixture` or `Windows OCR: NOT RUN, no language installed` and the step writes that line into the job summary. If the language could be installed and nothing was read, the job fails. German and Turkish were read there once (0.99 and 1.00 of the letters right); installing them takes eleven minutes each, so CI does without |
 
 ### 9.3 Existing tests
 
@@ -795,7 +794,7 @@ use the new form. `blur_action(Showing)` for a clipboard text stays `Dismiss`.
    A Python prototype produced the numbers of §2 and was the reference for everything the text above leaves open. It isn't
    part of the repository. The pages it was measured with that can be published are in `tests/fixtures/screen/pages`.
 2. **App and UI with a fake reader:** states, blur, picker changes, problems, progress window, size question, flow and kittest tests.
-3. **Linux:** `ScratchPicture`, `run_tool`, tools, Tesseract, tray item, end-to-end and load tests in `screen-text-linux`. First,
+3. **Linux:** `ScratchPicture`, `run_tool`, tools, Tesseract, tray item, end-to-end and load tests. First,
    because it can be run for real here and proves the whole path. Until steps 4 and 5 land, the other systems have a reader
    that answers `Failed`, and the branch is not merged before both are in.
 4. **macOS:** permission, `screencapture`, Vision, fixtures, CI step, Info.plist.

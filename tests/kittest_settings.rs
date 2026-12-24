@@ -259,7 +259,7 @@ fn the_replace_card_states_where_the_selection_goes() {
     harness.run();
     assert!(label_exists(
         &harness,
-        "Sends the selection to api.anthropic.com, then pastes the result over it."
+        "Sends the selected text to api.anthropic.com and puts the result in its place."
     ));
 }
 

@@ -89,8 +89,8 @@ pub(crate) struct KeyRest {
 
 impl KeyRest {
     /// Whether the keys of `input` are to be dropped. `keys_released` tells
-    /// whether all keys are up, for one that went down before the window had
-    /// the focus and hasn't repeated yet.
+    /// whether all keys are up, as far as the system says so, for one that
+    /// went down before the window had the focus and hasn't repeated yet.
     ///
     /// Only a batch without keys ends the rest: after a slow frame, what was
     /// typed during it arrives late. So passes have to run, see

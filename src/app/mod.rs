@@ -13,6 +13,7 @@ mod history;
 mod keys;
 mod prompt;
 mod pure;
+mod replace;
 mod screen;
 #[cfg(test)]
 mod screen_tests;
@@ -402,6 +403,9 @@ pub struct ClipApp {
     last_translation_at: Option<std::time::Instant>,
     /// Bumped per size confirmation; salts its preview scroll state.
     size_confirm_seq: u64,
+    /// The size confirmation (its `size_confirm_seq`) that the Replace
+    /// shortcut opened: it says that the selection stays as it is.
+    replace_confirm: Option<u64>,
 
     /// Whether the user has reduced motion enabled at OS level. Queried
     /// once at construction; the translating overlay reads this to decide
@@ -476,6 +480,13 @@ pub struct ClipApp {
     held: Vec<held::HeldWork>,
     /// Source of `HeldWork::id`s (monotonic).
     next_held_id: u64,
+
+    /// The text before the last replacement, until the next one or quit
+    /// (tray "Copy last replaced text").
+    last_replaced: Option<String>,
+    /// Apps (`DesktopTarget::app_key`) whose user was told that they can't
+    /// confirm a paste.
+    paste_hinted: std::collections::HashSet<u64>,
     /// Clipboard state when the current picker source was captured; jobs
     /// copy it so completion can tell whether the user copied something
     /// newer meanwhile.
@@ -548,6 +559,7 @@ impl ClipApp {
         let (setup_check_tx, setup_check_rx) =
             std::sync::mpsc::channel::<crate::ui::setup::SetupCheckResult>();
         let state = State::load(&state_path);
+        let desktop_io = Box::new(SystemDesktopIo::new(state.selection));
 
         // Cache the OS reduced-motion preference once at startup. Spec
         // a11y baseline accepts a one-shot read.
@@ -572,7 +584,7 @@ impl ClipApp {
             hotkey_rx,
             result_tx,
             result_rx,
-            desktop_io: Box::new(SystemDesktopIo),
+            desktop_io,
             glossary_reload_rx,
             history,
             history_disabled: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(
@@ -599,6 +611,7 @@ impl ClipApp {
             dispatch_gen: 0,
             last_translation_at: None,
             size_confirm_seq: 0,
+            replace_confirm: None,
             reduced_motion,
             pending_preview: false,
             previous_app_pid: None,
@@ -615,6 +628,8 @@ impl ClipApp {
             native_close_pending: false,
             held: Vec::new(),
             next_held_id: 0,
+            last_replaced: None,
+            paste_hinted: std::collections::HashSet::new(),
             source_mark: held::ClipboardMark::default(),
             key_arming: keys::KeyArming::default(),
             key_rest: None,
@@ -626,8 +641,11 @@ impl ClipApp {
             history_failed_delete: None,
             // No shortcut starts it, so there are no keys to wait for.
             screen: screen::ScreenState::new(std::sync::Arc::new(
-                crate::screen_text::SystemScreenReader::new(|| true)
-                    .for_window(crate::platform::front::OurWindow::of(cc)),
+                crate::screen_text::SystemScreenReader::new(|| {
+                    use crate::platform::Platform as _;
+                    crate::platform::current().keys_released()
+                })
+                .for_window(crate::platform::front::OurWindow::of(cc)),
             )),
             startup_hotkeys: cfg_hotkeys,
         }

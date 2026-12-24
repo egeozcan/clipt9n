@@ -110,6 +110,88 @@ Mark each row with `OS / date / result`. Rows mirror the M7 README smoke matrix.
 | Windows | Right-click tray → menu | All 7 items present | **BLOCKED** — requires interactive x86_64 Windows desktop with Explorer shell |
 | Windows | Open glossary via native `ShellExecuteW` | Default editor opens without a command shell | **BLOCKED** — requires interactive x86_64 Windows desktop with a configured editor |
 
+## Selected text matrix
+
+"Replace" is `Cmd+Option+U` (`Super+Alt+U` on Windows and Linux), "Translate" is `Cmd+Option+Y` (`Super+Alt+Y`).
+
+Before each row, put `Guten Morgen` into the app and copy something formatted from a web page. Mark each row with `OS / date / result`.
+
+If a row fails, quit clipt9n and repeat the row with a log, once as below and once with `--selection=copy` (on macOS `--args --selection=copy`). Each try writes a line that names the route and the outcome, never the text. `--selection=auto` brings the normal behavior back.
+
+```text
+macOS    open -a clipt9n --stdout ~/clipt9n.log --stderr ~/clipt9n.log
+Windows  cmd /c "clipt9n.exe > %USERPROFILE%\clipt9n.log 2>&1"
+Linux    clipt9n > ~/clipt9n.log 2>&1
+```
+
+On macOS, use `open`: started from Terminal directly, clipt9n would need Terminal's Accessibility permission.
+
+### Every system
+
+About 5 minutes. Select the text and press Replace.
+
+| # | Where | Expect | Result |
+|---|---|---|---|
+| 1 | macOS TextEdit and Notes / Windows Notepad / Linux gedit | Replaced; undo restores it. macOS and Windows: the clipboard still holds the web content | [ ] |
+| 2 | Chrome text box; Slack or Gmail with bold words and a link | Replaced, as plain text; one undo restores it | [ ] |
+| 3 | Same as 2, click another field while the request runs | Nothing replaced, `Result copied` | [ ] |
+| 4 | Same as 2, hold Alt (Mac: Cmd) and press Tab as the result arrives | Nothing lands in the other app | [ ] |
+| 5 | Same as 2, copy something else while the request runs | `Result held`; the clipboard holds your copy | [ ] |
+| 6 | Password field | `No selected text read`, nothing is sent | [ ] |
+| 7 | Terminal with `sleep 60` running and some text selected | `sleep` keeps running, `Result copied`. Linux: the picker opens with `Last highlighted text` | [ ] |
+| 8 | Word | Replaced; undo restores it | [ ] |
+| 9 | VS Code | macOS: replaced, and with nothing selected nothing is inserted. Windows, Linux: `Result copied` | [ ] |
+| 10 | Notes or Gmail, text with a picture | The picture is still there, `Result copied` | [ ] |
+| 11 | Text on a web page that can't be edited | `Result pasted` hint; the clipboard holds the result | [ ] |
+
+### macOS
+
+| # | Do | Expect | Result |
+|---|---|---|---|
+| 1 | Read the log of the CI job `test (macOS)`, step "select and replace in TextEdit" | `TEXTEDIT: RAN…`, and what it says about `Cmd+Z`; the job fails if it was skipped | [ ] |
+| 2 | Copy a file in Finder. In a Gmail draft in Safari, select text with an inline picture, Replace | The picture stays, `Result copied` | [ ] |
+| 3 | Start Chrome fresh, Replace in a text box, twice | Replaced both times, also the first time | [ ] |
+| 4 | Word, Pages and a heavy page in Safari: Replace five times each | Never a wrong `The window or the selection changed`, `Check the replaced text`, or text inserted twice | [ ] |
+| 5 | Notes, and an RTF document in TextEdit: select text with a picture, Replace | The picture stays, `Result copied` | [ ] |
+| 6 | Turn the Accessibility permission off while clipt9n runs, press both shortcuts | The message names the permission | [ ] |
+| 7 | Password fields in System Settings, Safari and Chrome, both shortcuts | Nothing is read or sent | [ ] |
+| 8 | Replace in TextEdit; run `kill -STOP <pid of TextEdit>` while the request runs, later `kill -CONT <pid>` | Note how long clipt9n freezes (at most a few seconds). The text appears at most once | [ ] |
+| 9 | Copy formatted text in Safari, Chrome and Firefox in turn; each time Translate a selection in Slack or VS Code, then paste into Pages | The formatting is unchanged | [ ] |
+| 10 | Terminal and iTerm2: select text, Replace | `Result copied`, nothing is typed | [ ] |
+| 11 | Obsidian or overleaf.com: put the caret in a line, select nothing, Replace | `No selected text read`, the line stays as it is | [ ] |
+| 12 | Windows App (Remote Desktop) or a virtual machine: select text inside, Replace | `Result copied`, nothing is typed | [ ] |
+| 13 | The demo of the Ace editor (ace.c9.io) in Chrome and Safari: select 10 lines, Translate, twice. The Monaco playground in Safari: the same with more than 1000 characters | The picker shows the whole selection | [ ] |
+| 14 | The Monaco playground in Chrome, language "plain text": select one word, Replace | Replaced | [ ] |
+| 15 | Copy a picture, then Replace a selection of 10 lines in the Ace demo | `the clipboard holds content that clipt9n can't put back…`; nothing is sent | [ ] |
+
+### Windows
+
+| # | Do | Expect | Result |
+|---|---|---|---|
+| 1 | Run `conhost.exe cmd`, in it `ping -t localhost`, mark nothing, press both shortcuts. Again in Windows Terminal, and with `vim` in WSL | The ping goes on, `vim` gets no key | [ ] |
+| 2 | Copy formatted text in Chrome. In new Outlook, new Teams and WhatsApp: Translate, then Replace a selection. Paste into Word | Translated and replaced; the formatted text is still on the clipboard after Translate | [ ] |
+| 3 | Notepad: select one of several lines with Shift+Down, Replace. Then `Ctrl+Z`. Again with `Ctrl+A` | The next line stays a line of its own; undo restores the text | [ ] |
+| 4 | A RichEdit app (WordPad up to Windows 11 23H2, else Jarte), Replace: `Ctrl+A`; a selection with a picture; one with a table; one with a link | Replaced; `Result copied` for the picture and the table; the link's address isn't inserted as text | [ ] |
+| 5 | Word, a WPF app and a Windows 11 app: Replace five times each | Never a wrong `The window or the selection changed` | [ ] |
+| 6 | Copy formatted text in Firefox, Translate a selection elsewhere, paste into Word | The formatting is there, also on the first try | [ ] |
+| 7 | Remote Desktop: Replace a selection in remote Word, and click into a remote terminal with a running command while waiting | The command goes on, `Result copied` | [ ] |
+| 8 | MobaXterm: press both shortcuts while a command runs | The command goes on | [ ] |
+| 9 | An app run as administrator: both shortcuts | The message says that the app runs as administrator | [ ] |
+| 10 | Password fields in the sign-in page of a browser and in a classic dialog | Nothing is read or sent | [ ] |
+| 11 | Read the log of the CI job `test (Windows)` | `WINDOWS: RAN` for `the keystrokes`, `the console`, `the control's id` and `UI Automation`; the job fails if one was skipped | [ ] |
+| 12 | Obsidian or overleaf.com in Chrome: put the caret in a line, select nothing, Replace | Known limit: the translated line is inserted at the caret. One `Ctrl+Z` removes it | [ ] |
+| 13 | A dialog with a one-line field (Save as): select the name, Replace with an action that answers in several lines | `The result has several lines, but this field takes only one.` The name stays | [ ] |
+| 14 | Office with a Loop component: copy formatted text, Translate a selection inside the component, paste into Word | Translated; the formatted text is still on the clipboard | [ ] |
+| 15 | Triple-click a paragraph in a web editor and in Word, Replace | Replaced, no empty line is added after it | [ ] |
+
+### Linux
+
+| # | Do | Expect | Result |
+|---|---|---|---|
+| 1 | A Wayland session: copy a file in the file manager, press both shortcuts, paste the file | The message asks for an X11 session, and the file is pasted | [ ] |
+| 2 | Remmina or a virtual machine: select text inside, Replace | `Result copied`, nothing is typed | [ ] |
+| 3 | A Qt app (qBittorrent, KeePassXC): select part of a one-line field, Replace | Replaced | [ ] |
+
 ## Accessibility matrix
 
 | Surface | Check | Result |
