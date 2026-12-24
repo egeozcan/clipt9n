@@ -175,7 +175,14 @@ fn the_focus_goes_back_to_where_it_was() {
         }
     };
     // SAFETY: a window of this thread.
-    unsafe { SetForegroundWindow(users) };
+    unsafe {
+        if SetForegroundWindow(users) == 0 {
+            // Refused while another program is in front. Coming back from the
+            // taskbar is allowed more often.
+            ShowWindow(users, SW_MINIMIZE);
+            ShowWindow(users, SW_RESTORE);
+        }
+    }
     until(|| (answer() == users).then_some(()));
 
     let cancelled = AtomicBool::new(false);
