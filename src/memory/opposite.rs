@@ -17,25 +17,42 @@ use super::words::{each, is_block, plain, push_words};
 /// things. Always for a language without a table. It takes 0.2 to 0.3 ms, so
 /// ask only about sentences that are similar.
 pub fn may_differ(language: &str, a: &str, b: &str) -> bool {
-    let table = match language {
-        "en" => &EN,
-        "de" => &DE,
-        "fr" => &FR,
-        "tr" => &TR,
-        "zh" => &ZH,
-        "ja" => &JA,
-        _ => return true,
+    let Some(table) = table(language) else {
+        return true;
     };
     let (a, b) = (Words::of(a), Words::of(b));
-    let (in_a, in_b) = (denials(language, table, &a), denials(language, table, &b));
-    in_a.len() != in_b.len()
-        || is_moved(&a, &b, &in_a, &in_b)
-        || has_turned_word(table, &a, &b)
-        || has_other_side(table.pairs, &a, &b)
+    are_opposite(language, table, &a, &b)
         || has_other_party(table, &a, &b)
-        || has_other_persons(table, &a, &b)
         || has_other_subject(table, &a, &b)
-        || are_exchanged(&a, &b)
+}
+
+/// The same for two translations of one sentence. "The customer" for "the
+/// client" is another word for the same there, and a language without a
+/// table doesn't count as a difference.
+pub fn contradicts(language: &str, a: &str, b: &str) -> bool {
+    table(language).is_some_and(|table| are_opposite(language, table, &Words::of(a), &Words::of(b)))
+}
+
+fn table(language: &str) -> Option<&'static Language> {
+    match language {
+        "en" => Some(&EN),
+        "de" => Some(&DE),
+        "fr" => Some(&FR),
+        "tr" => Some(&TR),
+        "zh" => Some(&ZH),
+        "ja" => Some(&JA),
+        _ => None,
+    }
+}
+
+fn are_opposite(language: &str, table: &Language, a: &Words, b: &Words) -> bool {
+    let (in_a, in_b) = (denials(language, table, a), denials(language, table, b));
+    in_a.len() != in_b.len()
+        || is_moved(a, b, &in_a, &in_b)
+        || has_turned_word(table, a, b)
+        || has_other_side(table.pairs, a, b)
+        || has_other_persons(table, a, b)
+        || are_exchanged(a, b)
 }
 
 /// The words of a text as the tables have them, with a `.` as a word for

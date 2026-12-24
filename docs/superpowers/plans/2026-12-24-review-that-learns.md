@@ -295,16 +295,26 @@ target language and label ("Deutsch" is not "Deutsch (formell)"), same template,
   0.6–1.67 of the line's ratio. Otherwise the line stays whole.
 - What the service wrote must have the same lines too, or only the whole text is stored.
 
-**Only better wording is learned.** Another number, weekday, month or name, an added or removed sentence, a changed order, or
-half or twice the length say something else. The text is then stored for the same source, as corrected but without
-`replaced`, and is no example and no suggestion. Entries that hold several sentences are no examples either.
+**Only better wording is learned.** These say something else: another number (also in words), weekday, month, time of day, week,
+month or year for another; another name; an added or removed sentence; a changed order; half or twice the length; 80 % or more of
+the words changed; or the opposite of what the service wrote, by the tables of 5.4 for the language of the translation, without
+their rules for parties and subjects ("customer" for "client" is a correction). The text is then stored for the same source, as
+corrected but without `replaced`, and is no example and no suggestion. Entries that hold several sentences are no examples
+either.
+
+**A lesson not learned costs nothing, a wrong one comes back in later texts.** So a free translation of a short sentence is not
+learned ("I press you the thumbs" → "I'll keep my fingers crossed"), nor "not satisfied" → "unhappy". Still learned although
+something else was written: a town or person whose name differs between the languages (Venedig: "Venice" → "Genoa"), another
+unit, colour or thing ("report" → "invoice"), a small addition, and an opposite in a language without a table.
 
 | Trial | Result |
 |---|---|
 | 8,279 paragraphs of translated documentation | 4 pairs that looked wrong |
 | Built rule, 11 language pairs, 498 real texts of 2–4 sentences with known pairs each | wrong pairs in 0–2 of them; 6–46 % stay whole, mostly numbers written as words |
 | The same with one sentence joined and another cut, so that the count is right again (589–871 texts each) | 1–2 % paired all the same |
-| 12 new corrections / 13 new edits of content | 12 learned / 10 not learned at the first run; "third" → "fourth", another statement of the same length and "Robert" → "Nadia" at the beginning were; the last is now recognised |
+| 12 new corrections / 13 new edits of content | 12 learned / 10 not learned at the first run; "third" → "fourth", another statement of the same length and "Robert" → "Nadia" at the beginning were; two of them are now recognised |
+| 31 new edits of content / 38 new corrections, before and after the rules for opposites, new text and numbers in words | 30 → 0 / 37 → 32 learned |
+| 17 / 14 by someone else, before and after | 17 → 1 / 14 → 12 learned |
 
 ### 5.3 Similar
 
@@ -415,7 +425,8 @@ Long German words are no key: "Mietvertrag" says nothing about "Vertrag".
 | 20 real terms, 15 language pairs | 17 |
 | 26 that are no terms (style, tone, names, adjectives) | 6: one wrong (`iyi olur → great`, fixed), five true to the corrections but of no use (`Mr Baker → Kollege Baker`) |
 
-`tests/corpora/memory/suggest.toml` holds these and the earlier sets. With 2,000 entries it takes up to 0.1 s.
+`tests/corpora/memory/suggest.toml` holds these and the earlier sets. With 2,000 entries it takes 0.1 s, with
+long ones 0.4 s, and `lessons` up to 0.2 s for a long text: neither runs on the UI thread.
 
 ### 5.7 Does it help? Measured before anything is sent
 

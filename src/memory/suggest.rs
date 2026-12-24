@@ -43,8 +43,8 @@ pub struct Suggestion {
 }
 
 /// What to suggest, the most frequent first. `is_known` says which ones the
-/// glossary has or the user dismissed. With 2,000 texts it can take 0.1 s, so
-/// call it when something is stored and not for each frame.
+/// glossary has or the user dismissed. With 2,000 long texts it can take
+/// 0.4 s: not for the thread that draws the windows.
 pub fn suggest(seen: &[Seen<'_>], is_known: impl Fn(&Suggestion) -> bool) -> Vec<Suggestion> {
     let texts = Texts {
         seen,
@@ -703,10 +703,12 @@ mod tests {
     use crate::memory::corpus;
     use crate::memory::learn::{Copied, Lesson};
 
-    /// What the memory has after these corrections: source, offered, copied.
-    fn learned(corrections: &[[String; 3]]) -> Vec<Lesson> {
+    /// What the memory has after these corrections of translations into
+    /// `language`: source, offered, copied.
+    fn learned(language: &str, corrections: &[[String; 3]]) -> Vec<Lesson> {
         let lessons = corrections.iter().flat_map(|[source, offered, copied]| {
             let copy = Copied {
+                language,
                 source,
                 offered,
                 copied,
@@ -733,9 +735,10 @@ mod tests {
         suggest(&seen(lessons), |_| false)
     }
 
-    /// The same source with the wording changed from one to the other.
+    /// The same for translations into English.
     fn corrections(texts: &[[&str; 3]]) -> Vec<Lesson> {
         learned(
+            "en",
             &texts
                 .iter()
                 .map(|text| text.map(str::to_string))
@@ -747,6 +750,7 @@ mod tests {
     fn repeated_corrections_are_suggested_or_not() {
         #[derive(serde::Deserialize)]
         struct Case {
+            /// It begins with the languages: "de-en".
             name: String,
             texts: Vec<[String; 3]>,
             /// Term, translation, and what it replaces.
@@ -758,7 +762,8 @@ mod tests {
         }
         let file = include_str!("../../tests/corpora/memory/suggest.toml");
         for case in toml::from_str::<Cases>(file).unwrap().case {
-            let found = suggested(&learned(&case.texts));
+            let language = &case.name[3..5];
+            let found = suggested(&learned(language, &case.texts));
             let found: Vec<_> = found
                 .into_iter()
                 .map(|one| [one.source, one.target, one.instead])

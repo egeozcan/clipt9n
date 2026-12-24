@@ -15,18 +15,23 @@ use crate::split::weight;
 use super::segment::{digits, lines, pairs, sentence_pairs, sentences, SENTENCE};
 use super::similar::Index;
 use super::words::{is_block, plain, push_folded};
-use super::{secret, Kind};
+use super::{opposite, secret, Kind};
 
 /// The weight of a source that is kept as a whole.
 const WHOLE: usize = 1_000;
 /// Its translation may be longer, but not endless.
 const WHOLE_TARGET: usize = 2_500;
+/// The share of changed words from which a sentence is another one. A few
+/// free translations are among them.
+const NEW_TEXT: f32 = 0.8;
 /// The entries of one copy.
 const LESSONS: usize = 40;
 
 /// A copy from Review.
 #[derive(Clone, Copy)]
 pub struct Copied<'a> {
+    /// The language of the translation, two letters: "de".
+    pub language: &'a str,
     pub source: &'a str,
     /// What the service wrote.
     pub offered: &'a str,
@@ -101,7 +106,8 @@ impl<'a> Copied<'a> {
     }
 
     /// What to keep: the whole text, then its corrected sentences. Empty
-    /// unless the verdict is [`Verdict::Remember`].
+    /// unless the verdict is [`Verdict::Remember`]. A long text with many
+    /// changes takes 0.2 s: not for the thread that draws the windows.
     pub fn lessons(&self) -> Vec<Lesson> {
         if self.verdict() != Verdict::Remember {
             return Vec::new();
@@ -161,6 +167,7 @@ impl<'a> Copied<'a> {
 
 /// The sentences of the three texts, or their lines.
 struct Units<'a> {
+    language: &'a str,
     units: Vec<Unit<'a>>,
     /// What the service wrote, to find sentences the user moved.
     offered: Index,
@@ -169,6 +176,7 @@ struct Units<'a> {
 impl<'a> Units<'a> {
     fn of(texts: &Copied<'a>) -> Self {
         let mut units = Self {
+            language: texts.language,
             units: Vec::new(),
             offered: Index::default(),
         };
@@ -197,7 +205,8 @@ impl<'a> Units<'a> {
     /// Those in which the user corrected the wording.
     fn corrected(&self) -> impl Iterator<Item = Unit<'a>> + '_ {
         let units = (0_i64..).zip(&self.units);
-        let corrected = units.filter(|(id, unit)| unit.is_better_wording() && !self.is_moved(*id));
+        let corrected =
+            units.filter(|(id, unit)| unit.is_better_wording(self.language) && !self.is_moved(*id));
         corrected.map(|(_, unit)| *unit)
     }
 
@@ -234,13 +243,15 @@ impl<'a> Unit<'a> {
 
     /// Whether the user said the same in other words, and not something
     /// else.
-    fn is_better_wording(&self) -> bool {
+    fn is_better_wording(&self, language: &str) -> bool {
         let Unit {
             source,
             offered,
             copied,
         } = *self;
-        if looks_same(offered, copied) || looks_same(source, copied) {
+        // Longer ones are never kept, and take long to compare.
+        let is_short = weight(source) <= WHOLE && weight(copied) <= WHOLE_TARGET;
+        if !is_short || looks_same(offered, copied) || looks_same(source, copied) {
             return false;
         }
         // An added or removed sentence.
@@ -260,9 +271,11 @@ impl<'a> Unit<'a> {
         };
         has_same_length
             && count(offered) == count(copied)
-            && keeps(digits)
+            && keeps(numbers)
             && keeps(days)
             && !self.has_another_name()
+            && diff(offered, copied).share < NEW_TEXT
+            && !opposite::contradicts(language, offered, copied)
     }
 
     /// Whether a name gave way to another one: "Dear Tom", "Lieber Tom",
@@ -295,9 +308,10 @@ fn names(text: &str) -> Vec<&str> {
     names.collect()
 }
 
-/// Days of the week and months, each with its names in several languages.
-/// "May" and "March" are left out, they are also other words.
-const DAYS: [&str; 17] = [
+/// Days of the week, months, times of the day and spans of time, each with
+/// its names in several languages. Some are left out because they are also
+/// other words: "May", "March", the French "hier", the German "Tag".
+const DAYS: [&str; 27] = [
     "monday|montag|lundi|lunes|lunedi|pazartesi|maandag|星期一|周一|週一|月曜",
     "tuesday|dienstag|mardi|martes|martedi|sali|dinsdag|星期二|周二|週二|火曜",
     "wednesday|mittwoch|mercredi|miercoles|mercoledi|carsamba|woensdag|星期三|周三|週三|水曜",
@@ -315,10 +329,82 @@ const DAYS: [&str; 17] = [
     "october|oktober|octobre|octubre|ottobre|outubro|ekim",
     "november|novembre|noviembre|novembro|kasim",
     "december|dezember|decembre|diciembre|dicembre|dezembro|aralik",
+    "today|heute|aujourd|bugun|hoy|oggi|hoje|vandaag|今天|今日|本日",
+    "tomorrow|morgen|demain|yarin|manana|domani|amanha|明天|明日",
+    "yesterday|gestern|dun|ayer|ieri|ontem|gisteren|昨天|昨日",
+    "morning|mornings|vormittag|matin|matinee|sabah|sabahi|ochtend|上午|早上|午前",
+    "afternoon|nachmittag|midi|ogleden|middag|下午|午後",
+    "evening|evenings|abend|abends|soir|soiree|aksam|aksami|avond|晚上|夕方",
+    "days|tage|tagen|jours|dias|giorni|dagen|几天|幾天|两天|三天|天内|天後|天后|日間",
+    "week|weeks|weekly|woche|wochen|wochentlich|semaine|semaines|hafta|haftada|haftalik|semana|semanas|settimana|settimane|weken|周末|週末|每周|每週|毎週|一周|两周|兩週|三周|週間|上周|上週|先週|下周|下週|来週",
+    "month|months|monthly|monat|monate|monats|monaten|monatlich|mois|ay|ayda|aylik|meses|mese|mesi|maand|个月|個月|か月|ヶ月|カ月|每月|毎月|先月|来月|月底|月末",
+    "year|years|yearly|jahr|jahre|jahres|jahren|jahrlich|annee|annees|ans|yil|yilda|yillik|anos|anni|jaar|年",
 ];
 
-/// The days and months of a text, the same in every language.
+/// Numbers in words and the digits for them. "One" is left out: it is also
+/// the article.
+const NUMBERS: [(&str, &str); 11] = [
+    (
+        "2",
+        "two|twice|zwei|zweimal|deux|dos|dois|duas|iki|twee|两|兩|二",
+    ),
+    (
+        "3",
+        "three|third|drei|dreimal|dritte|trois|troisieme|tres|uc|ucuncu|drie|三",
+    ),
+    (
+        "4",
+        "four|fourth|vier|viermal|vierte|quatre|quatrieme|cuatro|quattro|quatro|四",
+    ),
+    (
+        "5",
+        "five|fifth|funf|funfte|cinq|cinquieme|cinco|cinque|bes|besinci|vijf|五",
+    ),
+    (
+        "6",
+        "six|sixth|sechs|sechste|sixieme|seis|alti|altinci|zes|六",
+    ),
+    (
+        "7",
+        "seven|seventh|sieben|siebte|sept|septieme|siete|sette|sete|yedi|yedinci|zeven|七",
+    ),
+    (
+        "8",
+        "eight|eighth|acht|achte|huit|huitieme|ocho|oito|sekiz|sekizinci|八",
+    ),
+    (
+        "9",
+        "nine|ninth|neun|neunte|neuf|neuvieme|nueve|nove|dokuz|dokuzuncu|negen|九",
+    ),
+    (
+        "10",
+        "ten|tenth|zehn|zehnte|dix|dixieme|diez|dieci|dez|tien|十",
+    ),
+    ("11", "eleven|elf|onze|undici"),
+    ("12", "twelve|zwolf|douze|doce|dodici|doze|twaalf"),
+];
+
+/// The days and spans of time in a text, the same in every language.
 fn days(text: &str) -> Vec<String> {
+    let days = named(text, &DAYS).into_iter().map(|day| day.to_string());
+    days.collect()
+}
+
+/// The numbers of a text, in digits or in words.
+fn numbers(text: &str) -> Vec<String> {
+    let words = NUMBERS.map(|(_, words)| words);
+    let mut numbers = digits(text);
+    numbers.extend(
+        named(text, &words)
+            .into_iter()
+            .map(|at| NUMBERS[at].0.to_string()),
+    );
+    numbers.sort_unstable();
+    numbers
+}
+
+/// Which of the lists a text has words of, once for each word.
+fn named(text: &str, lists: &[&str]) -> Vec<usize> {
     let mut words = String::from(" ");
     for c in plain(text).chars() {
         if c.is_alphabetic() {
@@ -328,8 +414,8 @@ fn days(text: &str) -> Vec<String> {
         }
     }
     words.push(' ');
-    let mut days = Vec::new();
-    for (day, names) in DAYS.iter().enumerate() {
+    let mut found = Vec::new();
+    for (at_list, names) in lists.iter().enumerate() {
         for name in names.split('|') {
             let places = words.match_indices(name).filter(|(at, _)| {
                 let begins = words[..*at].ends_with(' ');
@@ -338,11 +424,11 @@ fn days(text: &str) -> Vec<String> {
                 // and "perşembeye", but "pazartesi" isn't "pazar".
                 !name.is_ascii() || begins && (ends || name.len() >= 6)
             });
-            days.extend(places.map(|_| day.to_string()));
+            found.extend(places.map(|_| at_list));
         }
     }
-    days.sort_unstable();
-    days
+    found.sort_unstable();
+    found
 }
 
 /// Whether a corrected translation can show the service how to translate a
@@ -404,6 +490,7 @@ mod tests {
     struct Case {
         #[serde(default)]
         why: String,
+        language: String,
         source: String,
         offered: String,
         copied: String,
@@ -414,6 +501,7 @@ mod tests {
     impl Case {
         fn copied(&self) -> Copied<'_> {
             Copied {
+                language: &self.language,
                 source: &self.source,
                 offered: &self.offered,
                 copied: &self.copied,
@@ -429,6 +517,7 @@ mod tests {
 
     fn copied<'a>(source: &'a str, offered: &'a str, copied: &'a str) -> Copied<'a> {
         Copied {
+            language: "de",
             source,
             offered,
             copied,
@@ -719,9 +808,37 @@ mod tests {
                 assert_eq!(days(text), days(texts[0]), "{text}");
             }
         }
+        for (a, b) in [
+            ("in a week", "in einer Woche"),
+            ("next month", "gelecek ay"),
+            ("this year", "cette année"),
+            ("three days", "三天"),
+            ("see you tomorrow", "à demain"),
+            ("in the afternoon", "am Nachmittag"),
+        ] {
+            assert!(!days(a).is_empty(), "{a}");
+            assert_eq!(days(a), days(b), "{a} | {b}");
+        }
         for text in ["pazarlama ekibi", "You may march on.", "Mai", "money", ""] {
             assert!(days(text).is_empty(), "{text}");
         }
+    }
+
+    #[test]
+    fn a_number_is_the_same_in_digits_and_in_words() {
+        for (a, b) in [
+            ("2 rooms on floor 3", "two rooms on the third floor"),
+            ("12 Stühle", "zwölf Stühle"),
+            ("vers sept heures", "yedi"),
+            ("三个人", "3 people"),
+            ("one room", "a room"),
+        ] {
+            assert_eq!(numbers(a), numbers(b), "{a} | {b}");
+        }
+        for (a, b) in [("two rooms", "three rooms"), ("二人", "五人")] {
+            assert_ne!(numbers(a), numbers(b), "{a} | {b}");
+        }
+        assert!(numbers("The invoice is due, often on a weekend.").is_empty());
     }
 
     #[test]

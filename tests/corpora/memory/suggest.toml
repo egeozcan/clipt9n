@@ -1537,7 +1537,6 @@ texts = [
     "We booked the little room.",
   ],
 ]
-suggests = ["小房间", "little room", "small room"]
 
 [[case]]
 name = "en-de one stored otherwise (no term)"

@@ -197,6 +197,7 @@ pub(super) const EN: Language = Language {
         ("_plaintiff|_claimant", "_defendant"),
         ("_doctor|_physician", "_patient"),
         ("_teacher", "_student|_pupil"),
+        ("_last_|_past_", "_next_|_coming_"),
     ],
     parties: &[
         "_tenant|_landlord|_lessee|_lessor|_renter|_owner|_homeowner|_buyer|_purchaser",
@@ -424,6 +425,7 @@ pub(super) const DE: Language = Language {
         ("_klager", "_beklagt"),
         ("_arzt", "_patient"),
         ("_lehrer|_lehrkr", "_schuler"),
+        ("_letzt|_vergangen|_vorig", "_nachst|_kommend"),
     ],
     parties: &[
         "_mieter|_vermieter|_pachter|_verpachter|_mietpartei|_hauseigentumer|_eigentumer",
@@ -622,6 +624,7 @@ pub(super) const FR: Language = Language {
         ("_demandeur|_plaignant", "_defendeur|_accuse_"),
         ("_medecin", "_patient"),
         ("_enseignant|_professeur", "_eleve_|_eleves_|_etudiant"),
+        ("_dernier|_passe_|_passee_", "_prochain"),
     ],
     parties: &[
         "_locataire|_proprietaire|_bailleur|_preneur|_acheteur|_acquereur|_vendeur|_cedant",
@@ -813,6 +816,7 @@ pub(super) const TR: Language = Language {
         ("_davaci", "_davali"),
         ("_doktor|_hekim", "_hasta"),
         ("_ogretmen", "_ogrenci"),
+        ("_gecen_", "_gelecek_|_onumuzdeki_"),
     ],
     parties: &[
         "_kiraci|_kiraya_veren|_ev_sahib|_ev_sahip|_mal_sahib|_mulk_sahib|_sahib|_alici|_satici",
@@ -997,6 +1001,7 @@ pub(super) const ZH: Language = Language {
         ("原告", "被告"),
         ("医生|醫生", "患者|病人"),
         ("老师|老師|教师", "学生|學生"),
+        ("上周|上个|上週|去年", "下周|下个|下週|明年"),
     ],
     parties: &[
         "租户|承租|租客|房东|房東|出租人|出租方|业主|業主|买方|买家|買方|買家|卖方|卖家|賣方",
@@ -1166,6 +1171,7 @@ pub(super) const JA: Language = Language {
         ("原告", "被告"),
         ("医師|医者", "患者"),
         ("教師|先生", "生徒|学生"),
+        ("先週|先月|昨年|去年", "来週|来月|来年"),
     ],
     parties: &[
         "借主|賃借人|借り手|入居者|貸主|賃貸人|大家|貸し手|家主|所有者|買主|買い手|購入者",
