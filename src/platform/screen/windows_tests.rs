@@ -6,6 +6,7 @@ use std::thread::JoinHandle;
 use windows_sys::Win32::System::Threading::{
     GetCurrentProcess, GetGuiResources, GR_GDIOBJECTS, GR_USEROBJECTS,
 };
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{SendInput, INPUT, INPUT_MOUSE};
 
 use super::super::live;
 use super::*;
@@ -136,6 +137,14 @@ fn everything_that_should_close_it_does() {
     assert_eq!(ended, Err(ScreenTextError::Cancelled));
 }
 
+fn class_in_front() -> String {
+    let mut name = [0; 100];
+    // SAFETY: writes no more than the length that goes with the buffer, and
+    // nothing if there is no such window.
+    let len = unsafe { GetClassNameW(GetForegroundWindow(), name.as_mut_ptr(), 100) };
+    String::from_utf16_lossy(&name[..len as usize])
+}
+
 /// Closing a window lets Windows choose the next one, and it prefers one that
 /// is always on top: a video in a small window would get what the user types.
 #[test]
@@ -174,16 +183,25 @@ fn the_focus_goes_back_to_where_it_was() {
             GetForegroundWindow()
         }
     };
-    // SAFETY: a window of this thread.
-    unsafe {
-        if SetForegroundWindow(users) == 0 {
-            // Refused while another program is in front. Coming back from the
-            // taskbar is allowed more often.
-            ShowWindow(users, SW_MINIMIZE);
-            ShowWindow(users, SW_RESTORE);
+    // Windows gives the foreground only to a program that had the last input.
+    // In the app that is the click or the shortcut that starts the overlay;
+    // here it is a mouse that moves by nothing.
+    let input = INPUT {
+        r#type: INPUT_MOUSE,
+        ..Default::default()
+    };
+    let start = Instant::now();
+    while answer() != users {
+        let front = class_in_front();
+        assert!(start.elapsed() < LONG, "{front} stays in front");
+        // SAFETY: one input, which outlives the call, and a window of this
+        // thread.
+        unsafe {
+            SendInput(1, &input, size_of::<INPUT>() as i32);
+            SetForegroundWindow(users);
         }
+        std::thread::sleep(Duration::from_millis(50));
     }
-    until(|| (answer() == users).then_some(()));
 
     let cancelled = AtomicBool::new(false);
     std::thread::scope(|scope| {
