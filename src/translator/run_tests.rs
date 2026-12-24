@@ -1604,6 +1604,7 @@ async fn requests_are_repeated_only_so_often() {
     // A part without one ends the run, and only that is sent the next time.
     for error in [
         TranslateError::Network("closed".into()),
+        TranslateError::BrokeOff,
         TranslateError::IncompleteReply,
         TranslateError::EmptyReply,
         TranslateError::Declined,
@@ -1644,6 +1645,7 @@ async fn nothing_waits_for_a_second_request() {
     for error in [
         TranslateError::RateLimited,
         TranslateError::Network("closed".into()),
+        TranslateError::BrokeOff,
     ] {
         let provider = Scripted::new([Good, Text(half.join("\n")), Fails(error)]);
         let result = Setup::default().run(&provider, &text).await.unwrap();
@@ -1660,7 +1662,8 @@ async fn a_retry_sends_only_what_is_missing() {
     let text = chapters(&FIVE);
     let setup = Setup::with_terms(&[("fourth", "Sbhegu")]);
     let dropped = || Fails(TranslateError::Network("closed".into()));
-    let provider = Scripted::new([Good, Good, Good, dropped(), dropped()]);
+    let half_way = Fails(TranslateError::BrokeOff);
+    let provider = Scripted::new([Good, Good, Good, half_way, dropped()]);
     let parts = JobParts::default();
     let run = |setup: &Setup| {
         let (config, templates) = (setup.config.clone(), setup.templates.clone());

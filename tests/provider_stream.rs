@@ -521,12 +521,7 @@ async fn the_reason_for_the_end_decides_what_a_reply_is_worth() {
 /// A gateway that has lost the model still writes `[DONE]`.
 #[tokio::test]
 async fn the_end_of_a_stream_without_a_reason_is_no_end_of_the_reply() {
-    let closed = |error| match error {
-        TranslateError::Network(message) => {
-            assert_eq!(message, "connection closed before the reply was complete");
-        }
-        error => panic!("{error:?}"),
-    };
+    let closed = |error| assert!(matches!(error, TranslateError::BrokeOff), "{error:?}");
     for not_yet in [json!(null), json!(""), json!("null")] {
         let choice = json!({"delta": {"content": "Hal"}, "finish_reason": not_yet});
         let first = data(json!({ "choices": [choice] }));
@@ -904,7 +899,7 @@ async fn the_worst_server_is_paid_for_a_few_requests() {
     let error = result.await.unwrap_err();
     assert!(matches!(
         error,
-        TranslateError::Provider { .. } | TranslateError::Network(_)
+        TranslateError::Provider { .. } | TranslateError::BrokeOff
     ));
     // At most one for each part, and four and six again.
     assert_eq!(server.requests().len(), 12);
@@ -957,20 +952,16 @@ fn streamed_last(requests: &[Value]) -> bool {
 
 #[tokio::test]
 async fn a_partial_reply_is_never_a_result() {
-    for end in [vec![End], vec![]] {
-        let script = [vec![Head(OK), openai_text("Hallo")], end].concat();
-        match openai_result(script).await.unwrap_err() {
-            TranslateError::Network(message) => {
-                assert_eq!(message, "connection closed before the reply was complete");
-            }
-            error => panic!("{error:?}"),
-        }
+    for script in [
+        vec![Head(OK), openai_text("Hallo"), End],
+        vec![Head(OK), openai_text("Hallo")],
+        vec![Head(OK), Send("{\"choices\": [{\"mess".into())],
+        // The request was taken, but no reply began.
+        vec![],
+    ] {
+        let error = openai_result(script).await.unwrap_err();
+        assert!(matches!(error, TranslateError::BrokeOff), "{error:?}");
     }
-    let script = vec![Head(OK), Send("{\"choices\": [{\"mess".into())];
-    let error = openai_result(script).await.unwrap_err();
-    assert!(matches!(error, TranslateError::Network(_)), "{error:?}");
-    let error = openai_result(vec![]).await.unwrap_err();
-    assert!(matches!(error, TranslateError::Network(_)), "{error:?}");
 }
 
 #[tokio::test]

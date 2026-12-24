@@ -117,6 +117,10 @@ New cause text when the provider accepted the request and then stayed silent (to
 `api.openai.com sent nothing for 30 s. If this model needs longer, raise Timeout in Settings.` Notification: `the provider sent
 nothing for 30 s`. Held list: `No reply`.
 
+If the connection ends before the reply is complete, the provider was reached as well, and in a long text this is the most likely
+failure: `The connection to api.openai.com broke off`. Notification: `the connection to the provider broke off`. Held list:
+`Connection lost`.
+
 ### 2.4 Size confirmation, Settings, Templates
 
 - One confirmation covers the whole job, including second attempts. When there will be several parts the banner says so:
@@ -192,7 +196,7 @@ Both real providers send `"stream": true` from `stream`; their `complete` calls 
   a reason with every piece: after one that came with text, reading goes on for as long as the user's timeout, later text is added
   and the last reason counts. If such a stream then breaks or falls silent, the text gets the finding above. `[DONE]` or the end
   without any reason is complete only from a server that never sends the field; if it did (even `null`), and if the connection
-  closes before a reason, the error is `Network("connection closed before the reply was complete")`.
+  closes before a reason, the error is `BrokeOff`.
 - **`refusal` field** with a text in it → `Declined`, also after the start of an answer. Some servers always send it, empty.
 - **Empty reply** after a normal reason → `EmptyReply` with both providers.
 - **Side fields.** Token counts and reasoning only feed the log and the progress. Whatever they hold must not cost the reply.
@@ -209,7 +213,7 @@ Both real providers send `"stream": true` from `stream`; their `complete` calls 
   earlier to be told apart) and `.read_timeout(timeout)` replace `.timeout(timeout)`. The latter covers
   waiting for headers and restarts on every received chunk. Failing to connect stays `Timeout` / `Network` → "Couldn't reach …",
   which an existing test pins. Everything later is the new `TranslateError::NoReply { seconds }` → `ProblemCause::NoReply`,
-  primary Retry. Since keep-alive pings restart the read timeout, the loop also ends with `NoReply` after `max(5 min, timeout)`
+  primary Retry. A connection that ends before the reply does is `BrokeOff`. Since keep-alive pings restart the read timeout, the loop also ends with `NoReply` after `max(5 min, timeout)`
   without content or reasoning.
 - **Runaway reply** past `max_reply_chars` → `IncompleteReply`, connection dropped: total time is no longer limited. The same
   after 400,000 characters of reasoning. `<think>…</think>` at the start of the text, as local servers send it, counts as
@@ -710,7 +714,7 @@ only the warning rate of 3.5, not the higher one with a second request.
 | … longer than 120 s | – | Problem at once, parts kept |
 | 429 without it, or again after the wait | Problem, as today | if a part is done in this run: wait 20 s, later 40 s (each once per job), then Problem. If none is (no credit): Problem at once |
 | Silence (`NoReply`) | Problem, new text (2.3) | same, parts kept. **Never resent:** a silent reasoning model may have worked, and billed, all that time |
-| Connection dropped, refused or not made in time | Problem, as today | that part once more after 1 s, then Problem |
+| Connection dropped (`BrokeOff`), refused or not made in time | Problem, as today; new text for the first (2.3) | that part once more after 1 s, then Problem |
 | Reply reads like a refusal, twice | Review with the reply and the warning | reply under half the part's size: source text in place, flagged; otherwise the reply, flagged |
 | Declined (the provider says so) | Problem, as today | source text kept in place, flagged, job continues |
 | Empty reply | Problem | once more, then as Declined |
@@ -859,7 +863,7 @@ average, which adds another 5 to 8 % to their cost.
 OpenAI incl. usage chunk without choices after the finish reason, thinking blocks, refusal, length, mid-stream `overloaded_error`
 then success; finish reason, then an open connection → success; JSON body to a streamed request; 400 naming `stream` → second
 request without it, third call goes straight without; a reply dripping for 3 × the timeout succeeds; silence before headers and
-mid-stream → `NoReply`, one request; close mid-stream → `Network`; runaway → `IncompleteReply`; a server that breaks off twice before every reply → no more than N + 6 repeats; every reason of 3.1; text after a reason; `[DONE]` without one; `<think>` in the text; `</think>` alone after 500, 3,000 and 15,000 characters; odd side fields; `Retry-After: 60` capped / in full
+mid-stream → `NoReply`, one request; close mid-stream → `BrokeOff`; runaway → `IncompleteReply`; a server that breaks off twice before every reply → no more than N + 6 repeats; every reason of 3.1; text after a reason; `[DONE]` without one; `<think>` in the text; `</think>` alone after 500, 3,000 and 15,000 characters; odd side fields; `Retry-After: 60` capped / in full
 / over the limit, with the reported time; aborting the task closes the socket.
 
 **App flow tests:** flagged + visible → Review with warning, clipboard untouched, Enter copies and records history; flagged +

@@ -541,6 +541,7 @@ fn failed_jobs_become_problems_instead_of_being_dropped() {
             TranslateError::Network("down".into()),
             ProblemCause::Unreachable,
         ),
+        (TranslateError::BrokeOff, ProblemCause::BrokeOff),
     ] {
         let (_dir, mut app, _) = new_app();
         translating(&mut app, job("Hallo", false), false);
