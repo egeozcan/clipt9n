@@ -3,15 +3,29 @@
 //! prompt-window state machine. All UI is paint-only (`src/ui/prompt.rs`);
 //! input handling lives in the sub-modules.
 
+mod action_hotkeys;
+#[cfg(test)]
+mod action_key_tests;
+mod action_list;
+#[cfg(test)]
+mod action_settings_tests;
+#[cfg(test)]
+mod action_shortcut_tests;
+#[cfg(test)]
+mod action_tests;
 pub(crate) mod atomic;
 mod channels;
 #[cfg(test)]
 mod flow_tests;
 mod glossary;
+#[cfg(test)]
+mod golden_tests;
 mod held;
 mod history;
 mod keys;
+mod late_focus;
 mod prompt;
+mod providers;
 mod pure;
 mod replace;
 mod settings;
@@ -29,12 +43,12 @@ use std::sync::mpsc;
 use crossbeam_channel::Receiver as CrossbeamReceiver;
 use eframe::CreationContext;
 use egui::ViewportCommand;
-use global_hotkey::GlobalHotKeyEvent;
 use tokio::runtime::Runtime;
 
 use crate::config::Config;
 use crate::desktop_io::{DesktopIo, DesktopTarget, SystemDesktopIo};
 use crate::error::TranslateError;
+use crate::hotkeys::HotkeyEvent;
 use crate::llm::LlmProvider;
 use crate::platform::Platform;
 use crate::secrets::Secrets;
@@ -102,6 +116,8 @@ enum AppState {
     TranslatingInline {
         gen: u64,
         action_label: String,
+        /// What it runs on, for the progress window ("OpenAI · gpt-5").
+        provider_model: String,
         started_at: std::time::Instant,
         target: DesktopTarget,
         visible: bool,
@@ -234,6 +250,16 @@ pub struct ClipApp {
     /// dispatch sites `.as_ref().expect(...)` rely on this invariant.
     provider: Option<std::sync::Arc<dyn LlmProvider>>,
 
+    /// The picker's list and how each action runs. The Replace shortcut
+    /// doesn't read it (`standard_run`).
+    actions: crate::actions::Actions,
+    /// The file `actions` came from, to notice a hand edit.
+    actions_stamp: Option<(u64, Option<std::time::SystemTime>)>,
+    /// Why `actions` isn't simply what the file says.
+    actions_problem: Option<crate::actions::Problem>,
+    /// Providers of actions with a connection or model of their own.
+    providers: std::sync::Arc<providers::ProviderCache>,
+
     /// Compiled templates (built-in + user overrides). Swappable, so the
     /// template editor's Save and the tray's "Reload prompt templates"
     /// can install a new set without a restart (`app/templates.rs`).
@@ -272,7 +298,12 @@ pub struct ClipApp {
     glossary_malformed: std::sync::atomic::AtomicBool,
 
     runtime: Runtime,
-    hotkey_rx: CrossbeamReceiver<GlobalHotKeyEvent>,
+    hotkey_rx: CrossbeamReceiver<HotkeyEvent>,
+    /// Taken from `hotkey_rx`, to be handled before what is still in it.
+    hotkey_backlog: std::collections::VecDeque<HotkeyEvent>,
+    held_shortcut: crate::hotkeys::HeldShortcut,
+    /// When a shortcut last finished reading a selection.
+    captured_at: Option<std::time::Instant>,
     result_tx: mpsc::Sender<translation::TranslationOutcome>,
     result_rx: mpsc::Receiver<translation::TranslationOutcome>,
 
@@ -372,6 +403,12 @@ pub struct ClipApp {
     /// The slot row that last held keyboard focus in this picker session
     /// — where focus returns after Held work's Back (`None` → last used).
     picker_focus: Option<u8>,
+    /// In this picker session no row is selected until the user chooses one:
+    /// the row it would start on sends to another provider than the shortcut
+    /// that opened it.
+    picker_starts_without_row: bool,
+    /// The picker's search field, empty at every summon.
+    picker_search: crate::ui::prompt::Search,
 
     /// Monotonically-increasing dispatch counter. Each translation captures
     /// this value at dispatch time; outcomes whose gen ≠ current are dropped
@@ -383,9 +420,6 @@ pub struct ClipApp {
     last_translation_at: Option<std::time::Instant>,
     /// Bumped per size confirmation; salts its preview scroll state.
     size_confirm_seq: u64,
-    /// The size confirmation (its `size_confirm_seq`) that the Replace
-    /// shortcut opened: it says that the selection stays as it is.
-    replace_confirm: Option<u64>,
 
     /// Whether the user has reduced motion enabled at OS level. Queried
     /// once at construction; the translating overlay reads this to decide
@@ -436,6 +470,15 @@ pub struct ClipApp {
     /// Last transient window size requested (`app/window.rs`), before
     /// work-area clamping; `None` after an editor sized the window.
     last_sent_size: Option<egui::Vec2>,
+
+    /// The displays, where the system names no work area (Linux).
+    displays: Vec<crate::platform::monitors::MonitorRects>,
+    /// What panels leave free of all displays together, asked for each time
+    /// the window is shown ([`crate::platform::Platform::desktop_work_area`]).
+    desktop_work_area: Option<[i32; 4]>,
+
+    /// Set after the window was sized, until its place is certain.
+    settling: Option<window::Settling>,
 
     /// Window chrome last applied (`app/window.rs`): native editor window
     /// or chromeless transient. `None` = as built in `main.rs`.
@@ -495,6 +538,8 @@ pub struct ClipApp {
     /// The hotkeys registered at startup — what is live until relaunch,
     /// whatever later Settings saves put in `cfg` (restart notices).
     startup_hotkeys: crate::config::HotkeyConfig,
+    /// The shortcuts of the actions. These follow the list at once.
+    action_hotkeys: action_hotkeys::ActionHotkeys,
 }
 
 impl ClipApp {
@@ -512,7 +557,7 @@ impl ClipApp {
         secrets: Box<dyn Secrets>,
         cfg_path: PathBuf,
         state_path: PathBuf,
-        hotkey_rx: CrossbeamReceiver<GlobalHotKeyEvent>,
+        hotkey_rx: CrossbeamReceiver<HotkeyEvent>,
         prompt_hotkey_id: Option<u32>,
         history_hotkey_id: Option<u32>,
         selection_hotkey_id: Option<u32>,
@@ -540,16 +585,21 @@ impl ClipApp {
         // a11y baseline accepts a one-shot read.
         let reduced_motion = crate::platform::current().reduced_motion();
 
+        let config_dir = cfg_path.parent().map(PathBuf::from).unwrap_or_default();
+        let actions_stamp = crate::actions::stamp(&config_dir);
+        let loaded = crate::actions::Actions::load(&config_dir, &cfg);
+
         Self {
-            prompt_model: crate::ui::prompt::PromptModel {
-                last_slot: state.last_slot,
-                ..Default::default()
-            },
+            prompt_model: crate::ui::prompt::PromptModel::default(),
             cfg,
             cfg_path,
             state_path,
             state,
             provider: Some(provider),
+            actions: loaded.actions,
+            actions_stamp,
+            actions_problem: loaded.problem,
+            providers: Default::default(),
             templates,
             job_abort: None,
             glossary,
@@ -557,6 +607,9 @@ impl ClipApp {
             glossary_malformed: std::sync::atomic::AtomicBool::new(false),
             runtime,
             hotkey_rx,
+            hotkey_backlog: Default::default(),
+            held_shortcut: Default::default(),
+            captured_at: None,
             result_tx,
             result_rx,
             desktop_io,
@@ -583,10 +636,11 @@ impl ClipApp {
             has_been_focused: false,
             initial_focus_pending: false,
             picker_focus: None,
+            picker_starts_without_row: false,
+            picker_search: Default::default(),
             dispatch_gen: 0,
             last_translation_at: None,
             size_confirm_seq: 0,
-            replace_confirm: None,
             reduced_motion,
             pending_preview: false,
             previous_app_pid: None,
@@ -596,6 +650,9 @@ impl ClipApp {
             last_sent_visible: None,
             last_sent_on_top: Some(true),
             last_sent_size: None,
+            displays: Vec::new(),
+            desktop_work_area: None,
+            settling: None,
             last_chrome: None,
             frame_insets: None,
             fullscreen_exit_at: None,
@@ -614,6 +671,7 @@ impl ClipApp {
             history_pending_delete: None,
             history_failed_delete: None,
             startup_hotkeys: cfg_hotkeys,
+            action_hotkeys: Default::default(),
         }
     }
 
@@ -629,9 +687,22 @@ impl ClipApp {
     /// `raw_input_hook` body: arm/disarm, then route window commands.
     pub(crate) fn preprocess_input(&mut self, raw_input: &mut egui::RawInput) {
         self.input_view = Some(self.app_state.label());
+        self.drain_hotkey_releases();
         self.key_arming.filter(&mut raw_input.events);
         if self.app_state.has_modal() {
             keys::strip_window_shortcuts(&mut raw_input.events);
+        }
+        if matches!(self.app_state, AppState::Showing) {
+            let events = &mut raw_input.events;
+            let search = &mut self.picker_search;
+            if self
+                .key_arming
+                .hold_back_blind_keys(self.last_focus, events)
+            {
+                search.enter_again = true;
+            } else if events.iter().any(keys::is_press) {
+                search.enter_again = false;
+            }
         }
         let routed = keys::route_keys(
             self.app_state.label(),
@@ -660,8 +731,10 @@ impl ClipApp {
             return;
         }
         if visible {
+            self.note_panels();
             // Size first, so the window never appears at a stale size.
             self.apply_window_size(ctx);
+            self.settle_again();
         }
         self.last_sent_visible = Some(visible);
         ctx.send_viewport_cmd(ViewportCommand::Visible(visible));
@@ -686,41 +759,52 @@ impl ClipApp {
         self.desktop_io.read_clipboard_text().unwrap_or_default()
     }
 
-    /// Route a slot-pick to the correct intent. Pure logic (slot→action
-    /// mapping) lives in `pure::decide_intent`; this method handles the
-    /// state-machine transition and persistence side-effects.
-    fn dispatch(&mut self, ctx: &egui::Context, slot: u8) {
-        let Some(intent) = pure::decide_intent(slot, &self.cfg) else {
-            tracing::info!(slot, "invalid slot ignored");
-            return;
+    /// Run the action at `position` (1-based) of the list on the picker's
+    /// source. The mapping lives in `actions::Actions::prepare_row`; this
+    /// method handles the state-machine transition.
+    fn dispatch(&mut self, ctx: &egui::Context, position: u8) {
+        let run = usize::from(position)
+            .checked_sub(1)
+            .and_then(|row| self.actions.prepare_row(row, &self.cfg));
+        let run = match run {
+            Some(Ok(run)) => run,
+            Some(Err(unusable)) => {
+                tracing::info!(position, "the action can't run");
+                self.prompt_model.notice = Some(unusable.to_string());
+                return;
+            }
+            None => {
+                tracing::info!(position, "invalid slot ignored");
+                return;
+            }
         };
-        // `last_slot` is recorded in `start_translation`, i.e. only when a
-        // send is actually dispatched (B19): a size-confirm the user
-        // cancels must not become the next default.
-        match intent {
+        if self.moved_under_picker(&run) {
+            return;
+        }
+        if run.output == crate::actions::Output::Review {
+            self.pending_preview = true;
+        }
+        // What was used last is recorded in `start_translation`, i.e. only
+        // when a send is actually dispatched (B19): a size-confirm the
+        // user cancels must not become the next default.
+        match run.intent.clone() {
             pure::Intent::Translate {
                 action,
                 action_label,
                 overlay_label,
             } => {
-                self.dispatch_translate(ctx, slot, action, action_label, overlay_label);
+                let request = held::Request {
+                    action,
+                    action_label,
+                    overlay_label,
+                };
+                self.dispatch_translate(ctx, &run, request);
             }
             pure::Intent::EnterCustom => {
-                self.app_state = AppState::EnteringCustom {
-                    model: prompt_custom::CustomPromptModel {
-                        clipboard_text: self.prompt_model.clipboard_text.clone(),
-                        instruction: String::new(),
-                        focus_textarea_next_frame: true,
-                        // Checkbox value, or on when Shift was held on 8.
-                        review: std::mem::take(&mut self.pending_preview),
-                        destination: self.current_origin(),
-                        notice: None,
-                        // A new entry: nothing from an earlier one is
-                        // recalled, not even through Undo.
-                        session: Default::default(),
-                    },
-                };
-                tracing::info!(slot, "entering custom prompt mode");
+                // Checkbox value, or on when Shift was held.
+                let review = std::mem::take(&mut self.pending_preview);
+                self.enter_custom(run, review);
+                tracing::info!(position, "entering custom prompt mode");
             }
         }
     }
@@ -863,7 +947,9 @@ impl eframe::App for ClipApp {
     /// that must react while the app sits in the tray (hotkeys, tray menu,
     /// translation outcomes, the window-visibility switch itself) lives
     /// here rather than in `ui`.
-    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        // First: everything below may show or size the window.
+        self.note_displays(frame);
         if self.cfg.ui.theme != self.applied_theme {
             theme::install_with(ctx, theme::ThemePref::from_config(&self.cfg.ui.theme));
             self.applied_theme = self.cfg.ui.theme.clone();
@@ -885,6 +971,7 @@ impl eframe::App for ClipApp {
         self.handle_focus_change(ctx);
         self.drain_channels(ctx);
         self.drain_tray_events(ctx);
+        self.register_some_hotkeys(ctx);
         self.forget_previous_app_if_replaced();
         // Refresh even when the window remains hidden. Tray actions (notably
         // glossary reload) must update their status in this same cycle.
@@ -959,6 +1046,15 @@ impl ClipApp {
         self.key_arming.set_control_focused(control_focused);
         self.last_focus = match &self.app_state {
             AppState::ShowingHistory { model } => keys::FocusKind::History(model.focus),
+            AppState::Showing
+                if crate::ui::prompt::searchable(&self.prompt_model)
+                    && !self.prompt_model.clipboard_text.is_empty() =>
+            {
+                keys::FocusKind::Picker {
+                    searching: self.picker_search.is_active(),
+                    field_focused: self.picker_search.field_focused,
+                }
+            }
             _ => keys::FocusKind::Other,
         };
     }
@@ -1008,10 +1104,19 @@ impl ClipApp {
             AppState::TranslatingInline {
                 gen,
                 action_label,
+                provider_model,
                 started_at,
                 target,
                 visible,
-            } => self.update_translating_inline(ui, gen, action_label, started_at, target, visible),
+            } => self.update_translating_inline(
+                ui,
+                gen,
+                action_label,
+                provider_model,
+                started_at,
+                target,
+                visible,
+            ),
             AppState::Showing => self.update_showing(ui),
             AppState::EnteringCustom { model } => self.update_entering_custom(ui, model),
             AppState::ConfirmingSize {

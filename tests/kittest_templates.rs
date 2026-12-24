@@ -14,6 +14,9 @@ use egui_kittest::kittest::Queryable;
 use egui_kittest::Harness;
 use std::sync::{Arc, Mutex};
 
+#[path = "common/menus.rs"]
+mod menus;
+
 /// A harness sharing `model` with the caller, plus a sink holding the
 /// outcome any painted frame produced.
 ///
@@ -60,6 +63,25 @@ fn every_kind_is_listed_with_its_status() {
     let _ = h.get_by_label("Fix grammar template (default)");
     let _ = h.get_by_label("Rewrite template (default)");
     let _ = h.get_by_label("Custom template (default)");
+}
+
+/// In a narrow window the kinds are a combo box.
+#[test]
+fn the_kinds_menu_works_by_keyboard() {
+    let model = seeded();
+    let (mut h, outcome) = harness(Arc::clone(&model));
+    h.set_size(egui::vec2(480.0, 420.0));
+    h.run();
+    let role = egui::accesskit::Role::ComboBox;
+    menus::choose(&mut h, role, "Template", "Rewrite · default");
+    let rewrite = index_of(&model.lock().unwrap(), TemplateKind::Rewrite);
+    assert_eq!(model.lock().unwrap().selected, rewrite);
+
+    menus::open_at(&mut h, role, "Template", "Custom · default");
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert!(!egui::Popup::is_any_open(&h.ctx));
+    assert!(outcome.lock().unwrap().is_none(), "the window stays");
 }
 
 #[test]

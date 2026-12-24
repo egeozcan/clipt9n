@@ -53,6 +53,31 @@ const RICH_EDIT: usize = 4;
 /// What Windows Forms uses. It treats tables and links in its own ways.
 const OLD_RICH_EDIT: usize = 5;
 
+/// A shortcut pressed while the app is busy says how long ago that was.
+#[test]
+fn a_message_that_waited_is_as_old_as_it_is() {
+    use windows_sys::Win32::System::Threading::GetCurrentThreadId;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        PeekMessageW, PostThreadMessageW, MSG, PM_NOREMOVE, PM_REMOVE,
+    };
+    let mut message = MSG::default();
+    let thread_messages = -1 as _;
+    // SAFETY: `message` outlives the calls. The first one makes the queue.
+    unsafe {
+        PeekMessageW(&mut message, thread_messages, 0, 0, PM_NOREMOVE);
+        assert_ne!(PostThreadMessageW(GetCurrentThreadId(), WM_APP, 0, 0), 0);
+        std::thread::sleep(Duration::from_millis(300));
+        assert_ne!(
+            PeekMessageW(&mut message, thread_messages, 0, 0, PM_REMOVE),
+            0
+        );
+    }
+    let waited = WindowsPlatform.event_waited();
+    // The clock moves in steps of 16 ms.
+    assert!(waited >= Duration::from_millis(270), "{waited:?}");
+    assert!(waited < Duration::from_secs(30), "{waited:?}");
+}
+
 #[test]
 #[ignore = "the other process of the tests in this file"]
 fn control_host() {
