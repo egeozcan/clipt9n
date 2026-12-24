@@ -70,6 +70,10 @@ struct DeskState {
     read_after_paste: RefCell<Option<SelectionRead>>,
     /// The focus moves here with the paste.
     focus_after_paste: Cell<Option<u64>>,
+    /// Another program has the clipboard open.
+    clipboard_in_use: Cell<bool>,
+    /// It writes this until the clipboard is free.
+    written_until_free: RefCell<Option<String>>,
 }
 
 fn desk() -> Desk {
@@ -106,6 +110,8 @@ fn desk() -> Desk {
         permission: Cell::new(true),
         read_after_paste: RefCell::new(None),
         focus_after_paste: Cell::new(None),
+        clipboard_in_use: Cell::new(false),
+        written_until_free: RefCell::new(None),
     }))
 }
 
@@ -172,8 +178,9 @@ impl Desk {
     /// Send the paste, then look at what became of it.
     fn paste(&self, target: &DesktopTarget) -> PasteDisposition {
         self.log.borrow_mut().clear();
-        match paste_if_target_current_with(self, target).unwrap() {
-            PasteDisposition::Pasted => {
+        let written = Some(self.revision.get());
+        match paste_if_target_current_with(self, target, written).unwrap() {
+            PasteDisposition::Sent => {
                 let sleep = &mut |time| self.now.set(self.now.get() + time);
                 paste_outcome(self, target, SOURCE, sleep, &|| self.now.get())
             }
@@ -350,6 +357,14 @@ impl Platform for Desk {
             }
         }
         Some(self.revision.get())
+    }
+
+    fn clipboard_comes_free(&self) -> bool {
+        self.note("clipboard free?");
+        if let Some(text) = self.written_until_free.take() {
+            self.write(&text, CopiedHtml::None);
+        }
+        !self.clipboard_in_use.get()
     }
 
     fn clipboard_is_empty(&self) -> Option<bool> {
@@ -551,7 +566,8 @@ fn a_key_pressed_after_the_wait_counts_as_changed() {
         desk.paste(&target(Recheck::Copy)),
         PasteDisposition::TargetChanged
     );
-    assert_eq!(*desk.log.borrow(), ["identity", "keys"], "one look, no key");
+    let looks = ["clipboard free?", "identity", "keys"];
+    assert_eq!(*desk.log.borrow(), looks, "one look, no key");
 }
 
 #[test]
@@ -608,8 +624,36 @@ fn keys_held_through_the_check_count_as_changed() {
 #[test]
 fn a_paste_only_looks_then_sends() {
     let desk = desk();
-    assert_eq!(desk.paste(&target(Recheck::Copy)), PasteDisposition::Pasted);
-    assert_eq!(*desk.log.borrow(), ["identity", "keys", "ctrl+v"]);
+    assert_eq!(desk.paste(&target(Recheck::Copy)), PasteDisposition::Sent);
+    // What may take a moment comes first.
+    assert_eq!(
+        *desk.log.borrow(),
+        ["clipboard free?", "identity", "keys", "ctrl+v"]
+    );
+}
+
+#[test]
+fn nothing_is_pasted_that_the_app_could_not_read_or_that_is_not_the_result() {
+    for (in_use, newer, expected) in [
+        (true, None, PasteDisposition::ClipboardInUse),
+        (false, Some("theirs"), PasteDisposition::ClipboardChanged),
+        (true, Some("theirs"), PasteDisposition::ClipboardChanged),
+    ] {
+        let desk = desk();
+        desk.clipboard_in_use.set(in_use);
+        *desk.written_until_free.borrow_mut() = newer.map(str::to_string);
+        assert_eq!(desk.paste(&target(Recheck::Copy)), expected);
+        assert_eq!(desk.count("ctrl+v"), 0);
+    }
+}
+
+#[test]
+fn a_copy_delay_keeps_the_paste_away_from_when_the_system_looks() {
+    let ms = Duration::from_millis;
+    for (delay, expected) in [(80, 80), (149, 149), (150, 280), (279, 280), (280, 280)] {
+        assert_eq!(clear_of(ms(delay), Some(ms(150)..ms(280))), ms(expected));
+        assert_eq!(clear_of(ms(delay), None), ms(delay));
+    }
 }
 
 // --------------------------------------------------------------------
@@ -1501,7 +1545,7 @@ fn after_a_paste_the_os_says_whether_the_text_is_gone() {
     );
     assert_eq!(
         outcome(SelectionRead::Unavailable),
-        PasteDisposition::Pasted,
+        PasteDisposition::Sent,
         "no answer is no confirmation"
     );
     assert_eq!(
@@ -1517,12 +1561,12 @@ fn after_a_paste_the_os_says_whether_the_text_is_gone() {
     assert_eq!(desk.count("read"), 3);
     // Its focus is unknown by the time this one answers.
     desk.read_takes.set(Duration::from_millis(600));
-    assert_eq!(desk.paste(&target), PasteDisposition::Pasted);
+    assert_eq!(desk.paste(&target), PasteDisposition::Sent);
     assert_eq!(desk.count("read"), 1);
 
     // The user has moved on: nothing can be said about this app.
     let desk = self::desk();
     desk.selects(live(SOURCE));
     desk.focus_after_paste.set(Some(9));
-    assert_eq!(desk.paste(&target), PasteDisposition::Pasted);
+    assert_eq!(desk.paste(&target), PasteDisposition::Sent);
 }

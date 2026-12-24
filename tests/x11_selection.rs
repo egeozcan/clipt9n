@@ -279,8 +279,8 @@ fn a_selection_is_read_checked_and_replaced() {
     assert_eq!(clipboard_text().as_deref(), Some("mine"));
     io.write_clipboard("Good morning").unwrap();
     assert_eq!(
-        io.paste_if_target_current(target, source).unwrap(),
-        PasteDisposition::Pasted
+        io.paste_if_target_current(target, source, None).unwrap(),
+        PasteDisposition::Sent
     );
     until("the paste arrives", || app.text(0, 0) == "Good morning");
     assert_eq!(app.meanings(), ["ctrl+c", "ctrl+c", "ctrl+v"]);
@@ -367,7 +367,7 @@ fn a_changed_selection_or_window_is_noticed() {
         SelectionCheck::Different
     );
     assert_eq!(
-        io.paste_if_target_current(target, source).unwrap(),
+        io.paste_if_target_current(target, source, None).unwrap(),
         PasteDisposition::TargetChanged
     );
     app.settle();
@@ -419,7 +419,7 @@ fn the_line_of_a_caret_is_no_selection() {
             SelectionCheck::No(NoWrite::NotAnnounced)
         );
         assert_eq!(
-            io.paste_if_target_current(target, source).unwrap(),
+            io.paste_if_target_current(target, source, None).unwrap(),
             PasteDisposition::Unsupported
         );
     }
@@ -959,7 +959,7 @@ fn a_held_shortcut_never_sets_off_another_one() {
             let (target, source) = (&snapshot.target, &snapshot.selected_text);
             let pasted = std::thread::scope(|scope| {
                 scope.spawn(hold(release, time));
-                io.paste_if_target_current(target, source).unwrap()
+                io.paste_if_target_current(target, source, None).unwrap()
             });
             app.settle();
             assert_eq!(set_off(), [0; 0], "pasting, {what}");
@@ -1082,7 +1082,7 @@ fn a_window_switch_while_alt_is_held_sends_no_key_anywhere() {
     });
     assert_eq!(check, SelectionCheck::Different);
     assert_eq!(
-        io.paste_if_target_current(&snapshot.target, &snapshot.selected_text)
+        io.paste_if_target_current(&snapshot.target, &snapshot.selected_text, None)
             .unwrap(),
         PasteDisposition::TargetChanged
     );
@@ -1091,7 +1091,7 @@ fn a_window_switch_while_alt_is_held_sends_no_key_anywhere() {
     app.focus(0);
     key(&keyboard, KEY_PRESS_EVENT, ALT);
     assert_eq!(
-        io.paste_if_target_current(&snapshot.target, &snapshot.selected_text)
+        io.paste_if_target_current(&snapshot.target, &snapshot.selected_text, None)
             .unwrap(),
         PasteDisposition::TargetChanged
     );
