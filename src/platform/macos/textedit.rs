@@ -39,8 +39,8 @@ fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
     }
 }
 
-/// Which app is in front, and what it says about its focus. The text is
-/// shown only if it is TextEdit's.
+/// Which app is in front, and what it says about its focus. Its text may be
+/// somebody's own, so only a comparison is shown.
 fn what_is_there() -> String {
     let front = Command::new("/bin/sh")
         .args(["-c", "lsappinfo info -only bundleid,name,pid $(lsappinfo front); lsappinfo visibleProcessList"])
@@ -48,10 +48,13 @@ fn what_is_there() -> String {
     let front = front.map(|front| String::from_utf8_lossy(&front.stdout).into_owned());
     let textedit = textedit_processes();
     let pids: Vec<i32> = textedit.iter().flat_map(|pid| pid.parse()).collect();
-    let in_textedit = ax::focused_process().is_some_and(|pid| pids.contains(&pid));
-    let text = ax::test_support::whole_text().filter(|_| in_textedit);
+    let ascii = |text: &str| text.replace(|c: char| !c.is_ascii(), "");
+    let text = ax::test_support::whole_text().map(|text| {
+        let (len, same) = (text.chars().count(), ascii(&text) == ascii(BEFORE));
+        format!("{len} characters, as expected but for the encoding: {same}")
+    });
     format!(
-        "front: {front:?}\nTextEdit: {pids:?}, its text: {text:?}\n{}",
+        "front: {front:?}\nfocused text: {text:?}\nTextEdit: {pids:?}\n{}",
         ax::test_support::describe_focus(&pids)
     )
 }
