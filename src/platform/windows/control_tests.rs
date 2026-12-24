@@ -1096,3 +1096,120 @@ fn replace_with_keystrokes(host: &Host) {
     assert_eq!(host.text(EDIT), "Hallo,\nGuten Morgen!", "nothing was sent");
     assert_eq!(host.text(ONE_LINE), "");
 }
+
+/// Temporary: what does the counter say?
+#[test]
+fn diag_counter() {
+    use windows_sys::Win32::Foundation::{GetLastError, SetLastError};
+    use windows_sys::Win32::System::DataExchange::*;
+    #[link(name = "user32")]
+    extern "system" {
+        fn CreateWindowStationW(
+            name: *const u16,
+            flags: u32,
+            access: u32,
+            security: *const std::ffi::c_void,
+        ) -> isize;
+        fn OpenWindowStationW(name: *const u16, inherit: i32, access: u32) -> isize;
+        fn SetProcessWindowStation(station: isize) -> i32;
+        fn GetProcessWindowStation() -> isize;
+    }
+    if std::env::var_os("DIAG_COUNTER").is_none() {
+        return;
+    }
+    fn look(what: &str) {
+        unsafe {
+            SetLastError(0);
+            let sequence = GetClipboardSequenceNumber();
+            let e1 = GetLastError();
+            SetLastError(0);
+            let count = CountClipboardFormats();
+            let e2 = GetLastError();
+            SetLastError(0);
+            let available = IsClipboardFormatAvailable(13);
+            let e3 = GetLastError();
+            SetLastError(0);
+            let owner = GetClipboardOwner();
+            let e4 = GetLastError();
+            SetLastError(0);
+            let opened = OpenClipboard(std::ptr::null_mut());
+            let e5 = GetLastError();
+            let inside = GetClipboardSequenceNumber();
+            if opened != 0 {
+                CloseClipboard();
+            }
+            println!("DIAG {what}: sequence {sequence} (error {e1}), {count} formats ({e2}), text {available} ({e3}), owner {} ({e4}), opened {opened} ({e5}), sequence inside {inside}, after {}, revision {:?}, baseline {:?}", !owner.is_null(), GetClipboardSequenceNumber(), WindowsPlatform.clipboard_revision(), WindowsPlatform.read_clipboard_baseline().map(|b| (b.plain, b.text.is_some(), b.revision)));
+        }
+    }
+    unsafe {
+        look("the session");
+        let own = GetProcessWindowStation();
+        let name = wide_null_terminated("clipt9n-fresh");
+        const ALL: u32 = 0x37f;
+        const CLIPBOARD: u32 = 0x4;
+        SetLastError(0);
+        let fresh = CreateWindowStationW(name.as_ptr(), 0, ALL, std::ptr::null());
+        println!("DIAG created {fresh:#x}, error {}", GetLastError());
+        SetLastError(0);
+        println!(
+            "DIAG set {} {}",
+            SetProcessWindowStation(fresh),
+            GetLastError()
+        );
+        look("a fresh station");
+        SetLastError(0);
+        let refused = OpenWindowStationW(name.as_ptr(), 0, ALL & !CLIPBOARD);
+        println!("DIAG opened {refused:#x}, error {}", GetLastError());
+        println!(
+            "DIAG set {} {}",
+            SetProcessWindowStation(refused),
+            GetLastError()
+        );
+        look("a fresh station without access");
+        println!("DIAG set {}", SetProcessWindowStation(fresh));
+        println!(
+            "DIAG write {:?}",
+            SystemDesktopIo::new(SelectionMode::Auto)
+                .write_clipboard("mine")
+                .is_ok()
+        );
+        look("the station after a write");
+        println!("DIAG set {}", SetProcessWindowStation(refused));
+        look("the same without access");
+        let name = wide_null_terminated("WinSta0");
+        SetLastError(0);
+        let refused = OpenWindowStationW(name.as_ptr(), 0, ALL & !CLIPBOARD);
+        println!("DIAG opened {refused:#x}, error {}", GetLastError());
+        println!(
+            "DIAG set {} {}",
+            SetProcessWindowStation(refused),
+            GetLastError()
+        );
+        look("the session without access");
+        println!("DIAG set {}", SetProcessWindowStation(own));
+        look("the session again");
+    }
+}
+
+/// Temporary: the first capture of a session.
+#[test]
+fn diag_first_capture() {
+    use windows_sys::Win32::System::DataExchange::GetClipboardSequenceNumber;
+    if std::env::var_os("DIAG_COUNTER").is_none() {
+        return;
+    }
+    let host = Host::start();
+    assert!(host.come_forward(EDIT));
+    for _ in 0..2 {
+        host.fill(EDIT, "Hallo,\r\n[Guten Morgen]!");
+        let before = unsafe { GetClipboardSequenceNumber() };
+        let captured = SystemDesktopIo::new(SelectionMode::Copy)
+            .capture_selection(CapturePurpose::Replace, Duration::from_millis(80));
+        println!(
+            "DIAG counter {before}, capture {:?}, counter {}",
+            captured.map(|c| c.selected_text),
+            unsafe { GetClipboardSequenceNumber() }
+        );
+        std::thread::sleep(Duration::from_millis(300));
+    }
+}
