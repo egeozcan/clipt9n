@@ -5,6 +5,7 @@
 //! the values it can mean, and it is missing only if none of them is in
 //! the result.
 
+use std::cell::LazyCell;
 use std::collections::HashSet;
 use std::ops::Range;
 
@@ -482,6 +483,37 @@ fn military_time(token: &str) -> Option<[Value; 2]> {
     plausible.then(|| [Value::new(hour, 0), Value::new(minute, 0)])
 }
 
+/// The hour of `5 pm`, `5:30 p.m.`, `下午5点` on a clock with 24 hours.
+fn afternoon(text: &[char], place: &Range<usize>, token: &str) -> Option<Value> {
+    let hour: u32 = token.split(['.', ',']).next()?.parse().ok()?;
+    if !(1..12).contains(&hour) {
+        return None;
+    }
+    let mut end = place.end;
+    if text.get(end) == Some(&':') && digits_at(text, end + 1) == 2 {
+        end += 3;
+    }
+    end += usize::from(matches!(text.get(end), Some(' ' | '\u{a0}' | '\u{202f}')));
+    let word: String = text.iter().skip(end).take(4).collect();
+    let word = word.to_lowercase();
+    let after = word
+        .strip_prefix("pm")
+        .is_some_and(|rest| !rest.starts_with(char::is_alphanumeric))
+        || word.starts_with("p.m");
+    let start = place.start - usize::from(place.start > 0 && text[place.start - 1] == ' ');
+    let before = ["下午", "晚上", "午后", "午後", "오후"]
+        .iter()
+        .any(|word| start >= 2 && text[start - 2..start].iter().copied().eq(word.chars()));
+    (after || before).then(|| Value::of(hour + 12))
+}
+
+/// `75折` and `7.5折`: 25 % off.
+fn discount(next: Option<char>, value: f64) -> Option<Value> {
+    let percent = if value < 10.0 { 10.0 * value } else { value };
+    let is_one = next == Some('折') && (1.0..100.0).contains(&percent);
+    is_one.then(|| Value::of((100.0 - percent).round() as u32))
+}
+
 /// Japanese eras: 平成30年 is 2018, and nothing in the result says 30.
 const ERAS: [&str; 5] = ["平成", "昭和", "令和", "大正", "明治"];
 
@@ -555,6 +587,8 @@ fn numbers(text: &[char], covered: bool) -> Vec<Number> {
         }
         let size = if clear { &values } else { &plain };
         let size = size.iter().map(Value::as_f64).fold(0.0, f64::max);
+        values.extend(afternoon(text, place, &token));
+        values.extend(discount(text.get(place.end).copied(), size));
         let mut components = Vec::new();
         if scale.is_none() {
             components.extend(parts.iter().map(|part| Value::new(part, 0)));
@@ -655,6 +689,82 @@ fn digit_runs(text: &[char]) -> Vec<String> {
 }
 
 // ===================================================================
+// Numbers in words
+// ===================================================================
+
+/// 13 to 19, then 20, 30 and so on up to 90. `|` separates two ways to
+/// write one. Compounds contain them: "fünfundzwanzig", "veinticinco".
+#[rustfmt::skip]
+const SPELLED: &[(&str, &str, &str)] = &[
+    ("en", "thirteen fourteen fifteen sixteen seventeen eighteen nineteen",
+           "twenty thirty forty fifty sixty seventy eighty ninety"),
+    ("de", "dreizehn vierzehn fünfzehn sechzehn siebzehn achtzehn neunzehn",
+           "zwanzig dreißig|dreissig vierzig fünfzig sechzig siebzig achtzig neunzig"),
+    ("tr", "on_üç on_dört on_beş on_altı on_yedi on_sekiz on_dokuz",
+           "yirmi otuz kırk elli altmış yetmiş seksen doksan"),
+    ("fr", "treize quatorze quinze seize dix-sept dix-huit dix-neuf",
+           "vingt trent quarant cinquant soixant soixante-|septant quatre-vingt|huitant quatre-vingt|nonant"),
+    ("es", "trece catorce quince dieciséis diecisiete dieciocho diecinueve",
+           "veint treinta cuarenta cincuenta sesenta setenta ochenta noventa"),
+    ("it", "tredici quattordici quindici sedici diciassette diciotto diciannove",
+           "vent trent quarant cinquant sessant settant ottant novant"),
+    ("pt", "treze quatorze|catorze quinze dezesseis|dezasseis dezessete|dezassete dezoito dezenove|dezanove",
+           "vinte trinta quarenta cinquenta sessenta setenta oitenta noventa"),
+    ("nl", "dertien veertien vijftien zestien zeventien achttien negentien",
+           "twintig dertig veertig vijftig zestig zeventig tachtig negentig"),
+    ("sv", "tretton fjorton femton sexton sjutton arton nitton",
+           "tjugo trettio fyrtio femtio sextio sjuttio åttio nittio"),
+    ("da", "tretten fjorten femten seksten sytten atten nitten",
+           "tyve tredive fyrre halvtreds tres halvfjerds firs halvfems"),
+    ("no", "tretten fjorten femten seksten sytten atten nitten",
+           "tjue|tyve tretti|tredve førti femti seksti sytti åtti nitti"),
+    ("cs", "třináct čtrnáct patnáct šestnáct sedmnáct osmnáct devatenáct",
+           "dvace|dvacít třice|třicít čtyřice|čtyřicít padesát šedesát sedmdesát osmdesát devadesát"),
+    ("ru", "тринадцат четырнадцат пятнадцат шестнадцат семнадцат восемнадцат девятнадцат",
+           "двадцат тридцат сорок пятьдесят|пятидесят шестьдесят|шестидесят семьдесят|семидесят восемьдесят|восьмидесят девяност"),
+    ("uk", "тринадцят чотирнадцят п'ятнадцят шістнадцят сімнадцят вісімнадцят дев'ятнадцят",
+           "двадцят тридцят сорок п'ятдесят шістдесят сімдесят вісімдесят дев'яност"),
+    ("ko", "열세|열셋|십삼 열네|열넷|십사 열다섯|십오 열여섯|십육 열일곱|십칠 열여덟|십팔 열아홉|십구",
+           "스물|스무|이십 서른|삼십 마흔|사십 쉰|오십 예순|육십 일흔|칠십 여든|팔십 아흔|구십"),
+];
+
+/// The numbers from 13 to 99 that `text` has in words of that language, or
+/// of any if it isn't known.
+fn spelled(text: &[char], language: Option<&str>) -> HashSet<usize> {
+    let text = text.iter().collect::<String>().to_lowercase();
+    let all = SPELLED.iter().map(|(code, ..)| *code).chain(["zh"]);
+    let languages = language.map_or_else(|| all.collect(), |code| vec![code]);
+    let is_there = |number: &usize| {
+        let mut languages = languages.iter();
+        languages.any(|language| is_spelled(*number, &text, language))
+    };
+    (13..100).filter(is_there).collect()
+}
+
+/// `number`: 13 to 99. Of a compound only the tens are looked for.
+fn is_spelled(number: usize, text: &str, language: &str) -> bool {
+    let (tens, ones) = (number / 10, number % 10);
+    if matches!(language, "zh" | "ja") {
+        let digit = |n: usize| "一二三四五六七八九".chars().nth(n.wrapping_sub(1));
+        let tens = digit(tens).filter(|_| tens > 1);
+        let word: String = tens.into_iter().chain(['十']).chain(digit(ones)).collect();
+        return text.contains(&word);
+    }
+    let Some((_, teens, round)) = SPELLED.iter().find(|(code, ..)| language == *code) else {
+        return false;
+    };
+    let word = if tens == 1 {
+        teens.split(' ').nth(ones - 3)
+    } else {
+        round.split(' ').nth(tens - 2)
+    };
+    word.is_some_and(|word| {
+        let mut ways = word.split('|');
+        ways.any(|way| text.contains(&way.replace('_', " ")))
+    })
+}
+
+// ===================================================================
 // Comparing
 // ===================================================================
 
@@ -706,11 +816,19 @@ pub(crate) fn missing(
         runs.iter().any(|run| run.contains(&digits))
     };
 
+    // Looked at only where a number seems to be missing or new.
+    let source_words = LazyCell::new(|| spelled(&source, languages[0]));
+    let output_words = LazyCell::new(|| spelled(&output, languages[1]));
+    let is_among = |size: f64, words: &HashSet<usize>| {
+        size.fract() == 0.0 && size < 100.0 && words.contains(&(size as usize))
+    };
+
     let new = got.iter().any(|n| {
         n.size > 12.0
             && !n.all().any(|v| explained.contains(v) || years.contains(v))
             && !n.as_year().iter().any(|v| explained.contains(v))
             && (shared_runs.is_empty() || !in_run(n, &output_runs))
+            && !is_among(n.size, &source_words)
     });
     let is_missing = |n: &&Number| {
         let small = n.size <= 12.0 && n.size.fract() == 0.0;
@@ -726,7 +844,7 @@ pub(crate) fn missing(
             return false;
         }
         let long = n.digits().trim_matches('0').len() >= 4 && !is_recent_year(&n.token);
-        new || !only_beside_new && long
+        (new || !only_beside_new && long) && !is_among(n.size, &output_words)
     };
     let mut places: Vec<_> = wanted.iter().filter(is_missing).map(|n| &n.place).collect();
     places.dedup();
@@ -859,11 +977,77 @@ mod tests {
                 "1.234 oder 1.234.567 Dateien",
             ),
             ("tr", "en", "12.07.2026", "July 12, 2026"),
+            // One goes from a word to digits, another the other way.
+            (
+                "en",
+                "de",
+                "thirteen students and 25 teachers",
+                "13 Schüler und fünfundzwanzig Lehrer",
+            ),
+            (
+                "de",
+                "tr",
+                "achtzehn Hefte, 40 Stifte",
+                "18 defter, kırk kalem",
+            ),
+            ("tr", "en", "on üç gün, 14 gece", "13 days, fourteen nights"),
+            ("en", "zh", "twenty men, 35 women", "20个男人，三十五个女人"),
+            ("ja", "en", "二十人、14個", "20 people, fourteen items"),
+            ("ko", "en", "스물다섯 명, 13개", "25 people, thirteen items"),
+            ("en", "de", "20 chairs by 5 pm", "zwanzig Stühle bis 17 Uhr"),
+            ("en", "ko", "20 chairs by 5 pm", "17시까지 의자 스무 개"),
+            // Without words for the target, those of the source explain it.
+            (
+                "en",
+                "pl",
+                "thirteen students and 25 teachers",
+                "13 uczniów i nauczyciele",
+            ),
+            ("en", "pl", "20 chairs by 5 pm", "krzesła do 17"),
+            ("en", "pl", "20 chairs by 5:30 p.m.", "krzesła do 17:30"),
+            ("en", "pl", "20 chairs by 5.30PM", "krzesła do 17.30"),
+            ("zh", "pl", "下午5点前20把椅子", "krzesła do 17"),
+            ("en", "zh", "25% off", "75折"),
+            ("en", "zh", "20% off", "8折"),
+            ("en", "zh", "25% off", "7.5折"),
+            ("zh", "en", "全场75折", "25% off everything"),
         ];
         for (from, to, source, output) in cases {
             let lost = lost(from, to, source, output);
             assert!(lost.is_empty(), "{source} -> {output}: {lost:?}");
         }
+    }
+
+    #[test]
+    fn every_number_word_belongs_to_its_number() {
+        for (code, teens, tens) in SPELLED {
+            assert_eq!(teens.split(' ').count(), 7, "{code}");
+            assert_eq!(tens.split(' ').count(), 8, "{code}");
+        }
+        for (number, text, language) in [
+            (13, "dreizehn", "de"),
+            (19, "neunzehn", "de"),
+            (20, "zwanzig", "de"),
+            (99, "neunundneunzig", "de"),
+            (16, "on altı", "tr"),
+            (13, "十三", "zh"),
+            (40, "四十", "ja"),
+            (99, "九十九", "zh"),
+        ] {
+            let is_it = |number| is_spelled(number, text, language);
+            assert!(is_it(number), "{number} {text}");
+            assert!(number < 23 || !is_it(number - 10), "{number} {text}");
+            assert!(!is_spelled(number, text, "pl"));
+        }
+        assert!(is_spelled(75, "soixante-quinze", "fr"));
+        assert!(is_spelled(91, "quatre-vingt-onze", "fr"));
+        let text: Vec<char> = "TWENTY men and thirteen".chars().collect();
+        let mut found: Vec<usize> = spelled(&text, Some("en")).into_iter().collect();
+        found.sort_unstable();
+        assert_eq!(found, [13, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29]);
+        // Many short texts are in no language that was recognized.
+        assert!(spelled(&text, None).contains(&13));
+        assert!(spelled(&text, Some("de")).is_empty());
     }
 
     #[test]
@@ -883,6 +1067,14 @@ mod tests {
                 "Sales were 3 billion yen.",
             ),
             ("ja", "zh", "投資額は２千億円です。", "投资额为2万亿日元。"),
+            (
+                "en",
+                "de",
+                "thirteen students and 25 teachers",
+                "13 Schüler und 52 Lehrer",
+            ),
+            ("en", "de", "20 chairs by 5 am", "Stühle bis 17 Uhr"),
+            ("en", "de", "20 chairs by 5 pm", "Stühle bis 18 Uhr"),
         ];
         for (from, to, source, output) in cases {
             let lost = lost(from, to, source, output);

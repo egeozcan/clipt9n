@@ -207,6 +207,7 @@ pub(super) const PAIRS: &[Pair] = &[
     ("en", "tr", "The contract must be signed by both parties. Send us a copy of the contract.", "Sözleşme her iki tarafça imzalanmalıdır. Sözleşmenin bir kopyasını bize gönderin.", &[("contract", "sözleşme"), ("party", "taraf")]),
     ("de", "en", "Die Rechnung ist fällig. Rechnungen werden per Post verschickt.", "The invoice is due. Invoices are sent by mail.", &[("Rechnung", "invoice")]),
     ("en", "de", "In order to change your order, call us.", "Um Ihre Bestellung zu ändern, rufen Sie uns an.", &[("order", "Bestellung")]),
+    ("en", "de", "We had one hundred guests and 30 chairs.", "Wir hatten 100 Gäste und dreißig Stühle.", &[]),
 ];
 
 /// Good translations with a warning all the same: converted units, a term in
@@ -218,10 +219,9 @@ pub(super) const FALSE_ALARMS: &[(Pair, &[&str])] = &[
     (("en", "de", "In order to confirm your booking, please reply to this email.", "Um Ihre Buchung zu bestätigen, antworten Sie bitte auf diese E-Mail.", &[("order", "Bestellung")]), &["the glossary term “Bestellung” (for “order”) was not used"]),
     (("en", "de", "In case you have questions, call us at any time.", "Falls Sie Fragen haben, rufen Sie uns jederzeit an.", &[("case", "Vorgang")]), &["the glossary term “Vorgang” (for “case”) was not used"]),
     (("de", "en", "Er hat das Haus gehalten, obwohl der Vertrag gekündigt wurde.", "He held the house although the contract was terminated.", &[("gehalten", "hold")]), &["the glossary term “hold” (for “gehalten”) was not used"]),
-    (("en", "de", "We had one hundred guests and 30 chairs.", "Wir hatten 100 Gäste und dreißig Stühle.", &[]), &["the number 30 is missing or changed"]),
     (("de", "en", "Zutaten für 4 Personen:\n250 g Mehl\n3 Eier\n½ TL Salz\n1,5 dl Milch\n\nBei 180 °C ca. 35 Minuten backen.", "Ingredients (serves 4):\n250 g flour\n3 eggs\n½ tsp salt\n150 ml milk\n\nBake at 180 °C for about 35 minutes.", &[]), &["the number 1,5 is missing or changed"]),
     (("en", "fr", "Preheat the oven to 350°F and bake for 25 minutes.", "Préchauffez le four à 180 °C et faites cuire pendant 25 minutes.", &[]), &["the number 350 is missing or changed"]),
     (("en", "de", "The film runs 1h 52m and is rated 12+.", "Der Film dauert 112 Minuten und ist ab 12 Jahren freigegeben.", &[]), &["the number 52 is missing or changed"]),
-    (("en", "de", "She turned 80 last week. Eighty! And she still drives 200 miles to see her sister.", "Sie ist letzte Woche achtzig geworden. Achtzig! Und sie fährt immer noch über 300 Kilometer, um ihre Schwester zu besuchen.", &[]), &["the number 80 is missing or changed", "the number 200 is missing or changed"]),
+    (("en", "de", "She turned 80 last week. Eighty! And she still drives 200 miles to see her sister.", "Sie ist letzte Woche achtzig geworden. Achtzig! Und sie fährt immer noch über 300 Kilometer, um ihre Schwester zu besuchen.", &[]), &["the number 200 is missing or changed"]),
     (("en", "tr", "Click the book to open it. The name of the book appears at the top.", "Açmak için kitaba tıklayın. Kitabın adı üstte görünür.", &[("book", "kitap"), ("name", "isim")]), &["the glossary term “isim” (for “name”) was not used"]),
 ];
