@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        n: [1, 2, 3, 4]
+        n: [1, 2]
     runs-on: windows-2025
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -28,17 +28,10 @@ jobs:
           N: ${{ matrix.n }}
         run: |
           exe=$(ls target/debug/deps/clipt9n-*.exe | head -1)
-          filter=platform::windows::control_tests::a_selection_is_replaced_in_place
-          if [ $((N % 2)) = 0 ]; then filter=platform::windows::; fi
-          echo "LOOP $filter"
-          DIAG_ALL=1 "$exe" --nocapture platform::windows::control_tests::a_selection_is_replaced_in_place
-          bad=0; runs=0; end=$((SECONDS + 540))
-          while [ $SECONDS -lt $end ]; do
-            runs=$((runs + 1))
-            if ! timeout 200 "$exe" --nocapture $filter > out.txt 2>&1; then
-              bad=$((bad + 1)); echo "LOOP failed in run $runs"; cat out.txt
-            fi
-            grep -h "DIAG arrived\|SKIPPED\|attempt [23]" out.txt || true
-          done
-          echo "LOOP $bad of $runs failed"
-          test $bad = 0
+          services() { powershell -NoProfile -Command 'Get-Date -Format o; Get-CimInstance Win32_Service -Filter "Name like ''cbdhsvc%'' or Name like ''UmRdp%''" | Select Name,State,StartMode,ProcessId | Format-Table -Auto | Out-String; Get-Process | Sort StartTime -ErrorAction SilentlyContinue | Select -Last 25 Id,ProcessName,StartTime | Format-Table -Auto | Out-String' || true; }
+          services
+          if [ $((N % 2)) = 0 ]; then DIAG_WATCH=10 "$exe" --nocapture diag_a_paste_while || true; fi
+          DIAG_WATCH=240 "$exe" --nocapture diag_who_opens
+          services
+          DIAG_WATCH=10 "$exe" --nocapture diag_a_paste_while || true
+          powershell -NoProfile -Command 'Get-ItemProperty HKCU:\Software\Microsoft\Clipboard -ErrorAction SilentlyContinue | Out-String' || true

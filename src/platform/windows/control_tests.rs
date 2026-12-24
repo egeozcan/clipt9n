@@ -1126,3 +1126,116 @@ fn replace_with_keystrokes(host: &Host) {
     assert!(arrived, "never happened: the paste arrives");
     assert_eq!(host.text(ONE_LINE), "");
 }
+
+/// Temporary: who else opens the clipboard, and when?
+#[test]
+fn diag_who_opens_the_clipboard() {
+    use windows_sys::Win32::Foundation::GetLastError;
+    use windows_sys::Win32::System::DataExchange::{
+        CloseClipboard, GetClipboardSequenceNumber, OpenClipboard,
+    };
+    let Ok(seconds) = std::env::var("DIAG_WATCH") else {
+        return;
+    };
+    let _desktop = desktop();
+    let end = Instant::now() + Duration::from_secs(seconds.parse().unwrap());
+    let started = Instant::now();
+    let mut io = SystemDesktopIo::new(SelectionMode::Auto);
+    let mut writes = 0;
+    let mut written = Instant::now();
+    let mut held_since: Option<(Instant, String, u32)> = None;
+    let (mut looks, mut longest) = (0u64, Duration::ZERO);
+    let mut last = Instant::now();
+    while Instant::now() < end {
+        longest = longest.max(last.elapsed());
+        last = Instant::now();
+        looks += 1;
+        // SAFETY: opened and closed at once.
+        let (opened, error) = unsafe {
+            let opened = OpenClipboard(std::ptr::null_mut()) != 0;
+            let error = GetLastError();
+            if opened {
+                CloseClipboard();
+            }
+            (opened, error)
+        };
+        match (&held_since, opened) {
+            (None, false) => held_since = Some((Instant::now(), clipboard_holder(), error)),
+            (Some((since, holder, error)), true) => {
+                println!(
+                    "DIAG {:?} after the start, {:?} after a write: held for {:?} by {holder}, error {error}, revision {}",
+                    since.duration_since(started),
+                    since.duration_since(written),
+                    since.elapsed(),
+                    unsafe { GetClipboardSequenceNumber() }
+                );
+                held_since = None;
+            }
+            _ => {}
+        }
+        if opened && written.elapsed() > Duration::from_millis(400) {
+            writes += 1;
+            let result = io.write_clipboard(&format!("text {writes}"));
+            if let Err(error) = result {
+                println!("DIAG write {writes} failed: {error}");
+            }
+            written = Instant::now();
+        }
+        let pause = Instant::now();
+        while pause.elapsed() < Duration::from_micros(100) {
+            std::hint::spin_loop();
+        }
+    }
+    println!("DIAG watched: {looks} looks, longest gap {longest:?}, {writes} writes");
+}
+
+/// Temporary: what does a paste do while another program has the clipboard?
+#[test]
+fn diag_a_paste_while_the_clipboard_is_open() {
+    use windows_sys::Win32::System::DataExchange::{CloseClipboard, OpenClipboard};
+    if std::env::var_os("DIAG_WATCH").is_none() {
+        return;
+    }
+    for at in [EDIT, RICH_EDIT] {
+        for hold in [0u64, 2, 5, 20, 50, 100, 300, 1000] {
+            let host = Host::start();
+            host.fill(at, "Hallo,\r\n[Guten Morgen]!");
+            assert!(host.come_forward(at));
+            let mut io = SystemDesktopIo::new(SelectionMode::Copy);
+            io.write_clipboard("mine").unwrap();
+            let snapshot = io
+                .capture_selection(CapturePurpose::Replace, Duration::from_millis(100))
+                .unwrap();
+            io.write_clipboard("Good morning").unwrap();
+            let (target, source) = (&snapshot.target, &snapshot.selected_text);
+            let sent = std::thread::scope(|scope| {
+                let (is_open, opened) = mpsc::channel();
+                scope.spawn(move || {
+                    // SAFETY: closed by the same thread.
+                    unsafe {
+                        if hold > 0 {
+                            assert_ne!(OpenClipboard(std::ptr::null_mut()), 0);
+                        }
+                        is_open.send(()).unwrap();
+                        std::thread::sleep(Duration::from_millis(hold));
+                        if hold > 0 {
+                            CloseClipboard();
+                        }
+                    }
+                });
+                opened.recv().unwrap();
+                io.paste_if_target_current(target, source).unwrap()
+            });
+            std::thread::sleep(Duration::from_millis(700));
+            println!(
+                "DIAG hold {hold} ms, control {at}: {sent:?}, text {:?}",
+                host.text(at)
+            );
+            for (_, line) in host.events.lock().unwrap().iter() {
+                if line.starts_with("pasted") {
+                    println!("DIAG   {line}");
+                }
+            }
+        }
+    }
+}
