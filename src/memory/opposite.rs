@@ -33,6 +33,11 @@ pub fn contradicts(language: &str, a: &str, b: &str) -> bool {
     table(language).is_some_and(|table| are_opposite(language, table, &Words::of(a), &Words::of(b)))
 }
 
+/// How often a text denies something. `None` for a language without a table.
+pub(super) fn count_denials(language: &str, text: &str) -> Option<usize> {
+    table(language).map(|table| denials(language, table, &Words::of(text)).len())
+}
+
 fn table(language: &str) -> Option<&'static Language> {
     match language {
         "en" => Some(&EN),

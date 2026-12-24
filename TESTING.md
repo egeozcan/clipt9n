@@ -150,6 +150,41 @@ What the automated tests can't cover: input methods, screen readers and real key
 | macOS | Edit a result, then press `Cmd+S`, `Cmd+E` and `Cmd+F` with the editor closed | Nothing happens | [ ] |
 | macOS (VoiceOver), Windows (NVDA) | Open a result with two warnings and solve one of them in the editor | After a pause the other one is read out; the cursor stays where it was | [ ] |
 
+## Translation memory matrix
+
+What the automated tests can't cover: the real keychain of each system, two running copies with a real desktop, and screen readers. The tests use a stand-in for the keychain.
+
+Start each system with an empty config folder (`clipt9n --config <new folder>/config.toml`). The key is the keychain entry `clipboard-translator` with an account that begins with `memory-key-`:
+
+| System | Where to see and change it |
+|---|---|
+| macOS | Keychain Access, "login" keychain. Lock and unlock it there |
+| Windows | Credential Manager, "Windows Credentials", "Generic Credentials". It can't be locked |
+| Linux | Seahorse ("Passwords and Keys") for GNOME Keyring, KWalletManager for KWallet. Lock and unlock it there |
+
+To store something, translate a short text with Review, change one word and copy it.
+
+| OS | Check | Expected | Result |
+|----|-------|----------|--------|
+| macOS, Windows, Linux | Correct a translation, press **How it works…**, then **Turn on** | At most one question from the system; the window says `Turning it on…` until it is answered. Then the tick is there, and the keychain has one new entry | [ ] |
+| macOS, Windows, Linux | Copy the corrected text, copy the source again and open the picker | The action is marked `Saved`; it copies your version without a request, also with the network off | [ ] |
+| macOS, Windows, Linux | Quit and start again, then open **Translation memory…** | The entry is there. No question from the system, except on Linux while the keyring is locked | [ ] |
+| macOS | Turn the memory on, replace the app with one that is signed differently and start it. Press **Deny** when macOS asks for the key | `Paused: the system's keychain can't be read.` Translating works, nothing is marked `Saved`, and the tray stays usable while the question is open | [ ] |
+| macOS | Press **Try again** and allow it | The entries are there again | [ ] |
+| macOS, Linux | Lock the keychain, start clipt9n and cancel the system's question | Paused as above. After unlocking it, **Try again** brings the entries back | [ ] |
+| macOS, Linux | Lock the keychain while clipt9n runs, then copy another corrected text | It is stored as before, because the key is needed only when the memory is opened | [ ] |
+| Linux | Turn it on without a Secret Service (stop GNOME Keyring or KWallet first) | The keychain isn't available, and the memory stays off. The text you are reviewing is still there and can be copied | [ ] |
+| macOS, Windows, Linux | Choose **Delete all…** and confirm | The list is empty at once. The old key is gone from the keychain and a new one is there | [ ] |
+| macOS, Linux | Lock the keychain, then choose **Delete all…**, confirm and cancel the system's question | The entries are deleted all the same, and the window says that the memory is off because there is no new key. They are not back after a restart | [ ] |
+| macOS, Windows, Linux | Quit, delete the key in the keychain and start again | `The stored translations can't be read any more.` **Delete all and start again** asks first and then works | [ ] |
+| macOS, Windows, Linux | Turn the memory off and restart | No question from the system. The window says how many entries are still stored | [ ] |
+| macOS, Windows, Linux | Start a second clipt9n with the same config folder | One of the two says `Paused: another clipt9n is using it.` After the other one has quit, **Try again** works | [ ] |
+| macOS, Windows, Linux | Correct a text with a password or a phone number in it | There is no tick, and the window says why. Nothing new is in the list | [ ] |
+| macOS, Windows, Linux | Open a `Saved` row with Shift, press **Forget**, then **Undo** | The line says that the translation was deleted, and `Undo` is not where `Forget` was. After `Undo` the entry is in the window again as it was. If you leave the text first, it stays deleted | [ ] |
+| macOS, Windows, Linux | Change the same word in the same way in three different texts | It is suggested in Review with the next such text and in the window. **Add to glossary…** opens the editor on it, which asks for the basic form; Cancel leads back and leaves the glossary as it was | [ ] |
+| macOS (VoiceOver), Windows (NVDA), Linux (Orca) | Go through the review window, the question and **Translation memory…** with Tab and the arrow keys | The tick has its state, `Forget` and `Translate again` say what they do, the question reads its text, and each entry is read with its kind and age | [ ] |
+| Any | Start with a log as under [Selected text](#selected-text-matrix), do all of the above and search the log for your texts | None of them is in it | [ ] |
+
 ## Long text and warnings matrix
 
 What the automated tests can't cover: real models and screen readers. Use a text of about 40,000 characters with numbers, links and several paragraphs, for example a long article.

@@ -49,6 +49,19 @@
   versions; the arrow button goes back to all others, until you copy or discard
   the result. Shorter and More formal are requests of their own: they send the
   text on screen, and the window shows where as long as you can press them.
+- **Translation memory.** clipt9n can remember the translations you copy from
+  the review window. The same text is then answered at once, as you corrected
+  it, and the picker marks it with `Saved`. A word that you change in the same
+  way in three texts is suggested for the glossary. This is off until you turn
+  it on, and nothing is sent for it.
+- Each text has its own tick, **Remember this translation**, before you copy it.
+  Texts that seem to hold a password, a key or personal numbers are left out,
+  but not all of them are recognized. **Translation memory…** in the menu bar
+  lists everything and deletes one entry or all.
+- The texts are encrypted, and the key is only in your system's keychain.
+  Without a keychain the memory can't be turned on. The keychain part has only
+  been tested automatically so far, with a stand-in for the real one. Please
+  report problems.
 - A warning about a missing number, link or glossary term leaves the review
   window when you have put it back into its line. Warnings that clipt9n can't
   check again stay until you copy or discard the result.

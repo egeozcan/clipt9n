@@ -1257,8 +1257,11 @@ impl super::ClipApp {
 
     /// Put one item on screen: Review result or Problem view. A Result
     /// reopened without a fresh banner shows why it was held.
-    pub(super) fn show_item(&mut self, item: HeldWork, banner: Option<String>) {
+    pub(super) fn show_item(&mut self, mut item: HeldWork, banner: Option<String>) {
         self.key_arming.typing.another_text();
+        if let HeldKind::Result { draft, .. } = &mut item.kind {
+            draft.tick_comes_back();
+        }
         self.app_state = match &item.kind {
             HeldKind::Result { reason, .. } => AppState::ShowingResult {
                 banner: banner.or_else(|| reason.clone()),

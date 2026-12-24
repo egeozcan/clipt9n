@@ -78,12 +78,22 @@ struct Deleted {
     until: Instant,
 }
 
+/// The same in Review, for as long as it shows the text.
+pub(super) struct Forgotten {
+    /// The result.
+    pub(super) item: u64,
+    entries: Vec<(i64, Arc<Entry>)>,
+    /// Whether its tick was off before.
+    pub(super) was_unticked: bool,
+}
+
 pub(super) struct AppMemory {
     pub(super) state: MemoryState,
     /// What the state alone doesn't say: why the last click had no effect, or
     /// that it had.
     notice: Option<view::Notice>,
     deleted: Option<Deleted>,
+    pub(super) forgotten: Option<Forgotten>,
     path: PathBuf,
     keys: Arc<dyn KeyStore>,
     ctx: egui::Context,
@@ -112,6 +122,7 @@ impl AppMemory {
             state: MemoryState::Off { stored: 0 },
             notice: None,
             deleted: None,
+            forgotten: None,
             path,
             keys,
             ctx: ctx.clone(),
@@ -231,6 +242,7 @@ impl AppMemory {
             .spawn(look);
         if let Err(e) = started {
             tracing::warn!(error = %e, "no suggestions for the glossary");
+            self.suggested.failed();
         }
     }
 
@@ -273,7 +285,7 @@ impl AppMemory {
         let was_turned_off = matches!(self.state, MemoryState::Off { .. });
         match event {
             Event::Failed(e) => {
-                self.deleted = None;
+                (self.deleted, self.forgotten) = (None, None);
                 let attempt = match (was_deleting, was_turned_off) {
                     (true, _) => Some(Attempt::Delete),
                     (_, true) => Some(Attempt::TurnOff),
@@ -321,7 +333,7 @@ impl AppMemory {
                 self.leaving = Some(Arc::clone(memory));
                 self.state = MemoryState::Off { stored };
                 self.notice = None;
-                self.deleted = None;
+                (self.deleted, self.forgotten) = (None, None);
             }
             MemoryState::Paused(_) => self.begin(Task::TurnOff),
             MemoryState::Off { .. } | MemoryState::Opening => {}
@@ -333,7 +345,7 @@ impl AppMemory {
             MemoryState::On(memory) => {
                 memory.delete_all();
                 self.notice = None;
-                self.deleted = None;
+                (self.deleted, self.forgotten) = (None, None);
                 self.deleting = true;
             }
             MemoryState::Off { .. } => self.begin(Task::DeleteAll),
@@ -349,11 +361,25 @@ impl AppMemory {
         }
     }
 
-    /// Delete an entry for good.
-    pub(super) fn forget(&self, id: i64) {
+    /// Delete the entry that the result `item` came from.
+    pub(super) fn forget(&mut self, id: i64, item: u64, was_unticked: bool) {
         if let MemoryState::On(memory) = &self.state {
-            memory.delete(id);
+            self.forgotten = Some(Forgotten {
+                item,
+                entries: memory.delete(id),
+                was_unticked,
+            });
         }
+    }
+
+    /// Put it back as it was. Returns whether its tick was off.
+    pub(super) fn undo_forget(&mut self, item: u64) -> Option<bool> {
+        let forgotten = self.forgotten.take().filter(|f| f.item == item)?;
+        let MemoryState::On(memory) = &self.state else {
+            return None;
+        };
+        memory.restore(forgotten.entries);
+        Some(forgotten.was_unticked)
     }
 
     fn delete(&mut self, id: i64, now: Instant) {
@@ -479,6 +505,7 @@ pub(super) fn now() -> i64 {
 impl super::ClipApp {
     pub(super) fn drain_memory(&mut self) {
         self.memory.drain();
+        self.let_go_of_forgotten();
         let glossary = self.cfg.glossary.enabled.then_some(&*self.glossary);
         self.memory.suggest(glossary);
         if matches!(self.app_state, AppState::ShowingMemory { .. }) {

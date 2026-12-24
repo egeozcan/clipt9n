@@ -33,7 +33,10 @@ pub enum Says {
         is_on: bool,
     },
     /// The user deleted the saved translation while it was open here.
-    Forgotten,
+    /// `can_undo`: it can be brought back.
+    Forgotten {
+        can_undo: bool,
+    },
     /// It may hold a password or a key.
     Secret,
     /// It may hold a mail address or a number of a person.
@@ -49,6 +52,8 @@ pub enum Says {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Seen {
     pub line: bool,
+    /// What [`MemoryRow::says`] is, in the line.
+    pub says: bool,
     pub tick: bool,
 }
 
@@ -69,6 +74,9 @@ const TICK: &str = "Remember this translation";
 const SHORT_TICK: &str = "Remember";
 const AGAIN: &str = "Translate again";
 const FORGET: &str = "Forget";
+const UNDO: &str = "Undo";
+/// Beside the source, instead of the whole sentence.
+const NOT_REMEMBERED: &str = "Not remembered";
 const HOW: &str = "How it works…";
 pub(crate) const ADD: &str = "Add to glossary…";
 pub(crate) const DISMISS: &str = "Dismiss";
@@ -78,6 +86,14 @@ fn text_width(ctx: &Context, text: &str, size: f32) -> f32 {
     ctx.fonts_mut(|f| f.layout_no_wrap(text.to_owned(), font, color))
         .size()
         .x
+}
+
+/// How much of it there is room for in the row of the source.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Short {
+    Label,
+    Box,
+    None,
 }
 
 /// The box, and the space around it.
@@ -93,9 +109,42 @@ impl MemoryRow {
         self.tick.is_some() && self.says.is_none()
     }
 
-    /// Whether the tick has to stand in the row of the source.
-    pub(super) fn needs_short_tick(&self, line: bool) -> bool {
-        self.tick.is_some() && !(line && self.has_long_tick())
+    /// Whether the line only takes what the buttons and the text leave: a tick
+    /// or what stands for it has another place, and a suggestion can wait for
+    /// the next time.
+    pub(super) fn comes_last(&self) -> bool {
+        self.has_long_tick() || self.is_kept_out() || self.is_suggestion()
+    }
+
+    pub(super) fn is_suggestion(&self) -> bool {
+        matches!(self.says, Some(Says::Often(_)))
+    }
+
+    fn is_kept_out(&self) -> bool {
+        matches!(self.says, Some(Says::Secret | Says::Private))
+    }
+
+    /// What has to stand in the row of the source, and the room it takes: the
+    /// tick, or that the text isn't remembered. `room` is what is left there:
+    /// without enough of it, the tick has no label.
+    pub(super) fn short(&self, ctx: &Context, line: bool, room: f32) -> Option<Short> {
+        let (label, small) = if self.tick.is_some() && !(line && self.has_long_tick()) {
+            (SHORT_TICK, Short::Box)
+        } else if self.is_kept_out() && !line {
+            (NOT_REMEMBERED, Short::None)
+        } else {
+            return None;
+        };
+        let width = match small {
+            Short::Box => BOX + text_width(ctx, label, size::BODY),
+            _ => space::S + text_width(ctx, label, size::SMALL),
+        };
+        let least = if small == Short::Box { BOX } else { width };
+        match (width <= room, least <= room) {
+            (true, _) => Some(Short::Label),
+            (_, true) => Some(small),
+            _ => None,
+        }
     }
 
     /// What the line shows. Without the row of the source, the tick is more
@@ -109,10 +158,6 @@ impl MemoryRow {
             says: None,
             ..self.clone()
         })
-    }
-
-    pub(super) fn short_tick_width(ctx: &Context) -> f32 {
-        BOX + text_width(ctx, SHORT_TICK, size::BODY)
     }
 
     pub(super) fn height(ctx: &Context) -> f32 {
@@ -138,6 +183,16 @@ impl MemoryRow {
                 clicked = self.tick(ui, TICK);
                 return;
             };
+            if let Says::Forgotten { can_undo: true } = says {
+                // Not at the end of the line, where a second click on "Forget"
+                // would undo it.
+                says.draw(ui, f32::INFINITY);
+                clicked = widgets::button(ui, Kind::Ghost, UNDO, None)
+                    .on_hover_text("Puts it back into the translation memory")
+                    .clicked()
+                    .then_some(ResultOutcome::UndoForget);
+                return;
+            }
             let buttons: &[(&str, ResultOutcome)] = match says {
                 Says::Saved { is_on: true, .. } => &[
                     (AGAIN, ResultOutcome::TranslateAgain),
@@ -149,27 +204,14 @@ impl MemoryRow {
                     (DISMISS, ResultOutcome::DismissSuggestion),
                 ],
                 Says::Ask => &[(HOW, ResultOutcome::AskAboutMemory)],
-                Says::Forgotten | Says::Secret | Says::Private | Says::TurningOn => &[],
+                Says::Forgotten { .. } | Says::Secret | Says::Private | Says::TurningOn => &[],
             };
             let sends = |outcome: &ResultOutcome| *outcome == ResultOutcome::TranslateAgain;
             let buttons = buttons
                 .iter()
                 .filter(|(_, outcome)| address.is_some() || !sends(outcome));
             let labels = buttons.clone().map(|(label, _)| *label);
-            let (long, short) = says.texts();
-            widgets::text_before_buttons(ui, labels, |ui, width| {
-                let fits = text_width(ui.ctx(), &long, size::SMALL) <= width;
-                let shown = if fits { &long } else { &short };
-                let ink = theme::palette(ui).ink_2;
-                let label = Label::new(text::small(shown).color(ink))
-                    .selectable(false)
-                    .truncate();
-                let label = ui.add(label);
-                label.widget_info(|| WidgetInfo::labeled(Role::Label, true, &long));
-                if !fits {
-                    label.on_hover_text(&long);
-                }
-            });
+            widgets::text_before_buttons(ui, labels, |ui, width| says.draw(ui, width));
             for (label, outcome) in buttons {
                 let mut button = widgets::button(ui, Kind::Ghost, label, None);
                 let about = match (outcome, address) {
@@ -179,6 +221,7 @@ impl MemoryRow {
                     (ResultOutcome::Forget, _) => {
                         Some("Deletes it from the translation memory".to_owned())
                     }
+                    (ResultOutcome::AddToGlossary, _) => says.entry(),
                     _ => None,
                 };
                 if let Some(about) = about {
@@ -197,11 +240,24 @@ impl MemoryRow {
         clicked
     }
 
-    /// The tick in the row of the source.
-    pub(super) fn draw_short_tick(&self, ui: &mut Ui) -> Option<ResultOutcome> {
+    /// What [`Self::short`] says has room in the row of the source.
+    pub(super) fn draw_short(&self, ui: &mut Ui, short: Short) -> Option<ResultOutcome> {
+        if self.tick.is_none() {
+            let about = self.says.as_ref()?.texts().0;
+            let label = text::small(NOT_REMEMBERED).color(theme::palette(ui).ink_2);
+            let label = ui.add(Label::new(label).selectable(false));
+            label.widget_info(|| WidgetInfo::labeled(Role::Label, true, &about));
+            label.on_hover_text(about);
+            return None;
+        }
         // The focus stays on it when it moves here.
         let row = UiBuilder::new().scope_id(Id::unique("clipt9n.review.memory"));
-        ui.scope_builder(row, |ui| self.tick(ui, SHORT_TICK)).inner
+        let label = if short == Short::Label {
+            SHORT_TICK
+        } else {
+            ""
+        };
+        ui.scope_builder(row, |ui| self.tick(ui, label)).inner
     }
 
     fn tick(&self, ui: &mut Ui, label: &str) -> Option<ResultOutcome> {
@@ -209,7 +265,11 @@ impl MemoryRow {
         let tick = widgets::checkbox(ui, &mut on, label);
         tick.widget_info(|| WidgetInfo::selected(Role::CheckBox, true, on, TICK));
         let changed = tick.changed();
-        tick.on_hover_text("Kept encrypted on this computer when you copy the text");
+        let about = "Kept encrypted on this computer when you copy the text";
+        tick.on_hover_text(match label {
+            "" => format!("{TICK}\n{about}"),
+            _ => about.to_owned(),
+        });
         changed.then_some(ResultOutcome::Remember(on))
     }
 
@@ -262,6 +322,27 @@ const QUESTION: &str = "clipt9n can keep the texts you copy from this window, wi
      on or off later, under Translation memory… in the menu.";
 
 impl Says {
+    /// At most `width` wide. A screen reader gets all of it.
+    fn draw(&self, ui: &mut Ui, width: f32) {
+        let (long, short) = self.texts();
+        let fits = text_width(ui.ctx(), &long, size::SMALL) <= width;
+        let shown = if fits { &long } else { &short };
+        let label = Label::new(text::small(shown).color(theme::palette(ui).ink_2));
+        let label = ui.add(label.selectable(false).truncate());
+        label.widget_info(|| WidgetInfo::labeled(Role::Label, true, &long));
+        if !fits {
+            label.on_hover_text(long);
+        }
+    }
+
+    /// What a suggestion puts into the glossary.
+    fn entry(&self) -> Option<String> {
+        let Self::Often(Suggestion { source, target, .. }) = self else {
+            return None;
+        };
+        Some(format!("Add to glossary: {source} → {target}"))
+    }
+
     /// In a wide line and in a narrow one.
     fn texts(&self) -> (String, String) {
         let both = |text: &str| (text.to_string(), text.to_string());
@@ -270,19 +351,17 @@ impl Says {
                 format!("Your saved translation, stored {stored}. Nothing was sent."),
                 "Saved. Nothing was sent.".into(),
             ),
-            Self::Forgotten => both("Deleted from the translation memory"),
+            Self::Forgotten { .. } => both("Deleted from the translation memory"),
             Self::Secret => both("Not remembered: may contain a password or key"),
             Self::Private => (
                 "Not remembered: may contain an email address, phone or account number".into(),
                 "Not remembered: may contain personal data".into(),
             ),
             Self::Often(one) => {
-                let Suggestion {
-                    instead, target, ..
-                } = one;
+                let Suggestion { source, target, .. } = one;
                 (
-                    format!("You often change “{instead}” to “{target}”."),
-                    format!("“{instead}” → “{target}”"),
+                    format!("You often write “{target}” for “{source}”."),
+                    format!("{source} → {target}"),
                 )
             }
             Self::Ask => both("Remember the texts you copy here?"),
@@ -435,15 +514,14 @@ mod tests {
         for (one, said) in [
             (
                 one("contract", "agreement"),
-                "You often change “contract” to “agreement”.",
+                "You often write “agreement” for “Vertrag”.",
             ),
             (
                 one(
                     "Basic Data Protection Ordinance",
                     "Data Protection Regulation",
                 ),
-                "You often change “Basic Data Protection Ordinance” to “Data Protection \
-                 Regulation”.",
+                "You often write “Data Protection Regulation” for “Vertrag”.",
             ),
         ] {
             for size in [USUAL, SMALL] {
@@ -457,6 +535,9 @@ mod tests {
                 ] {
                     let button = view.get(by().role(AccessRole::Button).label(name));
                     assert!(button.rect().left() >= left && button.rect().right() <= right);
+                    let entry = format!("Add to glossary: Vertrag → {}", one.target);
+                    let about = button.accesskit_node().description();
+                    assert_eq!(about, (name == ADD).then_some(entry));
                     left = button.rect().right();
                     button.focus();
                     view.run();

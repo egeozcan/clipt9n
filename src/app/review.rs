@@ -409,6 +409,9 @@ impl super::ClipApp {
             Err(why) => Refine::Off(why),
         };
         let now = self.key_arming.now();
+        if let HeldKind::Result { draft, .. } = &mut item.kind {
+            draft.tick_stayed(now);
+        }
         if item.check_due(now).is_some_and(|left| left.is_zero()) {
             self.finish_check(&mut item);
         }
@@ -472,7 +475,13 @@ impl super::ClipApp {
         // After it: nobody could see what this pass drew when they pressed
         // the key that came with it.
         if let (AppState::ShowingResult { item, .. }, Some(saw)) = (&mut self.app_state, saw) {
-            item.saw_memory(saw);
+            item.saw_memory(saw, now);
+            if let HeldKind::Result { draft, .. } = &item.kind {
+                // So that it counts when the window goes away without a key.
+                if let Some(left) = draft.tick_waits() {
+                    ctx.request_repaint_after(left);
+                }
+            }
         }
     }
 
@@ -506,6 +515,11 @@ impl super::ClipApp {
 
     /// Effects of the Review result window, separated from drawing.
     pub(super) fn apply_result_outcome(&mut self, ctx: &egui::Context, outcome: ResultOutcome) {
+        self.act_on(ctx, outcome);
+        self.let_go_of_forgotten();
+    }
+
+    fn act_on(&mut self, ctx: &egui::Context, outcome: ResultOutcome) {
         match outcome {
             ResultOutcome::Later => self.later(ctx),
             ResultOutcome::Discard => {
@@ -542,12 +556,16 @@ impl super::ClipApp {
             ResultOutcome::TranslateAgain => self.translate_again(ctx),
             ResultOutcome::AddToGlossary => self.add_from_review(ctx),
             ResultOutcome::DismissSuggestion => self.dismiss_in_review(),
-            ResultOutcome::Remember(on) => self.change_draft(ctx, |draft, _| draft.unticked = !on),
+            ResultOutcome::Remember(on) => {
+                let since = self.memory.since();
+                self.change_draft(ctx, |draft, first| draft.set_tick(first, since, on));
+            }
             ResultOutcome::AskAboutMemory => self.change_draft(ctx, |draft, _| {
                 draft.asking = Some(Asking::Open);
             }),
             ResultOutcome::CloseQuestion => self.change_draft(ctx, |draft, _| draft.asking = None),
             ResultOutcome::Forget => self.forget_saved(ctx),
+            ResultOutcome::UndoForget => self.undo_forget(ctx),
             ResultOutcome::TurnMemoryOn(on) => {
                 self.answer_memory_question(on);
                 self.change_draft(ctx, |draft, _| {

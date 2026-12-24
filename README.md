@@ -26,6 +26,7 @@ For text that can't be selected, choose **Translate from screen…** in the menu
 - Add your own actions: another language or style, or an instruction you use often, each with its own shortcut and provider if you like.
 - Keep terminology consistent with a local glossary.
 - Reopen previous results from encrypted local history.
+- Let it remember your corrections, encrypted on your computer, so that the same text comes back as you corrected it.
 - Use the menu bar when you do not want to use the keyboard shortcut.
 
 ## How It Works
@@ -48,6 +49,8 @@ In the review window you can also:
 - Edit the result (`E`). `Esc` closes the editor and keeps your edits, `Cmd+Enter` (`Ctrl+Enter` on Windows and Linux) copies from it. History stores the text you copied.
 - Make it **Shorter** (`S`) or **More formal** (`F`). This is another request: it sends the text you see, never the source, to the address after `Sends to` in the window. Long texts ask first. Texts over about 6,000 characters can't be changed this way; the limit is 3,000 in Cyrillic, Greek, Arabic and similar alphabets, and 1,500 in Chinese, Japanese and Korean.
 - Go back (`B`) to the text you saw before; `B` again returns to the one you left. The arrow button goes back further. Every version stays until you copy or discard the result.
+
+clipt9n can remember the translations you copy here. This is off until you turn it on, see [Translation Memory](#translation-memory).
 
 `Enter` copies unless you are in the editor or on another button. The arrow keys, `Page Up` and `Page Down` scroll the text. If you are still typing when the window or another text in it appears, the letters press nothing until you pause. `Enter` copies nothing right behind a key that you typed, nor a text with a warning until you pause.
 
@@ -215,6 +218,7 @@ clipt9n runs quietly in the menu bar. From the menu, you can:
 - Translate text from a part of the screen.
 - Copy the text that was last replaced in another app.
 - Open history.
+- See what the [translation memory](#translation-memory) holds, and turn it on or off.
 - Edit the glossary in a built-in editor.
 - Open the glossary file in your own editor.
 - Reload the glossary after editing the file outside clipt9n.
@@ -247,6 +251,34 @@ History is designed to stay private:
 - Action type, languages, length and time are stored in plain text, in a file only you can read. The provider is not stored.
 - The history database stays on your machine.
 - If text storage is disabled, clipt9n stores metadata only.
+
+## Translation Memory
+
+clipt9n can remember the translations you copy from the review window. This is off at first. Turn it on in **Translation memory…** in the menu bar (also under **Settings › Behavior**), or when the review window asks after your first correction.
+
+- **The same text again** is answered at once, the way you copied it. The picker marks the action with `Saved`. If you had changed more than the wording, for example a name or a number, the review window opens first. In that window you can also **Translate again** or let clipt9n **Forget** the text. To have a new text translated without the memory, untick **Use earlier translations** in the picker.
+- **Terms for your glossary.** If you change a word in the same way in three different texts, clipt9n suggests it for the [glossary](#glossary), in the review window and in **Translation memory…**. Nothing gets into the glossary before you save it.
+
+**Nothing is sent for this.** Remembering, finding and suggesting happen on your computer. Only **Translate again** sends the text, like any translation, and shows the address first.
+
+<img src="docs/images/memory.png" width="720" alt="clipt9n translation memory window">
+
+**What is remembered**
+
+- Only translations that you copy from the review window while **Remember this translation** is ticked. Untick it for a single text.
+- The whole text, up to about 1,000 characters (500 in Cyrillic, Greek, Arabic and similar alphabets, 250 in Chinese, Japanese and Korean), and single sentences in which you corrected the wording, also from longer texts.
+- A saved text is used only if everything is the same: the text letter for letter, the language and the prompt template. It isn't used if it goes against a term in your glossary.
+
+**What is not**
+
+- Results you haven't seen in the review window: those copied straight from the picker, by a shortcut or on the command line.
+- Results with a warning that you haven't solved, and texts you made **Shorter** or **More formal**.
+- Texts that seem to hold a password, a key, an email address or a phone, card or account number. The window says so. This goes by simple rules, so it misses some, and it can't recognize things like a diagnosis or a salary. Untick such a text yourself.
+- The formatting of a text.
+
+**Where it is.** In the file `memory.db`, next to `config.toml`. The texts, languages, dates and providers in it are encrypted. Without the key, only the number and the rough size of the entries can be seen, and whether the memory is on. The key is in your system's keychain: Keychain on macOS, Credential Manager on Windows, and a Secret Service such as GNOME Keyring or KWallet on Linux. Without a keychain the memory can't be turned on, and there is no unencrypted version of it. If the keychain is locked later, the memory pauses and everything else works as usual.
+
+**See, delete, turn off.** **Translation memory…** lists everything that is stored, with a search. **Delete** removes one entry and can be undone for a few seconds. **Delete all…** removes all of them and the key, so older copies of the file can't be read any more unless you also have a copy of the keychain. Entries you don't use for 12 months are deleted, and so are the ones used least recently when there are more than 2,000. Turning the memory off stops storing and using at once; what is stored stays until you delete it. History is separate: clearing one doesn't clear the other.
 
 ## Glossary
 
@@ -572,6 +604,10 @@ Open System Settings, go to Notifications, choose clipt9n, and make sure notific
 
 Open **Edit glossary…** from the menu bar. It shows a parse error if the file is malformed, and lets you check that each entry's language pairs match the translation you are running. Saving from there reloads the glossary for you; if you edited the file outside clipt9n, choose **Reload glossary** instead.
 
+**The translation memory is paused**
+
+**Translation memory…** says why. If the keychain can't be read, unlock it and press **Try again**. If another clipt9n is using the memory, close that one. If the stored translations can't be read any more, the key is gone, for example after the keychain was reset: restore the keychain, or delete them and start again. Translating works as usual meanwhile.
+
 **Reading or replacing selected text goes wrong in an app**
 
 Quit clipt9n and start it once with:
@@ -598,10 +634,12 @@ Quit clipt9n, then remove the app:
 rm -rf /Applications/clipt9n.app
 ```
 
+If you used the [translation memory](#translation-memory), turn it off and then choose **Delete all…** in its window first. Otherwise its key stays in your keychain, in the entry `clipboard-translator` with the account `memory-key-…`.
+
 To remove local data as well, delete the config folder:
 
 ```bash
 rm -rf "$HOME/Library/Application Support/clipboard-translator"
 ```
 
-This removes settings, your actions, glossary files, history, and locally stored keys.
+This removes settings, your actions, glossary files, history, the translation memory, and locally stored keys.

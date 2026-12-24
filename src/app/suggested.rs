@@ -9,6 +9,7 @@ use super::AppState;
 use crate::glossary::{Glossary, GlossaryEntry};
 use crate::memory::Suggestion;
 use crate::platform::Platform;
+use crate::ui::glossary;
 
 /// Where the glossary editor leads when it closes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,6 +87,12 @@ impl Suggested {
         self.made = Some(now);
         self.is_looking = true;
         self.made
+    }
+
+    /// The search couldn't begin. The next one can when something changes.
+    pub(super) fn failed(&mut self) {
+        self.set(Vec::new());
+        self.is_looking = false;
     }
 
     /// The end of a search. What the user dismissed or deleted meanwhile
@@ -188,8 +195,9 @@ impl super::ClipApp {
         }
     }
 
-    /// Open the glossary editor on a new entry for `one`. Nothing is written
-    /// before the user saves it.
+    /// Open the glossary editor on a new entry for `one`, or on the one that
+    /// the file has by now: two could contradict each other. Nothing is
+    /// written before the user saves it.
     pub(super) fn add_to_glossary(&mut self, ctx: &egui::Context, one: &Suggestion, after: After) {
         let mut model = self.build_glossary_model();
         // Otherwise the editor says why the file can't be read, and the entry
@@ -201,8 +209,23 @@ impl super::ClipApp {
                 languages: vec![one.pair()],
                 note: None,
             };
-            let source = crate::ui::glossary::add_entry(&mut model, entry);
-            ctx.memory_mut(|m| m.request_focus(source));
+            let is_known = |entry: &GlossaryEntry| one.is_known_to(entry);
+            let (row, hint) = match model.entries.iter().position(is_known) {
+                Some(index) => {
+                    glossary::begin_editing(&mut model, index);
+                    let Suggestion { source, target, .. } = one;
+                    let known = "Your glossary already has this term.";
+                    let often = format!("You often write “{target}” for “{source}”.");
+                    (index, format!("{known} {often}"))
+                }
+                None => {
+                    glossary::add_entry(&mut model, entry);
+                    (model.entries.len() - 1, glossary::BASIC_FORM.to_string())
+                }
+            };
+            model.hint = Some((model.row_id(row), hint));
+            let field = model.field_id(row, "Source");
+            ctx.memory_mut(|m| m.request_focus(field));
         }
         self.after_glossary = Some(after);
         self.app_state = AppState::ShowingGlossary { model };
@@ -282,6 +305,15 @@ mod tests {
         suggested.found(third, 3, list(&["Vertrag", "Vorgang"]));
         assert_eq!(suggested.list(), list(&["Vorgang"]));
 
+        suggested.wanted(4).unwrap();
+        suggested.failed();
+        assert!(suggested.list().is_empty(), "they may be out of date");
+        assert_eq!(suggested.wanted(4), None, "not with every frame");
+        let fifth = suggested.wanted(5).expect("another try");
+        suggested.found(fifth, 5, list(&["Vorgang"]));
+        assert_eq!(suggested.list().len(), 1);
+
+        suggested.glossary_changed(&glossary);
         let fourth = suggested.wanted(3).unwrap();
         suggested.clear();
         suggested.found(fourth, 3, list(&["Vorgang"]));

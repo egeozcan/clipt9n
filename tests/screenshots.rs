@@ -407,7 +407,8 @@ fn suggestion(
 }
 
 fn render_memory() {
-    use clipt9n::memory::MemoryError;
+    use clipt9n::memory::{Kind, MemoryError};
+    use std::sync::Arc;
     use ui::memory::{Attempt, MemoryModel, Notice, Status};
     let size = Vec2::new(720.0, 640.0);
     let texts = [
@@ -435,7 +436,19 @@ fn render_memory() {
         ("Speichern", "Save", true),
         ("Bitte Tür schließen", "Please close the door", false),
     ];
-    let stored = memory_entries::stored(&texts);
+    let mut stored = memory_entries::stored(&texts);
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    let now = now.unwrap().as_secs() as i64;
+    let ago = [40, 60 * 14, 3600 * 3, 86_400 * 2, 86_400 * 9, 86_400 * 12];
+    let entries = (1..).zip(texts.iter().zip(ago).rev());
+    let entries = entries.map(|(id, ((source, target, corrected), ago))| {
+        let mut entry = memory_entries::entry(Kind::Whole, *corrected, source, target);
+        (entry.created, entry.used) = (now - ago, now - ago);
+        (id, Arc::new(entry))
+    });
+    let mut entries: Vec<_> = entries.collect();
+    entries.reverse();
+    stored.set_entries(entries);
     shoot_themed("09_memory", size, memory(stored.clone()));
     let small = Vec2::new(480.0, 420.0);
     let mut suggesting = stored.clone();

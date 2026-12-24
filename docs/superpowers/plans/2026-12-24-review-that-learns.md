@@ -158,15 +158,18 @@ One line, first match wins:
 | Text has a credential word or value | `Not remembered: may contain a password or key` |
 | Only numbers or addresses of a person keep it out | `Not remembered: may contain an email address, phone or account number` (narrow: `Not remembered: may contain personal data`) |
 | The user just said yes to the question of 3.2 | `Turning it on…`; if that fails, the reason as a notice above the text |
-| A glossary suggestion fits this source | `You often change “contract” to “agreement”.` · `Add to glossary…` · `Dismiss` (narrow: `“contract” → “agreement”`) |
-| Its saved translation was deleted meanwhile, and the text is as it was | `Deleted from the translation memory` |
+| Its saved translation was deleted meanwhile, and the text is as it was | `Deleted from the translation memory` · `Undo` if it was deleted here |
+| A glossary suggestion fits this source | `You often write “agreement” for “Vertrag”.` · `Add to glossary…` · `Dismiss` (narrow: `Vertrag → agreement`). It is what goes into the glossary, which can have another word than the text. Never with a warning, and only where the buttons, the tick and the result keep their place |
 | Memory on, this copy would be remembered | `☑ Remember this translation` (unticking counts for this result only) |
 | Memory off, text was edited, question still open | `Remember the texts you copy here?` · `How it works…` |
 
 **Nothing is stored without a visible tick.** When another line has the place and this copy would be remembered, a short
 `☑ Remember` stands in the Source row, also when a small screen hides the line. It never stands beside
-`Not remembered: …`. The tick belongs to the very text that it was shown with: each new version (an edit, a refinement,
-`Translate again`, `B`) starts without one until it was on screen, and Enter in the frame that first draws the tick only copies.
+`Not remembered: …`. On a small screen that text gives way like the tick, and `Not remembered` stands in the Source row. If
+the row is too narrow, the tick loses its label before `No formatting` goes, which says that something is lost. The tick belongs to the very text that it was shown with: each new version (an edit, a refinement,
+`Translate again`, `B`) starts without one until it was on screen. And a tick counts only once there has been one for 300 ms
+since the window came up or since there was none: Enter in the moment it appears only copies. What the user sets counts at once,
+also if the window is gone before the next frame.
 So a copy from the held list is stored only if this text had its tick in Review, and only if the user has not deleted anything or
 turned the memory off since: nothing that was deleted comes back that way.
 
@@ -178,11 +181,15 @@ another version of the same text (`B` goes back to the saved one), and copying i
 the user edits keeps the connection, key mark and template of the entry: that service made the wording.
 
 `Forget` deletes the entry, as in the window, also for work that still waits (3.3). The text stays in Review, and its tick is off
-from then on, also when it is edited: what was just deleted comes back only if the user says so.
+from then on, also when it is edited: what was just deleted comes back only if the user says so. `Undo` is not where `Forget`
+was, and puts back exactly what was deleted, as long as Review shows this text. Until then it is kept in the app, not in the
+file. After `Delete all` or turning the memory off there is none.
 
 `Add to glossary…` opens the glossary editor on a new entry with the term, its translation and the pair (`de->en`); nothing
 is written before the user saves it. The result waits in Held work and comes back when the editor closes. If the glossary
-can't be read, the editor says so and there is no new entry: saved, it would replace the whole file. One suggestion for each
+can't be read, the editor says so and there is no new entry: saved, it would replace the whole file. If the file has the term
+by then, its row opens and there is no second one. The new entry has the words as they stood in the texts; the editor asks for
+the basic form, because the glossary finds a term only as it is written. One suggestion for each
 result: after `Dismiss` no other one takes its place under the pointer.
 
 ### 3.2 The question
@@ -483,12 +490,23 @@ the glossary has changed, before the user needs it; a result that is out of date
 2. **Exactly one source term** (≥ 4 letters, 2 characters for CJK) in all three, and in no stored entry without the new
    wording. Several words are one term if they always stand together. A shared short word or character ("new", 新) counts as
    a second one: the correction may belong to it.
-3. The translations share no other word either.
+3. The translations share no other word either. Small words that belong to a term count, too: with the same one beside the term
+   or its translation everywhere ("in stock"), it may be a part of something longer. Articles, forms of "to be", "and" and the
+   like don't.
 4. The term is not on the **stop list**: greetings, thanks, please, modals, pronouns, "soon" and the like in 13
    languages. Articles and prepositions are passed over.
-5. Neighbouring words with a common stem join the target; the shortest form wins.
-6. Not in the glossary, not dismissed: endings and capitals make no difference. Only pairs of two-letter languages, as the
-   glossary has no others (not `en-GB`).
+5. Neighbouring words with a common stem join the target. The shortest form of the term wins, with the translation from a text
+   that has this form ("Verträge → agreements"). A capital that only the beginning of a sentence gives goes, but not in German.
+6. **Nothing is cut out of a word**, nor out of a run of Chinese, Japanese or Korean signs: what the texts share must be a word
+   there by its neighbours, or there is no suggestion (被保险人, not 保险人). None for Thai, Lao, Khmer and Burmese, which don't
+   mark where a word ends.
+7. Source and translation both deny something or neither does ("abgelehnt" is not "approved").
+8. Not in the glossary, not dismissed: endings and capitals make no difference. Nor if the glossary translates a part of the
+   term in another way: with `Vertrag → contract`, no `neuer Vertrag → new agreement`. Only pairs of two-letter languages, as
+   the glossary has no others (not `en-GB`), and in languages without spaces only what the glossary would find.
+
+The order in which the texts were stored makes no difference. In doubt there is no suggestion: a missed one costs nothing, a
+wrong one spoils the translations after it.
 
 `cart → Warenkorb`, `客户 → client` and `資料 → documents` stay; `could → Kannst du`, `thank → Danke` and `dear → Liebe` don't.
 Long German words are no key: "Mietvertrag" says nothing about "Vertrag".
@@ -498,7 +516,15 @@ Long German words are no key: "Mietvertrag" says nothing about "Vertrag".
 | 20 real terms, 15 language pairs | 17 |
 | 26 that are no terms (style, tone, names, adjectives) | 6: one wrong (`iyi olur → great`, fixed), five true to the corrections but of no use (`Mr Baker → Kollege Baker`) |
 
-`tests/corpora/memory/suggest.toml` holds these and the earlier sets. With 2,000 entries it takes 0.1 s, with
+Aimed cases found wrong terms after that, so rules 3 and 5 to 8 are stricter now:
+
+| Sets | Suggested before | Suggested now |
+|---|---|---|
+| 80 everyday corrections | 48 | 48, two of them whole words now |
+| 83 aimed at the rules | 53, about 30 of them wrong or cut | 30, none wrong; some are inflected, as in the texts |
+| 25 written after this change | – | 12, all true to the corrections; 4 terms missed |
+
+`tests/corpora/memory/suggest.toml` and `suggest_more.toml` hold all but the last sets. With 2,000 entries it takes 0.1 s, with
 long ones 0.4 s, and `lessons` up to 0.2 s for a long text: neither runs on the UI thread.
 
 ### 5.7 Does it help? Measured before anything is sent
@@ -560,7 +586,7 @@ pub struct Draft { pub newer: Vec<Version>, pub shown: usize, left: Option<usize
                    session: EditorSession }
 // `newer` only grows, except that an edit that was taken back leaves no version; 0 = the first result. Part B adds
 // `unticked: bool`, `ticked: Option<Ticked>` (the version and the text that was on screen with its tick on, and when: `Since` is another
-// one after deleting, turning off or opening the memory), `asked: bool` and `asking: Option<Asking>` for the question, `suggested: Option<u64>` (which one was on screen, without its text); `Version` gains `translated: Option<Maker>`
+// one after deleting, turning off or opening the memory), `tick_shown` (from when until when there was a tick), `asked: bool` and `asking: Option<Asking>` for the question, `suggested: Option<u64>` (which one was on screen, without its text); `Version` gains `translated: Option<Maker>`
 pub struct Version { pub text: String, pub made_from: usize, pub refined: Option<String>, findings: Option<Vec<Finding>> }
 // findings: None = those of `made_from`. No html: only the first result can have it, and `HeldWork::html()` gives it out only while its text is on screen
 // src/app/recheck.rs: when a changed text is looked at again. src/checks/solved.rs: which findings are still true then;
@@ -571,7 +597,7 @@ pub struct Version { pub text: String, pub made_from: usize, pub refined: Option
 // src/ui/result.rs
 pub enum ResultOutcome { Copy, Later, Discard, Changes(bool), Edit(bool), Show(usize), Refine(Refinement),
     // Part B
-    Remember(bool), TranslateAgain, Forget, AddToGlossary, DismissSuggestion,
+    Remember(bool), TranslateAgain, Forget, UndoForget, AddToGlossary, DismissSuggestion,
     AskAboutMemory, TurnMemoryOn(bool), CloseQuestion }
 // Typing changes `model.result_text`, so text and a click or Ctrl+Enter of the same frame both count.
 pub fn draw(ui: &mut Ui, model: &mut ResultModel) -> Option<ResultOutcome>;
@@ -768,7 +794,7 @@ Each step compiles, lints and passes on its own. *Checked* = types needed from c
 | B5 | Glossary suggestions | none |
 | B6 | `earlier` as a slice; the rules of 5.5; `tests/examples_benefit.rs`. **The user runs it** | `ChatRequest.earlier` |
 | B7 | Unless B6 failed: second switch, an `ExampleSource` on the memory, marks | `Translator::run` with its second attempt, `ChatRequest.earlier` |
-| B8 | README, with the figures of 5.7 and the sentence that other services were not measured; CHANGELOG, TESTING.md | none |
+| B8 | README, CHANGELOG, TESTING.md: what is there without sending comes right after B5. With B7 the figures of 5.7 and the sentence that other services were not measured | none |
 
 After B5 the memory can ship without sending.
 
