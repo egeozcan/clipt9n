@@ -483,28 +483,36 @@ fn military_time(token: &str) -> Option<[Value; 2]> {
     plausible.then(|| [Value::new(hour, 0), Value::new(minute, 0)])
 }
 
-/// The hour of `5 pm`, `5:30 p.m.`, `下午5点` on a clock with 24 hours.
-fn afternoon(text: &[char], place: &Range<usize>, token: &str) -> Option<Value> {
-    let hour: u32 = token.split(['.', ',']).next()?.parse().ok()?;
-    if !(1..12).contains(&hour) {
-        return None;
-    }
+/// How the halves of a day are written behind an hour, and before it.
+const MORNING: (&str, [&str; 5]) = ("am", ["上午", "早上", "凌晨", "午前", "오전"]);
+const AFTERNOON: (&str, [&str; 5]) = ("pm", ["下午", "晚上", "午后", "午後", "오후"]);
+
+/// Whether the number is an hour with this half of the day: `5 pm`,
+/// `5:30 p.m.`, `下午5点`.
+fn is_hour_in(half: (&str, [&str; 5]), text: &[char], place: &Range<usize>) -> bool {
     let mut end = place.end;
     if text.get(end) == Some(&':') && digits_at(text, end + 1) == 2 {
         end += 3;
     }
     end += usize::from(matches!(text.get(end), Some(' ' | '\u{a0}' | '\u{202f}')));
-    let word: String = text.iter().skip(end).take(4).collect();
-    let word = word.to_lowercase();
-    let after = word
-        .strip_prefix("pm")
-        .is_some_and(|rest| !rest.starts_with(char::is_alphanumeric))
-        || word.starts_with("p.m");
+    let after: String = text.iter().skip(end).take(4).collect();
+    let after = after.to_lowercase();
     let start = place.start - usize::from(place.start > 0 && text[place.start - 1] == ' ');
-    let before = ["下午", "晚上", "午后", "午後", "오후"]
-        .iter()
-        .any(|word| start >= 2 && text[start - 2..start].iter().copied().eq(word.chars()));
-    (after || before).then(|| Value::of(hour + 12))
+    let is_before =
+        |word: &str| start >= 2 && text[start - 2..start].iter().copied().eq(word.chars());
+    let (short, words) = half;
+    after
+        .strip_prefix(short)
+        .is_some_and(|rest| !rest.starts_with(char::is_alphanumeric))
+        || after.starts_with(&format!("{}.m", &short[..1]))
+        || words.into_iter().any(is_before)
+}
+
+/// The hour of `5 pm` on a clock with 24 hours.
+fn afternoon(text: &[char], place: &Range<usize>, token: &str) -> Option<Value> {
+    let hour: u32 = token.split(['.', ',']).next()?.parse().ok()?;
+    let is_one = (1..12).contains(&hour) && is_hour_in(AFTERNOON, text, place);
+    is_one.then(|| Value::of(hour + 12))
 }
 
 /// `75折` and `7.5折`: 25 % off.
@@ -823,12 +831,21 @@ pub(crate) fn missing(
         size.fract() == 0.0 && size < 100.0 && words.contains(&(size as usize))
     };
 
+    // "at 4" → "um 16 Uhr", but not "at 4 am"
+    let is_evening = |n: &Number| {
+        (13.0..24.0).contains(&n.size) && n.size.fract() == 0.0 && {
+            let hour = Value::of(n.size as u32 - 12);
+            let mut hours = wanted.iter().filter(|n| n.all().any(|v| *v == hour));
+            hours.any(|n| !is_hour_in(MORNING, &source, &n.place))
+        }
+    };
     let new = got.iter().any(|n| {
         n.size > 12.0
             && !n.all().any(|v| explained.contains(v) || years.contains(v))
             && !n.as_year().iter().any(|v| explained.contains(v))
             && (shared_runs.is_empty() || !in_run(n, &output_runs))
             && !is_among(n.size, &source_words)
+            && !is_evening(n)
     });
     let is_missing = |n: &&Number| {
         let small = n.size <= 12.0 && n.size.fract() == 0.0;
@@ -995,6 +1012,19 @@ mod tests {
             ("ja", "en", "二十人、14個", "20 people, fourteen items"),
             ("ko", "en", "스물다섯 명, 13개", "25 people, thirteen items"),
             ("en", "de", "20 chairs by 5 pm", "zwanzig Stühle bis 17 Uhr"),
+            ("en", "de", "20 chairs by 5", "ein paar Stühle bis 17 Uhr"),
+            (
+                "en",
+                "tr",
+                "at 7:30, 15 of us",
+                "biz 15 kişi, saat 19.30'da",
+            ),
+            (
+                "en",
+                "de",
+                "It takes 1.5 hours, let's go at 4.",
+                "Es dauert anderthalb Stunden, lass uns um 16 Uhr gehen.",
+            ),
             ("en", "ko", "20 chairs by 5 pm", "17시까지 의자 스무 개"),
             // Without words for the target, those of the source explain it.
             (
@@ -1075,6 +1105,8 @@ mod tests {
             ),
             ("en", "de", "20 chairs by 5 am", "Stühle bis 17 Uhr"),
             ("en", "de", "20 chairs by 5 pm", "Stühle bis 18 Uhr"),
+            ("en", "de", "20 chairs by 5", "Stühle bis 18 Uhr"),
+            ("zh", "en", "上午5点有20把椅子", "chairs by 17:00"),
         ];
         for (from, to, source, output) in cases {
             let lost = lost(from, to, source, output);
