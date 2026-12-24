@@ -508,7 +508,7 @@ fn a_busy_computer_only_makes_it_slower() {
     if !runs("a_busy_computer_only_makes_it_slower") {
         return;
     }
-    let pictures = ["sheet", "chat", "dialog"].map(picture);
+    let pictures = ["board", "chat", "dialog"].map(picture);
     let stop = AtomicBool::new(false);
     std::thread::scope(|scope| {
         let threads = 2 * std::thread::available_parallelism().map_or(2, |n| n.get());

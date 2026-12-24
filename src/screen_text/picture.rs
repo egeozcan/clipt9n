@@ -244,18 +244,21 @@ fn left_out(line: &OcrWord, shapes: &[Rect]) -> usize {
         return 0;
     }
     let characters = line.text.chars().filter(|c| !c.is_whitespace()).count();
-    let Rect { l, t, r, b } = line.rect;
-    let inside = |s: &&Rect| {
-        let (x, y) = ((s.l + s.r) / 2.0, (s.t + s.b) / 2.0);
-        l < x && x < r && t < y && y < b
-    };
-    let shapes = shapes.iter().filter(inside).count();
+    let shapes = shapes_in(line.rect, shapes).count();
     // A letter is one shape at most: the dot of an "i" is too small to count.
     if 10 * shapes > 13 * characters + 30 {
         shapes - characters
     } else {
         0
     }
+}
+
+fn shapes_in(area: Rect, shapes: &[Rect]) -> impl Iterator<Item = &Rect> {
+    let Rect { l, t, r, b } = area;
+    shapes.iter().filter(move |s| {
+        let (x, y) = ((s.l + s.r) / 2.0, (s.t + s.b) / 2.0);
+        l < x && x < r && t < y && y < b
+    })
 }
 
 /// How far every pixel is from the background **around it**. One light/dark
@@ -367,7 +370,7 @@ impl Contrast {
                 short.extend((row > 1).then_some(last));
             }
         }
-        letters + lone_digits(&short, lines, em)
+        letters + lone_digits(&short, &covered, lines, em)
     }
 
     /// Boxes of the connected shapes that stand out from their background, in
@@ -417,12 +420,21 @@ impl Contrast {
 /// high and wide as a digit, on the baseline of a word. Fewer than four are
 /// more often the parts of an icon, but one below or above a number is missing
 /// from its column, which is as bad as a missing word.
-fn lone_digits(shapes: &[Rect], lines: &[OcrLine], em: f32) -> usize {
-    let words = || {
-        let lines = lines.iter().filter(|line| !line.whole);
-        lines.flat_map(|line| line.words.iter())
-    };
-    let baselines: Vec<f32> = words().map(|word| layout::baseline(word) as f32).collect();
+fn lone_digits(shapes: &[Rect], covered: &[Rect], lines: &[OcrLine], em: f32) -> usize {
+    let words = || lines.iter().flat_map(|line| line.words.iter());
+    let baselines: Vec<f32> = lines
+        .iter()
+        .flat_map(|line| line.words.iter().map(|word| (line.whole, word)))
+        .filter_map(|(whole, word)| {
+            if !whole {
+                return Some(layout::baseline(word) as f32);
+            }
+            // The box of a whole line doesn't tell, but its letters do.
+            let mut ends: Vec<f32> = shapes_in(word.rect, covered).map(|s| s.b).collect();
+            ends.sort_by(f32::total_cmp);
+            ends.get(ends.len() / 2).copied()
+        })
+        .collect();
     let can_be = |s: &&Rect| {
         let (w, h) = (s.r - s.l, s.b - s.t);
         h > 0.5 * em

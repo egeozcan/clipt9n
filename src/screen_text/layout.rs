@@ -736,7 +736,7 @@ impl Page {
         for band in bands {
             if let Some(row) = out.last_mut() {
                 let is_next_row =
-                    base(&band) - row.base >= 0.9 * row_step && self.starts_cells(&band);
+                    base(&band) - row.base >= 0.8 * row_step && self.starts_cells(&band);
                 if row.columns.len() > 1
                     && left(&band) >= row.columns[1].0 - self.em
                     && self.follows(row.base, top(&band), PITCH)

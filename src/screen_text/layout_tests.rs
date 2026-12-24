@@ -337,6 +337,39 @@ fn a_row_with_an_empty_first_cell_is_a_row() {
     }
 }
 
+/// Boxes of Vision. The rows are 22 pixels apart, but by these boxes some are
+/// only 20.
+#[test]
+fn uneven_boxes_make_the_same_rows() {
+    let lines = [
+        ("Engine", [6.0, 7.0, 55.0, 24.0]),
+        ("Body", [6.0, 71.0, 44.0, 92.0]),
+        ("Power", [78.0, 6.0, 125.0, 23.0]),
+        ("Torque", [78.0, 27.0, 128.0, 46.0]),
+        ("Fuel", [79.0, 51.0, 112.0, 67.0]),
+        ("Length", [79.0, 73.0, 127.0, 92.0]),
+        ("Width", [78.0, 93.0, 121.0, 112.0]),
+        ("81 kW", [150.0, 6.0, 195.0, 22.0]),
+        ("240 Nm", [151.0, 29.0, 205.0, 43.0]),
+        ("Diesel", [151.0, 51.0, 197.0, 68.0]),
+        ("4.31 m", [149.0, 73.0, 198.0, 93.0]),
+        ("1.80 m", [149.0, 93.0, 198.0, 114.0]),
+    ];
+    let lines = lines.map(|(text, [l, t, r, b])| OcrLine {
+        words: vec![OcrWord {
+            text: text.into(),
+            rect: Rect { l, t, r, b },
+            quality: Quality::Good,
+        }],
+        whole: true,
+    });
+    assert_eq!(
+        text(&lines),
+        "Engine\tPower\t81 kW\nTorque\t240 Nm\nFuel\tDiesel\n\
+         Body\tLength\t4.31 m\nWidth\t1.80 m"
+    );
+}
+
 /// German nouns begin with a capital, so that alone makes no row. The lines of
 /// a cell are closer to each other than the rows.
 #[test]

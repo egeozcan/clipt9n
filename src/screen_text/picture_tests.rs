@@ -177,23 +177,33 @@ fn letters_in_a_row_are_missed_until_a_word_covers_them() {
     );
 }
 
-/// Tesseract leaves out single digits, as they stand in a table.
+/// Tesseract and Vision leave out single digits, as they stand in a table.
 #[test]
 fn single_digits_beside_a_word_are_missed() {
-    let digits = |n: usize, x: usize, below: usize| {
+    let digits_beside = |line: fn(usize) -> OcrLine, n: usize, x: usize, below: usize| {
         let page = drawn(300, 200, 255, |g| {
             for row in 0..n {
                 letters(g, 20, 20 + 30 * row, 6, 0);
                 letters(g, x, 20 + 30 * row + below, 1, 0);
             }
         });
-        let words = |row| read_word(area(20, 20 + 30 * row, 51, 10));
-        let lines: Vec<OcrLine> = (0..n).map(words).collect();
+        let lines: Vec<OcrLine> = (0..n).map(line).collect();
         Contrast::new(&page, 1.0).unread(&lines)
     };
+    let word = |row| read_word(area(20, 20 + 30 * row, 51, 10));
+    let digits = |n, x, below| digits_beside(word, n, x, below);
     assert_eq!(digits(4, 200, 0), 4);
     assert_eq!(digits(3, 200, 0), 0, "more often parts of an icon");
     assert_eq!(digits(4, 200, 8), 0, "on no baseline");
+
+    // Its box ends somewhere below the letters.
+    let whole_line = |row| {
+        let mut line = read_word(area(17, 16 + 30 * row, 57, 14 + 3 * (row % 2)));
+        line.whole = true;
+        line
+    };
+    assert_eq!(digits_beside(whole_line, 4, 200, 0), 4);
+    assert_eq!(digits_beside(whole_line, 4, 200, 8), 0);
 }
 
 #[test]
