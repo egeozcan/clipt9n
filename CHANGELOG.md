@@ -25,6 +25,8 @@
 - Fixed (Windows, Linux): in terminals, the selection shortcuts pressed `Ctrl+C`,
   which could stop the running command. On Linux, the picker now shows the text
   highlighted last there.
+- Fixed (Windows): the selection shortcuts failed with "another app changed the
+  clipboard" as long as nothing had been copied since you signed in.
 - Fixed (Linux): the selection shortcuts worked only if you let go of the keys
   almost at once.
 - Fixed: a reply cut off at the model's output limit was treated as complete,

@@ -594,16 +594,12 @@ impl Platform for WindowsPlatform {
     }
 
     /// `GetClipboardSequenceNumber` — bumped by every clipboard change in
-    /// this window station. It returns 0 when the process has no
-    /// `WINSTA_ACCESSCLIPBOARD` access, which says nothing about the
-    /// clipboard, so 0 maps to `None` (callers then compare text).
+    /// this window station. `None` when the process has no
+    /// `WINSTA_ACCESSCLIPBOARD` access (callers then compare text).
     fn clipboard_revision(&self) -> Option<i64> {
         #[cfg(target_os = "windows")]
         {
-            // SAFETY: no arguments, no preconditions; reads a counter.
-            let sequence =
-                unsafe { windows_sys::Win32::System::DataExchange::GetClipboardSequenceNumber() };
-            (sequence != 0).then_some(i64::from(sequence))
+            clipboard::sequence_number().map(i64::from)
         }
         #[cfg(not(target_os = "windows"))]
         {
@@ -814,7 +810,7 @@ fn locked_clipboard_read(
     with_html: bool,
 ) -> Option<(Option<Vec<u32>>, super::AttributedClipboardText)> {
     use windows_sys::Win32::System::DataExchange::{
-        GetClipboardData, GetClipboardOwner, GetClipboardSequenceNumber, IsClipboardFormatAvailable,
+        GetClipboardData, GetClipboardOwner, IsClipboardFormatAvailable,
     };
     use windows_sys::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
     const CF_UNICODETEXT: u32 = 13;
@@ -892,9 +888,9 @@ fn locked_clipboard_read(
         // format keeps the owner and may advance the sequence number.
         let same_owner = GetClipboardOwner() == owner_window;
         let owner = window_process(owner_window);
-        let revision = GetClipboardSequenceNumber();
+        let revision = clipboard::sequence_number()?;
         drop(open);
-        if !same_owner || revision == 0 || GetClipboardSequenceNumber() != revision {
+        if !same_owner || clipboard::sequence_number() != Some(revision) {
             return None;
         }
         Some((
