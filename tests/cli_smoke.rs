@@ -23,7 +23,7 @@
 use std::io::Write;
 
 use tempfile::NamedTempFile;
-use wiremock::matchers::{method, path};
+use wiremock::matchers::{header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 #[test]
@@ -151,4 +151,198 @@ enabled = false
         stderr.contains("API key not found"),
         "expected MissingApiKey error, got {stderr:?}"
     );
+}
+
+// --- an actions.toml next to the config ---
+
+const MAIN_KEY: &str = "main-key";
+const OWN_KEY: &str = "own-key";
+
+/// A folder with a config for the main server and this actions.toml.
+fn folder(main: &str, actions: &str) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let config = format!(
+        "[provider]\ntype = \"ollama\"\nmodel = \"main-model\"\nbase_url = \"{main}\"\n\
+         timeout_seconds = 5\n[provider.api_key]\nsource = \"env\"\n\
+         env_var = \"CLIPT9N_E2E_KEY\"\nservice = \"clipt9n-test-isolated\"\n\
+         [history]\nenabled = false\n"
+    );
+    std::fs::write(dir.path().join("config.toml"), config).unwrap();
+    std::fs::write(dir.path().join("actions.toml"), actions).unwrap();
+    dir
+}
+
+struct Run {
+    code: Option<i32>,
+    stdout: String,
+    stderr: String,
+}
+
+async fn run(dir: &tempfile::TempDir, args: &[&str]) -> Run {
+    let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_clipt9n"))
+        .args(args)
+        .arg("--config")
+        .arg(dir.path().join("config.toml"))
+        .env("CLIPT9N_E2E_KEY", MAIN_KEY)
+        .env("CLIPT9N_E2E_OWN_KEY", OWN_KEY)
+        .env_remove("CLIPT9N_E2E_MISSING_KEY")
+        .env("CLIPT9N_TEST_INPUT", "Hello, world.")
+        .env("CLIPT9N_TEST_PRINT_RESULT", "1")
+        .output()
+        .await
+        .expect("failed to run clipt9n");
+    let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+    Run {
+        code: output.status.code(),
+        stdout: text(&output.stdout),
+        stderr: text(&output.stderr),
+    }
+}
+
+/// A server that answers `answer` to requests with this key only.
+async fn server(key: &str, answer: &str) -> MockServer {
+    let server = MockServer::start().await;
+    let body = format!(r#"{{"choices": [{{"message": {{"content": "{answer}"}}}}]}}"#);
+    Mock::given(method("POST"))
+        .and(path("/chat/completions"))
+        .and(header("authorization", format!("Bearer {key}").as_str()))
+        .respond_with(ResponseTemplate::new(200).set_body_string(body))
+        .mount(&server)
+        .await;
+    server
+}
+
+/// The body of the only request `server` got.
+async fn only_request(server: &MockServer) -> serde_json::Value {
+    let requests = server.received_requests().await.unwrap();
+    assert_eq!(requests.len(), 1);
+    serde_json::from_slice(&requests[0].body).unwrap()
+}
+
+/// Three actions; the first and Fix grammar have a server of their own.
+fn own_actions(own: &str) -> String {
+    format!(
+        "[[action]]\nid = \"kundenmail-de\"\nname = \"Kundenmail DE\"\ndoes = \"translate\"\n\
+         language = \"German, formal\"\ncode = \"de\"\noutput = \"review\"\nprovider = \"ollama\"\n\
+         model = \"own-model\"\n[[action]]\nid = \"fix_grammar\"\nprovider = \"ollama\"\n\
+         [[action]]\nid = \"short\"\nname = \"Shorten\"\ndoes = \"instruction\"\n\
+         instruction = \"Halve it.\"\n[[connection]]\ntype = \"ollama\"\nbase_url = \"{own}\"\n\
+         model = \"other-model\"\n[connection.api_key]\nsource = \"env\"\n\
+         env_var = \"CLIPT9N_E2E_OWN_KEY\"\n"
+    )
+}
+
+#[tokio::test]
+async fn an_action_runs_by_name_or_id_over_its_own_connection() {
+    for name in ["kundenmail de", "KUNDENMAIL-DE"] {
+        let main = server(MAIN_KEY, "from main").await;
+        let own = server(OWN_KEY, "from own").await;
+        let dir = folder(&main.uri(), &own_actions(&own.uri()));
+        let got = run(&dir, &["--action", name]).await;
+        assert_eq!(got.code, Some(0), "{}", got.stderr);
+        assert!(got.stdout.contains("from own"), "{}", got.stdout);
+        let body = only_request(&own).await;
+        assert_eq!(body["model"], "own-model");
+        assert!(body.to_string().contains("German, formal"));
+        assert!(main.received_requests().await.unwrap().is_empty());
+        let mut files: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        files.sort_unstable();
+        assert_eq!(files, ["actions.toml", "config.toml"], "nothing is written");
+    }
+}
+
+#[tokio::test]
+async fn an_action_without_a_connection_uses_the_main_one() {
+    let main = server(MAIN_KEY, "from main").await;
+    let own = server(OWN_KEY, "from own").await;
+    let dir = folder(&main.uri(), &own_actions(&own.uri()));
+    let got = run(&dir, &["--action=Shorten"]).await;
+    assert_eq!(got.code, Some(0), "{}", got.stderr);
+    let body = only_request(&main).await;
+    assert_eq!(body["model"], "main-model");
+    assert!(body.to_string().contains("Halve it."));
+    assert!(own.received_requests().await.unwrap().is_empty());
+}
+
+/// Scripts keep doing what they did before there was a list.
+#[tokio::test]
+async fn the_old_flags_do_not_look_at_the_list() {
+    let broken = "[[action]\n".to_string();
+    for actions in [None, Some(broken)] {
+        let main = server(MAIN_KEY, "from main").await;
+        let own = server(OWN_KEY, "from own").await;
+        let dir = folder(&main.uri(), &actions.unwrap_or(own_actions(&own.uri())));
+        for flag in [
+            "--fix-grammar",
+            "--rewrite",
+            "--translate-to=de",
+            "--custom=x",
+        ] {
+            let got = run(&dir, &[flag]).await;
+            assert_eq!(got.code, Some(0), "{flag}: {}", got.stderr);
+            assert!(got.stdout.contains("from main"), "{flag}: {}", got.stdout);
+        }
+        assert_eq!(main.received_requests().await.unwrap().len(), 4);
+        assert!(own.received_requests().await.unwrap().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn an_action_that_cannot_run_says_why_and_sends_nothing() {
+    let main = server(MAIN_KEY, "from main").await;
+    let list = "[[action]]\nid = \"slot_1\"\n[[action]]\nid = \"custom\"\n\
+                [[action]]\nid = \"kundenmail\"\nname = \"Kundenmail\"\ndoes = \"translate\"\n\
+                language = \"German\"\n\
+                [[action]]\nid = \"kundenmail-2\"\nname = \"Kundenmail\"\ndoes = \"translate\"\n\
+                language = \"Dutch\"\n\
+                [[action]]\nid = \"away\"\nname = \"Away\"\ndoes = \"rewrite\"\nprovider = \"gemini\"\n\
+                [[action]]\nid = \"locked\"\nname = \"Locked\"\ndoes = \"rewrite\"\n\
+                provider = \"deepseek\"\n\
+                [[connection]]\ntype = \"deepseek\"\n[connection.api_key]\nsource = \"env\"\n\
+                env_var = \"CLIPT9N_E2E_MISSING_KEY\"\n";
+    let dir = folder(&main.uri(), list);
+    for (name, why) in [
+        (
+            "Kunden",
+            "No action \"Kunden\". Available: English, Custom…, Kundenmail, Kundenmail, Away, Locked",
+        ),
+        (
+            "kundenMail",
+            "Two actions are called \"kundenMail\". Use the id: kundenmail, kundenmail-2",
+        ),
+        (
+            "Custom…",
+            "Custom… asks for an instruction. Use --custom \"…\"",
+        ),
+        ("Away", "Away can't run: "),
+        (
+            "Locked",
+            "There is no API key for api.deepseek.com yet. Open Settings, Actions.",
+        ),
+    ] {
+        let got = run(&dir, &["--action", name]).await;
+        assert_eq!(got.code, Some(1), "{name}: {}", got.stdout);
+        assert!(got.stderr.contains(why), "{name}: {}", got.stderr);
+    }
+    // What the error says to type works.
+    let got = run(&dir, &["--action", "kundenmail"]).await;
+    assert_eq!(got.code, Some(0), "{}", got.stderr);
+    assert_eq!(main.received_requests().await.unwrap().len(), 1);
+}
+
+/// The window can say that it shows an older list; a script can't.
+#[tokio::test]
+async fn a_broken_list_is_an_error_even_with_a_copy_that_worked() {
+    let main = server(MAIN_KEY, "from main").await;
+    let dir = folder(&main.uri(), "[[action]\nid = \"slot_1\"\n");
+    let good = "[[action]]\nid = \"slot_1\"\n";
+    std::fs::write(dir.path().join(clipt9n::actions::LAST_GOOD_FILE), good).unwrap();
+    let got = run(&dir, &["--action", "English"]).await;
+    assert_eq!(got.code, Some(1), "{}", got.stdout);
+    let why = "actions.toml has an error: line 1, column ";
+    assert!(got.stderr.contains(why), "{}", got.stderr);
+    assert!(main.received_requests().await.unwrap().is_empty());
 }
