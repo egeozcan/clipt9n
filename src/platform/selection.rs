@@ -338,6 +338,7 @@ const REMOTE_DESKTOPS: &[&str] = &[
     "mstsc",
     "nxplayer.bin",
     "parsec",
+    "parsecd",
     "rdesktop",
     "remmina",
     "remote-viewer",
@@ -513,6 +514,7 @@ mod tests {
             "TeamViewer",
             "AnyDesk",
             "rustdesk",
+            "parsecd",
             "vncviewer",
             // X11
             "org.remmina.Remmina",

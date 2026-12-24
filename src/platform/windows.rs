@@ -197,6 +197,10 @@ const TERMINAL_CLASSES: &[&str] = &[
     "org.wezfurlong.wezterm",
 ];
 
+/// The control of Windows' own Remote Desktop, which other programs (those
+/// that manage many connections) show in their windows.
+const REMOTE_DESKTOP_CLASS: &str = "IHWindowClass";
+
 /// Keystrokes that are harmless in an app, by the classes of its window and
 /// of the focused control, and the names of their programs. One fact alone
 /// is not enough: Windows Terminal says it only on its outer window,
@@ -208,11 +212,14 @@ fn app_kind(classes: [&str; 2], programs: [Option<&str>; 2]) -> Gestures {
             .iter()
             .any(|t| t.eq_ignore_ascii_case(class))
     };
+    let shows_remote_desktop = classes
+        .into_iter()
+        .any(|class| class.eq_ignore_ascii_case(REMOTE_DESKTOP_CLASS));
     let any = |is: fn(&str) -> bool| programs.into_iter().flatten().any(is);
     if classes.into_iter().any(is_terminal_class) || any(is_terminal) {
         // Ctrl+C interrupts whatever runs there.
         Gestures::Neither
-    } else if programs.contains(&None) || any(is_remote_desktop) {
+    } else if programs.contains(&None) || shows_remote_desktop || any(is_remote_desktop) {
         Gestures::CopyOnly(NoWrite::Unsafe)
     } else if any(is_editor_with_terminal) {
         Gestures::CopyOnly(NoWrite::BuiltInTerminal)
@@ -1069,6 +1076,7 @@ mod tests {
                 Some("mstsc"),
                 UNKNOWN,
             ),
+            ("x", "IHWindowClass", Some("mRemoteNG"), UNKNOWN),
             ("x", "x", Some("VirtualBoxVM"), UNKNOWN),
             ("x", "x", Some("vmconnect"), UNKNOWN),
             // Nothing is known about it.
