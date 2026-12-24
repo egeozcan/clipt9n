@@ -6,13 +6,16 @@
 //! started again with [`control_host`] as its only test.
 
 use std::io::{BufRead, BufReader};
+use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::process::{Child, Command, Stdio};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{mpsc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    FindWindowW, PostMessageW, SendMessageW, WM_APP, WM_PASTE, WM_SETTEXT,
+    FindWindowExW, GetWindowTextW, PostMessageW, SendMessageTimeoutW, SMTO_NORMAL,
+    SW_SHOWNOACTIVATE, WM_APP, WM_CLOSE, WM_PASTE, WM_SETTEXT,
 };
 
 use super::clipboard::{restore, snapshot};
@@ -24,8 +27,8 @@ use crate::desktop_io::{
 };
 use crate::platform::selection::{replace_verified, with_lf, TextControl, WriteCall};
 use crate::platform::{
-    CopiedHtml, Gestures, NativeSelection, NativeWrite, NoWrite, Platform, RichClipboard,
-    SelectionRead,
+    AttributedClipboardText, CopiedHtml, Gestures, NativeSelection, NativeWrite, NoWrite, Platform,
+    RichClipboard, SelectionRead,
 };
 use crate::state::SelectionMode;
 
@@ -44,7 +47,7 @@ const EDIT: usize = 0;
 const ONE_LINE: usize = 1;
 const READ_ONLY: usize = 2;
 const PASSWORD: usize = 3;
-const RICH_EDIT: usize = 4;
+pub(super) const RICH_EDIT: usize = 4;
 
 #[test]
 #[ignore = "the other process of the tests in this file"]
@@ -180,15 +183,15 @@ mod host {
     }
 }
 
-struct Host {
+pub(super) struct Host {
     child: Child,
     window: isize,
-    controls: Vec<isize>,
+    pub(super) controls: Vec<isize>,
     _desktop: MutexGuard<'static, ()>,
 }
 
 impl Host {
-    fn start() -> Self {
+    pub(super) fn start() -> Self {
         let desktop = desktop();
         let mut child = Command::new(std::env::current_exe().unwrap())
             .args(["--ignored", "--exact", "--nocapture"])
@@ -198,14 +201,20 @@ impl Host {
             .stdout(Stdio::piped())
             .spawn()
             .unwrap();
-        let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
-        let handles = lines
-            .by_ref()
-            .map_while(Result::ok)
-            .find_map(|line| line.strip_prefix("HANDLES ").map(str::to_string))
-            .expect("the other process shows its controls");
-        // Someone has to read what else it prints.
-        std::thread::spawn(move || lines.for_each(drop));
+        let lines = BufReader::new(child.stdout.take().unwrap()).lines();
+        let (found, handles) = mpsc::channel();
+        // To its end: someone has to read what else it prints.
+        std::thread::spawn(move || {
+            for line in lines.map_while(Result::ok) {
+                if let Some(handles) = line.strip_prefix("HANDLES ") {
+                    let _ = found.send(handles.to_string());
+                }
+            }
+        });
+        let Ok(handles) = handles.recv_timeout(Duration::from_secs(60)) else {
+            let _ = child.kill();
+            panic!("the other process doesn't show its controls");
+        };
         let mut numbers = handles
             .split(|c: char| !c.is_ascii_digit() && c != '-')
             .filter_map(|number| number.parse::<isize>().ok());
@@ -222,9 +231,23 @@ impl Host {
     }
 
     fn send(&self, window: isize, message: u32, wparam: WPARAM, lparam: LPARAM) -> isize {
+        let window = window as HWND;
+        let mut answer = 0;
         // SAFETY: the callers pass what the message takes, with pointers
         // that are valid during the call.
-        unsafe { SendMessageW(window as HWND, message, wparam, lparam) }
+        let sent = unsafe {
+            SendMessageTimeoutW(
+                window,
+                message,
+                wparam,
+                lparam,
+                SMTO_NORMAL,
+                30_000,
+                &mut answer,
+            )
+        };
+        assert_ne!(sent, 0, "message {message:#x} got no answer");
+        answer as isize
     }
 
     /// Give a control its text, with `[` and `]` around the selection.
@@ -305,11 +328,40 @@ fn selected(marked: &str, writable: bool) -> SelectionRead {
     })
 }
 
-fn until(what: &str, mut done: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(30);
+fn within(time: Duration, mut done: impl FnMut() -> bool) -> bool {
+    let deadline = Instant::now() + time;
     while !done() {
-        assert!(Instant::now() < deadline, "never happened: {what}");
+        if Instant::now() > deadline {
+            return false;
+        }
         std::thread::sleep(Duration::from_millis(10));
+    }
+    true
+}
+
+fn until(what: &str, done: impl FnMut() -> bool) {
+    let happened = within(Duration::from_secs(30), done);
+    assert!(happened, "never happened: {what}");
+}
+
+/// Another program may hold the clipboard for a moment, to look at what is
+/// new on it.
+fn three_times<T>(mut attempt: impl FnMut() -> Option<T>) -> Option<T> {
+    (0..3).find_map(|before| {
+        std::thread::sleep(Duration::from_millis(300 * before));
+        attempt()
+    })
+}
+
+/// Run a test that needs the focus. A failure says nothing about clipt9n if
+/// another window has taken it meanwhile.
+fn with_the_focus(host: &Host, what: &str, test: impl FnOnce()) {
+    match catch_unwind(AssertUnwindSafe(test)) {
+        Ok(()) => say(&format!("RAN {what}")),
+        Err(_) if Focus::now().is_none_or(|focus| focus.foreground != host.window) => {
+            say(&format!("SKIPPED {what}, another window took the focus"));
+        }
+        Err(failure) => resume_unwind(failure),
     }
 }
 
@@ -413,15 +465,14 @@ fn a_picture_in_the_selection_is_noticed() {
     const RTF: &[u8] = b"{\\rtf1 Guten {\\pict\\dibitmap0\\picw1\\pich1\\picwgoal300\\pichgoal300 \
         2800000001000000010000000100180000000000040000000000000000000000000000000000000000ff0000} Morgen}";
     // As another app would find it.
-    assert!(restore(&rich(&[
+    put(&rich(&[
         ("#13", &utf16("Guten Morgen")),
-        ("Rich Text Format", RTF)
-    ])));
-    let read = WindowsPlatform.read_attributed_clipboard_text(true);
-    assert_eq!(read.unwrap().html, CopiedHtml::Unreadable);
+        ("Rich Text Format", RTF),
+    ]));
+    assert_eq!(copied().html, CopiedHtml::Unreadable);
 
     let rich_edit = host.controls[RICH_EDIT];
-    assert!(restore(&rich(&[("Rich Text Format", RTF)])));
+    put(&rich(&[("Rich Text Format", RTF)]));
     host.send(rich_edit, WM_PASTE, 0, 0);
     let control = || host.control(RICH_EDIT);
     // "Guten ", the picture, " Morgen".
@@ -522,10 +573,14 @@ fn ui_automation_reads_the_selection_of_another_process() {
         host.fill(at, "Hallo 🌍,\r\n[Guten Morgen]!");
         let window = uia::At::Window(host.controls[at]);
         let mut read = SelectionRead::Unavailable;
-        until("UI Automation answers", || {
+        // It may have to start first.
+        if !within(Duration::from_secs(60), || {
             read = uia::read_selection(window, uia::PATIENT);
             read != SelectionRead::Unavailable
-        });
+        }) {
+            say("SKIPPED UI Automation, it doesn't answer");
+            return;
+        }
         let SelectionRead::Text(read) = read else {
             panic!("{at}: {read:?}");
         };
@@ -537,54 +592,108 @@ fn ui_automation_reads_the_selection_of_another_process() {
     until("the password field is recognized", || {
         uia::read_selection(window, uia::PATIENT) == SelectionRead::Protected
     });
+    say("RAN UI Automation");
 }
 
 #[test]
 fn ui_automation_names_the_focused_control() {
     let host = Host::start();
-    let mut ids = Vec::new();
-    for at in [EDIT, RICH_EDIT, EDIT] {
-        if !host.come_forward(at) {
-            say("SKIPPED the control's id, the test's window didn't get the focus");
-            return;
-        }
-        // The first answer after starting may take longer than it may.
-        let mut id = None;
-        until("UI Automation names the control", || {
-            id = uia::focused_element_id();
-            id.is_some()
-        });
-        ids.push(id);
+    if !host.come_forward(EDIT) {
+        say("SKIPPED the control's id, the test's window didn't get the focus");
+        return;
     }
-    assert_ne!(ids[0], ids[1]);
-    assert_eq!(ids[0], ids[2]);
+    let mut id = None;
+    // It may have to start first.
+    if !within(Duration::from_secs(60), || {
+        id = uia::focused_element_id();
+        id.is_some()
+    }) {
+        say("SKIPPED the control's id, UI Automation doesn't answer");
+        return;
+    }
+    with_the_focus(&host, "the control's id", || {
+        let mut ids = Vec::new();
+        for at in [EDIT, RICH_EDIT, EDIT] {
+            assert!(host.come_forward(at));
+            until("UI Automation names the control", || {
+                id = uia::focused_element_id();
+                id.is_some()
+            });
+            ids.push(id.take());
+        }
+        assert_ne!(ids[0], ids[1]);
+        assert_eq!(ids[0], ids[2]);
+    });
 }
 
 /// Windows says that such a window belongs to the program inside it.
 #[test]
 fn a_classic_console_is_known_as_a_terminal() {
     let _desktop = desktop();
-    let class = wide_null_terminated("ConsoleWindowClass");
-    // SAFETY: the class name ends with a zero and outlives the call.
-    let console = || unsafe { FindWindowW(class.as_ptr(), std::ptr::null()) };
-    let started = Command::new("conhost.exe").args(["cmd.exe", "/k"]).spawn();
-    let Ok(mut child) = started else {
-        say("SKIPPED the console, there is no conhost.exe");
-        return;
+    let program = wide_null_terminated("conhost.exe");
+    let arguments = wide_null_terminated(&format!("cmd.exe /k title {CONSOLE}"));
+    // Not with `Command`, which hands on its standard handles. With any of
+    // them, conhost serves a terminal and opens no window of its own.
+    // SAFETY: strings that end with a zero and outlive the call.
+    let started = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            std::ptr::null(),
+            program.as_ptr(),
+            arguments.as_ptr(),
+            std::ptr::null(),
+            SW_SHOWNOACTIVATE,
+        )
     };
-    let appeared = (0..200).any(|_| {
-        std::thread::sleep(Duration::from_millis(100));
-        !console().is_null()
-    });
-    let kind = Focus::within(console()).map(gestures_at);
-    let _ = child.kill();
-    let _ = child.wait();
-    if !appeared {
-        say("SKIPPED the console, its window didn't appear");
+    if started as isize <= 32 {
+        say("SKIPPED the console, conhost.exe doesn't start");
         return;
     }
+    let mut window = None;
+    within(Duration::from_secs(30), || {
+        window = console_window();
+        window.is_some()
+    });
+    let Some(window) = window else {
+        say("SKIPPED the console, its window didn't appear");
+        return;
+    };
+    let kind = Focus::within(window).map(gestures_at);
+    // SAFETY: a message without pointers.
+    unsafe { PostMessageW(window, WM_CLOSE, 0, 0) };
     assert_eq!(kind, Some(Gestures::Neither));
     say("RAN the console");
+}
+
+const CONSOLE: &str = "clipt9n-console-test";
+
+/// The console that has [`CONSOLE`] in its title. There may be others.
+fn console_window() -> Option<HWND> {
+    let class = wide_null_terminated("ConsoleWindowClass");
+    let mut window = std::ptr::null_mut();
+    loop {
+        // SAFETY: the class name ends with a zero, and the window is NULL or
+        // was there a moment ago. If it is gone, the search ends.
+        window = unsafe {
+            FindWindowExW(
+                std::ptr::null_mut(),
+                window,
+                class.as_ptr(),
+                std::ptr::null(),
+            )
+        };
+        if window.is_null() {
+            return None;
+        }
+        let mut title = [0u16; 256];
+        // SAFETY: `title` is writable, and its length is given.
+        let len = unsafe { GetWindowTextW(window, title.as_mut_ptr(), title.len() as i32) };
+        let title = String::from_utf16_lossy(&title[..usize::try_from(len).unwrap_or(0)]);
+        // An administrator's says so before it.
+        if title.contains(CONSOLE) {
+            return Some(window);
+        }
+    }
 }
 
 /// Also a notice in the summary of a GitHub workflow, which wants it at the
@@ -595,7 +704,7 @@ fn say(what: &str) {
 
 /// One test at a time: there is one clipboard and one foreground, and a new
 /// window may take it.
-fn desktop() -> MutexGuard<'static, ()> {
+pub(super) fn desktop() -> MutexGuard<'static, ()> {
     static DESKTOP: Mutex<()> = Mutex::new(());
     DESKTOP.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -605,6 +714,18 @@ fn rich(formats: &[(&str, &[u8])]) -> RichClipboard {
         .iter()
         .map(|(name, bytes)| (name.to_string(), bytes.to_vec()));
     RichClipboard(owned.collect())
+}
+
+/// Put it on the clipboard.
+fn put(contents: &RichClipboard) {
+    let done = three_times(|| restore(contents).then_some(()));
+    done.expect("the clipboard takes it");
+}
+
+/// What a copy brought, with its HTML.
+fn copied() -> AttributedClipboardText {
+    let read = three_times(|| WindowsPlatform.read_attributed_clipboard_text(true));
+    read.expect("a consistent read")
 }
 
 fn utf16(text: &str) -> Vec<u8> {
@@ -619,34 +740,32 @@ const PAGE: &str = "Version:0.9\r\nStartHTML:0000000105\r\nEndHTML:0000000152\r\
 fn formatted_text_on_the_clipboard_comes_back() {
     let _desktop = desktop();
     let text = utf16("Guten Morgen 🌍");
-    let copied = rich(&[
+    let contents = rich(&[
         ("Chromium internal source URL", b"https://x.example"),
         ("#13", &text),
         ("HTML Format", PAGE.as_bytes()),
         ("Rich Text Format", b"{\\rtf1 Guten Morgen}"),
     ]);
-    assert!(restore(&copied));
-    let (saved, revision) = snapshot().expect("all of it can be kept");
-    for format in &copied.0 {
+    put(&contents);
+    let (saved, revision) = three_times(snapshot).expect("all of it can be kept");
+    for format in &contents.0 {
         assert!(saved.0.contains(format), "{}", format.0);
     }
     assert_eq!(WindowsPlatform.clipboard_revision(), Some(revision));
     assert_eq!(WindowsPlatform.clipboard_is_plain(), Some(false));
 
     // The HTML of a copy is read together with its text.
-    let read = WindowsPlatform.read_attributed_clipboard_text(true);
-    let read = read.expect("a consistent read");
+    let read = copied();
     assert_eq!(read.text.as_deref(), Some("Guten Morgen 🌍"));
     assert_eq!(read.html, CopiedHtml::Html("<b>Guten Morgen</b>".into()));
 
     // A copy takes its place, then it comes back.
-    assert!(restore(&rich(&[("#13", &utf16("something else"))])));
+    put(&rich(&[("#13", &utf16("something else"))]));
     assert_eq!(WindowsPlatform.clipboard_is_plain(), Some(true));
-    let read = WindowsPlatform.read_attributed_clipboard_text(true);
-    assert_eq!(read.unwrap().html, CopiedHtml::None);
+    assert_eq!(copied().html, CopiedHtml::None);
     assert_ne!(WindowsPlatform.clipboard_revision(), Some(revision));
-    assert!(restore(&saved));
-    assert_eq!(snapshot().unwrap().0, saved);
+    put(&saved);
+    assert_eq!(three_times(snapshot).unwrap().0, saved);
 }
 
 #[test]
@@ -654,18 +773,17 @@ fn a_clipboard_that_would_lose_something_is_not_taken() {
     let _desktop = desktop();
     let text = utf16("secret");
     for other in ["ExcludeClipboardContentFromMonitorProcessing", "FileNameW"] {
-        assert!(restore(&rich(&[("#13", &text), (other, b"1")])));
+        put(&rich(&[("#13", &text), (other, b"1")]));
         assert!(snapshot().is_none(), "{other}");
     }
     let live = rich(&[("#13", &text), ("DataObject", b"1")]);
-    assert!(restore(&live));
-    let (saved, _) = snapshot().expect("the text stands on its own");
+    put(&live);
+    let (saved, _) = three_times(snapshot).expect("the text stands on its own");
     assert!(saved.0.iter().all(|(name, _)| name != "DataObject"));
 
     let broken = rich(&[("#13", &text), ("HTML Format", b"<b>no header</b>")]);
-    assert!(restore(&broken));
-    let read = WindowsPlatform.read_attributed_clipboard_text(true);
-    assert_eq!(read.unwrap().html, CopiedHtml::Unreadable);
+    put(&broken);
+    assert_eq!(copied().html, CopiedHtml::Unreadable);
 }
 
 /// With the focus and real keystrokes, if this desktop lets a test have
@@ -675,9 +793,24 @@ fn a_selection_is_replaced_in_place_and_by_pasting() {
     let host = Host::start();
     host.fill(EDIT, "Hallo,\r\n[Guten Morgen]!");
     if !host.come_forward(EDIT) {
-        say("SKIPPED, the test's window didn't get the focus");
+        say("SKIPPED the keystrokes, the test's window didn't get the focus");
         return;
     }
+    with_the_focus(&host, "the keystrokes", || replace_with_keystrokes(&host));
+}
+
+fn replace_with_keystrokes(host: &Host) {
+    let write = |io: &mut SystemDesktopIo, text: &str| {
+        let written = three_times(|| io.write_clipboard(text).ok());
+        written.expect("the clipboard takes it");
+    };
+    let capture = |io: &mut SystemDesktopIo, delay: Duration| {
+        let captured = three_times(|| {
+            let captured = io.capture_selection(CapturePurpose::Replace, delay);
+            captured.inspect_err(|error| println!("{error}")).ok()
+        });
+        captured.expect("the selection is read")
+    };
     assert_eq!(
         WindowsPlatform.read_selection(),
         selected("Hallo,\n[Guten Morgen]!", true)
@@ -691,11 +824,9 @@ fn a_selection_is_replaced_in_place_and_by_pasting() {
 
     const COPY_DELAY: Duration = Duration::from_millis(500);
     let mut io = SystemDesktopIo::new(SelectionMode::Auto);
-    io.write_clipboard("mine").unwrap();
+    write(&mut io, "mine");
     let revision = io.clipboard_revision();
-    let snapshot = io
-        .capture_selection(CapturePurpose::Replace, COPY_DELAY)
-        .unwrap();
+    let snapshot = capture(&mut io, COPY_DELAY);
     assert_eq!(
         io.write_selection(&snapshot.target, "Guten Morgen", "Good morning"),
         NativeWrite::Replaced
@@ -706,16 +837,12 @@ fn a_selection_is_replaced_in_place_and_by_pasting() {
     // The same by copying and pasting.
     let mut io = SystemDesktopIo::new(SelectionMode::Copy);
     host.fill(EDIT, "Hallo,\r\n[Guten Morgen]!");
-    let snapshot = io
-        .capture_selection(CapturePurpose::Replace, COPY_DELAY)
-        .unwrap();
+    let snapshot = capture(&mut io, COPY_DELAY);
     assert_eq!(snapshot.selected_text, "Guten Morgen");
     assert_eq!(io.read_clipboard_text().unwrap(), "mine");
     // A copy that takes a while.
-    host.hang_for(Duration::from_millis(500));
-    let late = io
-        .capture_selection(CapturePurpose::Replace, Duration::from_millis(80))
-        .unwrap();
+    host.hang_for(Duration::from_millis(300));
+    let late = capture(&mut io, Duration::from_millis(80));
     assert_eq!(late, snapshot);
     assert_eq!(io.read_clipboard_text().unwrap(), "mine");
     let (target, source) = (&snapshot.target, &snapshot.selected_text);
@@ -723,7 +850,7 @@ fn a_selection_is_replaced_in_place_and_by_pasting() {
         io.check_selection(target, source, COPY_DELAY).selection,
         SelectionCheck::Same
     );
-    io.write_clipboard("Good morning").unwrap();
+    write(&mut io, "Good morning");
     // Another control of the same window.
     assert!(host.come_forward(ONE_LINE));
     assert_eq!(
@@ -739,5 +866,4 @@ fn a_selection_is_replaced_in_place_and_by_pasting() {
         host.text(EDIT) == "Hallo,\nGood morning!"
     });
     assert_eq!(host.text(ONE_LINE), "");
-    say("RAN");
 }

@@ -277,6 +277,8 @@ mod tests {
 
     #[test]
     fn an_answer_that_takes_too_long_is_left_behind() {
+        // The other tests that ask UI Automation would wait for this one.
+        let _desktop = super::super::control_tests::desktop();
         let slow = |wait: u64| {
             move |_: &IUIAutomation2| {
                 std::thread::sleep(Duration::from_millis(wait));
