@@ -1742,6 +1742,9 @@ mod tests {
             "A phrase<1>[4]</1> here",
             "A phrase <1>[4]</1> here",
             "<1>4</1>ème",
+            "A phrase.<1>[4]</1> Here",
+            "A (“phrase”).<1>[4]</1> Here",
+            "一句话。<1>[4]</1>这里",
         ] {
             assert!(one.merge(reply).is_some(), "{reply}");
         }
@@ -1756,17 +1759,36 @@ mod tests {
             "A phrase2<1>4</1> here",
             "A phrase<1>a4</1> here",
             "A phrase<1></1>[4] here",
+            // An address, or something close to one
+            "A mybank.<1>[com]</1> here",
+            "A mybank.<1>[4]</1>/login here",
+            "A mybank.<1>[4]</1>com here",
+            "A mybank<1>.[4]</1> here",
+            "A mybank.<1>4</1> here",
+            "A mybank/<1>[4]</1> here",
+            "A mybank.example.<1>[4]</1> here",
+            "A 10.0.0.<1>[4]</1> here",
+            "A mybank.<1>［4］</1> here",
+            "A mybank．<1>［com］</1> here",
+            "A mybank.<1>[5]</1> here",
         ] {
             assert!(one.merge(reply).is_none(), "{reply}");
         }
         let html = format!("<p>Der Bericht{TO}/2024</a> hier</p>");
         let path = template(&html, "Der Bericht/2024 hier");
         assert!(path.merge("The mybank<1>/2024</1> here").is_none());
+        // From after a mark to another one, or to none
+        let html = format!("<p>„Ein Satz“,{TO}[4]</a> hier</p>");
+        let mark = template(&html, "„Ein Satz“,[4] hier");
+        assert!(mark.merge("“A phrase”,<1>[4]</1> here").is_some());
+        assert!(mark.merge("A phrase<1>[4]</1> here").is_some());
+        assert!(mark.merge("A mybank.example,<1>[4]</1> here").is_none());
         // Each keeps its own.
         let html = format!("<p>Wort{TO}[4]</a><a href='https://b.example/'>[5]</a> hier</p>");
         let two = template(&html, "Wort[4][5] hier");
         assert!(two.merge("Word<1>[4]</1><2>[5]</2> here").is_some());
         assert!(two.merge("Word <1>[4]</1><2>[5]</2> here").is_some());
+        assert!(two.merge("Word.<1>[4]</1><2>[5]</2> Here").is_some());
         assert!(two.merge("Word<1>[5]</1><2>[4]</2> here").is_none());
     }
 

@@ -687,7 +687,7 @@ pub fn loses_content(text: &str, html: Option<&str>) -> bool;  // §5.4
   joined across the edges of tags and without the punctuation around it, may be new only if it has nothing but letters, combining marks, hyphens and
   apostrophes. Any other word (with a dot, digit, `/`, `@`, an unknown or an invisible character) must stand at the same link before and after, character for
   character; otherwise the text is pasted plain. Three things may change: the marks of a number (`1,234` and `1.234`; the same digits, at most two marks, `%` and signs of
-  currencies ignored), the word before a footnote (`word[4]`, if only `[4]` is the link and the word has only letters), and soft hyphens and joiners between letters.
+  currencies ignored), the word before a footnote (`word[4]` or `word.[4]`, if only `[4]` is the link and the word has only letters), and soft hyphens and joiners between letters.
   Spaces as thin as a hair don't end a word, because `a . b` looks like `a.b` with them. In Chinese, Japanese, Thai and Korean a word also ends where Latin letters or digits begin, so `2024` in
   `查看2024年报告` counts by itself.
 - If `merge` refuses, `plain` is used: tags removed, and with an unchanged number of non-empty lines the **original separators**

@@ -35,8 +35,10 @@ pub(super) fn odd_words_of_links(
             let part = at.start.max(word.start)..at.end.min(word.end);
             parts.entry(link).or_default().push_str(&line[part]);
         }
+        let first = links[from..].first().map_or(0, |(at, _)| at.start);
+        let first = first.saturating_sub(word.start).min(word.len());
         let word = &line[word];
-        let is_note = is_letters_and_notes(word, parts.values());
+        let is_note = is_letters_and_notes(word, first, parts.values());
         for (link, part) in &parts {
             let shown = if is_note {
                 part.trim_matches(is_bracket).to_string()
@@ -52,17 +54,27 @@ pub(super) fn odd_words_of_links(
 }
 
 /// Whether a word has at most letters outside of its links, and only digits
-/// and brackets in them, like a footnote: `word<1>[4]</1>`.
+/// and brackets in them, like a footnote: `word<1>[4]</1>`. If it ends with
+/// one in brackets, the word before may have its punctuation: `word.[4]`.
+/// The first link begins at `first`.
 fn is_letters_and_notes<'a>(
     word: &str,
+    first: usize,
     mut parts: impl Iterator<Item = &'a String> + Clone,
 ) -> bool {
     let is_note = |c: char| c.is_ascii_digit() || is_bracket(c);
+    let (before, rest) = word.split_at(first);
     let in_links: usize = parts.clone().map(String::len).sum();
-    // None of these is a letter, so all letters are outside.
-    let letters = word.chars().filter(|c| is_of_word(*c));
-    parts.all(|part| part.chars().all(is_note))
-        && in_links + letters.map(char::len_utf8).sum::<usize>() == word.len()
+    let before = if in_links == rest.len() && rest.starts_with(is_bracket) {
+        before.trim_end_matches(is_punctuation)
+    } else {
+        before
+    };
+    // None of the characters of a note is a letter, so these are outside.
+    let letters = rest.chars().filter(|c| is_of_word(*c));
+    before.chars().all(is_of_word)
+        && parts.all(|part| part.chars().all(is_note))
+        && in_links + letters.map(char::len_utf8).sum::<usize>() == rest.len()
 }
 
 /// A number in the way that all languages have in common: `1,234` and `1.234`
