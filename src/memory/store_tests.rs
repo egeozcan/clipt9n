@@ -1,0 +1,791 @@
+//! The file, its lock and its key, also with a second process that is killed.
+
+use std::io::{BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{self, Receiver};
+use std::sync::Arc;
+use std::time::Duration;
+
+use zeroize::Zeroizing;
+
+use super::examples::{corrected, sentence, NOW};
+use super::store::{Opened as File, Store};
+use super::*;
+use crate::glossary::Glossary;
+
+/// Longer than any healthy wait.
+const LONG: Duration = Duration::from_secs(60);
+
+/// Keys in a folder, so that a second process has them too.
+pub(crate) struct Keys {
+    dir: PathBuf,
+    calls: AtomicUsize,
+}
+
+impl Keys {
+    pub(crate) fn beside(memory: &Path) -> Arc<Self> {
+        let dir = memory.with_file_name("keys");
+        std::fs::create_dir_all(&dir).unwrap();
+        Arc::new(Self {
+            dir,
+            calls: AtomicUsize::new(0),
+        })
+    }
+
+    fn ids(&self) -> Vec<String> {
+        let files = std::fs::read_dir(&self.dir).unwrap();
+        let names = files.map(|file| file.unwrap().file_name().into_string().unwrap());
+        let mut ids: Vec<_> = names.filter(|name| name != "locked").collect();
+        ids.sort();
+        ids
+    }
+
+    pub(crate) fn lock(&self) {
+        std::fs::write(self.dir.join("locked"), "").unwrap();
+    }
+
+    pub(crate) fn unlock(&self) {
+        std::fs::remove_file(self.dir.join("locked")).unwrap();
+    }
+
+    fn reach(&self, id: &str) -> Result<PathBuf, String> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        if self.dir.join("locked").exists() {
+            return Err("it is locked".into());
+        }
+        Ok(self.dir.join(id))
+    }
+}
+
+impl KeyStore for Keys {
+    fn read(&self, id: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
+        Ok(std::fs::read(self.reach(id)?).ok().map(Zeroizing::new))
+    }
+
+    fn write(&self, id: &str, key: &[u8]) -> Result<(), String> {
+        std::fs::write(self.reach(id)?, key).map_err(|e| e.to_string())
+    }
+
+    fn delete(&self, id: &str) -> Result<(), String> {
+        let _ = std::fs::remove_file(self.reach(id)?);
+        Ok(())
+    }
+}
+
+/// A folder with a memory file, whose name is in the tests as `path`.
+struct Folder {
+    _dir: tempfile::TempDir,
+    path: PathBuf,
+    keys: Arc<Keys>,
+}
+
+impl Folder {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("memory.db");
+        let keys = Keys::beside(&path);
+        Self {
+            _dir: dir,
+            path,
+            keys,
+        }
+    }
+
+    fn keys(&self) -> Arc<dyn KeyStore> {
+        Arc::clone(&self.keys) as _
+    }
+
+    /// Turned on, with `entries`.
+    fn with(entries: Vec<Entry>) -> Self {
+        let folder = Self::new();
+        let (memory, _) = folder.turn_on();
+        memory.remember(entries, false, NOW);
+        close(&memory);
+        folder
+    }
+
+    fn turn_on(&self) -> (Memory, Receiver<Event>) {
+        let (notify, events) = events();
+        let memory = Memory::turn_on(&self.path, self.keys(), NOW, notify).unwrap();
+        (memory, events)
+    }
+
+    fn open(&self) -> Result<Opened, MemoryError> {
+        Memory::open(&self.path, self.keys(), NOW, events().0)
+    }
+
+    fn opened(&self) -> (Memory, Receiver<Event>) {
+        let (notify, events) = events();
+        match Memory::open(&self.path, self.keys(), NOW, notify) {
+            Ok(Opened::On(memory)) => (memory, events),
+            Ok(Opened::Off { stored }) => panic!("it is off with {stored} entries"),
+            Err(e) => panic!("{e}"),
+        }
+    }
+
+    /// The sources that are stored, oldest first.
+    fn stored(&self) -> Vec<String> {
+        let (memory, _) = self.opened();
+        let stored = sources(&memory);
+        close(&memory);
+        stored
+    }
+
+    fn off(&self) -> usize {
+        match self.open() {
+            Ok(Opened::Off { stored }) => stored,
+            Ok(Opened::On(_)) => panic!("it is on"),
+            Err(e) => panic!("{e}"),
+        }
+    }
+
+    /// Everything SQLite wrote.
+    fn bytes(&self) -> Vec<u8> {
+        let journal = self.path.with_file_name("memory.db-journal");
+        let mut bytes = std::fs::read(&self.path).unwrap();
+        bytes.extend(std::fs::read(journal).unwrap_or_default());
+        bytes
+    }
+
+    fn sql(&self, sql: &str) {
+        let conn = rusqlite::Connection::open(&self.path).unwrap();
+        conn.execute_batch(sql).unwrap();
+    }
+}
+
+fn events() -> (Notify, Receiver<Event>) {
+    let (tell, events) = mpsc::channel();
+    (Box::new(move |event| drop(tell.send(event))), events)
+}
+
+fn close(memory: &Memory) {
+    assert!(memory.close(LONG), "the file is still open");
+}
+
+fn sources(memory: &Memory) -> Vec<String> {
+    let entries = memory.entries();
+    entries
+        .iter()
+        .rev()
+        .map(|(_, e)| e.source.clone())
+        .collect()
+}
+
+fn contract() -> Vec<Entry> {
+    vec![
+        corrected(
+            "Der Mietvertrag endet. Die Kaution bleibt.",
+            "The tenancy ends. The deposit stays.",
+        ),
+        sentence("Der Mietvertrag endet.", "The tenancy ends."),
+        sentence("Die Kaution bleibt.", "The deposit stays."),
+    ]
+}
+
+// ---------------------------------------------------------------------
+// On and off
+// ---------------------------------------------------------------------
+
+#[test]
+fn off_means_no_file_and_no_keychain() {
+    let folder = Folder::new();
+    assert_eq!(folder.off(), 0);
+    assert!(!folder.path.exists());
+    assert_eq!(folder.keys.calls.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn what_is_stored_is_there_after_the_next_start() {
+    let folder = Folder::with(contract());
+    let (memory, _) = folder.opened();
+    let entries = memory.entries();
+    assert_eq!(entries.len(), 3);
+    let whole = entries.iter().find(|(_, e)| e.kind == Kind::Whole).unwrap();
+    assert_eq!(whole.1.target, "The tenancy ends. The deposit stays.");
+    assert!(whole.1.made_by.same(&contract()[0].made_by));
+    for (_, sentence) in entries.iter().filter(|(_, e)| e.kind == Kind::Sentence) {
+        assert_eq!(sentence.from, Some(whole.0));
+    }
+    close(&memory);
+}
+
+#[test]
+fn turned_off_it_keeps_the_entries_and_leaves_the_keychain_alone() {
+    let folder = Folder::with(contract());
+    let (memory, events) = folder.opened();
+    memory.turn_off();
+    assert!(memory.is_empty(), "nothing is found from the click on");
+    memory.remember(vec![corrected("Zu spät.", "Too late.")], false, NOW);
+    assert!(memory.is_empty(), "and nothing is taken");
+    assert_eq!(events.recv_timeout(LONG), Ok(Event::Off { stored: 3 }));
+
+    let calls = folder.keys.calls.load(Ordering::SeqCst);
+    assert_eq!(folder.off(), 3);
+    assert_eq!(folder.keys.calls.load(Ordering::SeqCst), calls);
+
+    let (memory, _) = folder.turn_on();
+    assert_eq!(memory.len(), 3);
+    close(&memory);
+    assert_eq!(folder.stored().len(), 3, "it stays on");
+}
+
+#[test]
+fn without_a_keychain_it_can_not_be_turned_on() {
+    let folder = Folder::new();
+    folder.keys.lock();
+    let refused = Memory::turn_on(&folder.path, folder.keys(), NOW, events().0);
+    assert_eq!(
+        refused.err(),
+        Some(MemoryError::Keychain("it is locked".into()))
+    );
+    assert!(!folder.path.exists(), "and there is no file");
+}
+
+#[test]
+fn a_folder_that_can_not_be_written_leaves_no_key() {
+    let mut folder = Folder::new();
+    folder.path = folder.path.with_file_name("missing").join("memory.db");
+    let refused = Memory::turn_on(&folder.path, folder.keys(), NOW, events().0);
+    assert!(matches!(refused.err(), Some(MemoryError::File(_))));
+    assert!(folder.keys.ids().is_empty());
+}
+
+// ---------------------------------------------------------------------
+// What is in the file
+// ---------------------------------------------------------------------
+
+#[test]
+fn the_file_tells_no_word_and_no_address() {
+    let folder = Folder::new();
+    let (memory, _) = folder.turn_on();
+    let mut whole = contract().remove(0);
+    whole.replaced = vec![("lease".into(), "tenancy".into())];
+    whole.sent_to = Some("api.example.com".into());
+    memory.remember(vec![whole], false, NOW);
+    let id = memory.entries()[0].0;
+    memory.used(id, NOW + 1);
+    memory.remember(contract(), false, NOW);
+    memory.delete(id);
+    memory.remember(contract(), false, NOW);
+    close(&memory);
+
+    assert!(crate::platform::owner_only_permissions_are_enforced_for_test(&folder.path).unwrap());
+    let file = String::from_utf8_lossy(&folder.bytes()).to_lowercase();
+    assert!(file.contains("remember"), "the switch can be read");
+    for word in [
+        "mietvertrag",
+        "kaution",
+        "tenancy",
+        "deposit",
+        "lease",
+        "example",
+        "https",
+        "english",
+        "built-in",
+        "whole",
+        "corrected",
+    ] {
+        assert!(!file.contains(word), "{word}");
+    }
+}
+
+/// The blob of each entry as it is in the file.
+fn blobs(folder: &Folder) -> Vec<Vec<u8>> {
+    let conn = rusqlite::Connection::open(&folder.path).unwrap();
+    let mut rows = conn
+        .prepare("SELECT data FROM entries ORDER BY id")
+        .unwrap();
+    let blobs = rows.query_map([], |row| row.get(0)).unwrap();
+    blobs.map(Result::unwrap).collect()
+}
+
+#[test]
+fn the_size_of_an_entry_does_not_tell_its_length() {
+    let folder = Folder::with(vec![
+        corrected("Ja.", "Yes."),
+        corrected("Nein, nie.", "No, never."),
+    ]);
+    let sizes: Vec<_> = blobs(&folder).iter().map(Vec::len).collect();
+    assert_eq!(sizes[0], sizes[1]);
+    // 16 bytes prove that nobody changed it.
+    assert_eq!((sizes[0] - 16) % 256, 0);
+}
+
+#[test]
+fn a_deleted_entry_is_overwritten() {
+    let folder = Folder::with(contract());
+    let blobs = blobs(&folder);
+    let is_there = |blob: &[u8]| {
+        let piece = &blob[blob.len() - 64..];
+        folder.bytes().windows(64).any(|bytes| bytes == piece)
+    };
+    assert!(blobs.iter().all(|blob| is_there(blob)));
+
+    let Ok(File::On(mut opened)) = Store::open(&folder.path, folder.keys()) else {
+        panic!("it isn't on");
+    };
+    opened.store.write(&[1, 2, 3], &[]).unwrap();
+    // Also in the journal, which stays as long as the file is open.
+    assert!(!blobs.iter().any(|blob| is_there(blob)));
+}
+
+#[test]
+fn a_damaged_entry_does_not_harm_the_others() {
+    let folder = Folder::with(contract());
+    folder.sql("UPDATE entries SET data = zeroblob(272) WHERE id = 2");
+    assert_eq!(folder.stored().len(), 2);
+    let conn = rusqlite::Connection::open(&folder.path).unwrap();
+    let left: i64 = conn
+        .query_row("SELECT count(*) FROM entries", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(left, 2, "nobody could delete it otherwise");
+}
+
+#[test]
+fn an_id_is_never_used_twice() {
+    let folder = Folder::with(contract());
+    let (memory, _) = folder.opened();
+    let last = memory.entries()[0].0;
+    memory.delete(last);
+    close(&memory);
+    let (memory, events) = folder.opened();
+    memory.remember(vec![corrected("Neu.", "New.")], false, NOW);
+    let new = memory.entries()[0].0;
+    assert!(new > last);
+    memory.delete_all();
+    assert_eq!(events.recv_timeout(LONG), Ok(Event::AllDeleted));
+    memory.remember(vec![corrected("Neuer.", "Newer.")], false, NOW);
+    assert!(memory.entries()[0].0 > new);
+    close(&memory);
+}
+
+#[test]
+fn a_translation_against_a_term_of_today_is_not_offered() {
+    let folder = Folder::with(contract());
+    let (memory, _) = folder.opened();
+    let text = " Der Mietvertrag endet. Die Kaution bleibt.\r\n";
+    let to = &contract()[0].made_by;
+    let (on, off) = (GlossaryConfig::default(), GlossaryConfig::default());
+    let off = GlossaryConfig {
+        enabled: false,
+        ..off
+    };
+    let row = |label: &'static str, glossary| Row {
+        code: "en",
+        label,
+        template: "built-in",
+        to,
+        glossary,
+    };
+    let rows = [
+        row("English", &on),
+        row("English (formal)", &on),
+        row("English", &off),
+    ];
+    let find = |terms: &str| {
+        let found = memory.find(text, &rows, &Glossary::load_str(terms).unwrap());
+        found.iter().map(Option::is_some).collect::<Vec<_>>()
+    };
+    let term = |source: &str, target: &str| {
+        format!("[[entry]]\nsource = \"{source}\"\ntarget = \"{target}\"\nlanguages = [\"de->en\"]")
+    };
+    assert_eq!(find(""), [true, false, true]);
+    assert_eq!(find(&term("Mietvertrag", "tenancy")), [true, false, true]);
+    assert_eq!(find(&term("Zins", "interest")), [true, false, true]);
+    // An action that doesn't use the glossary keeps it.
+    assert_eq!(find(&term("Mietvertrag", "lease")), [false, false, true]);
+
+    let whole = memory.entries().last().unwrap().0;
+    assert_eq!(
+        memory.find(text, &rows[..1], &Glossary::empty()),
+        [Some(Found::Saved(whole))]
+    );
+    memory.delete(whole);
+    assert!(memory.get(whole).is_none());
+    assert_eq!(find(""), [false; 3]);
+    close(&memory);
+}
+
+// ---------------------------------------------------------------------
+// It can't be read
+// ---------------------------------------------------------------------
+
+fn start_again(folder: &Folder) {
+    let begun = Memory::start_again(&folder.path, folder.keys(), NOW, events().0).unwrap();
+    assert!(begun.is_empty());
+    begun.remember(vec![corrected("Neu.", "New.")], false, NOW);
+    close(&begun);
+    assert_eq!(folder.stored(), ["Neu."]);
+    assert_eq!(folder.keys.ids().len(), 1, "the old key is deleted");
+}
+
+#[test]
+fn a_locked_keychain_only_pauses() {
+    let folder = Folder::with(contract());
+    folder.keys.lock();
+    let refused = folder.open().err();
+    assert_eq!(refused, Some(MemoryError::Keychain("it is locked".into())));
+    folder.keys.unlock();
+    assert_eq!(folder.stored().len(), 3);
+}
+
+#[test]
+fn without_its_key_only_a_new_file_helps() {
+    let folder = Folder::with(contract());
+    let id = folder.keys.ids().remove(0);
+    folder.keys.delete(&id).unwrap();
+    assert_eq!(folder.open().err(), Some(MemoryError::Unreadable));
+    start_again(&folder);
+}
+
+#[test]
+fn with_a_wrong_key_only_a_new_file_helps() {
+    let folder = Folder::with(contract());
+    let id = folder.keys.ids().remove(0);
+    folder.keys.write(&id, &[1; 32]).unwrap();
+    assert_eq!(folder.open().err(), Some(MemoryError::Unreadable));
+    folder.keys.write(&id, &[1; 5]).unwrap();
+    assert_eq!(folder.open().err(), Some(MemoryError::Unreadable));
+    assert_eq!(
+        blobs(&folder).len(),
+        3,
+        "nothing is deleted without a click"
+    );
+    start_again(&folder);
+}
+
+#[test]
+fn a_damaged_file_goes_together_with_its_key() {
+    let folder = Folder::with(contract());
+    let mut bytes = std::fs::read(&folder.path).unwrap();
+    bytes[..100].fill(0x55);
+    std::fs::write(&folder.path, &bytes).unwrap();
+    assert_eq!(folder.open().err(), Some(MemoryError::Unreadable));
+    start_again(&folder);
+}
+
+#[test]
+fn a_file_of_something_else_is_not_ours() {
+    let folder = Folder::new();
+    folder.sql("CREATE TABLE notes (text); INSERT INTO notes VALUES ('x');");
+    assert_eq!(folder.open().err(), Some(MemoryError::Unreadable));
+    let refused = Memory::turn_on(&folder.path, folder.keys(), NOW, events().0);
+    assert_eq!(refused.err(), Some(MemoryError::Unreadable));
+}
+
+#[test]
+fn a_file_of_a_later_version_is_left_as_it_is() {
+    let folder = Folder::with(contract());
+    folder.sql("PRAGMA user_version = 2");
+    let before = folder.bytes();
+    assert_eq!(folder.open().err(), Some(MemoryError::Newer));
+    let refused = Memory::turn_on(&folder.path, folder.keys(), NOW, events().0);
+    assert_eq!(refused.err(), Some(MemoryError::Newer));
+    let refused = Memory::start_again(&folder.path, folder.keys(), NOW, events().0);
+    assert_eq!(refused.err(), Some(MemoryError::Newer));
+    assert_eq!(
+        Memory::delete_while_off(&folder.path, folder.keys.as_ref()),
+        Err(MemoryError::Newer)
+    );
+    assert!(folder.bytes() == before);
+}
+
+#[test]
+fn a_change_that_can_not_be_written_stops_the_memory() {
+    let folder = Folder::with(contract());
+    // As if the disk were full.
+    folder
+        .sql("CREATE TRIGGER full BEFORE INSERT ON entries BEGIN SELECT RAISE(ABORT, 'full'); END");
+    let (memory, events) = folder.opened();
+    memory.remember(vec![corrected("Neu.", "New.")], false, NOW);
+    let failed = events.recv_timeout(LONG).unwrap();
+    assert!(
+        matches!(failed, Event::Failed(MemoryError::File(_))),
+        "{failed:?}"
+    );
+    assert!(memory.is_empty(), "what the file holds isn't certain");
+    assert!(memory.close(LONG));
+    // It gave the file back.
+    assert_eq!(folder.stored().len(), 3);
+}
+
+// ---------------------------------------------------------------------
+// Deleting
+// ---------------------------------------------------------------------
+
+#[test]
+fn deleting_undone_and_done_again_leaves_no_sentence() {
+    let folder = Folder::with(contract());
+    let (memory, _) = folder.opened();
+    let whole = memory.entries().last().unwrap().0;
+    let deleted = memory.delete(whole);
+    assert_eq!(deleted.len(), 3);
+    assert!(memory.is_empty());
+    memory.restore(deleted);
+    assert_eq!(memory.len(), 3);
+    close(&memory);
+
+    let (memory, _) = folder.opened();
+    assert_eq!(memory.delete(whole).len(), 3);
+    assert!(memory.is_empty());
+    close(&memory);
+    assert!(folder.stored().is_empty());
+}
+
+#[test]
+fn delete_all_takes_the_key_along() {
+    let folder = Folder::with(contract());
+    let old = folder.keys.ids();
+    let (memory, events) = folder.opened();
+    let mark = memory.mark("sk-1");
+    memory.delete_all();
+    assert!(memory.is_empty(), "from the click on");
+    assert_eq!(events.recv_timeout(LONG), Ok(Event::AllDeleted));
+    assert!(
+        !memory.mark("sk-1").same(&mark),
+        "it depends on the new key"
+    );
+    memory.remember(vec![corrected("Neu.", "New.")], false, NOW);
+    close(&memory);
+
+    let new = folder.keys.ids();
+    assert_eq!(new.len(), 1);
+    assert_ne!(new, old);
+    assert_eq!(folder.stored(), ["Neu."]);
+}
+
+#[test]
+fn delete_all_deletes_also_when_the_keychain_is_locked() {
+    let folder = Folder::with(contract());
+    let old = folder.keys.ids();
+    let (memory, events) = folder.opened();
+    folder.keys.lock();
+    memory.delete_all();
+    assert_eq!(events.recv_timeout(LONG), Ok(Event::AllDeletedAndOff));
+    assert_eq!(folder.off(), 0);
+    assert!(blobs(&folder).is_empty());
+    assert_eq!(folder.keys.ids(), old, "the keychain didn't give it up");
+
+    folder.keys.unlock();
+    assert_eq!(folder.off(), 0);
+    assert!(folder.keys.ids().is_empty(), "it does at the next start");
+    let calls = folder.keys.calls.load(Ordering::SeqCst);
+    assert_eq!(folder.off(), 0);
+    assert_eq!(
+        folder.keys.calls.load(Ordering::SeqCst),
+        calls,
+        "and then no more"
+    );
+}
+
+#[test]
+fn what_is_left_can_be_deleted_while_it_is_off() {
+    let folder = Folder::with(contract());
+    let (memory, events) = folder.opened();
+    memory.turn_off();
+    events.recv_timeout(LONG).unwrap();
+    Memory::delete_while_off(&folder.path, folder.keys.as_ref()).unwrap();
+    assert_eq!(folder.off(), 0);
+    assert!(folder.keys.ids().is_empty());
+    let (memory, _) = folder.turn_on();
+    assert!(memory.is_empty());
+    close(&memory);
+}
+
+#[test]
+fn delete_all_in_one_folder_leaves_the_other_alone() {
+    let (one, other) = (Folder::with(contract()), Folder::with(contract()));
+    // As in the real keychain, all keys are in one place.
+    let keys = one.keys();
+    let id = other.keys.ids().remove(0);
+    keys.write(&id, &other.keys.read(&id).unwrap().unwrap())
+        .unwrap();
+    let (memory, events) = one.opened();
+    memory.delete_all();
+    assert_eq!(events.recv_timeout(LONG), Ok(Event::AllDeleted));
+    close(&memory);
+    assert!(keys.read(&id).unwrap().is_some());
+    assert_eq!(other.stored().len(), 3);
+}
+
+// ---------------------------------------------------------------------
+// A second process
+// ---------------------------------------------------------------------
+
+const TASK: &str = "CLIPT9N_TEST_MEMORY_TASK";
+const FILE: &str = "CLIPT9N_TEST_MEMORY_FILE";
+const STOP: &str = "CLIPT9N_TEST_MEMORY_STOP";
+const HERE: &str = "waiting to be killed";
+
+/// The store calls this at every step a crash may separate from the next.
+pub(super) fn reached(step: &str) {
+    if std::env::var(STOP).is_ok_and(|stop| stop == step) {
+        wait_to_be_killed();
+    }
+}
+
+fn wait_to_be_killed() -> ! {
+    say_here();
+    std::thread::sleep(LONG);
+    panic!("nobody killed this process");
+}
+
+fn say_here() {
+    let mut out = std::io::stdout().lock();
+    writeln!(out, "\n{HERE}").unwrap();
+    out.flush().unwrap();
+}
+
+/// Not a test of its own: the others start it.
+#[test]
+#[ignore = "runs as the second process of other tests"]
+fn second_process() {
+    let Ok(task) = std::env::var(TASK) else {
+        return;
+    };
+    let path = PathBuf::from(std::env::var(FILE).unwrap());
+    let keys = Keys::beside(&path);
+    let open = || match Store::open(&path, keys.clone()).unwrap() {
+        File::On(loaded) => loaded.store,
+        File::Off { .. } => panic!("it is off"),
+    };
+    match task.as_str() {
+        "hold" => {
+            let _store = open();
+            wait_to_be_killed();
+        }
+        "write" => {
+            let mut store = open();
+            for n in 1.. {
+                let text = format!("{n} ").repeat(900);
+                let entry = Arc::new(corrected(&text, &text));
+                // Two rows that belong together, and one that goes.
+                let put = [(2 * n, Arc::clone(&entry)), (2 * n + 1, entry)];
+                store.write(&[2 * n - 40, 2 * n - 39], &put).unwrap();
+                if n == 30 {
+                    say_here();
+                }
+            }
+        }
+        "turn on" => drop(Store::turn_on(&path, keys).unwrap()),
+        "delete all" => drop(open().delete_all().unwrap()),
+        "start again" => drop(Store::start_again(&path, keys).unwrap()),
+        other => panic!("{other}?"),
+    }
+}
+
+/// Start it and come back when it waits, or after its 30th write.
+fn start(folder: &Folder, task: &str, stop: &str) -> Child {
+    let module = module_path!().split_once("::").unwrap().1;
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .args([
+            &format!("{module}::second_process"),
+            "--exact",
+            "--ignored",
+            "--nocapture",
+        ])
+        .env(TASK, task)
+        .env(FILE, &folder.path)
+        .env(STOP, stop)
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let waits = lines.any(|line| line.unwrap() == HERE);
+    assert!(waits, "{task} ended before it reached {stop:?}");
+    child
+}
+
+/// `kill -9`, or what Windows has for it.
+fn kill(mut child: Child) {
+    child.kill().unwrap();
+    child.wait().unwrap();
+}
+
+#[test]
+fn only_one_process_has_the_file_until_it_is_killed() {
+    let folder = Folder::with(contract());
+    let first = start(&folder, "hold", "");
+    assert_eq!(folder.open().err(), Some(MemoryError::InUse));
+    let refused = Memory::turn_on(&folder.path, folder.keys(), NOW, events().0);
+    assert_eq!(refused.err(), Some(MemoryError::InUse));
+    let refused = Memory::start_again(&folder.path, folder.keys(), NOW, events().0);
+    assert_eq!(refused.err(), Some(MemoryError::InUse));
+    assert_eq!(
+        Memory::delete_while_off(&folder.path, folder.keys.as_ref()),
+        Err(MemoryError::InUse)
+    );
+    kill(first);
+    assert_eq!(folder.stored().len(), 3);
+    assert_eq!(folder.keys.ids().len(), 1, "no key is left of the attempts");
+}
+
+#[test]
+fn a_process_killed_while_it_writes_leaves_whole_transactions() {
+    let folder = Folder::with(Vec::new());
+    for _ in 0..5 {
+        kill(start(&folder, "write", ""));
+        let (memory, _) = folder.opened();
+        let ids: Vec<_> = memory.entries().iter().rev().map(|(id, _)| *id).collect();
+        assert!(ids.len() >= 40, "{ids:?}");
+        assert_eq!(ids[0] % 2, 0, "{ids:?}");
+        assert!(ids.chunks(2).all(|pair| pair[1] == pair[0] + 1), "{ids:?}");
+        close(&memory);
+    }
+}
+
+#[test]
+fn killed_while_it_was_turned_on_it_can_be_turned_on() {
+    for step in ["key", "file", "tables"] {
+        let folder = Folder::new();
+        kill(start(&folder, "turn on", step));
+        assert_eq!(folder.path.exists(), step != "key", "{step}");
+        if step == "tables" {
+            assert!(folder.stored().is_empty());
+        } else {
+            assert_eq!(folder.off(), 0, "{step}");
+        }
+        let (memory, _) = folder.turn_on();
+        memory.remember(contract(), false, NOW);
+        close(&memory);
+        assert_eq!(folder.stored().len(), 3, "{step}");
+    }
+}
+
+#[test]
+fn killed_during_delete_all_it_deleted_everything_or_nothing() {
+    for (step, left) in [
+        ("new key", 3),
+        ("deleted", 0),
+        ("shrunk", 0),
+        ("old key", 0),
+    ] {
+        let folder = Folder::with(contract());
+        let old = folder.keys.ids().remove(0);
+        kill(start(&folder, "delete all", step));
+        assert_eq!(folder.stored().len(), left, "{step}");
+        let has_old = folder.keys.ids().contains(&old);
+        assert_eq!(
+            has_old,
+            left > 0,
+            "{step}: the old key goes at the next start"
+        );
+        assert_eq!(folder.stored().len(), left, "{step}");
+    }
+}
+
+#[test]
+fn killed_while_a_damaged_file_was_replaced_it_can_be_turned_on() {
+    for step in ["file", "tables"] {
+        let folder = Folder::with(contract());
+        let old = folder.keys.ids().remove(0);
+        folder.keys.write(&old, &[1; 32]).unwrap();
+        kill(start(&folder, "start again", step));
+        assert!(!folder.keys.ids().contains(&old), "{step}");
+        let (memory, _) = folder.turn_on();
+        assert!(memory.is_empty());
+        close(&memory);
+    }
+}

@@ -435,33 +435,54 @@ pub fn wanted_height(ctx: &Context, model: &ResultModel, source: bool) -> f32;  
 ### 6.2 Memory
 
 ```rust
-// src/memory/{mod,store,similar,segment,opposite,secret,learn,suggest,send}.rs
+// src/memory/{mod,keys,store,index,handle,similar,segment,opposite,secret,learn,suggest,send}.rs
 pub enum Kind { Whole, Sentence }
 pub struct Entry { pub kind: Kind, pub corrected: bool, pub source: String, pub target: String, pub lang: Option<String>,
-                   pub code: String, pub label: String, pub template: String, pub connection: ConnectionId,
-                   pub key_mark: KeyMark, pub replaced: Vec<(String, String)>, pub from: Option<i64>,
+                   pub code: String, pub label: String, pub template: String, pub made_by: Recipient,
+                   pub replaced: Vec<(String, String)>, pub from: Option<i64>,
                    pub created: i64, pub used: i64, pub sent: u32, pub sent_to: Option<String> }
-pub struct Row<'a> { pub code: &'a str, pub label: &'a str, pub template: &'a str, pub to: &'a Recipient }
+pub struct Row<'a> { pub code: &'a str, pub label: &'a str, pub template: &'a str, pub to: &'a Recipient,
+                     pub glossary: &'a GlossaryConfig }        // an action may not use the glossary
 pub struct Recipient { pub connection: ConnectionId, pub key_mark: KeyMark }
 pub enum KeyMark { Unknown, Known([u8; 16]) }                 // no PartialEq; `same()` is false if either is Unknown
 pub enum Found { Saved(i64), Examples(Vec<i64>) }             // ids only
+pub enum MemoryError { InUse, Keychain(String), Unreadable, Newer, File(String) }
+
+pub trait KeyStore { read(id), write(id, key), delete(id) }   // the keychain; one key for each file
+pub enum Opened { Off { stored: usize }, On(Memory) }
+pub enum Event { Failed(MemoryError), Off { stored: usize }, AllDeleted, AllDeletedAndOff }
+type Notify = Box<dyn Fn(Event) + Send>;
 
 impl Memory {
-    pub fn open(path: &Path, keys: &dyn HistoryKeyStore, now: i64) -> Result<Self, MemoryError>;   // MemoryError::InUse
+    // These wait for another process and for the keychain: never on the UI thread.
+    pub fn open(path: &Path, keys: Arc<dyn KeyStore>, now: i64, notify: Notify) -> Result<Opened, MemoryError>;
+    pub fn turn_on(…) -> Result<Self, MemoryError>;           // same arguments
+    pub fn start_again(…) -> Result<Self, MemoryError>;       // deletes a file that can't be read, and its key
+    pub fn delete_while_off(path: &Path, keys: &dyn KeyStore) -> Result<(), MemoryError>;
+    // These don't wait: they change what is in memory, and a thread writes the file.
     pub fn find(&self, text: &str, rows: &[Row<'_>], glossary: &Glossary) -> Vec<Option<Found>>;
-    pub fn saved(&self, id: i64, text: &str) -> Option<String>;      // None if deleted meanwhile
-    pub fn remember(&self, entries: Vec<Entry>) -> Result<(), MemoryError>;                 // ≤ 40 per copy
-    pub fn delete(&self, id: i64) -> Result<Vec<(i64, Entry)>, MemoryError>;                // the text and its sentences
-    pub fn restore(&self, deleted: Vec<(i64, Entry)>) -> Result<(), MemoryError>;           // Undo: same ids
-    pub fn delete_all(&self) -> Result<(), MemoryError>;
+    pub fn get(&self, id: i64) -> Option<Arc<Entry>>;         // None if deleted meanwhile
+    pub fn entries(&self) -> Vec<(i64, Arc<Entry>)>;          // latest first
+    pub fn remember(&self, learned: Vec<Entry>, again: bool, now: i64);   // ≤ 40 per copy; `again`: after Translate again
+    pub fn used(&self, id: i64, now: i64);
+    pub fn delete(&self, id: i64) -> Vec<(i64, Arc<Entry>)>;  // the text and its sentences
+    pub fn restore(&self, deleted: Vec<(i64, Arc<Entry>)>);   // Undo: same ids
+    pub fn delete_all(&self);
+    pub fn turn_off(&self);
+    pub fn mark(&self, api_key: &str) -> KeyMark;
+    pub fn close(&self, limit: Duration) -> bool;             // on Quit
     pub fn suggestions(&self, glossary: &Glossary) -> Vec<Suggestion>;
 }
 /// Asked before every request; checks switch, permission and that the entry still exists.
 pub struct ExampleSource { memory: Arc<Memory>, ids: Vec<i64>, to: Recipient }
 impl ExampleSource { pub fn for_part(&self, part: &str) -> Vec<Example>; }                  // also counts "sent"
-pub enum MemoryState { Off, Opening, On(Arc<Memory>), Paused(PauseReason) }                 // in ClipApp
+pub enum MemoryState { Off, Opening, On(Arc<Memory>), Paused(MemoryError) }                 // in ClipApp
 ```
 
+- **A change counts from the click on;** the thread that owns the file writes it afterwards, in the same order. So a
+  deleted entry can't be used while the disk is slow, and the window never waits. If a change can't be written, the memory
+  stops (`Event::Failed`, shown as paused with the reason and `Try again`): what the file holds is certain only when it is
+  opened again. Nothing is found or stored until then.
 - **Undo keeps the ids,** so that `from` still links sentences to their text. With new ids, deleting the text again
   would leave its sentences behind, and they could still be sent.
 - Entries are decrypted once into memory with an n-gram map; a sentence visits about 17,000 postings at 2,000 entries.
@@ -473,7 +494,8 @@ pub enum MemoryState { Off, Opening, On(Arc<Memory>), Paused(PauseReason) }     
 
 ```sql
 PRAGMA locking_mode = EXCLUSIVE;  BEGIN EXCLUSIVE;  COMMIT;        -- before anything is read
-PRAGMA user_version = 1;  PRAGMA secure_delete = ON;  PRAGMA journal_mode = TRUNCATE;
+PRAGMA user_version = 1;  PRAGMA secure_delete = ON;
+PRAGMA journal_mode = TRUNCATE;   -- the others keep the old pages while the lock is held
 CREATE TABLE plain   (name TEXT PRIMARY KEY, value TEXT NOT NULL);       -- 'remember', 'send', 'id', 'old_id'
 CREATE TABLE sealed  (name TEXT PRIMARY KEY, data BLOB NOT NULL, nonce BLOB NOT NULL); -- 'check', 'dismissed', 'allowed'
 CREATE TABLE entries (id INTEGER PRIMARY KEY AUTOINCREMENT, data BLOB NOT NULL, nonce BLOB NOT NULL);
@@ -499,10 +521,12 @@ drives without file locks SQLite uses a lock file; a crash there leaves the memo
 | Location | `memory.db` next to `history.db`, `platform::make_private` like it |
 | Key | 32 random bytes, keychain service `clipboard-translator`, account `memory-key-<id>`; `id` is random and in `plain`. So `--config` folders never share a key |
 | Start | on a background thread, also for reading `remember`, because rusqlite waits up to 5 s for a lock by default (here: 3 s). `remember = 0` or no file: closed again, the keychain is not touched. Until it is open, no marks |
-| Turning on | key first, then file with `check` and `remember = 1` in one transaction |
+| Turning on | key first, read back (macOS can drop it silently), then file with `check` and `remember = 1` in one transaction |
 | Writing | one transaction per copy, in the background, after the clipboard write |
 | Pruning | on opening and writing: unused for 12 months, then over 2,000: least recently used, confirmed first |
-| `Delete all` | new id and key; one transaction deletes all rows and writes the new `check`, `id` and `old_id`; `VACUUM`; delete the old key (again at the next opening if that failed). A backup can then only be read if it also contains the old keychain |
+| `Delete all` | new id and key; one transaction deletes all rows and writes the new `check`, `id` and `old_id`; `VACUUM`; delete the old key (again at the next opening if that failed). A backup can then only be read if it also contains the old keychain. If the keychain gives no new key, everything is deleted all the same and the memory is off |
+| `Delete all and start again` | new id and key; delete the old key, whose id is searched for in the damaged file; then a new file |
+| Damaged entry | removed on opening: nobody could see or delete it |
 
 ## 7. Tokens
 
