@@ -415,7 +415,9 @@ check_selection
   route and the paste, as in 0.2.0. Only an app that doesn't answer for a full second loses the paste; today it can hold the
   main thread for 6 s per call.
 - `read_selection`: focused element → subrole `AXSecureTextField` → `Protected`; non-empty `AXSelectedText` →
-  `Text`, `focused: true`, range from `AXSelectedTextRange`. An empty string is `Empty`: at capture the copy settles it.
+  `Text`, `focused: true`, range from `AXSelectedTextRange`. An empty string is `Empty`: at capture the copy settles it. If the
+  range isn't empty at the same time, the answer contradicts itself and counts as `Unavailable`.
+  `ax.rs` only asks; what follows from the answers is decided in `platform/focused.rs`, which is tested on every OS.
   Several selected pieces (`AXSelectedTextRanges`) are `Unavailable`, because only a copy has all of them.
 - `web`: role `AXWebArea`, or the element lists `AXDOMIdentifier`/`AXDOMClassList` (WebKit and Chromium do).
 - `writable`: not web, not a terminal, role `AXTextField`/`AXTextArea`/`AXComboBox`, range known, and
@@ -423,7 +425,7 @@ check_selection
 - `write_selection` works on the `AXUIElement` retained in the identity, not on "whatever has focus now", so a
   late focus change can't redirect it. The write has 2 s, with the read-back 2.5 s (§5.2). `AxControl` implements `TextControl` with `AXNumberOfCharacters`,
   `AXStringForRange` and `AXSelectedText`; `kAXErrorCannotComplete` on the write is `MayStillArrive`.
-- Terminals by bundle id (Terminal, iTerm2, Alacritty, kitty, WezTerm, Ghostty, Warp, Hyper, Tabby) →
+- Terminals by bundle id (Terminal, iTerm2, Alacritty, kitty, WezTerm, Ghostty, Warp, Hyper, Tabby, Termius, SecureCRT, Prompt) →
   `CopyOnly(Unsafe)`. Today a replacement there types the result into the shell. An app without a bundle id is judged by
   its name, like on X11.
 - Rich clipboard: exactly one pasteboard item, at most 4 MB, and every type on an allowlist: the plain types,

@@ -10,8 +10,9 @@ use std::ffi::c_void;
 use std::ptr::null;
 use std::time::{Duration, Instant};
 
+use crate::platform::focused::{read_focused, FocusedControl, SELECTED_TEXT};
 use crate::platform::selection::{replace_verified, Allowance, TextControl, WriteCall};
-use crate::platform::{NativeSelection, NativeWrite, SelectionRead};
+use crate::platform::{NativeWrite, SelectionRead};
 
 type CFTypeRef = *const c_void;
 
@@ -401,67 +402,63 @@ pub(super) fn focused_process() -> Option<i32> {
     session.focused_application()?.process_id()
 }
 
-const SELECTED_TEXT: &str = "AXSelectedText";
 const SELECTED_RANGE: &str = "AXSelectedTextRange";
-
-/// Roles whose text can be replaced here. The others (web pages, tables,
-/// lists) may take the call and do something else.
-const TEXT_ROLES: &[&str] = &["AXTextField", "AXTextArea", "AXComboBox"];
-
-/// What only elements of a web page have, in WebKit and in Chromium.
-const WEB_ATTRIBUTES: &[&str] = &["AXDOMIdentifier", "AXDOMClassList"];
 
 /// Read the selected text of the focused control. `is_terminal` knows
 /// about a process.
-pub(super) fn read_selection(
-    budget: Duration,
-    is_terminal: impl FnOnce(i32) -> bool,
-) -> SelectionRead {
+pub(super) fn read_selection(budget: Duration, is_terminal: fn(i32) -> bool) -> SelectionRead {
     let session = Session::within(budget);
-    let read = read_focused(&session, is_terminal);
-    // Whatever was missing for lack of time may have mattered.
-    match read {
-        Some(read) if !session.over.get() => read,
-        _ => SelectionRead::Unavailable,
-    }
+    let focused = session.focused_application().and_then(|application| {
+        Some(Focused {
+            element: session.element(&application, "AXFocusedUIElement")?,
+            application,
+            session: &session,
+            is_terminal,
+        })
+    });
+    focused.map_or(SelectionRead::Unavailable, |focused| read_focused(&focused))
 }
 
-fn read_focused(session: &Session, is_terminal: impl FnOnce(i32) -> bool) -> Option<SelectionRead> {
-    let application = session.focused_application()?;
-    let element = session.element(&application, "AXFocusedUIElement")?;
-    if session.text(&element, "AXSubrole").as_deref() == Some("AXSecureTextField") {
-        return Some(SelectionRead::Protected);
+struct Focused<'a> {
+    session: &'a Session,
+    application: Element,
+    element: Element,
+    is_terminal: fn(i32) -> bool,
+}
+
+impl FocusedControl for Focused<'_> {
+    fn text(&self, attribute: &str) -> Option<String> {
+        self.session.text(&self.element, attribute)
     }
-    let text = session.text(&element, SELECTED_TEXT)?;
-    if text.is_empty() {
-        return Some(SelectionRead::Empty);
+
+    fn selected_pieces(&self) -> Option<usize> {
+        let pieces = self
+            .session
+            .attribute(&self.element, "AXSelectedTextRanges")?;
+        pieces.to_items().map(|pieces| pieces.len())
     }
-    let ranges = session.attribute(&element, "AXSelectedTextRanges");
-    if ranges.and_then(|ranges| ranges.to_items()).map(|r| r.len()) > Some(1) {
-        // Several pieces are selected, and only a copy has all of them.
-        return None;
+
+    fn selected_range(&self) -> Option<(usize, usize)> {
+        self.session
+            .attribute(&self.element, SELECTED_RANGE)?
+            .to_range()
     }
-    let range = session
-        .attribute(&element, SELECTED_RANGE)
-        .and_then(|range| range.to_range());
-    let role = session.text(&element, "AXRole")?;
-    let web = role == "AXWebArea"
-        || session
-            .attribute_names(&element)?
-            .iter()
-            .any(|name| WEB_ATTRIBUTES.contains(&name.as_str()));
-    let writable = !web
-        && range.is_some()
-        && TEXT_ROLES.contains(&role.as_str())
-        && !is_terminal(application.process_id()?)
-        && session.can_set(&element, SELECTED_TEXT);
-    Some(SelectionRead::Text(NativeSelection {
-        text,
-        range,
-        focused: true,
-        writable,
-        web,
-    }))
+
+    fn attribute_names(&self) -> Option<Vec<String>> {
+        self.session.attribute_names(&self.element)
+    }
+
+    fn can_set_selected_text(&self) -> bool {
+        self.session.can_set(&self.element, SELECTED_TEXT)
+    }
+
+    fn is_in_terminal(&self) -> Option<bool> {
+        self.application.process_id().map(self.is_terminal)
+    }
+
+    fn is_time_over(&self) -> bool {
+        self.session.over.get()
+    }
 }
 
 /// Replace the selected text of the control that `at` names, whatever has

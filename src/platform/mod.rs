@@ -493,6 +493,8 @@ pub trait Platform {
 #[allow(dead_code)] // Each system uses its own part.
 mod formats;
 
+#[cfg(any(target_os = "macos", test))]
+mod focused;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
