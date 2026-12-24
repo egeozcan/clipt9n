@@ -12,9 +12,11 @@ because `actions::Output` (Copy, Review, Replace) already exists.
 - Translate, Fix grammar and Rewrite work on text of any length. Long text goes out in parts, so length alone no longer
   causes a cut-off reply or a timeout.
 - Replies stream. Long jobs show how far they are. The timeout means "the provider went quiet", not "the job took too long".
-- Code, URLs, placeholders, tags and emails come back intact, or the user is told.
-- Before a result is copied, local checks compare it with the source. A part that looks damaged is asked for once more. If it
-  still looks damaged, the result is shown with a warning instead of being copied.
+- Before a result is copied, local checks compare it with the source: paragraphs, numbers, code, URLs, placeholders, tags,
+  emails, @names. A part that looks damaged is asked for once more. If it still looks damaged, the result is shown with a warning
+  instead of being copied.
+- The checks find obvious damage, not every mistake (3.5 has the shares). So nothing in the app or its documents may say or
+  suggest that a text without a warning is right.
 - Short text costs the same and takes the same path as today: one request, same prompt, same keystrokes.
 
 **Non-goals.** Splitting Custom instructions, own actions with an instruction, or a user's own template. Showing the text while it
@@ -29,7 +31,7 @@ streams. Judging quality with a model. Keeping a non-glossary term identical acr
 | Under 1,000 characters, Custom, own template | `Working…` (as today) | none |
 | One request, 1,000+ characters | `Working…` | yes |
 | Several parts | `Part 3 of 12` | yes, whole job |
-| Asking again after a check | `Checking part 3 of 12 again…` / one part: `Checking the result again…` | holds |
+| Asking again after a check | `Asking again for part 3 of 12…` / one part: `Asking again…` | holds |
 | Rate limited | `Rate limited. Trying part 4 of 12 again in 18 s` / one part: `Rate limited. Trying again in 18 s` | holds |
 
 The bar is an `egui::ProgressBar` without animation, named "Translation progress", and never moves backwards. The status line's
@@ -38,7 +40,8 @@ of 12` for several, so a screen reader hears each part, not each tick. Esc / Can
 
 ### 2.2 Results
 
-A result that passes is copied, notified, and the window is gone, as today. A result that is still damaged after the second
+A result without findings is copied, notified, and the window is gone, with the same words as today: no "Checked", no tick, nothing
+about the checks, because a wrong word or name would stand under it too. A result that is still damaged after the second
 attempt is **never copied or pasted automatically**. Copy stays one keystroke away.
 
 | Path | Behaviour |
@@ -72,7 +75,7 @@ missing paragraph), several-part jobs name the start of the part, one-part jobs 
 | Paragraph still in the source language | `a paragraph was not translated` |
 | Reply reads like a refusal | `this may be a refusal, not a result` |
 | Number | `the number 1,234.56 is missing or changed` |
-| URL, email, placeholder, tag, inline code | `{name} is missing or changed` |
+| URL, email, @name, placeholder, tag, inline code | `{name} is missing or changed` |
 | Fenced code | `a code block is missing or changed` |
 | Glossary | `the glossary term “case” (for “Vorgang”) was not used` |
 | Leftover model marker | `it contains leftover model text (<\|im_end\|>)` |
@@ -103,8 +106,9 @@ nothing for 30 s`. Held list: `No reply`.
   `Large clipboard — 40,000 characters in 12 parts`; on a retry `Large clipboard — 40,000 characters, 6 of 12 parts left`.
   When inline replacement asks, and what it says then, is native-selection's (`SizeConfirmModel.replace`); unchanged here.
 - No new setting. The Timeout row gets help text: `Gives up when the provider sends nothing for this long.`
-- The Templates editor shows on a customized Translate, Fix grammar or Rewrite template: `Checks for missing paragraphs,
-  numbers and glossary terms are off for an edited template, and long text is sent in one piece.`
+- The Templates editor shows on a customized Translate, Fix grammar or Rewrite template: `With an edited template, clipt9n doesn't
+  look for missing paragraphs, changed numbers or unused glossary terms, and it sends long text in one piece.` It names only what
+  the action has: Translate all three, Fix grammar the first two, Rewrite `changed numbers`.
 
 ## 3. Design
 
@@ -418,12 +422,14 @@ with the same digit. `4 bin 750` and `1万2345` do explain `4,750` and `12,345`,
   that is written out ("in 2015 thousands came"; not `2000万`).
 - *Range:* in "12 to 14 million" (at most 14 characters apart, no sentence end between) the first number also takes the second
   one's scale word. *Sum:* `1億2000万`, `1 milyon 250 bin`, `2 bin 500` also count as one number.
-- *Digit runs* of six or more digits (phone, IBAN, card) are compared as one string without separators and without `(0)`.
+- *Digit runs* of six or more digits (phone, IBAN, card) are compared as one string without separators and without `(0)`. A
+  number inside one is explained only by a run that both texts have: a contract number that came back says nothing about a date.
 - Japanese era years (`平成30年`) are skipped.
 
 *Examples (all run).* `$16 billion` → `160亿美元` passes, → `16亿` is found. `130,000` → `13万`, `1.200.000` → `1.2 million`, `May 3,
 2026 to May 5, 2026` → `3. bis 5. Mai 2026`, `Tel. 030 / 12 34 56 78` → `030 12345678` pass. `48,211` → `48.121`, `3.5 billion` →
-`3,5 Millionen`, `1,234.56 €` → `1.243,56 €`, `500 €` → `5.000 €`, `4,750` → `4.570`, `1.250.000` → `1.520.000`, `5,49` → `5.94` are found.
+`3,5 Millionen`, `1,234.56 €` → `1.243,56 €`, `500 €` → `5.000 €`, `4,750` → `4.570`, `1.250.000` → `1.520.000`, `5,49` → `5.94`,
+`Nr. 4711-0815 … 31.12.2026` → `No. 4711-0815 … December 31, 2062` are found.
 `売上高は3千億円` → "300 billion yen" passes, → "3 billion yen" is found. `3 files` → `5 Dateien` is **not** found.
 
 **Not translated.** Source language known and ≠ target. A result unit counts when at least 60 % of its words lie in runs of six
@@ -526,9 +532,13 @@ by how much is gone. All shifted texts count as unneeded, although of 14 read si
 - *The second refusal pattern* has no false hit in 69,739 replies. What it catches was tried on self-written refusals only.
 - *No repair (3.3), and the spans as they are now.* Warned are 656 of the unseen texts (2.72 %), and 876 cost a second request
   (3.64 %). With the last, narrow repair it was 658 and 878, with the first, wide one 0.04 points less.
-- *Parts of a number explain nothing on their own (3.4).* 659 warned (2.74 %) and 879 second requests (3.65 %): four more, all with a
-  number that is really wrong, and one unneeded warning less. With two neighbouring digits swapped in a grouped number of 218 good
-  results, 216 are found (before: 159).
+- *Numbers, addresses, @names as they are now (3.3, 3.4).* Parts of a number explain nothing on their own; decimals up to 12
+  count; addresses are compared to their end and in code blocks; versions and @names are compared. 662 warned (2.75 %) and 882
+  second requests (3.66 %). Seven texts are new and one unneeded warning is gone. Four of the seven have a number that is really
+  wrong; the others are 107 cm given as 1.07 m, 14,30 as 2.30 in the evening, and an address with a word stuck to it. In the
+  tuning data 1,197 are warned (2.62 %) and 1,408 cost a second request (3.08 %), 20 and 19 more; ten of them are one garbled
+  `@name` that the models put right. The unseen texts have no @names, so they say nothing about false alarms there. Of 218 good
+  results in which two neighbouring digits of a grouped number were swapped, 216 are found (before: 159).
 
 **Damage added to replies that pass** (9,000 of the unseen ones, rules as in the run):
 
@@ -543,6 +553,27 @@ by how much is gone. All shifted texts count as unneeded, although of 14 read si
 | Paragraph left in the source language | 99.8 % of 2,302 | 0 |
 | One digit changed, number > 20 | 78.2 % of 2,780 | 0 |
 
+**Damage of other kinds, in everyday messages.** 1,180 damaged replies, made by script from 929 self-written ones that pass
+(messages, emails, notes, app texts, in Translate, Fix grammar and Rewrite), with the rules as they are now. Warned, in brackets
+only asked again:
+
+| Damage | Translate | Fix grammar | Rewrite |
+|---|---|---|---|
+| Number replaced by another | 82 % of 60 | 92 % of 40 | 78 % of 40 |
+| Two digits swapped | 77 % of 60 | 92 % of 40 | 82 % of 40 |
+| Link or email changed or lost | 90 % of 60 | 98 % of 40 | 100 % of 40 |
+| @name changed or lost | 100 % of 32 | 100 % of 31 | 100 % of 27 |
+| Placeholder or tag changed or lost | 80 % of 60 | 8 of 11 | 8 of 11 |
+| Line or paragraph lost | 67 % (+ 30 %) of 60 | 75 % (+ 22 %) of 40 | 2 % of 40 |
+| Code block changed | 20 of 20 | 0 of 4 | 0 of 4 |
+| Letter changed in backticks | 53 % of 60 | 45 % of 40 | 40 % of 40 |
+| Sentence lost | **15 %** of 60 | **18 %** of 40 | **8 %** of 40 |
+| Name of a person or place changed | **0 %** of 60 | **0 %** of 40 | **0 %** of 40 |
+
+Missed numbers are mostly a time or a small number that the source has in another form ("half past seven", "XIV") or that is one of the
+source's other numbers. A lost sentence is noticed only if a number, an address or a placeholder went with it, or if its paragraph is long.
+Of 230 right replies to everyday messages 227 pass in Translate, all 230 in Fix grammar and all 230 in Rewrite.
+
 **Against the targets.** Met: unneeded ≤ 1 % overall and ≤ 2 % above 2,500 characters; silent second requests ≤ 2 % overall; half
 a paragraph lost ≥ 85 %. Unneeded ≤ 2 % per language: met, but if joined lines count as unneeded, cs→de (4.4 %) and kn (2.6 %)
 miss it. **Missed:** dropped paragraphs ≥ 95 %. 93.6 % get a warning, 99.7 % a warning or a second request. The gap is the
@@ -551,13 +582,19 @@ that target. No rule was switched off for a language or length.
 
 **Not measured:** how often the second attempt is right where the first was damaged; Turkish as a source, Portuguese and Polish
 beyond 206 own pairs (10 of those flagged, among them four converted units and four glossary terms in another sense); glossary
-findings on real model output; Fix grammar and Rewrite. Step 6 measures the first two if a key is available.
+findings on real model output; Fix grammar and Rewrite on published texts. Step 6 measures the first two if a key is available.
 
-**Known misses, accepted:** any number up to 12; a small number that vanishes; numbers swapped inside a paragraph; `14:30` →
-`15:30`; a wrong number written as words; the length of a paragraph under 200 letters; two lines merged and one added; wrong
-meaning; refusals in another language than English, or into English (also in Fix grammar and Rewrite of English text), on short text. **Known false alarms, accepted:** converted
-units and currencies (the number *is* different, and the user should look), a log line or citation deliberately left in the source
-language, a glossary term used in another sense ("in order to").
+**Known misses, accepted:** a wrong word, or a wrong meaning; the names of people, places and products; a lost short sentence
+(about 1 in 6 is noticed, in Rewrite 1 in 12) and any shortening of a paragraph under 200 letters; a lost line in Rewrite, which
+may join lines; code blocks in Fix grammar and Rewrite, and in every action a block with `</` in it (JSX, HTML) unless it is lost
+as a whole; words in backticks that aren't clearly code (`` `npm start` ``); any whole number up to 12; a small number that
+vanishes; numbers swapped inside a paragraph; `14:30` → `15:30`; a wrong number written as words, or in digits where the source
+has words; two lines merged and one added; refusals in another language than English, or into English (also in Fix grammar and
+Rewrite of English text), on short text.
+
+**Known false alarms, accepted:** converted units and currencies (the number *is* different, and the user should look), a log line
+or citation deliberately left in the source language, a glossary term used in another sense ("in order to"), an address or `@name`
+that the model put right.
 
 ### 3.6 Orchestration (`translator.rs`, `translator/run.rs`, `translator/job.rs`)
 
@@ -774,6 +811,8 @@ average, which adds another 5 to 8 % to their cost.
 - Replies that end for an unknown reason → finding, no second request. The second of two replies by the order of 3.6, one row per
   kind; a repeated `earlier` turn is taken off; a wait that is over is not shown. A right second reply that lacks one or two of
   seven sentences, in one paragraph and in seven, with every action → first kept with its warning.
+- `</think>` without its first mark: the answer behind it, before it, between two, in a code block, in Custom. A second reply that lost
+  sentences beside the one untranslated paragraph of the first → first kept; the untranslated part is the larger one → second taken.
 - Short text → exactly one request, system and user identical to today, `earlier` empty. 12,000 characters → 4 requests, the
   second with the earlier turn; own template and Custom → 1 request. Glossary per part; quiet term → no finding, still injected.
 - Damaged part → only that part is asked again, with correction lines; second worse or failed → first kept and flagged;
@@ -802,6 +841,7 @@ parts; own action with its own connection → same.
 **kittest:** progress window per row of 2.1 (roles, names, reduced motion, no overflow at 520×176); flagged Review at 520×380 with
 three longest lines, a second banner and Source open → Copy enabled, all reachable by keyboard, full text as tooltip; Problem with
 `kept_line` and with `NoReply`; size confirmation with parts; Settings help; Templates note. Screenshots for the new states.
+A result without findings: no text in the window, notification or held list differs from today's.
 
 ## 8. Steps (each compiles, lints and passes on its own)
 
@@ -819,8 +859,12 @@ three longest lines, a second banner and Source open → Copy enabled, all reach
    quiet terms. Flow tests.
 8. **UI:** progress, warning banner within the present window size, `kept_line`, `SizeConfirmModel.parts`, Settings help, Templates
    note. kittest, screenshots.
-9. **CLI** warning, smoke test. **Docs:** README (long text; checks for "obvious damage"; what is not checked for own templates and
-   Custom; `timeout_seconds`), CHANGELOG, TESTING.
+9. **CLI** warning, smoke test. **Docs:** README, CHANGELOG, TESTING. README: long text; what is not compared for own templates
+   and Custom; `timeout_seconds`; and in these words what the check can do: "Before clipt9n copies a result, it compares it with
+   your text. It notices most changed numbers, links, @names and placeholders, and most lost paragraphs (not in Rewrite, which may
+   join them); then it asks once more, and if that doesn't help, it warns you instead of copying. It doesn't notice a wrong word,
+   a changed name or a lost short sentence, so a text without a warning can still be wrong." The CHANGELOG calls it "a warning for
+   obvious damage", not "checked translations".
 
 3 and 4 need 2; 1 and 5 depend on nothing. If native-selection's markup step is already in, step 6 keeps its argument.
 
