@@ -1,7 +1,8 @@
 //! Review result window (design plan §4.4). Shown when review was on
 //! (checkbox or Shift), and wherever a clipboard write failed.
 //!
-//! Header "Review result · <action>", an optional banner (copy failure,
+//! Header "Review result · <action>", a warning if the result looks
+//! damaged ([`check`]), an optional banner (copy failure,
 //! "you copied something else meanwhile"), the buttons that work on the
 //! result ([`Tools`]), a scrollable result card in a reading style, a
 //! collapsible **Source** (collapsed by default, remembered for the
@@ -26,6 +27,7 @@ pub use tools::{Next, Refine, Refinement, Tools};
 use height::{divide, source_open_id, Rows, CARD_FRAME};
 use place::{reading_job, Scroll, View};
 
+use crate::ui::check::{self, CheckView};
 use crate::ui::theme::{self, size, space, text, RADIUS_CARD};
 use crate::ui::widgets::{self, Icon, Kind, Tone};
 
@@ -47,6 +49,8 @@ pub struct ResultModel {
     pub banner: Option<String>,
     /// The banner has a button that closes it.
     pub can_close_banner: bool,
+    /// What looks damaged in the result. `None` → nothing is said.
+    pub check: Option<CheckView>,
     /// The held result shown: scroll state is keyed by it, so a new
     /// result opens at the top and reopening this one keeps its place.
     pub item_id: u64,
@@ -186,6 +190,9 @@ fn body(ui: &mut egui::Ui, model: &mut ResultModel, rows: Rows) -> Option<Result
         })
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = space::S;
+            if let Some(view) = &model.check {
+                check::banner(ui, view, model.item_id, rows.check);
+            }
             if let Some(banner) = &model.banner {
                 if notice(ui, banner, model.can_close_banner) {
                     clicked = Some(ResultOutcome::CloseNotice);
@@ -196,7 +203,7 @@ fn body(ui: &mut egui::Ui, model: &mut ResultModel, rows: Rows) -> Option<Result
             }
             announce(ui, model, rows.tools);
             card(ui, model, rows);
-            if model.original {
+            if !rows.source_row {
                 return;
             }
             let mut open = source_open(ui.ctx());
@@ -488,6 +495,7 @@ mod tests {
             item_id: 1,
             original: false,
             tools: None,
+            check: None,
         };
         let mut harness = Harness::builder()
             .with_context_setup(crate::ui::theme::install)
@@ -580,6 +588,7 @@ mod tests {
             item_id: 1,
             original: false,
             tools: None,
+            check: None,
         }
     }
 
@@ -615,7 +624,8 @@ mod tests {
     /// can be closed, and they are back.
     #[test]
     fn a_notice_can_be_closed_in_the_smallest_window() {
-        let notice = "Couldn't change the text: api.anthropic.com didn't answer. Your text is \
+        let notice =
+            "Couldn't change the text: the connection to api.anthropic.com failed. Your text is \
                       unchanged.";
         for width in [416.0, 480.0, 520.0] {
             let mut harness = Harness::builder()

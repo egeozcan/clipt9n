@@ -771,6 +771,26 @@ fn a_write_without_an_answer_may_still_arrive() {
     assert!(["Guten Morgen", "Good morning"].contains(&text.as_str()));
 }
 
+/// Copy, cut and paste in clipt9n's own windows.
+#[test]
+fn text_fields_share_the_clipboard_with_other_apps() {
+    let _desktop = desktop();
+    let mut field = crate::platform::text_field_clipboard();
+    let mut io = SystemDesktopIo::new(SelectionMode::Auto);
+    let pasted = three_times(|| {
+        io.write_clipboard("from another app").ok()?;
+        (field.get()? == "from another app").then_some(())
+    });
+    pasted.expect("a field pastes what another app copied");
+    let before = io.clipboard_revision();
+    let copied = three_times(|| {
+        field.set_text("from a field".into());
+        (io.read_clipboard_text().ok()? == "from a field").then_some(())
+    });
+    copied.expect("another app gets what a field copied");
+    assert_ne!(io.clipboard_revision(), before, "it counts as a copy");
+}
+
 #[test]
 fn ui_automation_reads_the_selection_of_another_process() {
     let host = Host::start();

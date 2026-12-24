@@ -14,6 +14,8 @@
 
 #[path = "x11_selection/app.rs"]
 mod app;
+#[path = "x11_selection/field.rs"]
+mod field;
 
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -22,6 +24,7 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use app::{until, App, Symbols};
+use arboard::{GetExtLinux, LinuxClipboardKind};
 use clipt9n::desktop_io::{
     may_be_own_keystroke, CapturePurpose, DesktopIo, PasteDisposition, SelectionCheck,
     SelectionSnapshot, SystemDesktopIo,
@@ -53,6 +56,7 @@ const CTRL: u8 = 37;
 const RIGHT_CTRL: u8 = 105;
 const SHIFT: u8 = 50;
 const ALT: u8 = 64;
+const KEY_A: u8 = 38;
 const KEY_C: u8 = 54;
 const KEY_V: u8 = 55;
 const KEY_Y: u8 = 29;
@@ -690,6 +694,69 @@ fn an_owner_that_never_answers_blocks_nothing_for_long() {
         clipt9n::platform::current().clipboard_answers()
     });
     assert_eq!(clipboard_text().as_deref(), Some("mine"));
+}
+
+/// Press and release a key while Ctrl is down.
+fn press_with_ctrl(conn: &RustConnection, code: u8) {
+    key(conn, KEY_PRESS_EVENT, CTRL);
+    key(conn, KEY_PRESS_EVENT, code);
+    key(conn, KEY_RELEASE_EVENT, code);
+    key(conn, KEY_RELEASE_EVENT, CTRL);
+}
+
+/// Copy, cut and paste in clipt9n's own windows. Without a feature of
+/// eframe, egui does it with a clipboard that no other app knows of.
+#[test]
+fn a_text_field_shares_the_clipboard_with_other_apps() {
+    let Some(_desktop) = desktop("a_text_field_shares_the_clipboard_with_other_apps") else {
+        return;
+    };
+    let app = App::start("test-app");
+    let keyboard = connect();
+    let field = field::FieldWindow::start();
+    let focus_field = || {
+        until("the field gets the focus", || {
+            let focus = keyboard.set_input_focus(InputFocus::PARENT, field.id, CURRENT_TIME);
+            focus.unwrap().ignore_error();
+            let focus = keyboard.get_input_focus().unwrap().reply().unwrap();
+            focus.focus == field.id
+        });
+    };
+
+    app.own_clipboard(text("Grüße"));
+    focus_field();
+    press_with_ctrl(&keyboard, KEY_V);
+    until("the text of the app is pasted", || field.text() == "Grüße");
+
+    // A picture is no text, and does no harm.
+    app.own_clipboard(vec![("image/png", vec![1, 2, 3])]);
+    press_with_ctrl(&keyboard, KEY_V);
+    key(&keyboard, KEY_PRESS_EVENT, KEY_K);
+    key(&keyboard, KEY_RELEASE_EVENT, KEY_K);
+    until("the field goes on", || field.text() == "Grüßek");
+
+    press_with_ctrl(&keyboard, KEY_A);
+    until("what is selected can be pasted with the mouse", || {
+        let mut clipboard = arboard::Clipboard::new().unwrap();
+        let primary = clipboard.get().clipboard(LinuxClipboardKind::Primary);
+        primary.text().is_ok_and(|text| text == "Grüßek")
+    });
+    // It belongs to clipt9n, so it isn't what another app highlighted.
+    let selection = clipt9n::platform::current().read_selection();
+    assert_eq!(selection, SelectionRead::Unavailable);
+    press_with_ctrl(&keyboard, KEY_C);
+    until("the text is copied", || {
+        clipboard_text().as_deref() == Some("Grüßek")
+    });
+
+    // Reading a selection puts back what came from the field.
+    app.focus(0);
+    app.select(0, 0, "Guten Morgen");
+    let snapshot = capture(&mut system(), CapturePurpose::Replace).unwrap();
+    assert_eq!(snapshot.selected_text, "Guten Morgen");
+    app.select(0, 0, "");
+    press_with_ctrl(&keyboard, KEY_V);
+    until("the app pastes it", || app.text(0, 0) == "Grüßek");
 }
 
 /// A Wayland session, as far as the environment says. The X server is there

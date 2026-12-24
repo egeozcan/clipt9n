@@ -1837,21 +1837,9 @@ fn rank(row: &PickerRow, query: &str) -> Option<u8> {
 // The instruction's cost
 // ===================================================================
 
-/// Rough size of a text in quarter tokens: Latin letters weigh one, other
-/// alphabets two, Chinese, Japanese and Korean characters four.
-pub(crate) fn weight(text: &str) -> usize {
-    text.chars()
-        .map(|c| match u32::from(c) {
-            0..=0x36f => 1,
-            0x370..=0x2e7f => 2,
-            _ => 4,
-        })
-        .sum()
-}
-
 /// About how many tokens an instruction adds to every request.
 pub fn instruction_tokens(instruction: &str) -> usize {
-    weight(instruction.trim()).div_ceil(4)
+    crate::split::weight(instruction.trim()).div_ceil(4)
 }
 
 /// Also what `Shorter` does to a result.

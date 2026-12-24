@@ -13,6 +13,8 @@ use egui::{Key, Modifiers};
 use egui_kittest::kittest::{By, NodeT, Queryable};
 use egui_kittest::Harness;
 
+#[path = "common/clipboard.rs"]
+mod clipboard;
 #[path = "common/menus.rs"]
 mod menus;
 
@@ -708,6 +710,41 @@ fn another_address_needs_consent_and_drops_what_was_typed_for_the_old_one() {
     page.fill("Base URL", "http://llm.example.com/");
     assert!(page.has("The address must use HTTPS for remote hosts."));
     assert!(!page.enabled("Save"));
+}
+
+/// An instruction can be pasted and copied; a key only pasted, and stored
+/// without the line break that came with it.
+#[test]
+fn the_key_of_a_connection_never_reaches_a_clipboard() {
+    let mut page = page(&[]);
+    page.row("Fix grammar", 6);
+    page.choose("Send to", "OpenAI");
+    page.input("Key").focus();
+    page.harness.run();
+    page.harness.event(egui::Event::Paste("sk-pasted\n".into()));
+    page.harness.run();
+    let key = |page: &Rig| {
+        let keys = page.model.lock().unwrap().actions.typed_keys();
+        keys.first().map(|(_, key)| key.to_string())
+    };
+    for show in [false, true] {
+        if show {
+            page.click("Show key (reveal as plain text)");
+        }
+        page.input("Key").focus();
+        page.harness.run();
+        assert_eq!(clipboard::handed_out(&mut page.harness), [], "{show}");
+        assert_eq!(key(&page).as_deref(), Some("sk-pasted"));
+    }
+
+    page.click("Add action");
+    page.click("Your own instruction");
+    page.input("Instruction").focus();
+    page.harness.run();
+    page.harness.event(egui::Event::Paste("Be brief".into()));
+    page.harness.run();
+    let copied = egui::OutputCommand::CopyText("Be brief".into());
+    assert!(clipboard::handed_out(&mut page.harness).contains(&copied));
 }
 
 const OPENAI: &str = "[[action]]\nid = \"fix_grammar\"\nprovider = \"openai\"\n\

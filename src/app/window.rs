@@ -630,8 +630,7 @@ impl super::ClipApp {
         use super::held::{blur_action, BlurAction};
         match self.app_state {
             AppState::ConfirmingQuit { .. } | AppState::ConfirmingTrayHide { .. } => {
-                // Same as the modal's Cancel.
-                self.dismiss_modal_to_idle(ctx);
+                self.cancel_modal(ctx);
             }
             // The edits are kept with the result.
             AppState::ShowingResult { .. } => {

@@ -11,14 +11,16 @@ use crate::actions;
 use crate::config::{Config, GlossaryConfig};
 use crate::error::TranslateError;
 use crate::glossary::{self, Glossary};
-use crate::translator::Action;
+use crate::split;
+use crate::translator::{Action, JobParts, Translated};
+use crate::ui::check::CheckView;
 use crate::ui::result::{
     self, Changes, Next, Refine, Refinement, ResultModel, ResultOutcome, Tools, COPY_FAILED,
 };
 use crate::ui::widgets;
 
 /// The longest text that the service changes in one step, by
-/// [`actions::weight`]: about four pages. The answer to more would be cut
+/// [`split::weight`]: about four pages. The answer to more would be cut
 /// off or leave things out.
 const MAX_REFINED: usize = 6_000;
 
@@ -78,6 +80,10 @@ fn result_model(
         source_text: item.job.source_text.clone(),
         can_close_banner: failure.is_some(),
         banner: failure.or(banner),
+        check: match &item.kind {
+            HeldKind::Result { findings, .. } => CheckView::new(findings),
+            _ => None,
+        },
         item_id: item.id,
         tools,
     })
@@ -161,6 +167,8 @@ fn refine_job(
         held_id: Some(item.id),
         remember: false,
         replaces: false,
+        // What is finished of the other request isn't a part of this one.
+        parts: Arc::new(JobParts::default()),
         ..item.job.clone()
     };
     job.route_over(Arc::new(cfg));
@@ -170,7 +178,10 @@ fn refine_job(
 /// Why the service didn't change the text. Never holds any of it.
 fn failure_text(cause: &ProblemCause, origin: &str) -> String {
     let why = match cause {
-        ProblemCause::Unreachable => format!("{origin} didn't answer"),
+        ProblemCause::ConnectionFailed => format!("the connection to {origin} failed"),
+        ProblemCause::ServerError { status } => format!("{origin} had a server error ({status})"),
+        ProblemCause::NoReply { seconds } => format!("{origin} sent nothing for {seconds} s"),
+        ProblemCause::Stopped => "cancelled".into(),
         ProblemCause::KeyRejected => format!("{origin} rejected the API key"),
         ProblemCause::KeyMissing => format!("there is no API key for {origin} yet"),
         ProblemCause::NotFound => "model or endpoint not found".into(),
@@ -188,7 +199,7 @@ impl super::ClipApp {
         if text.trim().is_empty() {
             return Err("There is no text".into());
         }
-        if actions::weight(text) > MAX_REFINED {
+        if split::weight(text) > MAX_REFINED {
             return Err("Too long to change in one step".into());
         }
         let cfg = self.retry_config(&item.job)?;
@@ -247,16 +258,16 @@ impl super::ClipApp {
         ctx: &egui::Context,
         mut item: HeldWork,
         job: Job,
-        result: Result<String, TranslateError>,
+        result: Result<Translated, TranslateError>,
         visible: bool,
     ) {
         let HeldKind::Result { draft, reason, .. } = &mut item.kind else {
             return;
         };
         match result {
-            Ok(text) => {
+            Ok(result) => {
                 tracing::info!("result changed");
-                draft.refined(text, &job.action_label);
+                draft.refined(result.text, &job.action_label);
                 // Nobody tried to copy the new text.
                 reason.take_if(|why| why == COPY_FAILED);
                 // The user agreed to send it there: not asked again.

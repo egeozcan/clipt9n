@@ -11,6 +11,8 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::Harness;
 use std::sync::{Arc, Mutex};
 
+#[path = "common/clipboard.rs"]
+mod clipboard;
 #[path = "common/menus.rs"]
 mod menus;
 
@@ -512,6 +514,40 @@ fn switching_key_storage_re_masks_the_key_field() {
     let m = model.lock().unwrap();
     assert_eq!(m.key_storage, KeyStorage::Env, "fixture: storage switched");
     assert!(!m.show_key, "re-masked");
+}
+
+#[test]
+fn a_new_api_key_never_reaches_a_clipboard() {
+    for show_key in [false, true] {
+        let mut model = model_on(SettingsTab::Provider);
+        model.api_key = zeroize::Zeroizing::new("sk-secret".into());
+        model.show_key = show_key;
+        model.focus_key_field = true;
+        let (mut harness, model, _) = harness_for(model);
+        harness.run();
+        assert_eq!(clipboard::handed_out(&mut harness), [], "shown: {show_key}");
+        assert_eq!(&**model.lock().unwrap().api_key, "sk-secret");
+        harness.event(egui::Event::Paste("sk-new".into()));
+        harness.run();
+        assert_eq!(&**model.lock().unwrap().api_key, "sk-new");
+    }
+}
+
+/// So the test above would see it.
+#[test]
+fn other_fields_can_be_copied_from() {
+    let (mut harness, model, _) = harness_for(model_on(SettingsTab::Provider));
+    harness.run();
+    harness.get_by_label("Model").focus();
+    harness.run();
+    let name = model.lock().unwrap().cfg.provider.model.clone();
+    let copied = egui::OutputCommand::CopyText(name.clone());
+    let selected = egui::OutputCommand::TextSelectionSettled(name);
+    assert_eq!(
+        clipboard::handed_out(&mut harness),
+        [selected, copied.clone(), copied]
+    );
+    assert_eq!(model.lock().unwrap().cfg.provider.model, "");
 }
 
 /// A save rewrites config.toml without its comments: said next to Save,

@@ -92,7 +92,7 @@ For Fix grammar, Rewrite and Custom (against the source) and after a refinement 
 | Flagged result, edited | The checks run again 400 ms after the last key. Solved problems leave the banner; none are added. |
 | Formatted result (native-selection), edited or refined | Copies plain text; the Source row says `Copies without formatting`. |
 | `Shorter`, `More formal` | The usual progress window, one request, then Review with the new version. Cancel: Review as it was. |
-| Refinement failed | Review as it was, banner `Couldn't change the text: api.anthropic.com didn't answer. Your text is unchanged.` It goes with the next edit, version or refinement, or with its button. |
+| Refinement failed | Review as it was, banner `Couldn't change the text: the connection to api.anthropic.com failed. Your text is unchanged.` It goes with the next edit, version or refinement, or with its button. |
 | Refinement under way, another app gets focus or the window is closed | It goes on hidden. Then held work with the new version, or with the banner. |
 | Pressed twice, or held | One request. A press within 500 ms of the last one is ignored. |
 | The connection isn't the one that the result came from | The usual question, with both addresses, once. |

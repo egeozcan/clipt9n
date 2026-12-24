@@ -14,13 +14,20 @@ use super::translation::TranslationOutcome;
 use super::{AppState, ClipApp};
 use crate::error::TranslateError;
 use crate::glossary::{Glossary, GlossaryEntry};
-use crate::translator::Action;
+use crate::translator::{Action, Translated};
 use crate::ui::held::HeldListOutcome;
 use crate::ui::size_confirm::SizeConfirmOutcome;
 
 /// The request that is under way.
 fn request(app: &ClipApp) -> &Job {
-    match &app.app_state {
+    let state = match &app.app_state {
+        AppState::ConfirmingQuit {
+            running: Some(running),
+            ..
+        } => running,
+        state => state,
+    };
+    match state {
         AppState::Translating { job, .. } => job,
         other => panic!("nothing was sent: {}", other.label()),
     }
@@ -36,7 +43,7 @@ fn instruction(job: &Job) -> &str {
 /// The service answers the request that is under way.
 fn answer(app: &mut ClipApp, ctx: &egui::Context, result: Result<&str, TranslateError>) {
     let outcome = TranslationOutcome {
-        result: result.map(String::from),
+        result: result.map(Translated::from),
         gen: app.dispatch_gen,
         job: request(app).clone(),
         target: None,
@@ -499,8 +506,12 @@ fn a_failure_leaves_the_text_and_says_why() {
         message: "xHello was refused".into(),
     };
     for (error, why) in [
-        (unreachable(), "api.anthropic.com didn't answer"),
-        (provider(503), "api.anthropic.com didn't answer"),
+        (unreachable(), "the connection to api.anthropic.com failed"),
+        (
+            TranslateError::NoReply { seconds: 30 },
+            "api.anthropic.com sent nothing for 30 s",
+        ),
+        (provider(503), "api.anthropic.com had a server error (503)"),
         (provider(401), "api.anthropic.com rejected the API key"),
         (provider(404), "model or endpoint not found"),
         (provider(429), "rate limited or out of credits"),
@@ -589,6 +600,10 @@ fn nothing_takes_the_text_away_while_it_is_sent() {
         let ctx = review.ctx.clone();
         run(&mut review.app, &ctx);
         assert!(!review.app.quitting, "{way}");
+        if let AppState::ConfirmingQuit { model, .. } = &review.app.app_state {
+            let question = "Quit, stop Shorter and discard 1 held result or failed request?";
+            assert_eq!(model.body, question);
+        }
         review.answer(Ok("Hi"));
         let texts = match &review.app.app_state {
             AppState::ShowingResult { item, .. } => all_texts(item),
