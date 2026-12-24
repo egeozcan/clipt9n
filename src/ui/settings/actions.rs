@@ -160,9 +160,12 @@ impl ActionsForm {
     }
 
     /// The user chose to replace `disk`, whatever is in it: from now on
-    /// Save writes the list over that version.
-    pub fn confirm_overwrite(&mut self, disk: FileBaseline) {
+    /// Save writes the list over that version. The stored keys belong to
+    /// `replaced`, the list in it, and no longer to the one this form was
+    /// loaded with: another copy of the app may have saved both.
+    pub fn confirm_overwrite(&mut self, disk: FileBaseline, replaced: Actions) {
         self.baseline = disk;
+        self.keys_of = replaced;
         self.overwrite = true;
         self.problem = None;
         self.conflict = None;

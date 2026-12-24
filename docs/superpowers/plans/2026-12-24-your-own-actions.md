@@ -288,9 +288,11 @@ would then send the gateway's key, and the text, to api.openai.com.
 - `SystemCredentialStore::store` takes the place as a parameter: when the keychain write fails, it falls back to a key
   file named after the provider type (config_commit.rs:286, 313), which would be the main one. That fallback also sets
   an absolute path (318–319), which is never written to actions.toml.
-- Save keeps the key in a place only if the saved entry has the same address as that type's entry in the loaded file or,
-  if the file is gone or unreadable, in the last good copy. Otherwise it deletes the key first, with rollback. If two
-  old entries of the type have different addresses, it is deleted. So an old key never goes to a new address.
+- Save keeps the key in a place only if the saved entry has the same address and the same storage as that type's entry
+  in the file it replaces or, if the file is gone or unreadable, in the last good copy. Otherwise it deletes the key
+  first, with rollback, and the page asks for a key. If two old entries of the type have different addresses, it is
+  deleted. So an old key never goes to a new address. After **Overwrite** the file it replaces is the one on disk now,
+  not the one Settings was opened with: another copy of the app may have saved another address and its key.
   This applies only when actions.toml is written, and an entry that Save doesn't change keeps its key, even a broken one.
   The key of a removed entry goes with it.
 - Only a variable can still be shared. `prepare` and Save check it with `uses_main_key(entry: &ConnectionId, main:

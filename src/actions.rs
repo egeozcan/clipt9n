@@ -1182,7 +1182,7 @@ impl Actions {
     /// be used again.
     pub fn remove_connection(&mut self, index: usize, dir: &Path, cfg: &Config) {
         let removed = self.connections.remove(index);
-        let Some((kind, _)) = item_address(&removed) else {
+        let Some((kind, _)) = key_home(&removed) else {
             return;
         };
         let raw: Vec<toml::Value> = self
@@ -1552,15 +1552,17 @@ fn connection_value(connection: &ProviderConfig) -> toml::Value {
 /// The provider types whose stored key must be deleted before `new` is
 /// saved over `old`. A key belongs to one address: it stays when the
 /// entries of that type don't change, or when all of them, old and new,
-/// have the same address. It goes with the last entry of its type.
+/// have the same address and the same storage. While the storage is
+/// another one, nobody keeps track of the address a stored key is for. It
+/// goes with the last entry of its type.
 pub fn stale_keys(old: &Actions, new: &Actions) -> Vec<String> {
     fn of_kind<'a>(
         actions: &'a Actions,
         kind: &'a str,
-    ) -> impl Iterator<Item = (&'a Item<ProviderConfig>, String)> {
+    ) -> impl Iterator<Item = (&'a Item<ProviderConfig>, KeyHome)> {
         actions.connections.iter().filter_map(move |item| {
-            let (own, address) = item_address(item)?;
-            (own == kind).then_some((item, address))
+            let (own, home) = key_home(item)?;
+            (own == kind).then_some((item, home))
         })
     }
     let mut kinds: Vec<String> = Vec::new();
@@ -1568,29 +1570,33 @@ pub fn stale_keys(old: &Actions, new: &Actions) -> Vec<String> {
     let left = old
         .connections
         .iter()
-        .filter_map(item_address)
+        .filter_map(key_home)
         .filter(|(kind, _)| gone(kind));
-    for (kind, address) in new.connections.iter().filter_map(item_address).chain(left) {
+    for (kind, home) in new.connections.iter().filter_map(key_home).chain(left) {
         if crate::llm::profiles::provider_profile(&kind).is_err() {
             continue;
         }
         let unchanged = of_kind(old, &kind)
             .map(|(item, _)| item)
             .eq(of_kind(new, &kind).map(|(item, _)| item));
-        let same_address = !gone(&kind)
+        let same_home = !gone(&kind)
             && of_kind(old, &kind).next().is_some()
             && of_kind(old, &kind)
                 .chain(of_kind(new, &kind))
-                .all(|(_, a)| a == address);
-        if !unchanged && !same_address && !kinds.contains(&kind) {
+                .all(|(_, other)| other == home);
+        if !unchanged && !same_home && !kinds.contains(&kind) {
             kinds.push(kind);
         }
     }
     kinds
 }
 
-/// Provider type and address of a connection, also of a broken one.
-fn item_address(item: &Item<ProviderConfig>) -> Option<(String, String)> {
+/// What a stored key was saved for: an address and a storage.
+type KeyHome = (String, String);
+
+/// Provider type of a connection, also of a broken one, and what its key
+/// is for.
+fn key_home(item: &Item<ProviderConfig>) -> Option<(String, KeyHome)> {
     let provider = match item {
         Item::Ok(connection) => connection.clone(),
         Item::Broken { raw, .. } => {
@@ -1598,14 +1604,19 @@ fn item_address(item: &Item<ProviderConfig>) -> Option<(String, String)> {
             let default = crate::llm::profiles::provider_profile(&kind)
                 .map(|p| p.default_base_url)
                 .unwrap_or_default();
-            ProviderConfig {
+            let mut provider = ProviderConfig {
                 base_url: raw_text(raw, "base_url").unwrap_or(default).to_string(),
                 kind,
                 ..ProviderConfig::default()
+            };
+            if let Some(source) = raw.get("api_key").and_then(|key| raw_text(key, "source")) {
+                provider.api_key.source = source.to_string();
             }
+            provider
         }
     };
-    Some((provider.kind.clone(), address(&provider)))
+    let home = (address(&provider), provider.api_key.source.clone());
+    Some((provider.kind, home))
 }
 
 // ===================================================================
@@ -2453,6 +2464,12 @@ glossary = false
         assert!(!deleted(&[A, A], &[A]), "one of two equal ones removed");
         assert!(deleted(&[A, B], &[A]), "it may belong to either");
         assert!(!deleted(&[A, B], &[A, B]), "nothing changed here");
+
+        // Another storage and back: it may be of an earlier address.
+        let mut variable = openai_at(&[A]);
+        variable.connections[0].ok_mut().unwrap().api_key.source = "env".into();
+        assert_eq!(stale_keys(&openai_at(&[A]), &variable), ["openai"]);
+        assert_eq!(stale_keys(&variable, &openai_at(&[A])), ["openai"]);
 
         // Another model keeps the key; so does a broken entry left alone.
         let mut other_model = openai_at(&[A]);

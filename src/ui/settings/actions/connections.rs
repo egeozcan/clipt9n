@@ -204,7 +204,8 @@ impl ActionsForm {
     /// config as Save would write it.
     fn fault(&self, connection: &ProviderConfig, cfg: &Config) -> Option<(Field, String)> {
         if !self.is_edited(connection) {
-            return None;
+            // Overwriting another version of the file can take its key.
+            return self.missing_key(connection);
         }
         if let Err(why) = endpoint(connection) {
             return Some((Field::Address, why));
@@ -234,10 +235,7 @@ impl ActionsForm {
                 "Key files aren't available on this system. Choose another store.".into(),
             ));
         }
-        if needs_no_key(connection) {
-            return None;
-        }
-        if storage == KeyStorage::Env {
+        if storage == KeyStorage::Env && !needs_no_key(connection) {
             let var = connection.api_key.env_var.trim();
             return (!env_var_is_set(var)).then(|| {
                 (
@@ -249,11 +247,20 @@ impl ActionsForm {
                 )
             });
         }
+        self.missing_key(connection)
+    }
+
+    /// Save deletes the stored key this connection would need.
+    fn missing_key(&self, connection: &ProviderConfig) -> Option<(Field, String)> {
+        let stored = KeyStorage::from_source(&connection.api_key.source) != KeyStorage::Env;
+        let draft = self.draft(&connection.kind);
         let typed = draft.is_some_and(|d| !d.key.is_empty());
-        if typed || !self.stale_keys().contains(&connection.kind) {
-            return None;
-        }
-        Some((Field::Key, format!("Enter the key for {origin}.")))
+        let missing = stored
+            && !typed
+            && !needs_no_key(connection)
+            && self.stale_keys().contains(&connection.kind);
+        let origin = actions::origin_label(connection);
+        missing.then(|| (Field::Key, format!("Enter the key for {origin}.")))
     }
 
     /// The first connection that can't be saved: its key as a row, and

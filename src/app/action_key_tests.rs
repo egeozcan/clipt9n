@@ -8,6 +8,7 @@ use super::golden_tests::settle;
 use super::AppState;
 use crate::actions::{Actions, FILE, LAST_GOOD_FILE};
 use crate::secrets::{KeychainSecrets, Secrets};
+use crate::ui::conflict::ConflictAction;
 use crate::ui::held::ProblemOutcome;
 use crate::ui::settings::{KeyStorage, SettingsModel, SettingsTab};
 
@@ -449,4 +450,84 @@ fn the_key_of_a_new_main_connection_never_goes_to_the_address_of_an_action() {
             assert!(!leaked, "{case}");
         }
     }
+}
+
+/// Another running copy moved the connection and saved the new address's
+/// key while Settings was open here; then this version replaces that one.
+#[test]
+fn overwriting_another_copys_connection_never_uses_its_key() {
+    for source in ["keychain", "file"] {
+        if source == "file" && !crate::platform::secure_file_storage_supported_for_test() {
+            continue;
+        }
+        let service = format!("clipt9n-overwrite-{source}");
+        let mut f = app(&service, &list(OPENAI, source));
+        let mut model = f.settings();
+        model.actions.type_key("openai", "sk-openai");
+        f.save(model);
+        let mut mine = f.settings();
+        let renamed = list(OPENAI, source).replace("\"rewrite\"", "\"rewrite\"\nname = \"Mine\"");
+        f.edit(&mut mine, &renamed);
+
+        let mut other = app(&service, &list(OPENAI, source));
+        other.app.cfg_path = f.app.cfg_path.clone();
+        other.app.reload_actions();
+        let mut theirs = other.settings();
+        other.edit(&mut theirs, &list(GATEWAY, source));
+        theirs.actions.type_key("openai", "sk-gateway");
+        other.save(theirs);
+        drop(other);
+
+        f.app.save_settings(&ctx(), mine, None);
+        let AppState::Settings { model } = std::mem::replace(&mut f.app.app_state, AppState::Idle)
+        else {
+            panic!("{}", f.app.app_state.label());
+        };
+        assert!(model.actions.conflict.is_some());
+        f.app
+            .settle_actions_conflict(&ctx(), model, ConflictAction::Overwrite);
+        // Its key is gone with its address, so this one's is asked for.
+        let AppState::Settings { mut model } =
+            std::mem::replace(&mut f.app.app_state, AppState::Idle)
+        else {
+            let sent = f.run(1);
+            panic!("saved, and then sent {sent:?}");
+        };
+        assert!(
+            model
+                .err_msg
+                .ends_with("OpenAI: Enter the key for api.openai.com."),
+            "{}",
+            model.err_msg
+        );
+        model.actions.type_key("openai", "sk-openai");
+        f.save(model);
+        assert!(f.file(FILE).unwrap().contains("Mine"));
+        assert_eq!(f.run(1), (OPENAI.into(), "sk-openai".into()), "{source}");
+    }
+}
+
+/// A key left in the keychain by an earlier address, while the file names
+/// a variable: choosing the keychain again doesn't bring it back.
+#[test]
+fn a_leftover_key_is_not_taken_for_another_address() {
+    let service = "clipt9n-leftover";
+    store(service, "openai-actions", "sk-of-openai");
+    let mut f = app(service, &list(GATEWAY, "env"));
+    let mut model = f.settings();
+    f.edit(&mut model, &list(GATEWAY, "keychain"));
+    let why = f.refused(model.clone());
+    assert!(
+        why.ends_with("OpenAI: Enter the key for https://llm.example.com."),
+        "{why}"
+    );
+    model.actions.type_key("openai", "sk-gateway");
+    f.save(model);
+    assert_eq!(f.run(1), (GATEWAY.into(), "sk-gateway".into()));
+
+    // The other way round, the key goes when it is no longer used.
+    let mut model = f.settings();
+    f.edit(&mut model, &list(GATEWAY, "env"));
+    f.save(model);
+    assert_eq!(stored(service, "openai-actions"), None);
 }

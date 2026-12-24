@@ -69,12 +69,10 @@ impl super::ClipApp {
     /// the config the same form shows.
     pub(super) fn actions_form(&self, cfg: &crate::config::Config) -> ActionsForm {
         let dir = self.actions_dir();
-        let mut form = ActionsForm::new(Actions::load(&dir, cfg));
-        if form.problem == Some(Problem::Gone) {
-            if let Some(list) = Actions::last_good(&dir, cfg) {
-                form.keys_of = list;
-            }
-        }
+        let loaded = Actions::load(&dir, cfg);
+        let keys_of = self.list_with_keys(&loaded, cfg);
+        let mut form = ActionsForm::new(loaded);
+        form.keys_of = keys_of;
         form.refused = self.action_hotkeys.refused_combos();
         form.no_shortcuts = self.action_hotkeys.unsupported();
         form.backup_note = std::fs::read(self.actions_path())
@@ -83,6 +81,16 @@ impl super::ClipApp {
             .and_then(|copy| copy.file_name().map(|n| n.to_string_lossy().into_owned()))
             .map(|copy| crate::ui::settings::backup_note(actions::FILE, &copy));
         form
+    }
+
+    /// The list the stored keys were saved with: a file that is gone or
+    /// can't be read doesn't say it any more.
+    fn list_with_keys(&self, loaded: &actions::Loaded, cfg: &crate::config::Config) -> Actions {
+        let gone = loaded.problem == Some(Problem::Gone);
+        let last_good = gone.then(|| Actions::last_good(&self.actions_dir(), cfg));
+        last_good
+            .flatten()
+            .unwrap_or_else(|| loaded.actions.clone())
     }
 
     /// The list as Settings would write it, if nothing speaks against it.
@@ -172,7 +180,9 @@ impl super::ClipApp {
             ConflictAction::Reload => model = self.reloaded_settings_model(&mut model),
             ConflictAction::Overwrite => {
                 if let Some(disk) = model.actions.conflict.as_ref().map(|c| c.disk) {
-                    model.actions.confirm_overwrite(disk);
+                    let now = Actions::load(&self.actions_dir(), &self.cfg);
+                    let replaced = self.list_with_keys(&now, &self.cfg);
+                    model.actions.confirm_overwrite(disk, replaced);
                 }
                 return self.save_settings(ctx, model, None);
             }
