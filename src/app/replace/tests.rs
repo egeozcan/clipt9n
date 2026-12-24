@@ -422,17 +422,19 @@ fn the_space_around_the_selection_stays() {
 #[test]
 fn line_breaks_become_those_of_the_source() {
     let plain = DesktopTarget::for_test(41, 7);
-    let formatted = DesktopTarget::formatted_for_test(41, 7);
+    let paragraphs = DesktopTarget::with_paragraphs_for_test(41, 7);
     for (source, result, target, expected) in [
         ("a\r\nb\r\n", "c\nd", &plain, "c\r\nd\r\n"),
         ("a\r\nb", "c\r\nd\n", &plain, "c\r\nd"),
         ("a\nb", "c\r\nd", &plain, "c\nd"),
-        // An app writes an empty line after each paragraph that it copies.
-        ("a\n\n", "c", &formatted, "c\n"),
-        ("a\r\n\r\n", "c", &formatted, "c\r\n"),
-        ("a \n \n", "c", &formatted, "c \n"),
-        ("a\n\nb", "c\n\nd", &formatted, "c\n\nd"),
-        ("\n a ", "c", &formatted, "\n c "),
+        // Paragraphs are copied with an empty line after them.
+        ("a\n\n", "c", &paragraphs, "c\n"),
+        ("a\r\n\r\n", "c", &paragraphs, "c\r\n"),
+        ("a \n \n", "c", &paragraphs, "c \n"),
+        ("a\n\nb", "c\n\nd", &paragraphs, "c\n\nd"),
+        ("\n a ", "c", &paragraphs, "\n c "),
+        // Elsewhere, the user has selected the empty line.
+        ("a\n\n", "c", &plain, "c\n\n"),
     ] {
         let mut f = fixture();
         f.app
@@ -446,7 +448,7 @@ fn line_breaks_become_those_of_the_source() {
     let mut f = fixture();
     let outcome = f
         .app
-        .deliver_replacement(job("Hallo\n\n", false), "Hallo".into(), &formatted);
+        .deliver_replacement(job("Hallo\n\n", false), "Hallo".into(), &paragraphs);
     assert!(matches!(outcome, Replacement::NothingToChange { .. }));
     assert!(f.calls().is_empty());
 }

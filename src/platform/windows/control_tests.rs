@@ -355,12 +355,20 @@ fn until(what: &str, done: impl FnMut() -> bool) {
 }
 
 /// Another program may hold the clipboard for a moment, to look at what is
-/// new on it.
+/// new on it. The output says how often that was, because an attempt that
+/// always fails would be a fault.
+#[track_caller]
 fn three_times<T>(mut attempt: impl FnMut() -> Option<T>) -> Option<T> {
-    (0..3).find_map(|before| {
-        std::thread::sleep(Duration::from_millis(300 * before));
-        attempt()
-    })
+    let line = std::panic::Location::caller().line();
+    let (attempts, result) = (1..=3)
+        .find_map(|number| {
+            std::thread::sleep(Duration::from_millis(300 * (number - 1)));
+            Some((number, Some(attempt()?)))
+        })
+        .unwrap_or((3, None));
+    let end = if result.is_some() { "worked" } else { "failed" };
+    println!("\nWINDOWS: the clipboard {end} at attempt {attempts} of 3, line {line}");
+    result
 }
 
 /// Run a test that needs the focus. A failure says nothing about clipt9n if

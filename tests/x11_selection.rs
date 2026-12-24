@@ -17,6 +17,7 @@ mod app;
 
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -172,6 +173,50 @@ fn set_layouts(
     .unwrap()
     .check()
     .unwrap();
+}
+
+/// Shortcuts of the user, handled as the app does it.
+struct Shortcuts {
+    manager: GlobalHotKeyManager,
+    /// Which one, and whether it may be a keystroke of clipt9n's own.
+    pressed: Receiver<(u32, bool)>,
+}
+
+impl Shortcuts {
+    fn register(shortcuts: &[HotKey]) -> Self {
+        // The library keeps the first handler that it gets.
+        static PRESSED: Mutex<Option<Sender<(u32, bool)>>> = Mutex::new(None);
+        GlobalHotKeyEvent::set_event_handler(Some(|event: GlobalHotKeyEvent| {
+            if event.state == HotKeyState::Released {
+                clipt9n::platform::current().note_released_keys();
+            } else if let Some(pressed) = &*PRESSED.lock().unwrap() {
+                let _ = pressed.send((event.id, may_be_own_keystroke(event.id)));
+            }
+        }));
+        let (sender, pressed) = channel();
+        *PRESSED.lock().unwrap() = Some(sender);
+        let manager = GlobalHotKeyManager::new().unwrap();
+        manager.register_all(shortcuts).unwrap();
+        Self { manager, pressed }
+    }
+
+    fn next(&self) -> (u32, bool) {
+        self.pressed.recv_timeout(Duration::from_secs(10)).unwrap()
+    }
+
+    /// The next test needs the keys, and the library gives them back some
+    /// time after it was told to. `letter` is the first one registered.
+    fn give_up(self, keyboard: &RustConnection, letter: u8) {
+        drop(self.manager);
+        let root = keyboard.setup().roots[0].root;
+        let (now, all, control) = (GrabMode::ASYNC, false, ModMask::CONTROL);
+        until("the shortcut is given up", || {
+            let grab = keyboard.grab_key(all, root, control, letter, now, now);
+            grab.unwrap().check().is_ok()
+        });
+        let free = keyboard.ungrab_key(letter, root, control);
+        free.unwrap().check().unwrap();
+    }
 }
 
 fn system() -> SystemDesktopIo {
@@ -936,15 +981,8 @@ fn a_shortcut_on_the_copy_keys_is_known_as_our_own() {
     app.own_clipboard(text("mine"));
     let copy = HotKey::new(Some(Modifiers::CONTROL), Code::KeyC);
     let other = HotKey::new(Some(Modifiers::CONTROL), Code::KeyK);
-    let manager = GlobalHotKeyManager::new().unwrap();
-    manager.register_all(&[copy, other]).unwrap();
-    let (events, reported) = std::sync::mpsc::channel();
-    GlobalHotKeyEvent::set_event_handler(Some(move |event: GlobalHotKeyEvent| {
-        if event.state == HotKeyState::Pressed {
-            let _ = events.send((event.id, may_be_own_keystroke(event.id)));
-        }
-    }));
-    let next = || reported.recv_timeout(Duration::from_secs(10)).unwrap();
+    let shortcuts = Shortcuts::register(&[copy, other]);
+    let next = || shortcuts.next();
 
     // The shortcut takes the keystroke, so the app doesn't get it.
     assert!(capture(&mut system(), CapturePurpose::Replace).is_err());
@@ -970,18 +1008,52 @@ fn a_shortcut_on_the_copy_keys_is_known_as_our_own() {
     press(KEY_C);
     assert_eq!(next(), (copy.id(), false));
 
-    // The next test needs these keys, and the library gives them back some
-    // time after it was told to.
-    drop(manager);
-    let root = keyboard.setup().roots[0].root;
-    let (now, all, control) = (GrabMode::ASYNC, false, ModMask::CONTROL);
-    until("the shortcut is given up", || {
-        let grab = keyboard.grab_key(all, root, control, KEY_C, now, now);
-        grab.unwrap().check().is_ok()
-    });
-    let free = keyboard.ungrab_key(KEY_C, root, control);
-    free.unwrap().check().unwrap();
+    shortcuts.give_up(&keyboard, KEY_C);
     assert!(capture(&mut system(), CapturePurpose::Replace).is_ok());
+}
+
+#[test]
+fn a_shortcut_that_is_held_too_long_again_and_again_is_not_stuck() {
+    let Some(_desktop) = desktop("a_shortcut_that_is_held_too_long_again_and_again_is_not_stuck")
+    else {
+        return;
+    };
+    let app = App::start("test-app");
+    let shortcut = HotKey::new(Some(Modifiers::CONTROL), Code::KeyK);
+    let shortcuts = Shortcuts::register(&[shortcut]);
+    let keyboard = connect();
+    // Like the app, it sees at the start that no key is down.
+    let mut io = system();
+    // Press it, and let go of each key after that many milliseconds.
+    let mut press = |ctrl_for: u64, letter_for: u64| {
+        std::thread::scope(|scope| {
+            key(&keyboard, KEY_PRESS_EVENT, CTRL);
+            key(&keyboard, KEY_PRESS_EVENT, KEY_K);
+            for (code, held_for) in [(CTRL, ctrl_for), (KEY_K, letter_for)] {
+                let keyboard = &keyboard;
+                scope.spawn(move || {
+                    std::thread::sleep(Duration::from_millis(held_for));
+                    key(keyboard, KEY_RELEASE_EVENT, code);
+                });
+            }
+            assert_eq!(shortcuts.next().0, shortcut.id());
+            capture(&mut io, CapturePurpose::Replace)
+        })
+    };
+    for (ctrl_for, letter_for) in [(1200, 1200), (50, 1000)] {
+        for time in 1..=2 {
+            let slow = press(ctrl_for, letter_for);
+            assert!(matches!(slow, Err(TranslateError::KeysHeld)), "{time}");
+            // The library looks for the event of the release every 50 ms.
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        let selected = press(50, 200).expect("held no longer than usual");
+        assert_eq!(selected.selected_text, "Guten Morgen");
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    app.settle();
+    assert_eq!(app.meanings(), ["ctrl+c"; 2]);
+    shortcuts.give_up(&keyboard, KEY_K);
 }
 
 #[test]

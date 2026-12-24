@@ -4,7 +4,7 @@
 //! paste keys, or one that a modifier turns them into at the last moment,
 //! would start an action nobody asked for, and send text to its provider.
 
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use global_hotkey::hotkey::{Code, HotKey, Modifiers};
@@ -15,39 +15,46 @@ use global_hotkey::hotkey::{Code, HotKey, Modifiers};
 const STILL_ON_ITS_WAY: Duration = Duration::from_millis(300);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Keys {
-    /// None, or long ago.
-    Quiet,
-    BeingSent,
-    Sent(Instant),
+struct Keys {
+    being_sent: bool,
+    /// The last ones.
+    sent: Option<Instant>,
 }
+
+const NONE_YET: Keys = Keys {
+    being_sent: false,
+    sent: None,
+};
 
 struct OwnKeys(Mutex<Keys>);
 
-static OWN_KEYS: OwnKeys = OwnKeys(Mutex::new(Keys::Quiet));
+static OWN_KEYS: OwnKeys = OwnKeys(Mutex::new(NONE_YET));
 
 impl OwnKeys {
-    fn set(&self, keys: Keys) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = keys;
+    fn keys(&self) -> MutexGuard<'_, Keys> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Run `send`, which says when it has sent keys, if it has.
+    /// Run `send`, which says when it has sent keys, if it has. If not, the
+    /// event of an earlier keystroke may still be on its way.
     fn during<T>(
         &self,
         send: impl FnOnce() -> T,
         sent_at: impl FnOnce(&T) -> Option<Instant>,
     ) -> T {
         /// Ends it also if `send` panics.
-        struct Sending<'a>(&'a OwnKeys, Keys);
+        struct Sending<'a>(&'a OwnKeys);
         impl Drop for Sending<'_> {
             fn drop(&mut self) {
-                self.0.set(self.1);
+                self.0.keys().being_sent = false;
             }
         }
-        self.set(Keys::BeingSent);
-        let mut sending = Sending(self, Keys::Quiet);
+        self.keys().being_sent = true;
+        let _sending = Sending(self);
         let result = send();
-        sending.1 = sent_at(&result).map_or(Keys::Quiet, Keys::Sent);
+        if let Some(at) = sent_at(&result) {
+            self.keys().sent = Some(at);
+        }
         result
     }
 
@@ -56,20 +63,18 @@ impl OwnKeys {
     fn count_from_the_end<T>(&self, work: impl FnOnce() -> T) -> T {
         let started = Instant::now();
         let result = work();
-        let mut keys = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if matches!(*keys, Keys::Sent(at) if at >= started) {
-            *keys = Keys::Sent(Instant::now());
+        let mut keys = self.keys();
+        if keys.sent.is_some_and(|at| at >= started) {
+            keys.sent = Some(Instant::now());
         }
         drop(keys);
         result
     }
 
     fn may_cause_an_event(&self, now: Instant) -> bool {
-        match *self.0.lock().unwrap_or_else(PoisonError::into_inner) {
-            Keys::Quiet => false,
-            Keys::BeingSent => true,
-            Keys::Sent(at) => now.saturating_duration_since(at) < STILL_ON_ITS_WAY,
-        }
+        let keys = *self.keys();
+        let on_its_way = |at| now.saturating_duration_since(at) < STILL_ON_ITS_WAY;
+        keys.being_sent || keys.sent.is_some_and(on_its_way)
     }
 }
 
@@ -120,7 +125,7 @@ mod tests {
 
     #[test]
     fn events_count_as_our_own_during_and_shortly_after_a_keystroke() {
-        let keys = OwnKeys(Mutex::new(Keys::Quiet));
+        let keys = OwnKeys(Mutex::new(NONE_YET));
         let start = Instant::now();
         assert!(!keys.may_cause_an_event(start));
         keys.during(
@@ -136,7 +141,7 @@ mod tests {
     #[test]
     fn the_time_starts_again_when_the_work_around_a_keystroke_ends() {
         const WORK: Duration = Duration::from_millis(20);
-        let keys = OwnKeys(Mutex::new(Keys::Quiet));
+        let keys = OwnKeys(Mutex::new(NONE_YET));
         let sent = keys.count_from_the_end(|| {
             let sent = Instant::now();
             keys.during(|| (), |()| Some(sent));
@@ -145,14 +150,13 @@ mod tests {
         });
         // The first moment at which the event can come.
         assert!(keys.may_cause_an_event(sent + STILL_ON_ITS_WAY));
-        assert!(matches!(*keys.0.lock().unwrap(), Keys::Sent(at) if at >= sent + WORK));
+        assert!(keys.keys().sent.unwrap() >= sent + WORK);
 
         // Work without a keystroke says nothing about an earlier one.
-        let earlier = Keys::Sent(sent);
-        keys.set(earlier);
+        keys.keys().sent = Some(sent);
         keys.count_from_the_end(|| ());
-        assert_eq!(*keys.0.lock().unwrap(), earlier);
-        keys.set(Keys::Quiet);
+        assert_eq!(keys.keys().sent, Some(sent));
+        *keys.keys() = NONE_YET;
         keys.count_from_the_end(|| ());
         assert!(!keys.may_cause_an_event(Instant::now()));
     }
@@ -176,14 +180,22 @@ mod tests {
 
     #[test]
     fn nothing_sent_means_that_the_user_pressed_it() {
-        let keys = OwnKeys(Mutex::new(Keys::Sent(Instant::now())));
+        let keys = OwnKeys(Mutex::new(NONE_YET));
         keys.during(|| (), |()| None);
         assert!(!keys.may_cause_an_event(Instant::now()));
+
+        // Unless an earlier one is still on its way: a copy, then a paste
+        // that isn't sent because a key is held.
+        let sent = Instant::now();
+        keys.during(|| (), |()| Some(sent));
+        keys.during(|| (), |()| None);
+        assert!(keys.may_cause_an_event(sent));
+        assert!(!keys.may_cause_an_event(sent + STILL_ON_ITS_WAY));
     }
 
     #[test]
     fn a_panic_does_not_silence_all_shortcuts() {
-        let keys = OwnKeys(Mutex::new(Keys::Quiet));
+        let keys = OwnKeys(Mutex::new(NONE_YET));
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             keys.during(|| panic!("while sending"), |()| None)
         }));
