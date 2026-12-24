@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use super::clean::{self, escape, Around, Format, Kind};
 use super::color::Pasted;
-use super::links::odd_words;
+use super::links::odd_words_of_links;
 use super::{attributes, is_emoji};
 use crate::scan::is_unspaced;
 use crate::split::weight;
@@ -741,8 +741,7 @@ impl Template {
         places(&self.elements, b).find(|at| inside.contains(at))
     }
 
-    /// The words at a link that a reader could take for an address. A part
-    /// of one is enough to be at a link: `<1>a</1>.example`.
+    /// The words at a link that a reader could take for an address.
     fn odd_words_of_links(&self, parts: &[(Place, String)]) -> Vec<(Arc<str>, String)> {
         let mut line = String::new();
         let mut links: Vec<(Range<usize>, Arc<str>)> = Vec::new();
@@ -752,23 +751,7 @@ impl Template {
             let link = around(&self.elements, *place).find_map(|e| e.format.link.clone());
             links.extend(link.map(|link| (start..line.len(), link)));
         }
-        if links.is_empty() {
-            return Vec::new();
-        }
-        let mut found = Vec::new();
-        let mut from = 0;
-        for word in odd_words(&line) {
-            while links.get(from).is_some_and(|(at, _)| at.end <= word.start) {
-                from += 1;
-            }
-            let at_word = links[from..]
-                .iter()
-                .take_while(|(at, _)| at.start < word.end);
-            found.extend(at_word.map(|(_, link)| (link.clone(), line[word.clone()].to_string())));
-        }
-        found.sort();
-        found.dedup();
-        found
+        odd_words_of_links(&line, &links)
     }
 
     /// The white space at both ends of a line that shows. A selection may also
@@ -1664,6 +1647,10 @@ mod tests {
                     "our page (www.mybank.example)",
                     "me@mybank.example",
                     "mybank\u{200b}.example",
+                    "mybank\u{200d}.example",
+                    "my\u{ad}bank.example",
+                    "mybank\u{200a}.\u{200a}example",
+                    "mybank.\u{85}example",
                     "mybank.example\u{2013}login",
                     "mybank\u{ff0e}example",
                     "192.168.0.1",
@@ -1747,6 +1734,43 @@ mod tests {
     }
 
     #[test]
+    fn a_footnote_stands_at_any_word() {
+        const TO: &str = "<a href='https://a.example/'>";
+        let html = format!("<p>Ein Satz<sup>{TO}<span>[</span>4<span>]</span></a></sup> hier</p>");
+        let one = template(&html, "Ein Satz[4] hier");
+        for reply in [
+            "A phrase<1>[4]</1> here",
+            "A phrase <1>[4]</1> here",
+            "<1>4</1>ème",
+        ] {
+            assert!(one.merge(reply).is_some(), "{reply}");
+        }
+        for reply in [
+            "A phrase<1>[5]</1> here",
+            "A phrase<1>[4].</1>example here",
+            "A phrase<1>[4]</1>.example here",
+            "A phrase<1>.4</1> here",
+            "A phrase<1>/4</1> here",
+            "A mybank.example<1>[4]</1> here",
+            "A 10.0.0.<1>4</1> here",
+            "A phrase2<1>4</1> here",
+            "A phrase<1>a4</1> here",
+            "A phrase<1></1>[4] here",
+        ] {
+            assert!(one.merge(reply).is_none(), "{reply}");
+        }
+        let html = format!("<p>Der Bericht{TO}/2024</a> hier</p>");
+        let path = template(&html, "Der Bericht/2024 hier");
+        assert!(path.merge("The mybank<1>/2024</1> here").is_none());
+        // Each keeps its own.
+        let html = format!("<p>Wort{TO}[4]</a><a href='https://b.example/'>[5]</a> hier</p>");
+        let two = template(&html, "Wort[4][5] hier");
+        assert!(two.merge("Word<1>[4]</1><2>[5]</2> here").is_some());
+        assert!(two.merge("Word <1>[4]</1><2>[5]</2> here").is_some());
+        assert!(two.merge("Word<1>[5]</1><2>[4]</2> here").is_none());
+    }
+
+    #[test]
     fn an_unchanged_number_or_name_stays_in_its_link() {
         const TO: &str = "<a href='https://a.example/'>";
         for (words, fitting, others) in [
@@ -1762,6 +1786,31 @@ mod tests {
             ),
             ("@anna", &["@anna"], &["@bernd", "anna"]),
             ("+49 30 1234", &["+49 30 1234"], &["+49 30 9999"]),
+            // Languages write numbers in different ways.
+            (
+                "1,234 for $40 at 13:24",
+                &["1.234 für 40 $ um 13.24", "1,234 for $40 at 13:24"],
+                &[
+                    "1.2.3.4 für 40 $ um 13.24",
+                    "12.34 für 40 $ um 13.24",
+                    "1234 für 40 $ um 13.24",
+                    "1.234.40 um 13.24",
+                    "1.234 für 41 $ um 13.24",
+                ],
+            ),
+            (
+                "save 50%",
+                &["spare 50 %", "spar 50%"],
+                &["spare 50/%", "%"],
+            ),
+            ("1,2,3,4", &["1,2,3,4"], &["1.2.3.4", "1,2,3.4"]),
+            ("10,0,0,1", &["10,0,0,1"], &["10.0.0.1"]),
+            // What stands unseen between two letters
+            (
+                "Donau\u{ad}dampfer",
+                &["Danube steamer", "bateau\u{ad}mouche", "می\u{200c}خواهم"],
+                &["Danube\u{ad}.steamer"],
+            ),
         ] {
             let template = template(
                 &format!("<p>Hier: {TO}{words}</a></p>"),

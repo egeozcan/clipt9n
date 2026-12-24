@@ -4,19 +4,90 @@
 //! There are too many ways to write something that looks like one, so none of
 //! them is looked for: a word may be new only if it has nothing but letters.
 
+use std::collections::BTreeMap;
 use std::ops::Range;
+use std::sync::Arc;
 
 use crate::scan::{is_cjk, is_unspaced};
+
+/// The words of a line that aren't only letters and belong to one of its
+/// links, whose places are given in order. A part of a word is enough:
+/// `<1>a</1>.example`.
+pub(super) fn odd_words_of_links(
+    line: &str,
+    links: &[(Range<usize>, Arc<str>)],
+) -> Vec<(Arc<str>, String)> {
+    if links.is_empty() {
+        return Vec::new();
+    }
+    let mut found = Vec::new();
+    let mut from = 0;
+    for word in odd_words(line) {
+        while links.get(from).is_some_and(|(at, _)| at.end <= word.start) {
+            from += 1;
+        }
+        // What each link has of the word
+        let mut parts: BTreeMap<&Arc<str>, String> = BTreeMap::new();
+        for (at, link) in links[from..]
+            .iter()
+            .take_while(|(at, _)| at.start < word.end)
+        {
+            let part = at.start.max(word.start)..at.end.min(word.end);
+            parts.entry(link).or_default().push_str(&line[part]);
+        }
+        let word = &line[word];
+        let is_note = is_letters_and_notes(word, parts.values());
+        for (link, part) in &parts {
+            let shown = if is_note {
+                part.trim_matches(is_bracket).to_string()
+            } else {
+                number(word).unwrap_or_else(|| word.to_string())
+            };
+            found.push(((*link).clone(), shown));
+        }
+    }
+    found.sort();
+    found.dedup();
+    found
+}
+
+/// Whether a word has at most letters outside of its links, and only digits
+/// and brackets in them, like a footnote: `word<1>[4]</1>`.
+fn is_letters_and_notes<'a>(
+    word: &str,
+    mut parts: impl Iterator<Item = &'a String> + Clone,
+) -> bool {
+    let is_note = |c: char| c.is_ascii_digit() || is_bracket(c);
+    let in_links: usize = parts.clone().map(String::len).sum();
+    // None of these is a letter, so all letters are outside.
+    let letters = word.chars().filter(|c| is_of_word(*c));
+    parts.all(|part| part.chars().all(is_note))
+        && in_links + letters.map(char::len_utf8).sum::<usize>() == word.len()
+}
+
+/// A number in the way that all languages have in common: `1,234` and `1.234`
+/// are the same here, `$40` and `40 $` too. More than two marks could make an
+/// IP address out of a list.
+fn number(word: &str) -> Option<String> {
+    let number = word.trim_matches(|c| is_unit(c) || is_narrow_space(c));
+    let groups = number.split(['.', ',', ':']);
+    let is_number = groups.clone().count() <= 3
+        && groups
+            .into_iter()
+            .all(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()));
+    is_number.then(|| number.replace([',', ':'], "."))
+}
 
 /// The words of a line that aren't only letters, without the punctuation
 /// around them. Where a script has no spaces, a word ends at the next Latin
 /// letter, digit or mark.
-pub(super) fn odd_words(line: &str) -> Vec<Range<usize>> {
+fn odd_words(line: &str) -> Vec<Range<usize>> {
     let mut words = Vec::new();
     let mut add = |range: Range<usize>| {
-        let word = line[range.clone()].trim_end_matches(is_punctuation);
-        let inside = word.trim_start_matches(is_punctuation);
-        if !inside.chars().all(is_of_word) {
+        let is_around = |c| is_punctuation(c) || is_narrow_space(c);
+        let word = line[range.clone()].trim_end_matches(is_around);
+        let inside = word.trim_start_matches(is_around);
+        if !inside.chars().all(is_of_word) && !inside.chars().all(is_unit) {
             let end = range.start + word.len();
             words.push(end - inside.len()..end);
         }
@@ -28,7 +99,7 @@ pub(super) fn odd_words(line: &str) -> Vec<Range<usize>> {
         let after = chars.peek().map(|(_, c)| *c);
         // `。` is also a way to write the dot of an address.
         let is_mark = is_cjk_mark(c) && [before, after].into_iter().flatten().any(is_dense);
-        if c.is_whitespace() || is_mark || is_never_in_address(c) {
+        if is_gap(c) || is_mark || is_never_in_address(c) {
             add(start..at);
             start = at + c.len_utf8();
         } else if before.is_some_and(|before| changes_script(before, c)) {
@@ -47,18 +118,43 @@ fn changes_script(before: char, after: char) -> bool {
     is_dense(before) != is_dense(after) && before.is_alphanumeric() && after.is_alphanumeric()
 }
 
+/// White space that a reader sees as such.
+fn is_gap(c: char) -> bool {
+    matches!(c, ' ' | '\t' | '\n' | '\r' | '\u{a0}' | '\u{3000}')
+        || matches!(c, '\u{2000}'..='\u{2005}' | '\u{2007}')
+}
+
+/// White space as wide as a hair, or not much wider: with it, `a . b` looks
+/// like `a.b`.
+fn is_narrow_space(c: char) -> bool {
+    matches!(
+        c,
+        '\u{2006}' | '\u{2008}'..='\u{200a}' | '\u{202f}' | '\u{205f}'
+    )
+}
+
+/// `%` and the signs of currencies.
+fn is_unit(c: char) -> bool {
+    matches!(c, '%' | '$' | '¢'..='¥' | '฿' | '\u{20a0}'..='\u{20cf}' | '￠' | '￡' | '￥' | '￦')
+}
+
+fn is_bracket(c: char) -> bool {
+    matches!(c, '(' | ')' | '[' | ']')
+}
+
 /// Korean has spaces, but its endings follow a foreign word or a number
 /// without one.
 fn is_dense(c: char) -> bool {
     (is_cjk(c) || is_unspaced(c)) && c.is_alphabetic()
 }
 
-/// What may stand in any word. Everything unknown, and above all what can't
-/// be seen, may not.
+/// What may stand in any word. Everything unknown may not. Of what can't be
+/// seen, only the soft hyphen and the joiners of Persian and Indian words do.
 fn is_of_word(c: char) -> bool {
     let is_hyphen = matches!(c, '-' | '\u{2010}' | '\u{2011}' | '\u{5be}');
     let is_apostrophe = matches!(c, '\'' | '\u{2019}' | '\u{5f3}' | '\u{5f4}');
-    c.is_alphabetic() || is_hyphen || is_apostrophe || is_combining(c)
+    let is_unseen = matches!(c, '\u{ad}' | '\u{200c}' | '\u{200d}');
+    c.is_alphabetic() || is_hyphen || is_apostrophe || is_unseen || is_combining(c)
 }
 
 /// The combining marks of the larger scripts that Unicode doesn't count as
@@ -131,6 +227,9 @@ mod tests {
             "보고서를 읽어 주세요.",
             "请看GitHub。然后Slack、Teams（Zoom）：谢谢",
             "Slack를 여세요",
+            "Donau\u{ad}dampf\u{ad}schiff, می\u{200c}خواهم, क्\u{200d}ष",
+            "«\u{202f}Lisez\u{202f}!\u{202f}»",
+            "% und $ (€)",
         ] {
             assert_eq!(odd(line), [""; 0], "{line}");
         }
@@ -159,14 +258,24 @@ mod tests {
                 &["my\u{34f}bank", "my\u{200b}bank"],
             ),
             (
-                "my\u{ad}bank \u{202e}knab",
-                &["my\u{ad}bank", "\u{202e}knab"],
+                "my\u{ad}bank.com \u{202e}knab",
+                &["my\u{ad}bank.com", "\u{202e}knab"],
             ),
+            ("mybank\u{200d}.com", &["mybank\u{200d}.com"]),
+            ("mybank.\u{200c}com", &["mybank.\u{200c}com"]),
+            // Spaces that look like none
+            (
+                "mybank\u{200a}.\u{200a}com",
+                &["mybank\u{200a}.\u{200a}com"],
+            ),
+            ("mybank.\u{85}com", &["mybank.\u{85}com"]),
+            ("mybank.\u{b}com", &["mybank.\u{b}com"]),
+            ("mybank.\u{2028}com", &["mybank.\u{2028}com"]),
             ("mybank∕login", &["mybank∕login"]),
             ("mybank／login", &["mybank／login"]),
             ("mybank/\u{301}login", &["mybank/\u{301}login"]),
             // Numbers
-            ("3,5 % am 14. März", &["3,5", "%", "14"]),
+            ("3,5 % am 14. März", &["3,5", "14"]),
             ("٣٫٥", &["٣٫٥"]),
             // Without spaces only the foreign part counts.
             ("请访问mybank.com网站", &["mybank.com"]),
@@ -180,6 +289,28 @@ mod tests {
             ),
         ] {
             assert_eq!(odd(line), expected, "{line}");
+        }
+    }
+    #[test]
+    fn a_number_is_the_same_however_it_is_written() {
+        for same in [
+            &["1,234", "1.234", "1:234"][..],
+            &["3.5%", "3,5", "3,5\u{202f}%"],
+            &["$1,234.56", "1.234,56€", "£1.234.56"],
+            &["40", "$40", "40€"],
+        ] {
+            for word in same {
+                assert_eq!(number(word), number(same[0]), "{word}");
+                assert!(number(word).is_some(), "{word}");
+            }
+        }
+        assert_ne!(number("1,234"), number("12.34"));
+        assert_ne!(number("1,234"), number("1234"));
+        assert_ne!(number("1,234"), number("1.23.4"));
+        for word in [
+            "1.2.3.4", "10,0,0,1", "1.", "1..2", "1.2.x", "1/2", "1.2.3$.4", "٣٫٥",
+        ] {
+            assert_eq!(number(word), None, "{word}");
         }
     }
 }
