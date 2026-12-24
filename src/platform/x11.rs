@@ -401,6 +401,10 @@ pub(super) fn highlighted_text() -> Option<String> {
     if owner == NONE || client_of(&conn, owner) != focus.client {
         return None;
     }
+    // Reading below waits four seconds for each kind of text.
+    if matches!(offer_of("PRIMARY"), Owner::Silent) {
+        return None;
+    }
     let mut clipboard = arboard::Clipboard::new().ok()?;
     let text = clipboard
         .get()
@@ -419,9 +423,18 @@ fn is_masked(text: &str) -> bool {
 // The clipboard
 // --------------------------------------------------------------------
 
-/// How long the clipboard's owner may take to name its formats.
+/// How long an owner may take to name its formats.
 const TARGETS_TIMEOUT: Duration = Duration::from_secs(1);
 const TARGETS_POLL: Duration = Duration::from_millis(1);
+
+/// Whether the clipboard belongs to another app than the one `at` which it
+/// was copied.
+pub(super) fn clipboard_is_foreign(at: &Focus) -> bool {
+    let Ok((conn, _)) = connect() else {
+        return false;
+    };
+    clipboard_owner().is_some_and(|owner| owner != NONE && client_of(&conn, owner) != at.client)
+}
 
 /// The window that owns the clipboard. It changes as soon as another app
 /// copies.
@@ -434,29 +447,46 @@ pub(super) fn clipboard_owner() -> Option<u32> {
     owner(&conn).ok()
 }
 
-/// `None`: there is no owner, or it doesn't answer.
+/// What the owner of a selection (in X11's sense) says about it.
+enum Owner {
+    None,
+    Offers(Vec<String>),
+    /// It is too old for the question.
+    Refuses,
+    /// It is busy or hangs.
+    Silent,
+}
+
+fn offer_of(selection: &str) -> Owner {
+    ask_owner(selection).unwrap_or_else(|error| {
+        tracing::debug!(%error, selection, "couldn't ask for the formats");
+        Owner::Silent
+    })
+}
+
+/// `None`: what there is can't be told.
 fn offer() -> Option<Offer> {
-    match offered_targets() {
-        Ok(targets) => Some(targets::classify(&targets?)),
-        Err(error) => {
-            tracing::debug!(%error, "couldn't ask for the clipboard's formats");
-            None
-        }
+    match offer_of("CLIPBOARD") {
+        Owner::None => Some(Offer::Nothing),
+        Owner::Offers(targets) => Some(targets::classify(&targets)),
+        Owner::Refuses => None,
+        // There is something, and it can't be read now.
+        Owner::Silent => Some(Offer::Other),
     }
 }
 
-fn offered_targets() -> Result<Option<Vec<String>>, ReplyOrIdError> {
+fn ask_owner(selection: &str) -> Result<Owner, ReplyOrIdError> {
     let Ok((conn, screen)) = connect() else {
-        return Ok(None);
+        return Ok(Owner::None);
     };
     let atom = |name: &[u8]| -> Result<u32, ReplyError> {
         Ok(conn.intern_atom(false, name)?.reply()?.atom)
     };
-    let clipboard = atom(b"CLIPBOARD")?;
+    let selection = atom(selection.as_bytes())?;
     let targets = atom(b"TARGETS")?;
     let answer = atom(b"CLIPT9N_TARGETS")?;
-    if conn.get_selection_owner(clipboard)?.reply()?.owner == NONE {
-        return Ok(None);
+    if conn.get_selection_owner(selection)?.reply()?.owner == NONE {
+        return Ok(Owner::None);
     }
     // The answer arrives as a property of this window, which goes away
     // with the connection.
@@ -475,7 +505,7 @@ fn offered_targets() -> Result<Option<Vec<String>>, ReplyOrIdError> {
         &CreateWindowAux::new(),
     )?
     .check()?;
-    conn.convert_selection(window, clipboard, targets, answer, CURRENT_TIME)?
+    conn.convert_selection(window, selection, targets, answer, CURRENT_TIME)?
         .check()?;
     let deadline = Instant::now() + TARGETS_TIMEOUT;
     let property = loop {
@@ -484,18 +514,18 @@ fn offered_targets() -> Result<Option<Vec<String>>, ReplyOrIdError> {
                 break event.property;
             }
             Some(_) => {}
-            None if Instant::now() >= deadline => return Ok(None),
+            None if Instant::now() >= deadline => return Ok(Owner::Silent),
             None => std::thread::sleep(TARGETS_POLL),
         }
     };
     if property == NONE {
-        return Ok(None);
+        return Ok(Owner::Refuses);
     }
     let reply = conn
         .get_property(true, window, property, NONE, 0, 1024)?
         .reply()?;
     let Some(atoms) = reply.value32() else {
-        return Ok(None);
+        return Ok(Owner::Refuses);
     };
     let asked: Result<Vec<_>, _> = atoms.map(|atom| conn.get_atom_name(atom)).collect();
     let mut names = Vec::new();
@@ -503,12 +533,25 @@ fn offered_targets() -> Result<Option<Vec<String>>, ReplyOrIdError> {
         let name = cookie.reply()?.name;
         names.push(String::from_utf8_lossy(&name).into_owned());
     }
-    Ok(Some(names))
+    Ok(Owner::Offers(names))
 }
 
 /// Whether text or a picture is all that the clipboard holds.
 pub(super) fn clipboard_is_plain() -> Option<bool> {
-    offer().map(|offer| matches!(offer, Offer::Text | Offer::Picture))
+    offer().map(|offer| matches!(offer, Offer::Nothing | Offer::Text | Offer::Picture))
+}
+
+pub(super) fn clipboard_answers() -> bool {
+    !matches!(offer_of("CLIPBOARD"), Owner::Silent)
+}
+
+/// `Some(false)`: something is there, also if it can't be read.
+pub(super) fn clipboard_is_empty() -> Option<bool> {
+    match offer_of("CLIPBOARD") {
+        Owner::None => Some(true),
+        Owner::Offers(targets) => Some(targets::classify(&targets) == Offer::Nothing),
+        Owner::Refuses | Owner::Silent => Some(false),
+    }
 }
 
 const TEXT: &str = "text/plain";

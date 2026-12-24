@@ -345,6 +345,26 @@ pub trait Platform {
         None
     }
 
+    /// Whether nothing is on the clipboard. `Some(false)` also for contents
+    /// that can't be read; `None`: this platform can't tell.
+    fn clipboard_is_empty(&self) -> Option<bool> {
+        None
+    }
+
+    /// Whether the app that has to hand out the clipboard's contents does
+    /// so in reasonable time. Reading them may take very long otherwise.
+    fn clipboard_answers(&self) -> bool {
+        true
+    }
+
+    /// Whether the clipboard belongs to another app than the one it was
+    /// just copied `at`, where that can be told without a revision (X11).
+    /// A clipboard manager that has taken it over counts as another app.
+    fn clipboard_is_foreign(&self, at: &DestinationIdentity) -> bool {
+        let _ = at;
+        false
+    }
+
     /// Whether one copy moves [`Self::clipboard_revision`] by exactly one,
     /// so a larger jump across the copy delay means another app wrote
     /// meanwhile. True on macOS (`changeCount` moves per

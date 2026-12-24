@@ -48,6 +48,10 @@ struct DeskState {
     foreign_write: Cell<bool>,
     clipboard: RefCell<String>,
     clipboard_html: RefCell<CopiedHtml>,
+    /// The clipboard holds something that can't be read.
+    gives_nothing_out: Cell<bool>,
+    /// Another app than the focused one owns the clipboard.
+    foreign_owner: Cell<bool>,
     revision: Cell<i64>,
     plain: Cell<bool>,
     rich: RefCell<Option<RichClipboard>>,
@@ -83,6 +87,8 @@ fn desk() -> Desk {
         foreign_write: Cell::new(false),
         clipboard: RefCell::new("mine".into()),
         clipboard_html: RefCell::default(),
+        gives_nothing_out: Cell::new(false),
+        foreign_owner: Cell::new(false),
         revision: Cell::new(1),
         plain: Cell::new(true),
         rich: RefCell::new(None),
@@ -169,6 +175,9 @@ impl Desk {
 
 impl DesktopClipboard for Desk {
     fn snapshot(&mut self) -> Result<ClipboardContents, TranslateError> {
+        if self.gives_nothing_out.get() {
+            return Ok(ClipboardContents::Empty);
+        }
         Ok(ClipboardContents::Text(self.clipboard.borrow().clone()))
     }
 
@@ -318,6 +327,14 @@ impl Platform for Desk {
             }
         }
         Some(self.revision.get())
+    }
+
+    fn clipboard_is_empty(&self) -> Option<bool> {
+        Some(false)
+    }
+
+    fn clipboard_is_foreign(&self, _: &DestinationIdentity) -> bool {
+        self.foreign_owner.get()
     }
 
     fn clipboard_is_plain(&self) -> Option<bool> {
@@ -976,6 +993,46 @@ fn a_rich_clipboard_is_put_back_through_the_platform() {
     ));
     assert_eq!(desk.count("restore rich"), 1);
     assert_eq!(*desk.clipboard.borrow(), "theirs");
+}
+
+#[test]
+fn contents_that_do_not_come_out_are_not_taken_for_an_empty_clipboard() {
+    let desk = desk();
+    desk.gives_nothing_out.set(true);
+    assert!(matches!(
+        desk.capture(CapturePurpose::Replace),
+        Err(TranslateError::ClipboardNotPlain)
+    ));
+    assert_eq!(desk.count("ctrl+c"), 0);
+    assert_eq!(desk.revision.get(), 1);
+}
+
+#[test]
+fn a_clipboard_of_another_app_is_new_unless_it_holds_the_expected_text() {
+    let check = |copied: &str| {
+        let desk = desk();
+        desk.foreign_owner.set(true);
+        desk.copies(copied, CopiedHtml::None);
+        let selection = desk.check(&target(Recheck::Copy));
+        let clipboard = desk.clipboard.borrow().clone();
+        (selection, clipboard)
+    };
+    let newer = (SelectionCheck::ClipboardChanged, "newer".to_string());
+    assert_eq!(check("newer"), newer, "left there");
+    // A clipboard manager has taken over the copy.
+    assert_eq!(check(SOURCE), (SelectionCheck::Same, "mine".to_string()));
+
+    // The same at capture, if the text is known from its announcement.
+    let desk = self::desk();
+    desk.foreign_owner.set(true);
+    desk.selects(highlighted(SOURCE));
+    assert!(desk.capture(CapturePurpose::Replace).is_ok());
+    desk.copies("newer", CopiedHtml::None);
+    assert!(matches!(
+        desk.capture(CapturePurpose::Replace),
+        Err(TranslateError::ClipboardChangedDuringCapture)
+    ));
+    assert_eq!(*desk.clipboard.borrow(), "newer");
 }
 
 /// How long each pause was, for a copy that takes as many milliseconds.

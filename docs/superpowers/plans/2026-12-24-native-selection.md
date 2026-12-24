@@ -502,18 +502,27 @@ check_selection
 - Identity: the focused X window. Fields inside it look the same to X11, so the copy check (§3 c) is what tells
   them apart, and `Recheck::Copy` is always used.
 - `PRIMARY`: only for the two cases in §5.4, only if its owner belongs to the focused window's client, read with `arboard`,
-  never `focused`. Text made only of `●`, `•` or `*` is ignored.
+  never `focused`. Text made only of `●`, `•` or `*` is ignored. Its owner is asked for `TARGETS` first, with 1 s to answer:
+  reading waits 4 s for each of six text formats, so an app that hangs would block the window for 24 s.
 - `clipboard_is_plain` asks for `TARGETS` and never requests anything that is not listed. Only text → plain. `image/png`,
   no plain text → picture, as today, also with HTML beside it (browsers add the address of a copied picture that way).
   Text with HTML → rich. Files and anything unknown → `Some(false)` and no snapshot, so
-  refused. No answer → `None`, today's path.
+  refused. An owner that refuses the question → `None`, today's path.
+- **An owner that doesn't answer within 1 s has something**: `Some(false)`, refused. Taking it for an empty clipboard would clear it at
+  the end. The same if its text or picture doesn't come out after all (`clipboard_is_empty() == Some(false)`).
+- **A copy by another app during the check.** There is no revision, but the clipboard's owner has a client id. If it isn't
+  that of the target, and the text isn't the expected one (the source; at capture the text in `PRIMARY`), it is a newer
+  copy: it stays, and the result is held. With the expected text it is a clipboard manager that has taken over the copy.
+  Without `PRIMARY` (Wine, whose clipboard belongs to a process of its own) the capture accepts the copy as today.
 - **A readable picture is a snapshot, whatever a text request says.** `ArboardDesktopClipboard::snapshot()` asks for text
   first and turns `xclip`'s wrong-type answer into an error, so a `maim | xclip` screenshot blocks capture today. It now goes
   on to the picture after *any* text error and fails only if that fails too, the order `clipboard_print()` already uses.
 - `snapshot_rich_clipboard`: text + `text/html`, restored with `arboard`'s `set_html`. `chromium/*`, `text/_moz_html*` and
   `text/x-moz-url-priv` may be present and are dropped (§1), and so are GTK's own two text formats
   (`GTK_TEXT_BUFFER_CONTENTS`, `application/x-gtk-text-buffer-rich-text`): every copy from a GTK text view offers them, also
-  of plain text, and refusing them would make clipt9n useless after each. Today the HTML is lost as well. Copied files are now refused
+  of plain text, and refusing them would make clipt9n useless after each. For the same reason Java's `JAVA_DATAFLAVOR:…`, Vim's
+  `_VIM_TEXT` and `_VIMENC_TEXT`, and next to text **and** HTML Qt's `text/markdown` with its OpenDocument text. Qt's list of picture
+  formats counts as pixels. Lists taken from Qt 6.12, Java 21 and xterm; Vim's from memory. Today the HTML is lost as well. Copied files are now refused
   instead of silently turned into text.
 - **clipt9n keeps one clipboard handle open.** On X11 a copied text lives in the program that copied it. Without a clipboard
   manager a result, or a clipboard that was put back, would be gone as soon as the last handle is dropped.

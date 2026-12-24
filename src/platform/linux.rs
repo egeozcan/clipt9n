@@ -116,6 +116,18 @@ impl Platform for LinuxPlatform {
             .map(i64::from)
     }
 
+    fn clipboard_is_foreign(&self, at: &DestinationIdentity) -> bool {
+        self.has_x11() && at.x11().is_some_and(x11::clipboard_is_foreign)
+    }
+
+    fn clipboard_is_empty(&self) -> Option<bool> {
+        self.has_x11().then(x11::clipboard_is_empty).flatten()
+    }
+
+    fn clipboard_answers(&self) -> bool {
+        !self.has_x11() || x11::clipboard_answers()
+    }
+
     fn clipboard_is_plain(&self) -> Option<bool> {
         self.has_x11().then(x11::clipboard_is_plain).flatten()
     }

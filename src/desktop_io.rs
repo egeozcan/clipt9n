@@ -258,6 +258,11 @@ impl DesktopIo for SystemDesktopIo {
     }
 
     fn read_clipboard_text(&mut self) -> Result<String, TranslateError> {
+        if !crate::platform::current().clipboard_answers() {
+            return Err(TranslateError::InvalidClipboard(
+                "the app that holds the clipboard doesn't answer".into(),
+            ));
+        }
         ArboardDesktopClipboard::new()?.read_copied_text()
     }
 
@@ -266,6 +271,9 @@ impl DesktopIo for SystemDesktopIo {
     }
 
     fn clipboard_print(&mut self) -> Option<ClipboardPrint> {
+        if !crate::platform::current().clipboard_answers() {
+            return None;
+        }
         ArboardDesktopClipboard::new().ok()?.print()
     }
 
@@ -571,7 +579,7 @@ pub(crate) fn capture_with<C: DesktopClipboard, P: Platform + ?Sized>(
         SelectionMode::Auto => platform.read_selection(),
         SelectionMode::Copy => SelectionRead::Unavailable,
     };
-    let copy = |with_html| {
+    let copy = |with_html, expected: Option<&str>| {
         if !released {
             return Err(TranslateError::KeysHeld);
         }
@@ -582,6 +590,7 @@ pub(crate) fn capture_with<C: DesktopClipboard, P: Platform + ?Sized>(
             CopyRequest {
                 from: from.as_ref(),
                 with_html,
+                expected,
                 unchanged_since: None,
                 put_back_at: &Cell::new(None),
             },
@@ -622,7 +631,7 @@ type Captured = (&'static str, Result<SelectionSnapshot, TranslateError>);
 
 /// The OS reported the live selection of the focused control.
 fn capture_live<P: Platform + ?Sized>(
-    copy: impl FnOnce(bool) -> Result<Copied, TranslateError>,
+    copy: impl FnOnce(bool, Option<&str>) -> Result<Copied, TranslateError>,
     platform: &P,
     purpose: CapturePurpose,
     from: Option<DestinationIdentity>,
@@ -652,7 +661,7 @@ fn capture_live<P: Platform + ?Sized>(
         Gestures::CopyAndPaste => {
             if !live.web {
                 native
-            } else if let Ok(copied) = copy(true) {
+            } else if let Ok(copied) = copy(true, Some(&live.text)) {
                 let recheck = if same_text(&copied.text, &live.text) {
                     native
                 } else {
@@ -697,7 +706,7 @@ impl Hint {
 
 /// The OS can't name the live selection.
 fn capture_by_copy<P: Platform + ?Sized>(
-    copy: impl FnOnce(bool) -> Result<Copied, TranslateError>,
+    copy: impl FnOnce(bool, Option<&str>) -> Result<Copied, TranslateError>,
     platform: &P,
     purpose: CapturePurpose,
     hint: Hint,
@@ -720,7 +729,11 @@ fn capture_by_copy<P: Platform + ?Sized>(
             _ => ("none", Err(TranslateError::NoSelectedText)),
         };
     }
-    let copied = match (copy(purpose == CapturePurpose::Replace), hint) {
+    let expected = match &hint {
+        Hint::Highlighted(text) => Some(text.as_str()),
+        _ => None,
+    };
+    let copied = match (copy(purpose == CapturePurpose::Replace, expected), hint) {
         (Err(TranslateError::ClipboardNotPlain), Hint::Highlighted(text))
             if purpose == CapturePurpose::Picker =>
         {
@@ -862,6 +875,7 @@ fn compare_selection<C: DesktopClipboard, P: Platform + ?Sized>(
                     CopyRequest {
                         from: Some(identity),
                         with_html: false,
+                        expected: Some(source),
                         unchanged_since: revision,
                         put_back_at,
                     },
@@ -973,6 +987,9 @@ struct CopyRequest<'a> {
     /// name it.
     from: Option<&'a DestinationIdentity>,
     with_html: bool,
+    /// What the copy should bring, if that is known. Something else, from
+    /// another app, is a copy that the user or that app has just made.
+    expected: Option<&'a str>,
     /// Copy only if the clipboard still is at this revision: what the user
     /// has copied while the keys were waited for is theirs.
     unchanged_since: Option<i64>,
@@ -996,6 +1013,7 @@ pub(crate) fn capture_selection_with<C: DesktopClipboard, P: Platform + ?Sized>(
     let request = CopyRequest {
         from: None,
         with_html: false,
+        expected: None,
         unchanged_since: None,
         put_back_at: &Cell::new(None),
     };
@@ -1092,7 +1110,14 @@ fn copy_selection<C: DesktopClipboard, P: Platform + ?Sized>(
                 Some((rich, _)) => Saved::Rich(rich),
             }
         } else {
-            Saved::Contents(clipboard.snapshot()?)
+            let contents = clipboard.snapshot()?;
+            if matches!(contents, ClipboardContents::Empty)
+                && platform.clipboard_is_empty() == Some(false)
+            {
+                // What it holds didn't come out in time.
+                return Err(TranslateError::ClipboardNotPlain);
+            }
+            Saved::Contents(contents)
         };
         if platform.clipboard_revision() != before_change_count {
             // The inspection and the snapshot saw different clipboards.
@@ -1165,6 +1190,19 @@ fn copy_selection<C: DesktopClipboard, P: Platform + ?Sized>(
         );
     }
     let read = restore.clipboard.read_copied_text();
+    let is_expected = |expected: &str| {
+        read.as_ref()
+            .is_ok_and(|text| same_text(text, expected) || probe.as_deref() == Some(text))
+    };
+    if request.expected.is_some_and(|text| !is_expected(text))
+        && from
+            .as_ref()
+            .is_some_and(|from| platform.clipboard_is_foreign(from))
+    {
+        tracing::warn!("another app copied something meanwhile; skipping restore and send");
+        restore.disarm();
+        return Err(TranslateError::ClipboardChangedDuringCapture);
+    }
     let html = if request.with_html && read.is_ok() {
         restore.clipboard.read_copied_html()
     } else {

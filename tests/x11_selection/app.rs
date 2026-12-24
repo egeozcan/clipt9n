@@ -126,6 +126,8 @@ pub struct State {
     pub careless: bool,
     /// Answer nothing at all.
     pub silent: bool,
+    /// How long an answer takes.
+    pub answer_takes: Duration,
     /// How long a copy takes.
     pub copy_takes: Duration,
     /// A copy without a selection takes the caret's line, like CodeMirror.
@@ -419,6 +421,8 @@ impl Client {
     }
 
     fn answer(&self, request: &SelectionRequestEvent) {
+        let answer_takes = self.state.lock().unwrap().answer_takes;
+        std::thread::sleep(answer_takes);
         let state = self.state.lock().unwrap();
         if state.silent {
             return;

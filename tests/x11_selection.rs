@@ -18,7 +18,7 @@ mod app;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use app::{until, App, Symbols};
 use clipt9n::desktop_io::{
@@ -540,15 +540,124 @@ fn read_clipboard(app: &App, format: &str) -> Vec<u8> {
     bytes
 }
 
+/// Reading the contents by itself would wait for 24 seconds and more.
+const NOT_LONG: Duration = Duration::from_secs(12);
+
 #[test]
 fn an_owner_that_never_answers_blocks_nothing_for_long() {
     let Some(_desktop) = desktop("an_owner_that_never_answers_blocks_nothing_for_long") else {
         return;
     };
     let app = App::start("test-app");
+    let owner = App::start("other-app");
+    owner.own_clipboard(text("mine"));
+    app.focus(0);
+    let still_mine = || {
+        let clipboard = app::atom(&owner.conn, "CLIPBOARD");
+        let owner_now = owner.conn.get_selection_owner(clipboard).unwrap();
+        assert_eq!(owner_now.reply().unwrap().owner, owner.windows[0]);
+    };
+
+    // It never answers.
+    owner.state().silent = true;
+    assert_eq!(
+        clipt9n::platform::current().clipboard_is_plain(),
+        Some(false),
+        "something is there"
+    );
+    for purpose in [CapturePurpose::Picker, CapturePurpose::Replace] {
+        let started = Instant::now();
+        let mut io = system();
+        let captured = capture(&mut io, purpose);
+        assert_eq!(io.clipboard_print(), None);
+        assert!(started.elapsed() < NOT_LONG, "{:?}", started.elapsed());
+        match captured {
+            // The picker shows what is highlighted.
+            Ok(snapshot) => assert!(snapshot.last_highlighted),
+            Err(error) => assert!(matches!(error, TranslateError::ClipboardNotPlain)),
+        }
+        still_mine();
+    }
+    app.settle();
+    assert_eq!(app.meanings(), [""; 0], "not even copied");
+
+    // It is only busy.
+    owner.state().silent = false;
+    owner.state().answer_takes = Duration::from_millis(1_500);
+    assert!(matches!(
+        capture(&mut system(), CapturePurpose::Replace),
+        Err(TranslateError::ClipboardNotPlain)
+    ));
+    still_mine();
+    owner.state().answer_takes = Duration::ZERO;
+    until("the late answers are out", || {
+        clipt9n::platform::current().clipboard_answers()
+    });
+    assert_eq!(clipboard_text().as_deref(), Some("mine"));
+}
+
+#[test]
+fn a_focused_app_that_hangs_blocks_nothing_for_long() {
+    let Some(_desktop) = desktop("a_focused_app_that_hangs_blocks_nothing_for_long") else {
+        return;
+    };
+    // It owns what was highlighted last.
+    let app = App::start("test-app");
     app.state().silent = true;
-    app.own_clipboard(text("mine"));
-    assert_eq!(clipt9n::platform::current().clipboard_is_plain(), None);
+    let started = Instant::now();
+    assert_eq!(
+        clipt9n::platform::current().read_selection(),
+        SelectionRead::Unavailable
+    );
+    assert!(started.elapsed() < NOT_LONG, "{:?}", started.elapsed());
+}
+
+#[test]
+fn a_copy_of_another_app_during_the_check_is_kept() {
+    let Some(_desktop) = desktop("a_copy_of_another_app_during_the_check_is_kept") else {
+        return;
+    };
+    let app = App::start("test-app");
+    let other = App::start("other-app");
+    other.own_clipboard(text("mine"));
+    app.focus(0);
+    app.select(0, 0, "Guten Morgen");
+    let mut io = system();
+    let snapshot = capture(&mut io, CapturePurpose::Replace).unwrap();
+    let picture = vec![("image/png", vec![1, 2, 3])];
+    for newer in [text("newer"), picture] {
+        app.state().pressed.clear();
+        let checked = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                until("the check copies", || app.meanings() == ["ctrl+c"]);
+                app.settle();
+                other.own_clipboard(newer.clone());
+            });
+            // Long enough for that.
+            let delay = Duration::from_millis(1_500);
+            io.check_selection(&snapshot.target, &snapshot.selected_text, delay)
+        });
+        assert_eq!(checked.selection, SelectionCheck::ClipboardChanged);
+        let clipboard = app::atom(&other.conn, "CLIPBOARD");
+        let owner = other.conn.get_selection_owner(clipboard).unwrap();
+        assert_eq!(owner.reply().unwrap().owner, other.windows[0]);
+        assert_eq!(other.state().clipboard, newer);
+        other.own_clipboard(text("mine"));
+    }
+
+    // A clipboard manager takes over what was copied: that is no news.
+    app.state().pressed.clear();
+    let checked = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            until("the check copies", || app.meanings() == ["ctrl+c"]);
+            app.settle();
+            other.own_clipboard(text("Guten Morgen"));
+        });
+        let delay = Duration::from_millis(1_500);
+        io.check_selection(&snapshot.target, &snapshot.selected_text, delay)
+    });
+    assert_eq!(checked.selection, SelectionCheck::Same);
+    assert_eq!(clipboard_text().as_deref(), Some("mine"));
 }
 
 /// A shortcut like clipt9n's own: Ctrl+Shift+Y, grabbed while it is down.
