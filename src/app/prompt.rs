@@ -113,9 +113,14 @@ impl super::ClipApp {
         e: &crate::error::TranslateError,
         offer: bool,
     ) -> String {
-        if matches!(e, crate::error::TranslateError::ProtectedField) {
+        if matches!(
+            e,
+            crate::error::TranslateError::ProtectedField
+                | crate::error::TranslateError::SelectionUnsupported(_)
+        ) {
             // Selecting it again would change nothing.
-            return format!("{}.", crate::notify::capitalize(&e.to_string()));
+            let why = crate::notify::capitalize(&e.to_string());
+            return format!("{}.", why.trim_end_matches('.'));
         }
         if matches!(
             e,

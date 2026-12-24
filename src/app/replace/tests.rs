@@ -560,6 +560,21 @@ fn a_missing_permission_is_not_called_a_missing_selection() {
 }
 
 #[test]
+fn a_session_without_the_means_is_no_internal_error() {
+    let f = fixture();
+    for why in ["Log in elsewhere. Thanks.", "log in elsewhere"] {
+        let error = crate::error::TranslateError::SelectionUnsupported(why);
+        let notice = f.app.selection_failed_notice(&error, true);
+        assert!(notice.starts_with("Log in elsewhere"), "{notice}");
+        assert!(notice.ends_with('.') && !notice.ends_with(".."), "{notice}");
+        assert!(!notice.contains("Select the text"), "{notice}");
+        // The notification of the other shortcut.
+        assert!(error.category().to_lowercase().starts_with("log in"));
+        assert!(!error.category().contains("internal"));
+    }
+}
+
+#[test]
 fn a_protected_field_says_so_and_sends_nothing() {
     let mut f = fixture();
     f.set(|d| {

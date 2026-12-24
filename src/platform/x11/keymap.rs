@@ -7,6 +7,7 @@
 use super::super::Chord;
 
 const CONTROL_L: u32 = 0xffe3;
+const CONTROL_R: u32 = 0xffe4;
 /// XKB knows four layouts at most.
 const MAX_LAYOUTS: usize = 4;
 
@@ -67,6 +68,11 @@ impl Keymap {
         u8::try_from(usize::from(self.first) + index).ok()
     }
 
+    fn typed_by(&self, code: u8, layout: usize) -> Option<u32> {
+        let index = code.checked_sub(self.first)?;
+        self.keys.get(usize::from(index))?.types(layout)
+    }
+
     fn typing(&self, symbol: u32, layout: usize) -> Option<u8> {
         self.find(|key| key.types(layout) == Some(symbol))
     }
@@ -82,8 +88,9 @@ pub(super) struct Stroke {
     pub(super) switch_to: Option<u8>,
 }
 
-/// The keys for `chord`. `None` without a `Ctrl` key: the letter alone
-/// would be typed over the selection.
+/// The keys for `chord`. `None` without a `Ctrl` key, because the letter
+/// alone would be typed over the selection, or if the only key left for the
+/// letter stands for another shortcut.
 pub(super) fn stroke(keymap: &Keymap, active: usize, chord: Chord) -> Option<Stroke> {
     // Latin letters are their own keysyms. The usual positions are those
     // of a PC keyboard, where the user's own Ctrl+C is as well if no
@@ -102,9 +109,18 @@ pub(super) fn stroke(keymap: &Keymap, active: usize, chord: Chord) -> Option<Str
         .typing(symbol, active)
         .map(|letter| (letter, None))
         .or_else(elsewhere)
-        .unwrap_or((usual, None));
+        .or_else(|| {
+            let typed = keymap.typed_by(usual, active);
+            // Indic IPA: a Latin "m" there, but no "c" anywhere.
+            let another = typed.is_some_and(|symbol| (0x21..0x7f).contains(&symbol));
+            (!another).then_some((usual, None))
+        })?;
+    let layout = switch_to.unwrap_or(active);
     Some(Stroke {
-        control: keymap.typing(CONTROL_L, switch_to.unwrap_or(active))?,
+        // The left one may switch layouts, or be some other key.
+        control: keymap
+            .typing(CONTROL_L, layout)
+            .or_else(|| keymap.typing(CONTROL_R, layout))?,
         letter,
         switch_to: switch_to.map(|layout| layout as u8),
     })
@@ -116,6 +132,7 @@ mod tests {
 
     const SHIFT_L: u32 = 0xffe1;
     const CAPS_LOCK: u32 = 0xffe5;
+    const ISO_NEXT_GROUP: u32 = 0xfe08;
     const CYRILLIC_ES: u32 = 0x6d3;
     const CYRILLIC_EM: u32 = 0x6cd;
 
@@ -203,6 +220,11 @@ mod tests {
     fn without_the_letter_anywhere_its_usual_position_is_pressed() {
         let ru = keymap(&[CTRL, (54, &[CYRILLIC_ES]), (55, &[CYRILLIC_EM])]);
         assert_eq!(both(&ru, 0), [(54, 37, None), (55, 37, None)]);
+
+        // Unless that is another shortcut there, as in Indic IPA.
+        let iipa = keymap(&[CTRL, (54, &[l('m')]), (55, &[l('n')])]);
+        assert_eq!(stroke(&iipa, 0, Chord::Copy), None);
+        assert_eq!(stroke(&iipa, 0, Chord::Paste), None);
     }
 
     #[test]
@@ -223,6 +245,15 @@ mod tests {
             (66, &[CAPS_LOCK, CONTROL_L]),
         ]);
         assert_eq!(both(&per_layout, 1), [(54, 37, Some(0)), (55, 37, Some(0))]);
+
+        // The left one switches layouts (`grp:lctrl_toggle`).
+        let right = keymap(&[
+            (37, &[ISO_NEXT_GROUP]),
+            (54, &[l('c')]),
+            (55, &[l('v')]),
+            (66, &[CONTROL_R]),
+        ]);
+        assert_eq!(both(&right, 0), [(54, 66, None), (55, 66, None)]);
 
         let none = keymap(&[(37, &[SHIFT_L]), (54, &[l('c')]), (55, &[l('v')])]);
         assert_eq!(stroke(&none, 0, Chord::Copy), None);

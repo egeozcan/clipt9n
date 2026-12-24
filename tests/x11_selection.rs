@@ -43,6 +43,7 @@ const COPY_DELAY: Duration = Duration::from_millis(300);
 
 /// Key codes of a PC keyboard.
 const CTRL: u8 = 37;
+const RIGHT_CTRL: u8 = 105;
 const SHIFT: u8 = 50;
 const ALT: u8 = 64;
 const KEY_C: u8 = 54;
@@ -596,6 +597,45 @@ fn an_owner_that_never_answers_blocks_nothing_for_long() {
     assert_eq!(clipboard_text().as_deref(), Some("mine"));
 }
 
+/// A Wayland session, as far as the environment says. The X server is there
+/// nevertheless, like XWayland. In a process of its own, because the
+/// environment belongs to all tests.
+#[test]
+fn a_wayland_session_leaves_the_clipboard_alone() {
+    const NAME: &str = "a_wayland_session_leaves_the_clipboard_alone";
+    const INSIDE: &str = "CLIPT9N_TEST_INSIDE_WAYLAND";
+    if std::env::var_os(INSIDE).is_some() {
+        for purpose in [CapturePurpose::Picker, CapturePurpose::Replace] {
+            let error = capture(&mut system(), purpose).unwrap_err();
+            assert!(matches!(error, TranslateError::SelectionUnsupported(_)));
+            assert!(error.category().contains("X11 session"), "{error}");
+        }
+        return;
+    }
+    let Some(_desktop) = desktop(NAME) else {
+        return;
+    };
+    let app = App::start("test-app");
+    let copied = vec![
+        ("text/uri-list", b"file:///tmp/a.txt".to_vec()),
+        ("UTF8_STRING", b"file:///tmp/a.txt".to_vec()),
+    ];
+    app.own_clipboard(copied);
+    let passed = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", NAME, "--nocapture"])
+        .env(INSIDE, "1")
+        .env("XDG_SESSION_TYPE", "wayland")
+        .status()
+        .unwrap()
+        .success();
+    assert!(passed);
+    let clipboard = app::atom(&app.conn, "CLIPBOARD");
+    let owner = app.conn.get_selection_owner(clipboard).unwrap();
+    assert_eq!(owner.reply().unwrap().owner, app.windows[0]);
+    app.settle();
+    assert_eq!(app.meanings(), [""; 0]);
+}
+
 #[test]
 fn a_focused_app_that_hangs_blocks_nothing_for_long() {
     let Some(_desktop) = desktop("a_focused_app_that_hangs_blocks_nothing_for_long") else {
@@ -979,6 +1019,19 @@ fn the_right_keys_are_pressed_in_every_layout() {
             options: "ctrl:swapcaps",
             ..usual
         },
+        // The left Ctrl key is something else there.
+        Layouts {
+            options: "ctrl:lctrl_meta",
+            ..usual
+        },
+        Layouts {
+            layouts: "us,ru",
+            variants: ",",
+            options: "grp:lctrl_toggle",
+            active: 1,
+            here: [0x6d3, 0x6cd],
+            ..usual
+        },
         // The keyboard of synthetic keys still has the us layout.
         Layouts {
             layouts: "tr",
@@ -1048,6 +1101,28 @@ fn the_right_keys_are_pressed_in_every_layout() {
 }
 
 #[test]
+fn a_layout_without_the_letters_gets_no_other_shortcut() {
+    let Some(_desktop) = desktop("a_layout_without_the_letters_gets_no_other_shortcut") else {
+        return;
+    };
+    let conn = connect();
+    // It types "m" and "n" there.
+    set_layouts(&conn, "in", "iipa", "", false, 0);
+    let app = App::start("test-app");
+    let platform = clipt9n::platform::current();
+    let target = platform.active_destination_identity().unwrap();
+    for chord in [Chord::Copy, Chord::Paste] {
+        assert!(matches!(
+            platform.send_chord(chord, Some(&target)),
+            Err(TranslateError::SelectionUnsupported(_))
+        ));
+    }
+    app.settle();
+    assert_eq!(app.meanings(), [""; 0]);
+    set_layouts(&conn, "us", "", "", false, 0);
+}
+
+#[test]
 fn a_keyboard_without_ctrl_gets_no_key_and_frees_the_server() {
     let Some(_desktop) = desktop("a_keyboard_without_ctrl_gets_no_key_and_frees_the_server") else {
         return;
@@ -1056,21 +1131,23 @@ fn a_keyboard_without_ctrl_gets_no_key_and_frees_the_server() {
     set_layouts(&conn, "us,ru", ",", "", false, 1);
     let app = App::start("test-app");
     app.own_clipboard(text("mine"));
-    // Take the symbol from the left Ctrl key.
-    let per_key = conn
-        .get_keyboard_mapping(CTRL, 1)
-        .unwrap()
-        .reply()
-        .unwrap()
-        .keysyms_per_keycode;
-    let nothing = vec![NONE; usize::from(per_key)];
-    conn.change_keyboard_mapping(1, CTRL, per_key, &nothing)
-        .unwrap()
-        .check()
-        .unwrap();
+    // Take the symbol from both Ctrl keys.
+    for control in [CTRL, RIGHT_CTRL] {
+        let per_key = conn
+            .get_keyboard_mapping(control, 1)
+            .unwrap()
+            .reply()
+            .unwrap()
+            .keysyms_per_keycode;
+        let nothing = vec![NONE; usize::from(per_key)];
+        conn.change_keyboard_mapping(1, control, per_key, &nothing)
+            .unwrap()
+            .check()
+            .unwrap();
+    }
     let mut io = system();
     let error = capture(&mut io, CapturePurpose::Replace).unwrap_err();
-    assert!(error.to_string().contains("no Ctrl key"), "{error}");
+    assert!(error.to_string().contains("no keys for Ctrl+C"), "{error}");
     assert_server_is_free();
     app.settle();
     assert_eq!(app.meanings(), [""; 0]);

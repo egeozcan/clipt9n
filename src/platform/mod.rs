@@ -209,10 +209,12 @@ pub trait Platform {
         SelectionAutomation::Supported
     }
 
-    /// Whether the user lets this app read selections and send keystrokes
-    /// at all. Without it (macOS) every other question here goes
-    /// unanswered, as if nothing were selected. Never opens a dialog.
-    fn ensure_selection_permission(&self) -> Result<(), TranslateError> {
+    /// Whether selections can be read and keystrokes sent at all: the user
+    /// allows it (macOS), and the session has the means (Linux). Otherwise
+    /// every other question here goes unanswered, as if nothing were
+    /// selected. Asked before the clipboard is touched. Never opens a
+    /// dialog.
+    fn ensure_selection_access(&self) -> Result<(), TranslateError> {
         Ok(())
     }
 

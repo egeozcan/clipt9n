@@ -176,7 +176,7 @@ impl Platform for MacOsPlatform {
         ax::focused_destination().map(DestinationIdentity::from_macos)
     }
 
-    fn ensure_selection_permission(&self) -> Result<(), TranslateError> {
+    fn ensure_selection_access(&self) -> Result<(), TranslateError> {
         accessibility_probe_result(is_process_trusted())
     }
 

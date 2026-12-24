@@ -570,7 +570,7 @@ pub(crate) fn capture_with<C: DesktopClipboard, P: Platform + ?Sized>(
     mode: SelectionMode,
     copy_delay: Duration,
 ) -> Result<SelectionSnapshot, TranslateError> {
-    platform.ensure_selection_permission()?;
+    platform.ensure_selection_access()?;
     // The app that is judged below is the one that gets the keystroke: the
     // wait comes first, and the copy goes to nobody else.
     let released = wait_for_keys(|| platform.keys_released(), std::thread::sleep);

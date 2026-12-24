@@ -206,7 +206,7 @@ impl DesktopClipboard for Desk {
 }
 
 impl Platform for Desk {
-    fn ensure_selection_permission(&self) -> Result<(), TranslateError> {
+    fn ensure_selection_access(&self) -> Result<(), TranslateError> {
         if self.permission.get() {
             Ok(())
         } else {

@@ -315,6 +315,8 @@ trait DesktopIo {
 ### 5.4 Capture decision tree
 
 ```text
+ensure_selection_access()                               no permission (macOS), Wayland, no X server, no XTEST: an error that says so,
+                                                        before the clipboard is touched
 wait for the keys → identity                            keys still held: a native read goes on, the copy route is KeysHeld
 read_selection()                                        bounded: AX 300 ms in total, UIA 400 ms
 ├─ Protected                                → error ProtectedField, no copy, no paste
@@ -479,8 +481,9 @@ check_selection
   4. the key with the letter in the **active** layout. Otherwise the first other layout that has it: switch to that
      layout for the keystroke. Without the switch, the app reads the key in the active layout and may run another
      shortcut (§2). If no layout has it (only Russian, only Greek), the letter's usual position (54, 55), as with the
-     user's own `Ctrl+C`. Chrome accepts that; GTK 3 ignores both, and the capture then says that no text is selected;
-  5. `Ctrl` is the key with `Control_L` in the same keymap and layout (a key with fewer layouts than the active one
+     user's own `Ctrl+C`. Chrome accepts that; GTK 3 ignores both, and the capture then says that no text is selected.
+     If that key types another Latin letter (Indic IPA: `m`, `n`), nothing is sent and the call fails;
+  5. `Ctrl` is the key with `Control_L`, or else `Control_R`, in the same keymap and layout (a key with fewer layouts than the active one
     counts with its own), never a fixed 37. Without one, nothing is sent
      and the call fails;
   6. the chord, then back to the **locked** layout from `GetState` (not the effective one, which also counts a layout

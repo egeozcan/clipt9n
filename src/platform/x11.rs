@@ -43,6 +43,33 @@ fn connect() -> Result<(RustConnection, usize), TranslateError> {
     x11rb::connect(None).map_err(|error| failed("connecting", error))
 }
 
+const NO_SERVER: &str = "clipt9n can't connect to the X server, so it can't read a selection";
+const NO_KEYSTROKES: &str =
+    "this X server doesn't let apps send keystrokes (no XTEST or XKB), so clipt9n can't read a selection";
+const NO_KEYS: &str =
+    "the keyboard layout has no keys for Ctrl+C and Ctrl+V, so clipt9n can't read or replace a selection";
+
+/// Whether there is a server, and one that takes keystrokes from an app.
+pub(super) fn ensure_usable() -> Result<(), TranslateError> {
+    let (conn, _) = connect().map_err(|error| {
+        tracing::warn!(%error, "no X server");
+        TranslateError::SelectionUnsupported(NO_SERVER)
+    })?;
+    ensure_extensions(&conn)
+}
+
+fn ensure_extensions(conn: &RustConnection) -> Result<(), TranslateError> {
+    for name in [xkb::X11_EXTENSION_NAME, xtest::X11_EXTENSION_NAME] {
+        let found = conn
+            .extension_information(name)
+            .map_err(|error| failed("asking for extensions", error))?;
+        if found.is_none() {
+            return Err(TranslateError::SelectionUnsupported(NO_KEYSTROKES));
+        }
+    }
+    Ok(())
+}
+
 /// A focused window.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Focus {
@@ -260,15 +287,9 @@ fn current_keymap(conn: &RustConnection) -> Result<Keymap, ReplyError> {
 /// key is held. All of it is one step for every other program.
 pub(super) fn send(chord: Chord, expected: Option<&Focus>) -> Result<ChordResult, TranslateError> {
     let (conn, _) = connect()?;
-    let missing = |name: &str| failed("sending a keystroke", format!("no {name} extension"));
     let asking = |error: ReplyError| failed("sending a keystroke", error);
     // Everything that isn't needed inside the grab comes before it.
-    for name in [xkb::X11_EXTENSION_NAME, xtest::X11_EXTENSION_NAME] {
-        let found = conn.extension_information(name);
-        if found.map_err(|error| asking(error.into()))?.is_none() {
-            return Err(missing(name));
-        }
-    }
+    ensure_extensions(&conn)?;
     let supported = conn
         .xkb_use_extension(1, 0)
         .map_err(ReplyError::from)
@@ -276,18 +297,14 @@ pub(super) fn send(chord: Chord, expected: Option<&Focus>) -> Result<ChordResult
         .map_err(asking)?
         .supported;
     if !supported {
-        return Err(missing(xkb::X11_EXTENSION_NAME));
+        return Err(TranslateError::SelectionUnsupported(NO_KEYSTROKES));
     }
-    match send_grabbed(&conn, chord, expected).map_err(asking)? {
-        Some(result) => Ok(result),
-        None => Err(failed(
-            "sending a keystroke",
-            "the keyboard layout has no Ctrl key",
-        )),
-    }
+    send_grabbed(&conn, chord, expected)
+        .map_err(asking)?
+        .ok_or(TranslateError::SelectionUnsupported(NO_KEYS))
 }
 
-/// `None`: there is no `Ctrl` key.
+/// `None`: the keymap has no keys for it.
 fn send_grabbed(
     conn: &RustConnection,
     chord: Chord,

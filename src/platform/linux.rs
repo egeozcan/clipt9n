@@ -54,6 +54,13 @@ impl Platform for LinuxPlatform {
             .map_err(|e| TranslateError::Internal(format!("xdg-open: {e}")))
     }
 
+    fn ensure_selection_access(&self) -> Result<(), TranslateError> {
+        match self.selection_automation() {
+            SelectionAutomation::Supported => x11::ensure_usable(),
+            SelectionAutomation::Unsupported(why) => Err(TranslateError::SelectionUnsupported(why)),
+        }
+    }
+
     fn note_stuck_keys(&self) {
         if self.has_x11() {
             x11::note_stuck_keys();
@@ -103,8 +110,8 @@ impl Platform for LinuxPlatform {
         chord: Chord,
         expected: Option<&DestinationIdentity>,
     ) -> Result<ChordResult, TranslateError> {
-        if let SelectionAutomation::Unsupported(message) = self.selection_automation() {
-            return Err(TranslateError::Internal(message.into()));
+        if let SelectionAutomation::Unsupported(why) = self.selection_automation() {
+            return Err(TranslateError::SelectionUnsupported(why));
         }
         x11::send(chord, expected.and_then(DestinationIdentity::x11))
     }
@@ -150,14 +157,14 @@ mod tests {
         let capability = selection_automation_for_session(Some("wayland"), Some("wayland-0"));
 
         let super::SelectionAutomation::Unsupported(message) = capability else {
-            panic!("native Wayland must not claim xdotool automation support");
+            panic!("native Wayland must not claim to support synthetic keystrokes");
         };
         assert!(message.contains("Wayland"));
         assert!(message.contains("X11"));
     }
 
     #[test]
-    fn x11_session_supports_xdotool_automation() {
+    fn x11_session_supports_synthetic_keystrokes() {
         assert_eq!(
             selection_automation_for_session(Some("x11"), None),
             super::SelectionAutomation::Supported
