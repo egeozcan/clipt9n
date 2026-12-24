@@ -1722,6 +1722,12 @@ fn enter(pressed: bool) -> egui::Event {
     key_event(egui::Key::Enter, pressed, egui::Modifiers::NONE)
 }
 
+/// A last request that stays inside the cooldown however long the frames
+/// of the test take: a time ahead of now has zero elapsed.
+fn just_now() -> std::time::Instant {
+    std::time::Instant::now() + std::time::Duration::from_secs(600)
+}
+
 /// One frame: `raw_input_hook`'s body, then the UI pass.
 pub(super) fn frame(app: &mut ClipApp, ctx: &egui::Context, events: Vec<egui::Event>) {
     let mut input = egui::RawInput {
@@ -2738,7 +2744,7 @@ fn a_rate_limited_pick_is_consumed_and_says_why() {
     let ctx = ctx();
     app.show_window(&ctx);
     frame(&mut app, &ctx, vec![]);
-    app.last_translation_at = Some(std::time::Instant::now());
+    app.last_translation_at = Some(just_now());
     frame(&mut app, &ctx, vec![enter(true)]);
     assert!(matches!(app.app_state, AppState::Showing));
     assert_eq!(
@@ -2775,7 +2781,7 @@ fn a_rate_limited_custom_send_keeps_the_draft_and_says_why() {
             ..Default::default()
         },
     };
-    app.last_translation_at = Some(std::time::Instant::now());
+    app.last_translation_at = Some(just_now());
     let ctx = ctx();
     frame(&mut app, &ctx, vec![]);
     frame_mods(
