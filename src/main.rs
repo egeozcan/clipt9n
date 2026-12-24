@@ -15,7 +15,7 @@ fn main() -> anyhow::Result<()> {
     init_tracing();
     let cli = Cli::parse();
 
-    if cli.action_or_none().is_some() {
+    if cli.is_cli() {
         // CLI mode (M1 behavior): one-shot translation, then exit.
         let rt = tokio::runtime::Runtime::new()?;
         rt.block_on(clipt9n::run())?;
@@ -278,16 +278,6 @@ fn main() -> anyhow::Result<()> {
             tracing::warn!(error = %e, "failed to persist tray.visible=true after --show-tray");
         }
     }
-    // --selection is kept for later starts; the app reads it from there.
-    if let Some(mode) = cli.selection {
-        let mut s = clipt9n::state::State::load(&state_path);
-        if s.selection != mode {
-            s.selection = mode;
-            if let Err(e) = s.save(&state_path) {
-                tracing::warn!(error = %e, "failed to persist --selection; it has no effect");
-            }
-        }
-    }
 
     // The creator closure is `move`; hand it its own copy of the path
     // the config was actually loaded from so saves go back to that file.
@@ -347,6 +337,7 @@ fn main() -> anyhow::Result<()> {
                 accessibility_revoked,
                 hotkey_in_use,
             );
+            app.attach_hotkeys(Box::new(manager));
             app.install_glossary_reload(glossary_reload_tx);
             if glossary_malformed_at_startup {
                 app.set_glossary_malformed(true);
@@ -415,7 +406,6 @@ fn main() -> anyhow::Result<()> {
     )
     .map_err(|e| anyhow::anyhow!("eframe: {e}"))?;
 
-    drop(manager);
     Ok(())
 }
 
@@ -440,10 +430,6 @@ fn install_hotkey_handler(
 ) {
     let ctx = ctx.clone();
     GlobalHotKeyEvent::set_event_handler(Some(move |ev: GlobalHotKeyEvent| {
-        if clipt9n::desktop_io::may_be_own_keystroke(ev.id) {
-            tracing::debug!("ignoring a shortcut set off by a keystroke of our own");
-            return;
-        }
         if tx.send(ev).is_ok() {
             ctx.request_repaint();
         }
@@ -490,8 +476,8 @@ mod tests {
             fix_grammar: false,
             rewrite: false,
             custom: None,
+            action_name: None,
             show_tray: false,
-            selection: None,
             config_path: Some(cfg_path.clone()),
             settings: false,
             glossary: false,

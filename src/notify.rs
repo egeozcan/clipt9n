@@ -1,35 +1,52 @@
-//! OS notifications. Currently used only for the post-translation
-//! "Translation copied" toast.
+//! OS notifications.
 
-use crate::error::TranslateError;
-use crate::platform::{NoWrite, Platform};
+use crate::{error::TranslateError, platform::Platform, translator::Action};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
 
 const ERROR_PRESENTATION_MAX_CHARS: usize = 512;
+const INLINE_MANUAL_PASTE_BODY: &str =
+    "The original destination could not be verified. Paste the result manually.";
 
 static NOTIFICATION_APPLICATION_RESULT: OnceLock<Result<(), String>> = OnceLock::new();
 
-/// Show a "Translation copied" toast. The body is a short identifier of
-/// the action just performed (e.g., "Translate to Deutsch", "Fix grammar").
-/// Failures are non-fatal — caller logs and continues.
-pub fn translation_copied(action_label: &str, translated: &str) -> Result<(), TranslateError> {
+/// "Translation" for one, "Result" for what any other action makes.
+fn outcome_name(action: &Action) -> &'static str {
+    match action {
+        Action::Translate { .. } => "Translation",
+        _ => "Result",
+    }
+}
+
+/// Show a "Translation copied" toast, "Result copied" for actions that
+/// don't translate. The body is a short identifier of the action just
+/// performed (e.g., "Translate to Deutsch", "Fix grammar"). Failures are
+/// non-fatal — caller logs and continues.
+pub fn result_copied(
+    action: &Action,
+    action_label: &str,
+    translated: &str,
+) -> Result<(), TranslateError> {
     show(
-        "Translation copied",
+        &format!("{} copied", outcome_name(action)),
         &translation_copied_body(action_label, translated, false),
         3500,
     )
 }
 
-/// Show a translation-failure toast: the action plus a fixed error
+/// Show a toast for a failed request: the action plus a fixed error
 /// category — never the provider's response body, which may echo the
 /// source text back.
-pub fn translation_failed(action_label: &str, err: &TranslateError) -> Result<(), TranslateError> {
-    show(
-        "Translation failed",
-        &failure_body(action_label, &err.category()),
-        4000,
-    )
+pub fn request_failed(
+    action: &Action,
+    action_label: &str,
+    err: &TranslateError,
+) -> Result<(), TranslateError> {
+    let summary = match action {
+        Action::Translate { .. } => "Translation failed",
+        _ => "Request failed",
+    };
+    show(summary, &failure_body(action_label, &err.category()), 4000)
 }
 
 /// "<action> failed — <category>": the only shape a failure notification
@@ -48,137 +65,23 @@ pub fn held_work(summary: &str, body: &str) -> Result<(), TranslateError> {
 
 /// Show a selected-text capture failure toast.
 pub fn selection_capture_failed(err: &TranslateError) -> Result<(), TranslateError> {
-    show("No selected text read", &capitalize(&err.category()), 3000)
-}
-
-/// The text before a replacement was copied from held work.
-pub fn original_copied(action_label: &str) -> Result<(), TranslateError> {
-    show("Original text copied", action_label, 3500)
-}
-
-/// "Copy last replaced text" didn't reach the clipboard.
-pub fn original_not_copied() -> Result<(), TranslateError> {
     show(
-        "Original text not copied",
-        "Couldn't write to the clipboard. Try again.",
-        4000,
+        "No selected text copied",
+        &capitalize(&err.category()),
+        3000,
     )
 }
 
-/// How an inline replacement ended.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Replacement {
-    /// Written through the OS and read back.
-    InPlace,
-    /// `hint`: the app can't confirm it, and the user wasn't told so yet.
-    Pasted {
-        hint: bool,
-    },
-    /// Written through the OS, but the text wasn't found afterwards. The
-    /// original is in held work.
-    Unconfirmed {
-        result_copied: bool,
-    },
-    /// The old text was still selected a moment after the paste. The app
-    /// ignored it, or is slow.
-    NotAccepted,
-    // For all others, the selection is untouched.
-    /// Another window or selection, or a key is held.
-    Changed,
-    NotHere(NoWrite),
-    NothingToChange {
-        action: String,
-    },
-    Held {
-        action: String,
-        reason: &'static str,
-    },
+/// Tell the user an inline result is ready but its original target could not
+/// be verified safely (either it changed or verification is unsupported).
+pub fn inline_result_ready_for_manual_paste() -> Result<(), TranslateError> {
+    show("Inline result copied", INLINE_MANUAL_PASTE_BODY, 4000)
 }
 
-impl Replacement {
-    /// For the log.
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::InPlace => "replaced in place",
-            Self::Pasted { .. } => "pasted",
-            Self::Unconfirmed { .. } => "written, not confirmed",
-            Self::Changed => "copied: window or selection changed",
-            Self::NotHere(NoWrite::Unsafe) => "copied: no safe way to write",
-            Self::NotHere(NoWrite::BuiltInTerminal) => "copied: app with a built-in terminal",
-            Self::NotHere(NoWrite::Objects) => "copied: selection holds more than text",
-            Self::NotHere(NoWrite::NoAnswer) => "copied: app didn't answer",
-            Self::NotHere(NoWrite::NotAnnounced) => "copied: maybe nothing is selected",
-            Self::NotHere(NoWrite::OneLine) => "copied: several lines, one-line field",
-            Self::NotAccepted => "pasted, old text still selected",
-            Self::NothingToChange { .. } => "result equals the source",
-            Self::Held { .. } => "held",
-        }
-    }
-
-    /// Title and body, without a word of the source or the result. `None`:
-    /// the user sees it happen.
-    fn notification(&self) -> Option<(&'static str, String)> {
-        let copied = |why: &str| {
-            let body = format!("{why} Paste the result where you need it.");
-            Some(("Result copied", body))
-        };
-        match self {
-            Self::InPlace | Self::Pasted { hint: false } => None,
-            Self::Pasted { hint: true } => Some((
-                "Result pasted",
-                "If the text did not change, paste it yourself. The result is on your clipboard."
-                    .into(),
-            )),
-            Self::Unconfirmed { result_copied } => Some((
-                "Check the replaced text",
-                if *result_copied {
-                    "The app did not confirm the change. The result is on your clipboard, the original text is in Held work."
-                } else {
-                    "The app did not confirm the change. The result and the original text are in Held work."
-                }
-                .into(),
-            )),
-            Self::Changed => {
-                copied("The window or the selection changed, so nothing was replaced.")
-            }
-            Self::NotHere(NoWrite::Objects) => {
-                copied("The selection contains pictures or tables that replacing would delete.")
-            }
-            Self::NotHere(NoWrite::BuiltInTerminal) => {
-                copied("This app has a built-in terminal, so clipt9n doesn't paste here.")
-            }
-            Self::NotHere(NoWrite::NoAnswer) => {
-                copied("The app didn't answer, so nothing was replaced.")
-            }
-            Self::NotHere(NoWrite::NotAnnounced) => Some((
-                "Result copied",
-                "clipt9n can't tell whether this text is selected. Select the text again with the mouse or keyboard and repeat, or paste the result yourself."
-                    .into(),
-            )),
-            Self::NotHere(NoWrite::OneLine) => {
-                copied("The result has several lines, but this field takes only one.")
-            }
-            Self::NotHere(NoWrite::Unsafe) => copied("clipt9n can't safely replace text here."),
-            Self::NotAccepted => Some((
-                "Check the replaced text",
-                "The app may not have accepted the paste. If the old text is still there, paste the result yourself."
-                    .into(),
-            )),
-            Self::NothingToChange { action } => Some((
-                "Nothing to change",
-                format!("{action}: the text stays as it is."),
-            )),
-            Self::Held { action, reason } => Some(("Result held", format!("{action} — {reason}"))),
-        }
-    }
-}
-
-/// Tell the user how a replacement ended, unless they see it.
-pub fn replacement(outcome: &Replacement) -> Result<(), TranslateError> {
-    match outcome.notification() {
-        Some((title, body)) => show(title, &body, 5000),
-        None => Ok(()),
-    }
+/// The shortcut of an action that can't run now. `why` names the action
+/// and the way out.
+pub fn action_not_run(why: &str) -> Result<(), TranslateError> {
+    show("Nothing was sent", why, 4000)
 }
 
 /// Show a notification when inline replacement failed because slot is not inlineable.
@@ -218,7 +121,7 @@ fn translation_copied_body(
     action_label.to_string()
 }
 
-pub(crate) fn capitalize(text: &str) -> String {
+fn capitalize(text: &str) -> String {
     let mut chars = text.chars();
     match chars.next() {
         Some(first) => first.to_uppercase().chain(chars).collect(),
@@ -278,7 +181,8 @@ mod tests {
     // headless test runner. (`show()` may fail in CI; we accept that.)
     #[test]
     fn translation_copied_does_not_panic() {
-        let _ = super::translation_copied("Fix grammar", "Fixed text.");
+        let action = crate::translator::Action::FixGrammar;
+        let _ = super::result_copied(&action, "Fix grammar", "Fixed text.");
     }
 
     #[test]
@@ -326,108 +230,29 @@ mod tests {
     }
 
     #[test]
-    fn every_replacement_outcome_has_its_text_or_is_silent() {
-        use super::{NoWrite, Replacement};
-        let action = || "Fix grammar".to_string();
-        let table = [
-            (Replacement::InPlace, None),
-            (Replacement::Pasted { hint: false }, None),
-            (
-                Replacement::Pasted { hint: true },
-                Some((
-                    "Result pasted",
-                    "If the text did not change, paste it yourself. The result is on your clipboard.",
-                )),
-            ),
-            (
-                Replacement::Unconfirmed { result_copied: true },
-                Some((
-                    "Check the replaced text",
-                    "The app did not confirm the change. The result is on your clipboard, the original text is in Held work.",
-                )),
-            ),
-            (
-                Replacement::Unconfirmed { result_copied: false },
-                Some((
-                    "Check the replaced text",
-                    "The app did not confirm the change. The result and the original text are in Held work.",
-                )),
-            ),
-            (
-                Replacement::Changed,
-                Some((
-                    "Result copied",
-                    "The window or the selection changed, so nothing was replaced. Paste the result where you need it.",
-                )),
-            ),
-            (
-                Replacement::NotHere(NoWrite::Objects),
-                Some((
-                    "Result copied",
-                    "The selection contains pictures or tables that replacing would delete. Paste the result where you need it.",
-                )),
-            ),
-            (
-                Replacement::NotHere(NoWrite::BuiltInTerminal),
-                Some((
-                    "Result copied",
-                    "This app has a built-in terminal, so clipt9n doesn't paste here. Paste the result where you need it.",
-                )),
-            ),
-            (
-                Replacement::NotHere(NoWrite::NoAnswer),
-                Some((
-                    "Result copied",
-                    "The app didn't answer, so nothing was replaced. Paste the result where you need it.",
-                )),
-            ),
-            (
-                Replacement::NotHere(NoWrite::NotAnnounced),
-                Some((
-                    "Result copied",
-                    "clipt9n can't tell whether this text is selected. Select the text again with the mouse or keyboard and repeat, or paste the result yourself.",
-                )),
-            ),
-            (
-                Replacement::NotHere(NoWrite::OneLine),
-                Some((
-                    "Result copied",
-                    "The result has several lines, but this field takes only one. Paste the result where you need it.",
-                )),
-            ),
-            (
-                Replacement::NotHere(NoWrite::Unsafe),
-                Some((
-                    "Result copied",
-                    "clipt9n can't safely replace text here. Paste the result where you need it.",
-                )),
-            ),
-            (
-                Replacement::NotAccepted,
-                Some((
-                    "Check the replaced text",
-                    "The app may not have accepted the paste. If the old text is still there, paste the result yourself.",
-                )),
-            ),
-            (
-                Replacement::NothingToChange { action: action() },
-                Some(("Nothing to change", "Fix grammar: the text stays as it is.")),
-            ),
-            (
-                Replacement::Held {
-                    action: action(),
-                    reason: crate::ui::result::CLIPBOARD_CHANGED,
-                },
-                Some((
-                    "Result held",
-                    "Fix grammar — You copied something else meanwhile — result held",
-                )),
-            ),
-        ];
-        for (outcome, expected) in table {
-            let shown = outcome.notification();
-            let shown = shown.as_ref().map(|(title, body)| (*title, body.as_str()));
-            assert_eq!(shown, expected, "{}", outcome.name());
+    fn only_a_translation_is_called_one() {
+        use crate::translator::Action;
+        let translate = Action::Translate {
+            code: "de".into(),
+            label: None,
+        };
+        assert_eq!(super::outcome_name(&translate), "Translation");
+        for other in [
+            Action::FixGrammar,
+            Action::Rewrite,
+            Action::Custom {
+                instruction: "Shorten.".into(),
+            },
+        ] {
+            assert_eq!(super::outcome_name(&other), "Result");
         }
+    }
+
+    #[test]
+    fn inline_manual_paste_copy_is_neutral_about_why_verification_failed() {
+        assert_eq!(
+            super::INLINE_MANUAL_PASTE_BODY,
+            "The original destination could not be verified. Paste the result manually."
+        );
     }
 }
