@@ -1291,6 +1291,31 @@ fn a_saved_translation_can_be_forgotten_in_review() {
     }
 }
 
+/// Also after an edit, and whatever else there would be to say about it.
+#[test]
+fn forgetting_an_edited_saved_text_is_answered() {
+    let secret = "The new password is hunter2!Blue.";
+    for edited in ["The agreement starts in May.", secret] {
+        let mut review = review_of_saved();
+        review.letter('e');
+        replace(&mut review, OFFERED, edited);
+        review.click("Forget");
+        assert!(has(&mut review, FORGOTTEN), "{edited}");
+        assert!(stored(&mut review.app).is_empty());
+        review.click("Undo");
+        assert!(has(&mut review, "Forget") && !has(&mut review, FORGOTTEN));
+        assert_eq!(stored(&mut review.app).len(), 1);
+        review.click("Forget");
+        assert_eq!(review.text(), edited);
+        replace(&mut review, edited, "The agreement begins in May.");
+        assert!(!has(&mut review, FORGOTTEN));
+        assert!(has(&mut review, TICK));
+        review.command_enter();
+        assert_eq!(review.copied(), ["The agreement begins in May."]);
+        assert!(stored(&mut review.app).is_empty(), "its tick is off");
+    }
+}
+
 /// As it was, with its number, its dates and who made it, and as long as
 /// Review shows the text.
 #[test]

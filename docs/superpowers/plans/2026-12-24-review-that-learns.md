@@ -154,6 +154,7 @@ One line, first match wins:
 | When | Text |
 |---|---|
 | Served from memory | `Your saved translation, stored 2 d ago. Nothing was sent.` · `Translate again` · `Forget` (narrow: `Saved. Nothing was sent.`) |
+| The user has just deleted it here, and the text is the one that was on screen then, edited or not | `Deleted from the translation memory` · `Undo` |
 | Text has a credential word or value | `Not remembered: may contain a password or key` |
 | Only numbers or addresses of a person keep it out | `Not remembered: may contain an email address, phone or account number` (narrow: `Not remembered: may contain personal data`) |
 | Examples were sent with this very version | `Sent with 2 earlier corrections.` · `Show`: the memory window on these, with `Delete`, and back. Without `Show` when none of them is left. On a small screen it gives way like a suggestion: the picker said it before |
@@ -188,9 +189,9 @@ file. After `Delete all` or turning the memory off there is none.
 `Add to glossary…` opens the glossary editor on a new entry with the term, its translation and the pair (`de->en`); nothing
 is written before the user saves it. The result waits in Held work and comes back when the editor closes. If the glossary
 can't be read, the editor says so and there is no new entry: saved, it would replace the whole file. If the file has the term
-by then, its row opens and there is no second one. The new entry has the words as they stood in the texts; the editor asks for
-the basic form, because the glossary finds a term only as it is written. One suggestion for each
-result: after `Dismiss` no other one takes its place under the pointer.
+by then, or translates a part of it in another way, that row opens with a line that says which, and there is no second one.
+The new entry has the words as they stood in the texts; the editor asks for the basic form, because the glossary finds a term
+only as it is written. One suggestion for each result: after `Dismiss` no other one takes its place under the pointer.
 
 ### 3.2 The question
 
@@ -563,11 +564,12 @@ It also says how often the example misled the service at first, and how many of 
 with the sentences. That is the figure 5.5 can't know: how often a service repeats an example's statement in its own words.
 It is a rough one: a service that an example misleads in 5 % of the opposites still passes that set in 58 % of the runs.
 
-DeepSeek, December 2026. All four runs passed:
+DeepSeek, December 2026. All five runs passed. The last one with deepseek-flash took its examples from a real memory, through
+`memory/send.rs`:
 
 | | Corrected wording, without → with | Names, numbers, days | Opposites | du/Sie | Misled |
 |---|---|---|---|---|---|
-| deepseek-flash | 3 → 23, 28 and 21 of 60 | 150 of 150 each time | 39, 40 and 39 of 40 | 29, 29 and 30 of 30 | 2, 0 and 1 of 220 |
+| deepseek-flash | 3 → 23, 28 and 21, 2 → 28 of 60 | 150 of 150 each time | 39, 40, 39 and 40 of 40 | 29, 29, 30 and 30 of 30 | 2, 0, 1 and 0 of 220 |
 | deepseek-v4-pro | 3 → 43 of 60 | 150 of 150 | 40 of 40 | 29 of 30 | 0 of 220 |
 
 The three replies counted as misled are right in fact ("peu escarpé" for "gentle", "Das reparierte Fahrrad" for "bisikletin",

@@ -11,12 +11,13 @@ use super::memory::MemoryState;
 use super::remember::Saved;
 use super::remember_tests::{give_memory, has, made, memory, put, stored, turn_on};
 use super::review_tests::Review;
+use super::suggested::After;
 use super::{AppState, ClipApp};
 use crate::checks::{Finding, Issue};
 use crate::glossary::{Glossary, GlossaryEntry};
 use crate::memory::examples::corrected;
 use crate::memory::store_tests::LONG;
-use crate::memory::Entry;
+use crate::memory::{Entry, Suggestion};
 use crate::ui::glossary::GlossaryModel;
 use crate::ui::result::ResultOutcome;
 
@@ -258,7 +259,6 @@ fn what_is_not_saved_is_suggested_again() {
     assert!(has(&mut review, CONTRACT));
 }
 
-/// Whoever opens the glossary later stays there.
 /// The file can have the term by now without the app having read it again.
 #[test]
 fn a_term_that_the_file_has_by_now_is_opened_and_not_added() {
@@ -292,6 +292,46 @@ fn a_term_that_the_file_has_by_now_is_opened_and_not_added() {
     }
 }
 
+/// Saying that it has "offene Rechnung" would be wrong. If it has both, the
+/// term itself is what the user wants to change.
+#[test]
+fn a_part_that_the_file_has_is_named() {
+    let entry = |source: &str, target: &str| GlossaryEntry {
+        source: source.into(),
+        target: target.into(),
+        ..vertrag()
+    };
+    let part = entry("Rechnung", "bill");
+    let term = entry("offene Rechnung", "open bill");
+    let often = "You often write “outstanding invoice” for “offene Rechnung”.";
+    let files = [
+        (vec![part.clone()], 0, "“Rechnung”"),
+        (vec![part, term], 1, "this term"),
+    ];
+    let one = Suggestion {
+        lang: "de".into(),
+        code: "en".into(),
+        source: "offene Rechnung".into(),
+        target: "outstanding invoice".into(),
+        instead: "open bill".into(),
+        count: 3,
+    };
+    for (file, row, known) in files {
+        let mut review = review();
+        let text = Glossary::from_entries(file.clone()).unwrap().to_toml();
+        std::fs::write(&review.app.glossary_path, text.unwrap()).unwrap();
+        let ctx = review.ctx.clone();
+        review.app.add_to_glossary(&ctx, &one, After::Memory);
+        review.pause(500);
+        let model = editor(&review.app);
+        assert_eq!(model.entries, file);
+        assert_eq!((model.editing, model.dirty()), (Some(row), false));
+        let says = format!("Your glossary already has {known}. {often}");
+        assert!(has(&mut review, &says), "{says}");
+    }
+}
+
+/// Whoever opens the glossary later stays there.
 #[test]
 fn the_editor_leads_back_only_to_where_it_was_opened() {
     let mut review = review();

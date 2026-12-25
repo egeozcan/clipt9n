@@ -292,7 +292,7 @@ The second switch in **Translation memory…**, **Also send similar corrections 
 
 Rarely, the service may repeat an example instead of translating your text. If clipt9n notices, it asks once more without examples, which is a second request. It doesn't notice every time, so check the result.
 
-Measured with DeepSeek V4.1 Flash in December 2026, with made-up sentences in three runs: the corrected wording came back in 21 to 28 of 60 similar sentences, without examples in 3. In 150 sentences with other names, numbers or days, nothing from an example was left in the translation. In 220 sentences of all kinds, an example made at most 2 worse. Other services weren't measured.
+Measured with DeepSeek V4.1 Flash in December 2026, with made-up sentences in four runs: the corrected wording came back in 21 to 28 of 60 similar sentences, without examples in 2 or 3. In 150 sentences with other names, numbers or days, nothing from an example was left in the translation. In 220 sentences of all kinds, an example made at most 2 worse. Other services weren't measured.
 
 If you turn the memory off, this is off too, and stays off until you turn it on again.
 

@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use egui::ViewportCommand;
 
+use super::atomic::fnv1a;
 use super::examples::Looking;
 use super::held::origin_of;
 use super::history::UNDO_WINDOW;
@@ -87,6 +88,8 @@ struct Deleted {
 pub(super) struct Forgotten {
     /// The result.
     pub(super) item: u64,
+    /// The text that was on screen then.
+    pub(super) text: u64,
     entries: Vec<(i64, Arc<Entry>)>,
     /// Whether its tick was off before.
     pub(super) was_unticked: bool,
@@ -397,11 +400,12 @@ impl AppMemory {
         }
     }
 
-    /// Delete the entry that the result `item` came from.
-    pub(super) fn forget(&mut self, id: i64, item: u64, was_unticked: bool) {
+    /// Delete the entry that the result `item` came from. `text` is on screen.
+    pub(super) fn forget(&mut self, id: i64, item: u64, text: &str, was_unticked: bool) {
         if let MemoryState::On(memory) = &self.state {
             self.forgotten = Some(Forgotten {
                 item,
+                text: fnv1a(text.as_bytes()),
                 entries: memory.delete(id),
                 was_unticked,
             });
