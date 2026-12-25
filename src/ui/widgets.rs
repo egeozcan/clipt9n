@@ -329,6 +329,31 @@ pub fn focus_and_reveal(ui: &Ui, resp: &Response) {
     ui.scroll_to_rect(resp.rect.expand(FOCUS_RING_OUTSET), None);
 }
 
+/// How far the keys of this pass move a text of `height` that has the focus as
+/// `id`. It keeps the arrow keys, which would move the focus otherwise.
+pub fn scrolled_by_keys(ctx: &Context, id: Id, height: f32) -> f32 {
+    let keep_arrows = egui::EventFilter {
+        vertical_arrows: true,
+        ..Default::default()
+    };
+    ctx.memory_mut(|memory| memory.set_focus_lock_filter(id, keep_arrows));
+    // A page keeps a row of the one before.
+    let row = 18.0;
+    let page = (height - row).max(row);
+    ctx.input(|input| {
+        let steps = [
+            (egui::Key::ArrowDown, -row),
+            (egui::Key::ArrowUp, row),
+            (egui::Key::PageDown, -page),
+            (egui::Key::PageUp, page),
+            (egui::Key::End, -1e6),
+            (egui::Key::Home, 1e6),
+        ];
+        let pressed = steps.iter().filter(|(key, _)| input.key_pressed(*key));
+        pressed.map(|(_, step)| step).sum()
+    })
+}
+
 /// Keyboard focus (Tab, Shift+Tab, arrows, assistive tech) that lands on a
 /// widget inside this scroll area's content scrolls it — focus ring
 /// included — into the area's visible viewport. Call it last inside every
@@ -351,8 +376,12 @@ pub fn reveal_keyboard_focus(ui: &Ui) {
     {
         return;
     }
-    // Only widgets laid out in this scroll area's content.
-    if !ui.min_rect().contains_rect(resp.rect) {
+    // Only widgets laid out in this scroll area's content. What stands below
+    // the area, over a part of the content that is scrolled out of view, can
+    // be seen outside of it.
+    let seen = resp.interact_rect;
+    let is_elsewhere = seen.is_positive() && !ui.clip_rect().expand(1.0).contains_rect(seen);
+    if is_elsewhere || !ui.min_rect().contains_rect(resp.rect) {
         return;
     }
     // Immediate: typing must not land in a field that is still sliding in.
@@ -1929,6 +1958,25 @@ fn hint_width(ui: &Ui, (keys, label): Hint<'_>, mac: bool) -> f32 {
     cap + 6.0 + text
 }
 
+/// In a horizontal layout, the room that is left for a text when ghost buttons
+/// with `labels` stand behind it, at the right edge. `add` gets its width.
+pub fn text_before_buttons<'a>(
+    ui: &mut Ui,
+    labels: impl Iterator<Item = &'a str>,
+    add: impl FnOnce(&mut Ui, f32),
+) {
+    let gap = ui.spacing().item_spacing.x;
+    let buttons: f32 = labels
+        .map(|label| gap + button_width(ui, Kind::Ghost, label, None))
+        .sum();
+    let width = (ui.available_width() - buttons).floor().max(0.0);
+    let size = vec2(width, theme::control_height(ui.ctx()));
+    ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| {
+        ui.set_min_width(width);
+        add(ui, width);
+    });
+}
+
 /// Lay out a row of `add` aligned to the right edge of `rect`, keeping
 /// left-to-right registration order (so Tab order = visual order). Width
 /// is remembered from the previous pass; the first pass is an invisible
@@ -2152,8 +2200,26 @@ pub enum ConfirmOutcome {
 /// (cancel); Esc or a backdrop click cancels. While it is open the
 /// app-level key handler should return early.
 pub fn confirm_modal(ctx: &Context, id: Id, c: &Confirm<'_>) -> ConfirmOutcome {
+    match question_modal(ctx, id, c) {
+        None => ConfirmOutcome::Open,
+        Some(Answer::Confirm) => ConfirmOutcome::Confirmed,
+        Some(Answer::Cancel | Answer::Close) => ConfirmOutcome::Cancelled,
+    }
+}
+
+/// How a [`question_modal`] was answered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Answer {
+    Confirm,
+    Cancel,
+    /// Esc, or a click beside it: no answer.
+    Close,
+}
+
+/// [`confirm_modal`] where closing it isn't the same as its cancel button.
+pub fn question_modal(ctx: &Context, id: Id, c: &Confirm<'_>) -> Option<Answer> {
     let p = theme::palette_of(ctx);
-    let mut outcome = ConfirmOutcome::Open;
+    let mut answer = None;
     let modal = egui::Modal::new(id)
         .backdrop_color(Color32::from_black_alpha(if p.dark { 140 } else { 70 }))
         .frame(
@@ -2195,10 +2261,10 @@ pub fn confirm_modal(ctx: &Context, id: Id, c: &Confirm<'_>) -> ConfirmOutcome {
                     None,
                 );
                 if cancel.clicked() {
-                    outcome = ConfirmOutcome::Cancelled;
+                    answer = Some(Answer::Cancel);
                 }
                 if confirm.clicked() {
-                    outcome = ConfirmOutcome::Confirmed;
+                    answer = Some(Answer::Confirm);
                 }
                 cancel_id = Some(cancel.id);
                 confirm_id = Some(confirm.id);
@@ -2210,10 +2276,10 @@ pub fn confirm_modal(ctx: &Context, id: Id, c: &Confirm<'_>) -> ConfirmOutcome {
                 }
             }
         });
-    if outcome == ConfirmOutcome::Open && modal.should_close() {
-        outcome = ConfirmOutcome::Cancelled;
+    if answer.is_none() && modal.should_close() {
+        answer = Some(Answer::Close);
     }
-    outcome
+    answer
 }
 
 #[cfg(test)]

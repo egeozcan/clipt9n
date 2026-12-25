@@ -30,6 +30,7 @@ use crate::ui::result::{BEFORE_REPLACEMENT, COPY_FAILED};
 
 use super::draft::Draft;
 use super::pure;
+use super::remember::{Asking, Maker, Saved};
 use super::AppState;
 
 /// What the clipboard looked like when the source was captured. Before an
@@ -83,6 +84,12 @@ pub(super) struct Job {
     /// What is finished of a long text. Every copy of the job shares it, so
     /// a retry sends only the rest.
     pub(super) parts: Arc<JobParts>,
+    /// Who translates it. Set when it is sent.
+    pub(super) maker: Option<Maker>,
+    /// The memory has the translation, and nothing is sent.
+    pub(super) saved: Option<Saved>,
+    /// It translates the source of a result again.
+    pub(super) again: bool,
     /// The formatting of a selection that was to be replaced, if the source
     /// has any that can come back.
     pub(super) markup: Option<Arc<Template>>,
@@ -134,6 +141,9 @@ impl Job {
             remember: !matches!(run.intent, Intent::EnterCustom),
             replaces: false,
             parts: Arc::default(),
+            maker: None,
+            saved: None,
+            again: false,
             markup: None,
             misses_formatting: false,
         }
@@ -395,6 +405,27 @@ impl HeldWork {
         matches!(&self.kind, HeldKind::Result { draft, .. } if draft.editing)
     }
 
+    /// The user turned the memory on here and hasn't seen what became of it.
+    pub(super) fn waits_for_memory(&self) -> bool {
+        matches!(
+            &self.kind,
+            HeldKind::Result { draft, .. } if draft.asking == Some(Asking::TurningOn)
+        )
+    }
+
+    /// The memory is on after the question, or `refused` says why not.
+    pub(super) fn answered(&mut self, refused: Option<String>) {
+        if let HeldKind::Result { draft, .. } = &mut self.kind {
+            draft.asking = None;
+            draft.failure = refused;
+        }
+    }
+
+    /// Whether the user is asked if texts are to be remembered.
+    pub(super) fn asks(&self) -> bool {
+        matches!(&self.kind, HeldKind::Result { draft, .. } if draft.asking.is_some())
+    }
+
     /// The same with its formatting, if there is any: a reply has it, but
     /// not what the user or the service made of it.
     pub(super) fn html(&self) -> Option<&str> {
@@ -481,6 +512,7 @@ pub(super) fn blur_action(state: &AppState, source: SourceKind) -> BlurAction {
         | AppState::ShowingGlossary { .. }
         | AppState::ShowingTemplates { .. }
         | AppState::ShowingHistory { .. }
+        | AppState::ShowingMemory { .. }
         | AppState::ReadingScreen { .. }
         | AppState::EditingSource { .. }
         | AppState::EnteringCustom { .. }
@@ -488,7 +520,9 @@ pub(super) fn blur_action(state: &AppState, source: SourceKind) -> BlurAction {
             custom_draft: Some(_),
             ..
         } => BlurAction::Stay,
-        AppState::ShowingResult { item, .. } if item.is_edited_now() => BlurAction::Stay,
+        AppState::ShowingResult { item, .. } if item.is_edited_now() || item.asks() => {
+            BlurAction::Stay
+        }
         AppState::ConfirmingSize {
             retry_of: Some(_), ..
         }
@@ -726,6 +760,8 @@ impl super::ClipApp {
         self.finish_check(&mut item);
         if let HeldKind::Result { text, draft, .. } = &mut item.kind {
             draft.close_editor(text);
+            // What becomes of a yes is still to be said.
+            draft.asking = draft.asking.filter(|asking| *asking != Asking::Open);
         }
         if let Some(existing) = self.held.iter_mut().find(|h| h.id == item.id) {
             *existing = item;
@@ -1221,8 +1257,11 @@ impl super::ClipApp {
 
     /// Put one item on screen: Review result or Problem view. A Result
     /// reopened without a fresh banner shows why it was held.
-    pub(super) fn show_item(&mut self, item: HeldWork, banner: Option<String>) {
+    pub(super) fn show_item(&mut self, mut item: HeldWork, banner: Option<String>) {
         self.key_arming.typing.another_text();
+        if let HeldKind::Result { draft, .. } = &mut item.kind {
+            draft.tick_comes_back();
+        }
         self.app_state = match &item.kind {
             HeldKind::Result { reason, .. } => AppState::ShowingResult {
                 banner: banner.or_else(|| reason.clone()),
@@ -1250,6 +1289,7 @@ impl super::ClipApp {
         match self.copy_formatted(text, item.html()) {
             Ok(()) => {
                 self.accept_terms(&item);
+                self.learn_from(&item);
                 let job = &item.job;
                 let notified = if matches!(item.kind, HeldKind::Original) {
                     crate::notify::original_copied(&job.action_label)

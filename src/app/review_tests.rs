@@ -35,7 +35,7 @@ impl Review {
         Self::of_reply(job, result.to_string().into())
     }
 
-    fn of_reply(job: super::held::Job, reply: Translated) -> Self {
+    pub(super) fn of_reply(job: super::held::Job, reply: Translated) -> Self {
         let (dir, mut app, desktop) = new_app();
         translating(&mut app, job, true);
         finish_with(&mut app, Ok(reply));
@@ -90,8 +90,8 @@ impl Review {
         self.frame(vec![key_event(Key::Enter, false, Modifiers::COMMAND)]);
     }
 
-    /// Click the control labelled `label`.
-    pub(super) fn click(&mut self, label: &str) {
+    /// Where the control labelled `label` is.
+    pub(super) fn place(&mut self, label: &str) -> egui::Rect {
         self.ctx.enable_accesskit();
         let mut input = egui::RawInput::default();
         self.app.preprocess_input(&mut input);
@@ -103,10 +103,15 @@ impl Review {
             .find(|(_, node)| node.label() == Some(label))
             .unwrap_or_else(|| panic!("no {label}"));
         let bounds = node.bounds().unwrap();
-        let pos = egui::pos2(
-            ((bounds.x0 + bounds.x1) / 2.0) as f32,
-            ((bounds.y0 + bounds.y1) / 2.0) as f32,
-        );
+        egui::Rect::from_min_max(
+            egui::pos2(bounds.x0 as f32, bounds.y0 as f32),
+            egui::pos2(bounds.x1 as f32, bounds.y1 as f32),
+        )
+    }
+
+    /// Click the control labelled `label`.
+    pub(super) fn click(&mut self, label: &str) {
+        let pos = self.place(label).center();
         let button = |pressed| Event::PointerButton {
             pos,
             button: egui::PointerButton::Primary,

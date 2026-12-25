@@ -6,8 +6,11 @@
 //! is what the user saw before.
 
 use std::borrow::Cow;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
+use super::atomic::fnv1a;
+use super::memory::Since;
+use super::remember::{Asking, Maker};
 use crate::checks::Finding;
 use crate::diff;
 use crate::translator::Action;
@@ -42,16 +45,44 @@ pub(super) struct Draft {
     pub(super) check_at: Option<Instant>,
     /// Why the service couldn't change the text, until the user goes on.
     pub(super) failure: Option<String>,
+    /// The user doesn't want this text to be remembered.
+    pub(super) unticked: bool,
+    /// The last text that was on screen with its tick on.
+    ticked: Option<Ticked>,
+    /// From when until when there was a tick, on or off, as far as known.
+    tick_shown: Option<(Instant, Instant)>,
+    /// The question whether to remember texts was on screen, unanswered.
+    pub(super) asked: bool,
+    pub(super) asking: Option<Asking>,
+    /// The suggestion for the glossary that was on screen with the text, see
+    /// [`super::suggested`].
+    pub(super) suggested: Option<u64>,
     session: EditorSession,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+/// A text that the user saw with its tick on. The tick counts for no other
+/// version, whatever makes one, for no other text, and only until something
+/// is deleted from the memory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Ticked {
+    version: usize,
+    text: u64,
+    since: Since,
+}
+
+/// How long a tick has to be there before it counts. Enter in the moment it
+/// appears was pressed without having seen it.
+const TICK_SEEN: Duration = Duration::from_millis(300);
+
+#[derive(Debug, Clone)]
 pub(super) struct Version {
     pub(super) text: String,
     /// The version it was made from, numbered like [`Draft::shown`].
     pub(super) made_from: usize,
     /// What the service was asked for ("Shorter"). `None`: the user wrote it.
     pub(super) refined: Option<String>,
+    /// Who translated the source again, if it is that.
+    translated: Option<Maker>,
     /// What was changed is marked while it is on screen.
     marks: bool,
     /// What looks damaged in it. `None`: the same as in the version it was
@@ -70,6 +101,9 @@ pub(super) fn editable(text: &str) -> Cow<'_, str> {
         text.into()
     }
 }
+
+/// What [`Draft::translated`] is called.
+const NEW_TRANSLATION: &str = "New translation";
 
 /// If more than this share of the words changed, it is rather a new text.
 const NEW_TEXT: f32 = 0.5;
@@ -122,6 +156,60 @@ impl Draft {
     /// The shown text; `first` is the first result.
     pub(super) fn text<'a>(&'a self, first: &'a str) -> &'a str {
         self.version(self.shown, first)
+    }
+
+    /// The shown text with its tick on, seen at `since`.
+    pub(super) fn tick(&self, first: &str, since: Since) -> Ticked {
+        Ticked {
+            version: self.shown,
+            text: fnv1a(self.text(first).as_bytes()),
+            since,
+        }
+    }
+
+    /// What was drawn at `now`: whether there is a tick, and for what it was
+    /// on. Drawn without its mark, it says nothing against
+    /// [`Self::set_tick`], which can come from the same frame.
+    pub(super) fn saw_tick(&mut self, is_there: bool, ticked: Option<Ticked>, now: Instant) {
+        if ticked.is_some() || !is_there {
+            self.ticked = ticked;
+        }
+        let from = self.tick_shown.map_or(now, |(from, _)| from);
+        self.tick_shown = is_there.then_some((from, now));
+    }
+
+    /// What was drawn last was there until `now`.
+    pub(super) fn tick_stayed(&mut self, now: Instant) {
+        if let Some((_, until)) = &mut self.tick_shown {
+            *until = now;
+        }
+    }
+
+    /// The window comes back, or has another text.
+    pub(super) fn tick_comes_back(&mut self) {
+        self.tick_shown = None;
+    }
+
+    /// How long the tick still has to be there before it counts.
+    pub(super) fn tick_waits(&self) -> Option<Duration> {
+        let (from, until) = self.tick_shown?;
+        let left = TICK_SEEN.saturating_sub(until - from);
+        (!left.is_zero()).then_some(left)
+    }
+
+    /// The user set the tick, or took it away.
+    pub(super) fn set_tick(&mut self, first: &str, since: Option<Since>, on: bool) {
+        self.unticked = !on;
+        self.ticked = since.filter(|_| on).map(|since| self.tick(first, since));
+    }
+
+    /// Whether the user saw the tick for the shown text, left it on, and
+    /// still has everything that the memory had then.
+    pub(super) fn is_ticked(&self, first: &str, since: Since) -> bool {
+        !self.unticked
+            && self.ticked == Some(self.tick(first, since))
+            && self.tick_shown.is_some()
+            && self.tick_waits().is_none()
     }
 
     /// Whether the shown text is the first result, unchanged or changed back.
@@ -186,6 +274,7 @@ impl Draft {
             text,
             made_from,
             refined,
+            translated: None,
             marks,
             findings,
             order_before: std::mem::replace(&mut self.order, self.visits.clone()),
@@ -204,6 +293,26 @@ impl Draft {
     pub(super) fn refined(&mut self, text: String, refinement: &str, findings: Vec<Finding>) {
         self.push(text, Some(refinement.into()), false, Some(findings));
         self.typed = false;
+    }
+
+    /// `maker` translated the source again.
+    pub(super) fn translated(&mut self, text: String, maker: Maker, findings: Vec<Finding>) {
+        self.refined(text, NEW_TRANSLATION, findings);
+        if let Some(newest) = self.newer.last_mut() {
+            newest.translated = Some(maker);
+        }
+    }
+
+    /// The translation that the shown version is or was edited from, and who
+    /// made it, if that wasn't the first result. `None` if the service
+    /// changed the text on the way.
+    pub(super) fn translation(&self) -> Option<(usize, Option<&Maker>)> {
+        let from = self.edited_from();
+        let Some(at) = from.checked_sub(1) else {
+            return Some((0, None));
+        };
+        let maker = self.newer[at].translated.as_ref()?;
+        Some((from, Some(maker)))
     }
 
     /// Close the editor. An edit that was taken back leaves no version.
@@ -352,6 +461,131 @@ mod tests {
 
     fn texts(draft: &Draft) -> Vec<&str> {
         draft.newer.iter().map(|v| v.text.as_str()).collect()
+    }
+
+    /// Whatever makes another text of it, the user hasn't seen that one with
+    /// a tick.
+    #[test]
+    fn a_tick_belongs_to_the_text_it_was_shown_with() {
+        type Step = fn(&mut Draft);
+        fn maker() -> Maker {
+            Maker {
+                connection: crate::config::Config::default().connection_id(),
+                template: "built-in".into(),
+                provider: None,
+                before: None,
+            }
+        }
+        let steps: [(&str, Step); 9] = [
+            ("first key of an edit", |draft| {
+                draft.edit(FIRST, "firstly");
+            }),
+            ("another key", |draft| {
+                draft.edit(FIRST, "first of all");
+            }),
+            ("refined", |draft| {
+                draft.refined("shorter".into(), "Shorter", Vec::new());
+            }),
+            ("refined, with the same text", |draft| {
+                let same = draft.text(FIRST).to_string();
+                draft.refined(same, "Shorter", Vec::new());
+            }),
+            ("refined and edited", |draft| {
+                draft.refined("shorter".into(), "Shorter", Vec::new());
+                draft.edit(FIRST, "shorter still");
+            }),
+            ("translated again", |draft| {
+                draft.translated("new".into(), maker(), Vec::new());
+            }),
+            ("another version", |draft| {
+                draft.show(usize::from(draft.shown == 0));
+            }),
+            ("an edit taken back", |draft| {
+                draft.edit(FIRST, "gone");
+                let before = draft.version(draft.newer[draft.shown - 1].made_from, FIRST);
+                let before = before.to_string();
+                draft.edit(FIRST, &before);
+                draft.close_editor(FIRST);
+            }),
+            ("an edit after one that was taken back", |draft| {
+                draft.edit(FIRST, FIRST);
+                draft.close_editor(FIRST);
+                draft.edit(FIRST, "third");
+            }),
+        ];
+        let (now, at) = (Since::for_test(1), Instant::now());
+        // The first result, an edit of it that is still open, and one of a
+        // new translation.
+        let mut translated = edited(&["second"]);
+        translated.translated("new".into(), maker(), Vec::new());
+        translated.edit(FIRST, "new and edited");
+        for start in [edited(&[]), edited(&["second"]), translated] {
+            for (case, step) in &steps {
+                let mut draft = start.clone();
+                draft.saw_tick(true, Some(draft.tick(FIRST, now)), at);
+                assert!(!draft.is_ticked(FIRST, now), "{case}, too early");
+                draft.tick_stayed(at + TICK_SEEN);
+                assert!(draft.is_ticked(FIRST, now), "{case}");
+                assert!(!draft.is_ticked(FIRST, Since::for_test(2)), "{case}");
+                let text = (draft.shown, draft.text(FIRST).to_string());
+                step(&mut draft);
+                let is_same = text == (draft.shown, draft.text(FIRST).to_string());
+                assert_eq!(draft.is_ticked(FIRST, now), is_same, "{case}");
+                draft.saw_tick(true, Some(draft.tick(FIRST, now)), at + TICK_SEEN);
+                assert!(draft.is_ticked(FIRST, now), "{case}, seen again");
+                draft.unticked = true;
+                assert!(!draft.is_ticked(FIRST, now), "{case}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_tick_counts_once_it_was_there_for_a_moment() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let now = Since::for_test(1);
+        let mut draft = edited(&["second"]);
+        let on = Some(draft.tick(FIRST, now));
+        assert_eq!(draft.tick_waits(), None, "there is none");
+        draft.saw_tick(true, on, at(0));
+        assert_eq!(draft.tick_waits(), Some(TICK_SEEN));
+        draft.tick_stayed(at(200));
+        draft.saw_tick(true, on, at(200));
+        assert_eq!(draft.tick_waits(), Some(Duration::from_millis(100)));
+        assert!(!draft.is_ticked(FIRST, now));
+        draft.saw_tick(true, on, at(300));
+        assert_eq!(draft.tick_waits(), None);
+        assert!(draft.is_ticked(FIRST, now));
+
+        draft.saw_tick(false, None, at(400));
+        assert!(!draft.is_ticked(FIRST, now), "it went away");
+        draft.saw_tick(true, on, at(500));
+        draft.tick_stayed(at(799));
+        assert!(!draft.is_ticked(FIRST, now), "and came back");
+        draft.tick_stayed(at(800));
+        assert!(draft.is_ticked(FIRST, now));
+        draft.tick_comes_back();
+        assert!(!draft.is_ticked(FIRST, now));
+    }
+
+    /// The window can be gone before it is drawn again.
+    #[test]
+    fn a_tick_counts_as_soon_as_the_user_sets_it() {
+        let start = Instant::now();
+        let now = Since::for_test(1);
+        let mut draft = edited(&["second"]);
+        draft.unticked = true;
+        draft.saw_tick(true, None, start);
+        draft.tick_stayed(start + TICK_SEEN);
+        assert!(!draft.is_ticked(FIRST, now));
+        draft.set_tick(FIRST, Some(now), true);
+        assert!(draft.is_ticked(FIRST, now));
+        draft.saw_tick(true, None, start + TICK_SEEN);
+        assert!(draft.is_ticked(FIRST, now), "it was drawn before the click");
+        draft.set_tick(FIRST, Some(now), false);
+        assert!(!draft.is_ticked(FIRST, now));
+        draft.set_tick(FIRST, None, true);
+        assert!(!draft.is_ticked(FIRST, now), "the memory is off");
     }
 
     #[test]

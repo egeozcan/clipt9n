@@ -18,6 +18,7 @@ use crate::error::TranslateError;
 use crate::glossary::Glossary;
 use crate::llm::templates::{TemplateContext, TemplateKind, Templates};
 use crate::llm::LlmProvider;
+use crate::memory::ExampleSource;
 use crate::spans;
 
 mod job;
@@ -53,6 +54,7 @@ pub struct Translator<'a> {
     templates: &'a Templates,
     glossary: &'a Glossary,
     quiet: QuietTerms,
+    examples: Option<&'a dyn ExampleSource>,
     pauses: run::Pauses,
 }
 
@@ -88,6 +90,7 @@ impl<'a> Translator<'a> {
             templates,
             glossary,
             quiet: QuietTerms::new(),
+            examples: None,
             pauses: run::Pauses::default(),
         }
     }
@@ -96,6 +99,12 @@ impl<'a> Translator<'a> {
     /// use them.
     pub fn with_quiet_terms(mut self, quiet: QuietTerms) -> Self {
         self.quiet = quiet;
+        self
+    }
+
+    /// Show the model how the user corrected similar sentences.
+    pub fn with_examples(mut self, examples: &'a dyn ExampleSource) -> Self {
+        self.examples = Some(examples);
         self
     }
 

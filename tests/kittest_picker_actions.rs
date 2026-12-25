@@ -8,7 +8,7 @@ use clipt9n::ui::prompt::{
     PromptOutcome, Search,
 };
 use clipt9n::ui::theme;
-use egui::accesskit::{Action, Role};
+use egui::accesskit::{Action, Role, Toggled};
 use egui::{Rect, Vec2};
 use egui_kittest::kittest::{by, NodeT, Queryable};
 use egui_kittest::Harness;
@@ -166,6 +166,123 @@ fn row_names_say_what_is_special() {
         Some("Kundenmail DE can't run: Gemini isn't set up. Open Settings, Actions.")
     );
     h.get_by_label("Sends to api.anthropic.com, or where marked →");
+}
+
+/// A row with a saved translation says that it sends nothing, whatever the
+/// size of the window. The line about it is there where there is room.
+#[test]
+fn rows_with_a_saved_translation_say_so() {
+    for compact in [false, true] {
+        let cfg = config(compact);
+        let toml = format!(
+            "[[action]]\nid = \"slot_1\"\n\
+             [[action]]\nid = \"k\"\nname = \"Kundenmail DE\"\ndoes = \"translate\"\n\
+             language = \"German\"\nprovider = \"openai\"\n{OPENAI}\n{}",
+            list(6)
+        );
+        let mut model = model(&toml, &cfg);
+        let without = natural_size(&cfg, &model);
+        model.earlier = Some(true);
+        for row in &mut model.actions[..2] {
+            row.saved = true;
+        }
+        let natural = natural_size(&cfg, &model);
+        assert!(natural.y > without.y, "the line has room of its own");
+        for height in [natural.y, 480.0, 360.0] {
+            let size = Vec2::new(natural.x, height);
+            let (mut h, state) = searching(cfg.clone(), model.clone(), size);
+            for name in ["English", "Kundenmail DE"] {
+                let name = format!("{name}, uses your saved translation, sends nothing");
+                row(&h, &name);
+            }
+            row(&h, "Own 1");
+            h.get_by_label("run now");
+            h.get_by_label("uses your earlier text, sends nothing");
+            let tick = by().role(Role::CheckBox).label("Use earlier translations");
+            let has_room = last_compression(&h.ctx) == Some(Compression::Full);
+            assert_eq!(h.query(tick.clone()).is_some(), has_room, "{size}");
+            assert_eq!(has_room, height == natural.y, "{size}");
+            if !has_room {
+                continue;
+            }
+            let shown = h.get(tick.clone());
+            assert_eq!(shown.accesskit_node().toggled(), Some(Toggled::True));
+            shown.click();
+            settle(&mut h);
+            let outcome = state.lock().unwrap().outcome.take();
+            assert_eq!(outcome, Some(PromptOutcome::UseEarlier(false)));
+            h.get(by().role(Role::Button).label("Show earlier translations"))
+                .click();
+            settle(&mut h);
+            let outcome = state.lock().unwrap().outcome.take();
+            assert_eq!(outcome, Some(PromptOutcome::ShowEarlier));
+        }
+
+        // Left out for this text: the rows send, and the line stays to take
+        // that back.
+        model.earlier = Some(false);
+        for row in &mut model.actions {
+            row.saved = false;
+        }
+        let (h, _) = searching(cfg.clone(), model.clone(), natural);
+        row(&h, "Kundenmail DE, sends to api.openai.com");
+        let tick = h.get(by().role(Role::CheckBox).label("Use earlier translations"));
+        assert_eq!(tick.accesskit_node().toggled(), Some(Toggled::False));
+        assert!(h.query_by_label("Show earlier translations").is_none());
+
+        // The picker with an edited text comes back after the other window.
+        model.earlier = Some(true);
+        model.source_edited = true;
+        let (h, _) = searching(cfg, model, natural);
+        h.get_by_label("Use earlier translations");
+        h.get_by_label("Show earlier translations");
+    }
+}
+
+/// Without the pointer: what Enter does on a row is said below the list, all
+/// of it on screen.
+#[test]
+fn the_footer_says_what_a_saved_translation_is() {
+    let cfg = config(false);
+    let mut model = model(&list(12), &cfg);
+    // The last one has no digit: a line above the list repeats it.
+    model.last_slot = Some(12);
+    for at in [0, 11] {
+        model.actions[at].saved = true;
+    }
+    let natural = natural_size(&cfg, &model);
+    let (saved, usual) = ("uses your earlier text, sends nothing", "runs focused");
+    for size in [natural, Vec2::new(480.0, 300.0)] {
+        let mut h = show(cfg.clone(), model.clone(), size);
+        for (name, says, not) in [
+            (
+                "Own 1, uses your saved translation, sends nothing",
+                saved,
+                usual,
+            ),
+            ("Own 2", usual, saved),
+            (
+                "Own 12, uses your saved translation, sends nothing, last used",
+                saved,
+                usual,
+            ),
+            ("Own 3", usual, saved),
+            (
+                "Own 12, uses your saved translation, sends nothing",
+                saved,
+                usual,
+            ),
+        ] {
+            let mut rows = h.get_all(by().role(Role::Button).label(name));
+            rows.next().unwrap().focus();
+            drop(rows);
+            h.run();
+            let hint = h.get_by_label(says).rect();
+            assert!(hint.right() <= size.x - 16.0 && hint.bottom() <= size.y);
+            assert!(hint.height() < 24.0, "one line");
+            assert!(h.query_by_label(not).is_none(), "{size}, {name}");
+        }
+    }
 }
 
 #[test]

@@ -232,6 +232,7 @@ impl super::ClipApp {
         *crate::glossary::Glossary::write_shared(&self.glossary) = glossary;
         self.quiet_terms.clear();
         self.counted.get_mut().clear();
+        self.glossary_changed();
         self.glossary_path = path;
         self.set_glossary_malformed(false);
         tracing::info!(
@@ -251,6 +252,7 @@ impl super::ClipApp {
                 *crate::glossary::Glossary::write_shared(&self.glossary) = g;
                 self.quiet_terms.clear();
                 self.counted.get_mut().clear();
+                self.glossary_changed();
                 tracing::info!(
                     path = %self.glossary_path.display(),
                     entries = entry_count,
@@ -296,6 +298,7 @@ impl super::ClipApp {
             crate::tray::ID_TRANSLATE => self.summon_picker(ctx),
             crate::tray::ID_SCREEN => self.translate_from_screen(ctx, false),
             crate::tray::ID_HISTORY => self.summon_history(ctx),
+            crate::tray::ID_MEMORY => self.summon_memory(ctx),
             crate::tray::ID_GLOSSARY_EDIT => self.dispatch_edit_glossary(ctx),
             crate::tray::ID_GLOSSARY_OPEN => self.dispatch_open_glossary(),
             crate::tray::ID_GLOSSARY_RELOAD => self.dispatch_reload_glossary(),

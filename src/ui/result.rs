@@ -12,6 +12,7 @@
 
 mod changes;
 mod height;
+mod memory;
 mod place;
 mod tools;
 
@@ -22,6 +23,8 @@ use egui::{Context, Id, Stroke};
 
 pub use changes::Changes;
 pub use height::{source_open, wanted_height, WIDTH};
+pub use memory::{memory_seen, MemoryRow, Says, Seen};
+pub(super) use memory::{ADD, DISMISS};
 pub use tools::{Next, Refine, Refinement, Tools, Typed};
 
 use height::{divide, keep_height, source_open_id, Rows, CARD_FRAME};
@@ -57,6 +60,8 @@ pub struct ResultModel {
     pub item_id: u64,
     /// The buttons that work on the result. An original has none.
     pub tools: Option<Tools>,
+    /// What the translation memory does with the text.
+    pub memory: MemoryRow,
 }
 
 /// Banner text for a failed clipboard write (spec §4.4, B7).
@@ -92,6 +97,24 @@ pub enum ResultOutcome {
     Refine(Refinement),
     /// Close the banner.
     CloseNotice,
+    /// Whether to remember the text when it is copied.
+    Remember(bool),
+    /// Send the source of a saved translation after all.
+    TranslateAgain,
+    /// Put the suggested term into the glossary.
+    AddToGlossary,
+    /// Don't suggest it any more.
+    DismissSuggestion,
+    /// Open the question whether to remember texts.
+    AskAboutMemory,
+    /// The answer to it.
+    TurnMemoryOn(bool),
+    /// Close it without an answer.
+    CloseQuestion,
+    /// Delete the saved translation from the memory.
+    Forget,
+    /// Put it back.
+    UndoForget,
 }
 
 fn copy_enabled_id() -> Id {
@@ -181,7 +204,13 @@ pub fn draw(ui: &mut egui::Ui, model: &mut ResultModel) -> Option<ResultOutcome>
         );
         clicked = clicked.or(tool);
     });
-    clicked
+    // What is behind the question does nothing.
+    let answer = model.memory.ask(ui.ctx());
+    if model.memory.question {
+        answer
+    } else {
+        clicked
+    }
 }
 
 impl ResultModel {
@@ -227,7 +256,19 @@ fn body(ui: &mut egui::Ui, model: &mut ResultModel, rows: Rows) -> Option<Result
             }
             announce(ui, model, rows);
             card(ui, model, rows);
+            let memory = &model.memory.line(rows.source_row);
+            let mut seen = Seen {
+                line: rows.memory,
+                says: rows.memory && memory.says.is_some(),
+                tick: rows.memory && memory.has_long_tick(),
+            };
+            if rows.memory {
+                let address = model.tools.as_ref().filter(|_| rows.tools == Shown::All);
+                let address = address.and_then(Tools::address);
+                clicked = clicked.or(memory.draw(ui, address));
+            }
             if !rows.source_row {
+                memory::keep_seen(ui.ctx(), seen);
                 return;
             }
             let mut open = source_open(ui.ctx());
@@ -260,24 +301,44 @@ fn body(ui: &mut egui::Ui, model: &mut ResultModel, rows: Rows) -> Option<Result
                 let note = model.tools.as_ref().filter(|tools| {
                     rows.tools == Shown::All && tools.needs_room_for_note(ui.ctx(), full_width)
                 });
-                let about: &[String] = if model.is_plain() {
-                    &COPIES_PLAIN.map(String::from)
+                let caption = |text: &str| {
+                    let font = egui::FontId::proportional(size::CAPTION);
+                    ui.painter().layout_no_wrap(text.to_owned(), font, p.ink_3)
+                };
+                let whole_note = |tools: &Tools| space::M + tools.note_width(ui.ctx());
+                let whole_note = note.map_or(0.0, whole_note);
+                // The address of a request can be shortened, but not left out.
+                let least_note = note.map_or(0.0, |_| space::M + tools::LEAST_NOTE);
+                let least_note = least_note.min(whole_note);
+                // Each with the room for the note beside it.
+                let abouts: Vec<_> = if model.is_plain() {
+                    let [long, short] = COPIES_PLAIN.map(caption);
+                    vec![(long, whole_note), (short, least_note)]
                 } else if note.is_none() {
                     let now = model.result_text.chars().count();
-                    &[format!("{} → {now} chars", model.source_char_count)]
+                    let count = format!("{} → {now} chars", model.source_char_count);
+                    vec![(caption(&count), 0.0)]
                 } else {
-                    &[]
+                    Vec::new()
                 };
+                // That something is lost is more important than what the tick
+                // is called.
+                let others = match abouts.last() {
+                    Some((plain, note)) if model.is_plain() => plain.size().x + note,
+                    _ => least_note,
+                };
+                let room = ui.available_width() - others;
+                let short = memory.short(ui.ctx(), rows.memory, room);
+                if let Some(short) = short {
+                    clicked = clicked.or(memory.draw_short(ui, short));
+                    seen.tick |= memory.tick.is_some();
+                }
                 // In a narrow window it goes: overflowing, it would switch
-                // Copy off, and the address is more important.
-                let beside = note.map_or(0.0, |tools| space::M + tools.note_width(ui.ctx()));
-                let room = ui.available_width() - beside;
-                let font = egui::FontId::proportional(size::CAPTION);
-                let mut about = about.iter().map(|about| {
-                    let about = about.clone();
-                    ui.painter().layout_no_wrap(about, font.clone(), p.ink_3)
-                });
-                let about = about.find(|about| about.size().x <= room);
+                // Copy off.
+                let room = ui.available_width();
+                let mut about = abouts.into_iter();
+                let about = about.find(|(about, note)| about.size().x + note <= room);
+                let about = about.map(|(about, _)| about);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if let Some(about) = about {
                         ui.add(egui::Label::new(about).selectable(false));
@@ -289,6 +350,7 @@ fn body(ui: &mut egui::Ui, model: &mut ResultModel, rows: Rows) -> Option<Result
                 });
                 toggle.id
             });
+            memory::keep_seen(ui.ctx(), seen);
             let toggle = toggle.inner;
             // Opened just now, it gets its room in the next pass.
             let source = (open && rows.source > 0.0).then(|| {
@@ -561,6 +623,7 @@ mod tests {
             original: false,
             tools: None,
             check: None,
+            memory: Default::default(),
         };
         let mut harness = Harness::builder()
             .with_context_setup(crate::ui::theme::install)
@@ -654,6 +717,7 @@ mod tests {
             original: false,
             tools: None,
             check: None,
+            memory: Default::default(),
         }
     }
 

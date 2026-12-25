@@ -104,7 +104,7 @@ impl JobParts {
         *lock(&self.progress)
     }
 
-    pub(super) fn update(&self, change: impl FnOnce(&mut Progress)) {
+    pub(crate) fn update(&self, change: impl FnOnce(&mut Progress)) {
         change(&mut lock(&self.progress));
     }
 

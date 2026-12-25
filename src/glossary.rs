@@ -201,7 +201,7 @@ fn valid_language_scope(language: &str) -> bool {
     !target.contains("->") && is_iso2_code(source) && is_iso2_code(target)
 }
 
-fn is_iso2_code(code: &str) -> bool {
+pub(crate) fn is_iso2_code(code: &str) -> bool {
     code.len() == 2 && code.chars().all(|c| c.is_ascii_lowercase())
 }
 
@@ -302,6 +302,19 @@ fn possible_scandinavian(text: &str) -> Vec<&'static str> {
 /// `{{ source_language }}` template variable.
 pub fn language_name(iso3: &str) -> Option<&'static str> {
     whatlang::Lang::from_code(iso3).map(|lang| lang.eng_name())
+}
+
+/// The same by its two letters, for the windows.
+pub fn language_name_iso2(iso2: &str) -> Option<&'static str> {
+    match iso2 {
+        // Not "Mandarin" and "Bokmal", which whatlang says.
+        "zh" => return Some("Chinese"),
+        "no" => return Some("Norwegian"),
+        _ => {}
+    }
+    let mut known = whatlang::Lang::all().iter();
+    let lang = known.find(|lang| iso3_to_iso2(lang.code()) == Some(iso2))?;
+    Some(lang.eng_name())
 }
 
 /// Map a whatlang ISO 639-3 code to ISO 639-1 (2-letter) for pair-key
@@ -914,6 +927,16 @@ source = "no-target-here"
         assert_eq!(iso3_to_iso2("zho"), Some("zh"));
         // Unknown is unmapped — caller treats this as `unknown` for pair-key.
         assert!(iso3_to_iso2("xxx").is_none());
+
+        for (code, name) in [
+            ("de", Some("German")),
+            ("en", Some("English")),
+            ("zh", Some("Chinese")),
+            ("no", Some("Norwegian")),
+            ("xx", None),
+        ] {
+            assert_eq!(language_name_iso2(code), name, "{code}");
+        }
     }
 
     #[test]

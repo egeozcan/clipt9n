@@ -1,0 +1,2272 @@
+# More corrections, in the form of suggest.toml: everyday ones, and ones that
+# are easily read in a wrong way. For these nothing is suggested. A term can
+# have another ending than in a dictionary, if all texts have it like this:
+# the glossary's editor asks for the basic form. All of them are made up.
+
+[[case]]
+name = "de-en Angebot"
+texts = [
+  ["Vielen Dank für Ihr Angebot vom Montag.", "Thank you for your offer from Monday.", "Thank you for your quote from Monday."],
+  ["Könnten Sie das Angebot bitte noch einmal prüfen?", "Could you please check the offer again?", "Could you please check the quote again?"],
+  ["Das Angebot gilt bis Ende März.", "The offer is valid until the end of March.", "The quote is valid until the end of March."],
+]
+suggests = ["Angebot", "quote", "offer"]
+
+[[case]]
+name = "de-en Schulung"
+texts = [
+  ["Die Schulung findet im großen Saal statt.", "The training takes place in the large hall.", "The workshop takes place in the large hall."],
+  ["Wer möchte an der Schulung teilnehmen?", "Who would like to take part in the training?", "Who would like to take part in the workshop?"],
+  ["Nach der Schulung gibt es Kaffee und Kuchen.", "After the training there will be coffee and cake.", "After the workshop there will be coffee and cake."],
+]
+suggests = ["Schulung", "workshop", "training"]
+
+[[case]]
+name = "de-en Ansprechpartner"
+texts = [
+  ["Unser Ansprechpartner ist im Urlaub.", "Our contact partner is on holiday.", "Our contact person is on holiday."],
+  ["Bitte nennen Sie uns einen Ansprechpartner.", "Please give us the name of a contact partner.", "Please give us the name of a contact person."],
+  ["Die Liste der Ansprechpartner hängt an der Tür.", "The list of contact partners is on the door.", "The list of contact persons is on the door."],
+]
+suggests = ["Ansprechpartner", "contact person", "contact partner"]
+
+[[case]]
+name = "de-en Mahnung"
+texts = [
+  ["Ich habe heute eine Mahnung bekommen.", "I received a dunning letter today.", "I received a payment reminder today."],
+  ["Warum schicken Sie mir eine Mahnung?", "Why are you sending me a dunning letter?", "Why are you sending me a payment reminder?"],
+  ["Die zweite Mahnung geht am Freitag raus.", "The second dunning letter goes out on Friday.", "The second payment reminder goes out on Friday."],
+]
+suggests = ["Mahnung", "payment reminder", "dunning letter"]
+
+[[case]]
+name = "de-en Baustelle"
+texts = [
+  ["Wir treffen uns morgen früh auf der Baustelle.", "We will meet on the construction site tomorrow morning.", "We are meeting on the building site tomorrow morning."],
+  ["Auf der Baustelle bitte Helm tragen.", "Please wear a helmet on the construction site.", "Please keep your helmet on on the building site."],
+  ["Die Baustelle bleibt über Weihnachten geschlossen.", "The construction site remains closed over Christmas.", "The building site will be closed over Christmas."],
+]
+suggests = ["Baustelle", "building site", "construction site"]
+
+[[case]]
+name = "de-en none: Das ist sehr schön geworden."
+texts = [
+  ["Das ist sehr schön geworden.", "That turned out very nice.", "That turned out beautifully."],
+  ["Danke, das war sehr nett von dir.", "Thanks, that was very nice of you.", "Thanks, that was so kind of you."],
+  ["Wir haben gestern lange gewartet.", "We waited for a long time yesterday.", "We waited ages yesterday."],
+]
+
+[[case]]
+name = "de-en none: Wir haben die Unterlagen gestern erhalten."
+texts = [
+  ["Wir haben die Unterlagen gestern erhalten.", "We have received the documents yesterday.", "We received the documents yesterday."],
+  ["Der Techniker hat das Gerät repariert.", "The technician has repaired the device.", "The technician fixed the device."],
+  ["Anna hat die Tür nicht abgeschlossen.", "Anna has not locked the door.", "Anna didn't lock the door."],
+]
+
+[[case]]
+name = "de-en Frau Schröder"
+texts = [
+  ["Bitte schreiben Sie an Frau Schröder.", "Please write to Mrs. Schroeder.", "Please write to Ms Schröder."],
+  ["Frau Schröder ruft Sie zurück.", "Mrs. Schroeder will call you back.", "Ms Schröder will call you back."],
+  ["Haben Sie Frau Schröder erreicht?", "Did you reach Mrs. Schroeder?", "Did you reach Ms Schröder?"],
+]
+suggests = ["Frau Schröder", "Ms Schröder", "Mrs. Schroeder"]
+
+[[case]]
+name = "de-en none: Bitte prüfen Sie die Zahlen."
+texts = [
+  ["Bitte prüfen Sie die Zahlen.", "Please check the figures.", "Please review the figures."],
+  ["Wir prüfen Ihren Vorschlag.", "We are checking your proposal.", "We are reviewing your proposal."],
+  ["Er hat alle Listen geprüft.", "He has checked all lists.", "He has reviewed all lists."],
+]
+
+[[case]]
+name = "de-en none: Morgen kommt der Maler."
+texts = [
+  ["Morgen kommt der Maler.", "Tomorrow the painter will come.", "The painter will come tomorrow."],
+  ["Leider ist der Aufzug kaputt.", "Unfortunately the lift is broken.", "The lift is broken, unfortunately."],
+  ["Im Keller steht noch ein altes Fahrrad.", "In the basement there is still an old bicycle.", "There is still an old bicycle in the basement."],
+]
+
+[[case]]
+name = "de-en Aufzug"
+texts = [
+  ["Der Aufzug ist seit Montag kaputt.", "The elevator has been broken since Monday.", "The lift has been broken since Monday."],
+  ["Bitte benutzen Sie im Brandfall nicht den Aufzug.", "Please do not use the elevator in case of fire.", "Please do not use the lift in case of fire."],
+  ["Der Techniker schaut sich die Aufzüge an.", "The technician is looking at the elevators.", "The technician is looking at the lifts."],
+]
+suggests = ["Aufzug", "lift", "elevator"]
+
+[[case]]
+name = "de-en none: Welche Farbe soll die Wand haben?"
+texts = [
+  ["Welche Farbe soll die Wand haben?", "What color should the wall be?", "What colour should the wall be?"],
+  ["Die Farbe blättert ab.", "The color is peeling off.", "The paint is peeling off."],
+  ["Wir haben das Kleid in drei Farben.", "We have the dress in three colors.", "We have the dress in three colours."],
+]
+
+[[case]]
+name = "de-en ruhig"
+texts = [
+  ["Das neue Büro liegt in einer ruhigen Straße.", "The new office is in a calm street.", "The new office is in a quiet street."],
+  ["Wir suchen eine ruhige Wohnung.", "We are looking for a calm flat.", "We are looking for a quiet flat."],
+  ["Unsere Nachbarn sind zum Glück ruhig.", "Luckily our neighbours are calm.", "Luckily our neighbours are quiet."],
+]
+suggests = ["ruhig", "quiet", "calm"]
+
+[[case]]
+name = "en-de invoice"
+texts = [
+  ["Please find the invoice attached.", "Anbei finden Sie die Faktura.", "Anbei finden Sie die Rechnung."],
+  ["The invoice has not been paid yet.", "Die Faktura wurde noch nicht bezahlt.", "Die Rechnung wurde noch nicht bezahlt."],
+  ["Could you send me last month's invoice again?", "Können Sie mir die Faktura vom letzten Monat noch einmal schicken?", "Können Sie mir die Rechnung vom letzten Monat noch einmal schicken?"],
+]
+suggests = ["invoice", "Rechnung", "Faktura"]
+
+[[case]]
+name = "en-de manager"
+texts = [
+  ["Every manager gets a new laptop.", "Jeder Manager bekommt einen neuen Laptop.", "Jede Führungskraft bekommt einen neuen Laptop."],
+  ["Please ask your manager first.", "Bitte fragen Sie zuerst Ihren Manager.", "Bitte fragen Sie zuerst Ihre Führungskraft."],
+  ["Our managers meet on Tuesday.", "Unsere Manager treffen sich am Dienstag.", "Unsere Führungskräfte treffen sich am Dienstag."],
+]
+suggests = ["manager", "Führungskraft", "Manager"]
+
+[[case]]
+name = "en-de feature"
+texts = [
+  ["This feature is only available in the paid version.", "Dieses Feature gibt es nur in der Bezahlversion.", "Diese Funktion gibt es nur in der Bezahlversion."],
+  ["Which feature do you miss most?", "Welches Feature fehlt dir am meisten?", "Welche Funktion fehlt dir am meisten?"],
+  ["We will add two new features in spring.", "Im Frühjahr kommen zwei neue Features dazu.", "Im Frühjahr kommen zwei neue Funktionen dazu."],
+]
+suggests = ["feature", "Funktion", "Feature"]
+
+[[case]]
+name = "en-de none: Our flight was cancelled."
+texts = [
+  ["Our flight was cancelled.", "Unser Flug wurde abgesagt.", "Unser Flug wurde gestrichen."],
+  ["The flight to Rome is cancelled.", "Der Flug nach Rom ist abgesagt.", "Der Flug nach Rom ist gestrichen."],
+  ["They cancelled every flight that day.", "Sie haben an dem Tag alle Flüge abgesagt.", "Sie haben an dem Tag alle Flüge gestrichen."],
+]
+
+[[case]]
+name = "en-de none: I hope you are well."
+texts = [
+  ["I hope you are well.", "Ich hoffe, es geht Ihnen gut.", "Ich hoffe, es geht euch gut."],
+  ["Let me know if you need help.", "Sagen Sie Bescheid, wenn Sie Hilfe brauchen.", "Sagt Bescheid, wenn ihr Hilfe braucht."],
+  ["Did you enjoy the concert?", "Hat Ihnen das Konzert gefallen?", "Hat euch das Konzert gefallen?"],
+]
+
+[[case]]
+name = "en-de none: The garden looks great."
+texts = [
+  ["The garden looks great.", "Der Garten sieht grossartig aus.", "Der Garten sieht großartig aus."],
+  ["Our street is closed.", "Unsere Strasse ist gesperrt.", "Unsere Straße ist gesperrt."],
+  ["I like hot soup.", "Ich mag heisse Suppe.", "Ich mag heiße Suppe."],
+]
+
+[[case]]
+name = "en-de Smith Ltd"
+texts = [
+  ["Smith Ltd will deliver tomorrow.", "Schmidt GmbH liefert morgen.", "Smith Ltd liefert morgen."],
+  ["We met the team of Smith Ltd.", "Wir haben das Team von Schmidt GmbH getroffen.", "Wir haben das Team von Smith Ltd getroffen."],
+  ["Smith Ltd is closed today.", "Schmidt GmbH hat heute geschlossen.", "Smith Ltd hat heute geschlossen."],
+]
+suggests = ["Smith Ltd", "Smith Ltd", "Schmidt GmbH"]
+
+[[case]]
+name = "en-de green"
+texts = [
+  ["The new door is green.", "Die neue Tür ist grün.", "Die neue Tür ist hellgrün."],
+  ["A green car stopped.", "Ein grünes Auto hielt an.", "Ein hellgrünes Auto hielt an."],
+  ["I bought green paint.", "Ich habe grüne Farbe gekauft.", "Ich habe hellgrüne Farbe gekauft."],
+]
+suggests = ["green", "hellgrün", "grün"]
+
+[[case]]
+name = "en-de none: You can download the file here."
+texts = [
+  ["You can download the file here.", "Hier können Sie die Datei downloaden.", "Hier können Sie die Datei herunterladen."],
+  ["Please download the latest version.", "Bitte downloaden Sie die neueste Version.", "Bitte laden Sie die neueste Version herunter."],
+  ["I could not download the photos.", "Ich konnte die Fotos nicht downloaden.", "Ich konnte die Fotos nicht herunterladen."],
+]
+
+[[case]]
+name = "en-de customer service"
+texts = [
+  ["Please call customer service.", "Bitte rufen Sie den Kundenservice an.", "Bitte rufen Sie den Kundendienst an."],
+  ["Customer service is closed on Sundays.", "Der Kundenservice ist sonntags geschlossen.", "Der Kundendienst ist sonntags geschlossen."],
+  ["Our customer service answers within a day.", "Unser Kundenservice antwortet innerhalb eines Tages.", "Unser Kundendienst antwortet innerhalb eines Tages."],
+]
+suggests = ["customer service", "Kundendienst", "Kundenservice"]
+
+[[case]]
+name = "en-de annual leave"
+texts = [
+  ["How much annual leave do I have left?", "Wie viel jährlichen Urlaub habe ich noch?", "Wie viel Jahresurlaub habe ich noch?"],
+  ["Annual leave must be requested in advance.", "Jährlicher Urlaub muss vorher beantragt werden.", "Jahresurlaub muss vorher beantragt werden."],
+  ["Two days of annual leave were added.", "Zwei Tage jährlicher Urlaub kamen dazu.", "Zwei Tage Jahresurlaub kamen dazu."],
+]
+suggests = ["annual leave", "Jahresurlaub", "jährlichen Urlaub"]
+
+[[case]]
+name = "en-tr meeting"
+texts = [
+  ["The meeting starts at nine.", "Toplantı dokuzda başlıyor.", "Görüşme dokuzda başlıyor."],
+  ["Who will join the meeting?", "Toplantıya kim katılacak?", "Görüşmeye kim katılacak?"],
+  ["The meeting room is upstairs.", "Toplantı odası üst katta.", "Görüşme odası üst katta."],
+]
+suggests = ["meeting", "görüşme", "toplantı"]
+
+[[case]]
+name = "en-tr none: Please choose a new password."
+texts = [
+  ["Please choose a new password.", "Lütfen yeni bir şifre seçin.", "Lütfen yeni bir parola seçin."],
+  ["Your password has expired.", "Şifrenizin süresi doldu.", "Parolanızın süresi doldu."],
+  ["Never share your password.", "Şifrenizi kimseyle paylaşmayın.", "Parolanızı kimseyle paylaşmayın."],
+]
+
+[[case]]
+name = "en-tr refund"
+texts = [
+  ["You will get a refund next week.", "Gelecek hafta para iadesi alacaksınız.", "Gelecek hafta geri ödeme alacaksınız."],
+  ["The refund was sent to your card.", "Para iadesi kartınıza gönderildi.", "Geri ödeme kartınıza gönderildi."],
+  ["How long does a refund take?", "Bir para iadesi ne kadar sürer?", "Bir geri ödeme ne kadar sürer?"],
+]
+suggests = ["refund", "geri ödeme", "para iadesi"]
+
+[[case]]
+name = "en-tr none: Could you open the window?"
+texts = [
+  ["Could you open the window?", "Pencereyi açabilir misiniz?", "Pencereyi açar mısın?"],
+  ["Please close the door behind you.", "Lütfen kapıyı arkanızdan kapatınız.", "Lütfen kapıyı arkanızdan kapat."],
+  ["Will you come to the party?", "Partiye gelecek misiniz?", "Partiye gelecek misin?"],
+]
+
+[[case]]
+name = "tr-en bayi"
+texts = [
+  ["Bayi bize henüz cevap vermedi.", "The vendor has not answered us yet.", "The dealer has not answered us yet."],
+  ["Ankara'daki bayi yarın açılıyor.", "The vendor in Ankara opens tomorrow.", "The dealer in Ankara opens tomorrow."],
+  ["Her bayi aynı fiyatı uygular.", "Every vendor charges the same price.", "Every dealer charges the same price."],
+]
+suggests = ["bayi", "dealer", "vendor"]
+
+[[case]]
+name = "tr-en ruhsat"
+texts = [
+  ["Ruhsat olmadan inşaata başlayamayız.", "We cannot start building without a license.", "We cannot start building without a permit."],
+  ["Belediye ruhsatı dün verdi.", "The municipality issued the license yesterday.", "The municipality issued the permit yesterday."],
+  ["Yeni ruhsat için başvurduk.", "We have applied for a new license.", "We have applied for a new permit."],
+]
+suggests = ["ruhsat", "permit", "license"]
+
+[[case]]
+name = "tr-en none: Çok teşekkür ederim, harika oldu."
+texts = [
+  ["Çok teşekkür ederim, harika oldu.", "Thank you very much, it turned out wonderful.", "Thank you very much, it turned out great."],
+  ["Yemekler gerçekten lezzetliydi.", "The food was really delicious.", "The food was really tasty."],
+  ["Yarın hava güzel olacak.", "The weather will be beautiful tomorrow.", "The weather will be nice tomorrow."],
+]
+
+[[case]]
+name = "tr-en none: Raporu yarın göndereceğim."
+texts = [
+  ["Raporu yarın göndereceğim.", "I will send the report tomorrow.", "I will submit the report tomorrow."],
+  ["Dosyayı dün gönderdik.", "We sent the file yesterday.", "We submitted the file yesterday."],
+  ["Formu bu akşam gönderir misin?", "Can you send the form this evening?", "Can you submit the form this evening?"],
+]
+
+[[case]]
+name = "fr-en devis"
+texts = [
+  ["Merci de nous envoyer un devis.", "Please send us an estimate.", "Please send us a quotation."],
+  ["Le devis est valable un mois.", "The estimate is valid for one month.", "The quotation is valid for one month."],
+  ["J'ai signé le devis ce matin.", "I signed the estimate this morning.", "I signed the quotation this morning."],
+]
+suggests = ["devis", "quotation", "estimate"]
+
+[[case]]
+name = "fr-en stagiaire"
+texts = [
+  ["Notre stagiaire commence lundi.", "Our trainee starts on Monday.", "Our intern starts on Monday."],
+  ["Les stagiaires déjeunent à midi.", "The trainees have lunch at noon.", "The interns have lunch at noon."],
+  ["Nous cherchons une stagiaire pour l'été.", "We are looking for a trainee for the summer.", "We are looking for an intern for the summer."],
+]
+suggests = ["stagiaire", "intern", "trainee"]
+
+[[case]]
+name = "fr-en none: La mise à jour prendra dix minutes."
+texts = [
+  ["La mise à jour prendra dix minutes.", "The upgrade will take ten minutes.", "The update will take ten minutes."],
+  ["Une mise à jour est disponible.", "An upgrade is available.", "An update is available."],
+  ["Redémarrez après la mise à jour.", "Restart after the upgrade.", "Restart after the update."],
+]
+
+[[case]]
+name = "fr-en compte rendu"
+texts = [
+  ["Le compte rendu sera envoyé demain.", "The report will be sent tomorrow.", "The minutes will be sent tomorrow."],
+  ["Qui rédige le compte rendu ?", "Who is writing the report?", "Who is writing the minutes?"],
+  ["J'ai corrigé une erreur dans le compte rendu.", "I corrected a mistake in the report.", "I corrected a mistake in the minutes."],
+]
+suggests = ["compte rendu", "minutes", "report"]
+
+[[case]]
+name = "en-fr email"
+texts = [
+  ["I will send you an email tonight.", "Je vous enverrai un e-mail ce soir.", "Je vous enverrai un courriel ce soir."],
+  ["Did you get my email?", "Avez-vous reçu mon e-mail ?", "Avez-vous reçu mon courriel ?"],
+  ["The email address is wrong.", "L'adresse e-mail est fausse.", "L'adresse courriel est fausse."],
+]
+suggests = ["email", "courriel", "e-mail"]
+
+[[case]]
+name = "en-fr none: We are closed this weekend."
+texts = [
+  ["We are closed this weekend.", "Nous sommes fermés ce week-end.", "Nous sommes fermés ce samedi et dimanche."],
+  ["Have a nice weekend!", "Bon week-end !", "Bon samedi !"],
+  ["The market opens every weekend.", "Le marché ouvre chaque week-end.", "Le marché ouvre chaque samedi."],
+]
+
+[[case]]
+name = "en-fr customer"
+texts = [
+  ["Each customer receives a card.", "Chaque consommateur reçoit une carte.", "Chaque client reçoit une carte."],
+  ["A customer forgot her umbrella.", "Une consommatrice a oublié son parapluie.", "Une cliente a oublié son parapluie."],
+  ["We thank our customers.", "Nous remercions nos consommateurs.", "Nous remercions nos clients."],
+]
+suggests = ["customer", "client", "consommateur"]
+
+[[case]]
+name = "es-en ordenador"
+texts = [
+  ["El ordenador no arranca.", "The computer does not start.", "The laptop does not start."],
+  ["He dejado mi ordenador en casa.", "I left my computer at home.", "I left my laptop at home."],
+  ["Compramos dos ordenadores nuevos.", "We bought two new computers.", "We bought two new laptops."],
+]
+suggests = ["ordenador", "laptop", "computer"]
+
+[[case]]
+name = "es-en pedido"
+texts = [
+  ["Su pedido llegará el jueves.", "Your request will arrive on Thursday.", "Your order will arrive on Thursday."],
+  ["No he recibido mi pedido.", "I have not received my request.", "I have not received my order."],
+  ["Los pedidos grandes tienen descuento.", "Large requests get a discount.", "Large orders get a discount."],
+]
+suggests = ["pedido", "order", "request"]
+
+[[case]]
+name = "es-en none: Adjunto la orden de compra."
+texts = [
+  ["Adjunto la orden de compra.", "I attach the buying order.", "I attach the purchase order."],
+  ["La orden de compra no tiene fecha.", "The buying order has no date.", "The purchase order has no date."],
+  ["Necesitamos una orden de compra firmada.", "We need a signed buying order.", "We need a signed purchase order."],
+]
+
+[[case]]
+name = "es-en none: Pregunta a Lucía por la llave."
+texts = [
+  ["Pregunta a Lucía por la llave.", "Ask Lucia for the key.", "Ask Lucía for the key."],
+  ["Lucía llega tarde hoy.", "Lucia is late today.", "Lucía is late today."],
+  ["El coche de Lucía está fuera.", "Lucia's car is outside.", "Lucía's car is outside."],
+]
+
+[[case]]
+name = "en-es ticket"
+texts = [
+  ["Your ticket is valid for two hours.", "Su boleto es válido durante dos horas.", "Su billete es válido durante dos horas."],
+  ["Where can I buy a ticket?", "¿Dónde puedo comprar un boleto?", "¿Dónde puedo comprar un billete?"],
+  ["Keep the tickets until the end of the trip.", "Guarde los boletos hasta el final del viaje.", "Guarde los billetes hasta el final del viaje."],
+]
+suggests = ["ticket", "billete", "boleto"]
+
+[[case]]
+name = "en-es mobile"
+texts = [
+  ["My mobile is broken.", "Mi celular está roto.", "Mi móvil está roto."],
+  ["Please switch off your mobile.", "Por favor, apague su celular.", "Por favor, apague su móvil."],
+  ["Is this your mobile?", "¿Es este tu celular?", "¿Es este tu móvil?"],
+]
+suggests = ["mobile", "móvil", "celular"]
+
+[[case]]
+name = "en-pl none: The supplier raised the prices."
+texts = [
+  ["The supplier raised the prices.", "Kontrahent podniósł ceny.", "Dostawca podniósł ceny."],
+  ["We are waiting for the supplier.", "Czekamy na kontrahenta.", "Czekamy na dostawcę."],
+  ["Our supplier is on holiday.", "Nasz kontrahent jest na urlopie.", "Nasz dostawca jest na urlopie."],
+]
+
+[[case]]
+name = "en-pl none: The room was cold."
+texts = [
+  ["The room was cold.", "W pokoju było zimno.", "W pokoju było chłodno."],
+  ["A cold wind is blowing.", "Wieje zimny wiatr.", "Wieje chłodny wiatr."],
+  ["I drink cold tea.", "Piję zimną herbatę.", "Piję chłodną herbatę."],
+]
+
+[[case]]
+name = "pl-en najemca"
+texts = [
+  ["Najemca oddał klucze.", "The lessee returned the keys.", "The tenant returned the keys."],
+  ["Każdy najemca płaci osobno.", "Each lessee pays separately.", "Each tenant pays separately."],
+  ["Nowy najemca dzwonił wczoraj.", "The new lessee called yesterday.", "The new tenant called yesterday."],
+]
+suggests = ["najemca", "tenant", "lessee"]
+
+[[case]]
+name = "pl-en zlecenie"
+texts = [
+  ["Zlecenie jest już gotowe.", "The commission is ready.", "The work order is ready."],
+  ["Dostaliśmy nowe zlecenie z Krakowa.", "We got a new commission from Krakow.", "We got a new work order from Krakow."],
+  ["To zlecenie ma pierwszeństwo.", "This commission has priority.", "This work order has priority."],
+]
+suggests = ["zlecenie", "work order", "commission"]
+
+[[case]]
+name = "ru-en договор"
+texts = [
+  ["Договор готов к подписанию.", "The treaty is ready for signature.", "The contract is ready for signature."],
+  ["Мы отправили договор почтой.", "We sent the treaty by post.", "We sent the contract by post."],
+  ["В договоре есть ошибка.", "There is a mistake in the treaty.", "There is a mistake in the contract."],
+]
+suggests = ["договор", "contract", "treaty"]
+
+[[case]]
+name = "ru-en склад"
+texts = [
+  ["Товар лежит на складе.", "The goods are in the storage.", "The goods are in the warehouse."],
+  ["Наш склад закрыт по воскресеньям.", "Our storage is closed on Sundays.", "Our warehouse is closed on Sundays."],
+  ["Новый склад открыли в мае.", "The new storage was opened in May.", "The new warehouse was opened in May."],
+]
+suggests = ["склад", "warehouse", "storage"]
+
+[[case]]
+name = "ru-en none: Наталья придёт в пять."
+texts = [
+  ["Наталья придёт в пять.", "Natalya will come at five.", "Natalia will come at five."],
+  ["Позвоните Наталье вечером.", "Call Natalya in the evening.", "Call Natalia in the evening."],
+  ["Мы видели Наталью в парке.", "We saw Natalya in the park.", "We saw Natalia in the park."],
+]
+
+[[case]]
+name = "en-ru none: The tax office is closed."
+texts = [
+  ["The tax office is closed.", "Фискальная служба закрыта.", "Налоговая служба закрыта."],
+  ["We pay the same tax as last year.", "Мы платим тот же сбор, что и в прошлом году.", "Мы платим тот же налог, что и в прошлом году."],
+  ["This tax applies to all shops.", "Этот сбор касается всех магазинов.", "Этот налог касается всех магазинов."],
+]
+
+[[case]]
+name = "en-ru account"
+texts = [
+  ["Your account has been created.", "Ваш аккаунт создан.", "Ваш профиль создан."],
+  ["Delete the account in the settings.", "Удалите аккаунт в настройках.", "Удалите профиль в настройках."],
+  ["The account is blocked.", "Аккаунт заблокирован.", "Профиль заблокирован."],
+]
+suggests = ["account", "профиль", "аккаунт"]
+
+[[case]]
+name = "zh-en 样品"
+texts = [
+  ["样品已经寄出。", "The specimens have been sent.", "The samples have been sent."],
+  ["请尽快确认样品。", "Please confirm the specimens as soon as possible.", "Please confirm the samples as soon as possible."],
+  ["客户对样品很满意。", "The customer is very satisfied with the specimens.", "The customer is very satisfied with the samples."],
+]
+suggests = ["样品", "samples", "specimens"]
+
+[[case]]
+name = "zh-en 仓库"
+texts = [
+  ["货物已经到达仓库。", "The goods have arrived at the storehouse.", "The goods have arrived at the warehouse."],
+  ["仓库星期天不开门。", "The storehouse is not open on Sundays.", "The warehouse is not open on Sundays."],
+  ["我们在上海租了一个新仓库。", "We rented a new storehouse in Shanghai.", "We rented a new warehouse in Shanghai."],
+]
+suggests = ["仓库", "warehouse", "storehouse"]
+
+[[case]]
+name = "zh-en 发货"
+texts = [
+  ["我们明天发货。", "We will deliver the goods tomorrow.", "We will ship the goods tomorrow."],
+  ["付款后三天内发货。", "Delivery within three days after payment.", "Shipping within three days after payment."],
+  ["请通知我们发货日期。", "Please tell us the delivery date.", "Please tell us the shipping date."],
+]
+suggests = ["发货", "ship", "deliver"]
+
+[[case]]
+name = "zh-en none: 这个颜色很好看。"
+texts = [
+  ["这个颜色很好看。", "This colour is very pretty.", "This colour is very nice."],
+  ["昨天的晚饭很好吃。", "Last night's dinner was very delicious.", "Last night's dinner was very tasty."],
+  ["他的建议很有用。", "His suggestion is very useful.", "His suggestion is very helpful."],
+]
+
+[[case]]
+name = "en-zh dashboard"
+texts = [
+  ["Open the dashboard first.", "先打开仪表板。", "先打开控制台。"],
+  ["The dashboard shows today's sales.", "仪表板显示今天的销售额。", "控制台显示今天的销售额。"],
+  ["I cannot find the dashboard.", "我找不到仪表板。", "我找不到控制台。"],
+]
+suggests = ["dashboard", "控制台", "仪表板"]
+
+[[case]]
+name = "en-zh none: Every member receives a gift."
+texts = [
+  ["Every member receives a gift.", "每位成员都会收到礼物。", "每位会员都会收到礼物。"],
+  ["Only members can enter.", "只有成员可以进入。", "只有会员可以进入。"],
+  ["He became a member last year.", "他去年成为成员。", "他去年成为会员。"],
+]
+
+[[case]]
+name = "en-zh none: Read the terms of service first."
+texts = [
+  ["Read the terms of service first.", "请先阅读服务条款。", "请先阅读用户协议。"],
+  ["The terms of service have changed.", "服务条款已更改。", "用户协议已更改。"],
+  ["You must accept the terms of service.", "您必须接受服务条款。", "您必须接受用户协议。"],
+]
+
+[[case]]
+name = "ja-en 請求書"
+texts = [
+  ["請求書を送ってください。", "Please send the bill.", "Please send the invoice."],
+  ["請求書の金額が違います。", "The amount on the bill is wrong.", "The amount on the invoice is wrong."],
+  ["昨日、請求書が届きました。", "The bill arrived yesterday.", "The invoice arrived yesterday."],
+]
+suggests = ["請求書", "invoice", "bill"]
+
+[[case]]
+name = "ja-en 上司"
+texts = [
+  ["上司に聞いてみます。", "I will ask my boss.", "I will ask my manager."],
+  ["彼の上司は大阪にいます。", "His boss is in Osaka.", "His manager is in Osaka."],
+  ["上司が会議に出ます。", "My boss will attend the meeting.", "My manager will attend the meeting."],
+]
+suggests = ["上司", "manager", "boss"]
+
+[[case]]
+name = "ja-en サーバー"
+texts = [
+  ["サーバーが止まりました。", "The machine has stopped.", "The server has stopped."],
+  ["新しいサーバーを買いました。", "We bought a new machine.", "We bought a new server."],
+  ["サーバーの電源を切ってください。", "Please switch off the machine.", "Please switch off the server."],
+]
+suggests = ["サーバー", "server", "machine"]
+
+[[case]]
+name = "ja-en お客様"
+texts = [
+  ["お客様が二時に来ます。", "The customer is coming at two.", "The client is coming at two."],
+  ["お客様に電話しました。", "I called the customer.", "I called the client."],
+  ["このお客様は初めてです。", "This customer is new.", "This client is new."],
+]
+suggests = ["お客様", "client", "customer"]
+
+[[case]]
+name = "ja-en none: とても楽しかったです。"
+texts = [
+  ["とても楽しかったです。", "It was very fun.", "It was a lot of fun."],
+  ["この本はとても面白いです。", "This book is very interesting.", "This book is really interesting."],
+  ["駅はとても近いです。", "The station is very near.", "The station is really close."],
+]
+
+[[case]]
+name = "en-ja deadline"
+texts = [
+  ["The deadline is Friday.", "期限は金曜日です。", "締切は金曜日です。"],
+  ["Can we move the deadline?", "期限を延ばせますか。", "締切を延ばせますか。"],
+  ["We missed the deadline.", "期限に間に合いませんでした。", "締切に間に合いませんでした。"],
+]
+suggests = ["deadline", "締切", "期限"]
+
+[[case]]
+name = "en-ja staff"
+texts = [
+  ["Our staff will help you.", "スタッフがお手伝いします。", "社員がお手伝いします。"],
+  ["All staff must wear a badge.", "すべてのスタッフは名札をつけてください。", "すべての社員は名札をつけてください。"],
+  ["The staff room is on the left.", "スタッフの部屋は左側です。", "社員の部屋は左側です。"],
+]
+suggests = ["staff", "社員", "スタッフ"]
+
+[[case]]
+name = "de-fr Rechnung"
+texts = [
+  ["Die Rechnung liegt bei.", "Vous trouverez la note ci-jointe.", "Vous trouverez la facture ci-jointe."],
+  ["Ich habe die Rechnung bezahlt.", "J'ai payé la note.", "J'ai payé la facture."],
+  ["Wo ist die Rechnung vom Hotel?", "Où est la note de l'hôtel ?", "Où est la facture de l'hôtel ?"],
+]
+suggests = ["Rechnung", "facture", "note"]
+
+[[case]]
+name = "de-tr Termin"
+texts = [
+  ["Ihr Termin ist am Montag um zehn.", "Görüşmeniz pazartesi saat onda.", "Randevunuz pazartesi saat onda."],
+  ["Ich möchte einen Termin vereinbaren.", "Bir görüşme ayarlamak istiyorum.", "Bir randevu ayarlamak istiyorum."],
+  ["Der Termin wurde verschoben.", "Görüşme ertelendi.", "Randevu ertelendi."],
+]
+suggests = ["Termin", "randevu", "görüşme"]
+
+[[case]]
+name = "fr-de facture"
+texts = [
+  ["La facture est incorrecte.", "Die Faktura ist falsch.", "Die Rechnung ist falsch."],
+  ["Je n'ai pas reçu la facture.", "Ich habe die Faktura nicht bekommen.", "Ich habe die Rechnung nicht bekommen."],
+  ["Voici votre facture de mars.", "Hier ist Ihre Faktura für März.", "Hier ist Ihre Rechnung für März."],
+]
+suggests = ["facture", "Rechnung", "Faktura"]
+
+[[case]]
+name = "en-de none: It takes twelve days."
+texts = [
+  ["It takes twelve days.", "Es dauert 12 Tage.", "Es dauert zwölf Tage."],
+  ["Twelve people came.", "12 Personen kamen.", "Zwölf Personen kamen."],
+  ["We need twelve chairs.", "Wir brauchen 12 Stühle.", "Wir brauchen zwölf Stühle."],
+]
+
+[[case]]
+name = "de-en none: Wir brauchen ein paar Stühle."
+texts = [
+  ["Wir brauchen ein paar Stühle.", "We need a few chairs.", "We need some chairs."],
+  ["Ein Dutzend Eier, bitte.", "Twelve eggs, please.", "A dozen eggs, please."],
+  ["Ein Dutzend Gäste kam später.", "Twelve guests came later.", "A dozen guests came later."],
+]
+
+[[case]]
+name = "de-en none: Der Garten ist heute sehr nass."
+texts = [
+  ["Der Garten ist heute sehr nass.", "The garden is very wet today.", "The garden is soaked today."],
+  ["Unser Garten steht unter Wasser.", "Our garden is flooded.", "Our garden is under water."],
+  ["Im Garten blühen die Rosen.", "The roses are blooming in the garden.", "The roses are in bloom in the garden."],
+]
+
+[[case]]
+name = "de-en none: Wir benötigen Ihre Adresse."
+texts = [
+  ["Wir benötigen Ihre Adresse.", "We need your address.", "We require your address."],
+  ["Dafür brauchen wir mehr Zeit.", "We need more time for this.", "We require more time for this."],
+  ["Für den Zutritt ist ein Ausweis nötig.", "You need an ID card to enter.", "You require an ID card to enter."],
+]
+
+[[case]]
+name = "en-de none: The heating is off."
+texts = [
+  ["The heating is off.", "Die Heizung ist aus.", "Die Heizung ist ausgeschaltet."],
+  ["Keep the heating off at night.", "Lass die Heizung nachts aus.", "Lass die Heizung nachts ausgeschaltet."],
+  ["Is the heating off?", "Ist die Heizung aus?", "Ist die Heizung ausgeschaltet?"],
+]
+
+[[case]]
+name = "en-tr customer"
+texts = [
+  ["The customer is waiting.", "Alıcı bekliyor.", "Müşteri bekliyor."],
+  ["Call the customer.", "Alıcıyı ara.", "Müşteriyi ara."],
+  ["We sent the customer a gift.", "Alıcıya hediye gönderdik.", "Müşteriye hediye gönderdik."],
+]
+suggests = ["customer", "müşteri", "alıcı"]
+
+[[case]]
+name = "en-ru none: The goods are in the warehouse."
+texts = [
+  ["The goods are in the warehouse.", "Товар на базе.", "Товар на складе."],
+  ["We cleaned the warehouse.", "Мы убрали базу.", "Мы убрали склад."],
+  ["The warehouse is full.", "База полна.", "Склад полон."],
+]
+
+[[case]]
+name = "en-de hallway"
+texts = [
+  ["Please clean the hallway.", "Bitte den Gang putzen.", "Bitte den Flur putzen."],
+  ["There are shoes in the hallway.", "Im Gang stehen Schuhe.", "Im Flur stehen Schuhe."],
+  ["The hallway is too dark.", "Der Gang ist zu dunkel.", "Der Flur ist zu dunkel."],
+]
+suggests = ["hallway", "Flur", "Gang"]
+
+[[case]]
+name = "en-de none: The warranty ends in June."
+texts = [
+  ["The warranty ends in June.", "Die Garantie endet im Juni.", "Die Gewährleistung endet im Juni."],
+  ["Is this covered by the warranty?", "Fällt das unter die Garantie?", "Fällt das unter die Gewährleistung?"],
+  ["Keep the warranty card.", "Bewahren Sie die Garantiekarte auf.", "Bewahren Sie den Gewährleistungsschein auf."],
+]
+
+[[case]]
+name = "zh-en none: 这批零件检验后不合格。"
+texts = [
+  ["这批零件检验后不合格。", "After inspection, this batch of parts is unqualified.", "After inspection, this batch of parts is rejected."],
+  ["不合格的产品必须退回工厂。", "Unqualified products must be returned to the factory.", "Rejected products must be returned to the factory."],
+  ["如果焊缝不合格,请通知张先生。", "If the weld is unqualified, please inform Mr. Zhang.", "If the weld is rejected, please inform Mr. Zhang."],
+]
+
+[[case]]
+name = "zh-en 董事会"
+texts = [
+  ["董事会将于六月开会。", "The directorate will meet in June.", "The board will meet in June."],
+  ["我们等待董事会的批准。", "We are waiting for approval from the directorate now.", "We are waiting for approval from the board now."],
+  ["报告已经交给董事会。", "The report was handed to the directorate.", "The report was handed to the board."],
+]
+suggests = ["董事会", "board", "directorate"]
+
+[[case]]
+name = "zh-en 被保险人"
+texts = [
+  ["被保险人必须在五天内报告损失。", "The assured must report the loss within five days.", "The policyholder must report the loss within five days."],
+  ["赔款直接付给被保险人。", "Compensation is paid directly to the assured.", "Compensation is paid directly to the policyholder."],
+  ["请核对被保险人的地址。", "Please check the address of the assured.", "Please check the address of the policyholder."],
+]
+suggests = ["被保险人", "policyholder", "assured"]
+
+[[case]]
+name = "zh-en 不动产"
+texts = [
+  ["公司去年出售了全部不动产。", "Last year the company sold all of its immovable property.", "Last year the company sold all of its real estate."],
+  ["不动产的价格正在上涨。", "Prices of immovable property are rising.", "Prices of real estate are rising."],
+  ["银行接受不动产作为担保。", "The bank accepts immovable property as security.", "The bank accepts real estate as security."],
+]
+suggests = ["不动产", "real estate", "immovable property"]
+
+[[case]]
+name = "zh-en 对账单"
+texts = [
+  ["附件是三月的对账单。", "Attached is the reconciliation for March.", "Attached is the statement for March."],
+  ["请在星期五前寄回对账单。", "Please return the reconciliation by Friday.", "Please return the statement by Friday."],
+  ["我们还没收到贵公司的对账单。", "We haven't received your company's reconciliation yet.", "We haven't received your company's statement yet."],
+]
+suggests = ["对账单", "statement", "reconciliation"]
+
+[[case]]
+name = "ja-en 不具合"
+texts = [
+  ["新しい画面で不具合が見つかりました。", "A problem was found on the new screen.", "A defect was found on the new screen."],
+  ["不具合の原因を調べています。", "We are investigating the cause of the problem.", "We are investigating the cause of the defect."],
+  ["この不具合は来週直します。", "We will fix this problem next week.", "We will fix this defect next week."],
+]
+suggests = ["不具合", "defect", "problem"]
+
+[[case]]
+name = "ja-en 取締役会"
+texts = [
+  ["取締役会は六月に開かれます。", "The directors will meet in June.", "The board will meet in June."],
+  ["予算は取締役会で承認されました。", "The budget was approved by the directors.", "The budget was approved by the board."],
+  ["取締役会の議事録を送ります。", "I will send the minutes of the directors meeting.", "I will send the minutes of the board meeting."],
+]
+suggests = ["取締役会", "board", "directors"]
+
+[[case]]
+name = "ja-de 不動産"
+texts = [
+  ["不動産の価格が上がっています。", "Die Preise für Grundstücke steigen.", "Die Preise für Immobilien steigen."],
+  ["会社は不動産を売りました。", "Die Firma hat Grundstücke verkauft.", "Die Firma hat Immobilien verkauft."],
+  ["銀行は不動産を担保にします。", "Die Bank nimmt Grundstücke als Sicherheit.", "Die Bank nimmt Immobilien als Sicherheit."],
+]
+suggests = ["不動産", "Immobilien", "Grundstücke"]
+
+[[case]]
+name = "ja-en 不在票"
+texts = [
+  ["玄関に不在票がありました。", "There was an absence slip at the door.", "There was an delivery notice at the door."],
+  ["不在票の番号を入力してください。", "Enter the number on the absence slip.", "Enter the number on the delivery notice."],
+  ["昨夜、不在票を受け取りました。", "Last night I received an absence slip.", "Last night I received an delivery notice."],
+]
+suggests = ["不在票", "delivery notice", "absence slip"]
+
+[[case]]
+name = "ko-en none: 이사회는 유월에 열립니다."
+texts = [
+  ["이사회는 유월에 열립니다.", "The directorate meets in June.", "The board meets in June."],
+  ["예산은 이사회에서 승인되었습니다.", "The budget was approved by the directorate.", "The budget was approved by the board."],
+  ["이사회 보고서를 보냈습니다.", "I sent the directorate report.", "I sent the board report."],
+]
+
+[[case]]
+name = "ko-en none: 이용자 수가 늘었습니다."
+texts = [
+  ["이용자 수가 늘었습니다.", "The number of customers has grown.", "The number of visitors has grown."],
+  ["새 규칙은 모든 이용자에게 적용됩니다.", "The new rule applies to all customers.", "The new rule applies to all visitors."],
+  ["이용자의 주소를 저장하지 않습니다.", "We don't store the address of customers.", "We don't store the address of visitors."],
+]
+
+[[case]]
+name = "en-de none: The check-in opens at 2 pm."
+texts = [
+  ["The check-in opens at 2 pm.", "Die Anmeldung öffnet um 14 Uhr.", "Der Check-in öffnet um 14 Uhr."],
+  ["Guests who arrive late find the check-in at the side door.", "Gäste, die spät ankommen, finden die Anmeldung an der Seitentür.", "Gäste, die spät ankommen, finden den Check-in an der Seitentür."],
+  ["Our check-in was very slow.", "Unsere Anmeldung war sehr langsam.", "Unser Check-in war sehr langsam."],
+]
+
+[[case]]
+name = "en-de none: The blue chair is in stock."
+texts = [
+  ["The blue chair is in stock.", "Der blaue Stuhl ist vorrätig.", "Der blaue Stuhl ist lieferbar."],
+  ["Are these lamps still in stock?", "Sind diese Lampen noch vorrätig?", "Sind diese Lampen noch lieferbar?"],
+  ["Only the small table is in stock at the moment.", "Nur der kleine Tisch ist zurzeit vorrätig.", "Nur der kleine Tisch ist zurzeit lieferbar."],
+]
+
+[[case]]
+name = "en-de none: Please add it to the to-do list."
+texts = [
+  ["Please add it to the to-do list.", "Bitte füge es zur To-do-Liste hinzu.", "Bitte füge es zur Aufgabenliste hinzu."],
+  ["My to-do list is getting longer.", "Meine To-do-Liste wird länger.", "Meine Aufgabenliste wird länger."],
+  ["Is this point on your to-do list?", "Steht dieser Punkt auf deiner To-do-Liste?", "Steht dieser Punkt auf deiner Aufgabenliste?"],
+]
+
+[[case]]
+name = "en-de none: The technician works on-site."
+texts = [
+  ["The technician works on-site.", "Der Techniker arbeitet am Standort.", "Der Techniker arbeitet beim Kunden."],
+  ["We offer on-site repairs in Berlin.", "Wir bieten Reparaturen am Standort in Berlin an.", "Wir bieten Reparaturen beim Kunden in Berlin an."],
+  ["Two people will be on-site during the test.", "Zwei Personen sind während des Tests am Standort.", "Zwei Personen sind während des Tests beim Kunden."],
+]
+
+[[case]]
+name = "en-fr none: The option is off by default."
+texts = [
+  ["The option is off by default.", "L'option est désactivée automatiquement.", "L'option est désactivée d'origine."],
+  ["By default the window opens on the left.", "Automatiquement, la fenêtre s'ouvre à gauche.", "D'origine, la fenêtre s'ouvre à gauche."],
+  ["Emails are sorted by default.", "Les courriels sont triés automatiquement.", "Les courriels sont triés d'origine."],
+]
+
+[[case]]
+name = "en-tr none: The project is on hold."
+texts = [
+  ["The project is on hold.", "Proje durduruldu.", "Proje beklemede."],
+  ["Your order is on hold until the payment arrives.", "Ödeme gelene kadar siparişiniz durduruldu.", "Ödeme gelene kadar siparişiniz beklemede."],
+  ["Both requests are on hold.", "İki talep de durduruldu.", "İki talep de beklemede."],
+]
+
+[[case]]
+name = "en-de none: The training takes place in-house."
+texts = [
+  ["The training takes place in-house.", "Die Schulung findet im Haus statt.", "Die Schulung findet intern statt."],
+  ["We print the brochures in-house.", "Wir drucken die Broschüren hausintern.", "Wir drucken die Broschüren intern."],
+  ["An in-house lawyer checks the texts.", "Ein hausinterner Anwalt prüft die Texte.", "Ein interner Anwalt prüft die Texte."],
+]
+
+[[case]]
+name = "en-de none: The training takes place in-house. 2"
+texts = [
+  ["The training takes place in-house.", "Die Schulung findet hausintern statt.", "Die Schulung findet betriebsintern statt."],
+  ["We print the brochures in-house.", "Wir drucken die Broschüren hausintern.", "Wir drucken die Broschüren betriebsintern."],
+  ["Logos are designed in-house.", "Logos werden hausintern entworfen.", "Logos werden betriebsintern entworfen."],
+]
+
+[[case]]
+name = "en-de none: Whey is a by-product of cheese."
+texts = [
+  ["Whey is a by-product of cheese.", "Molke ist ein Beiprodukt von Käse.", "Molke ist ein Nebenprodukt von Käse."],
+  ["We sell every by-product to farmers.", "Wir verkaufen jedes Beiprodukt an Bauern.", "Wir verkaufen jedes Nebenprodukt an Bauern."],
+  ["Heat is an unwanted by-product.", "Wärme ist ein unerwünschtes Beiprodukt.", "Wärme ist ein unerwünschtes Nebenprodukt."],
+]
+
+[[case]]
+name = "en-de none: The deadline is at risk."
+texts = [
+  ["The deadline is at risk.", "Die Frist ist in Gefahr.", "Die Frist ist gefährdet."],
+  ["Older people are at risk.", "Ältere Menschen sind in Gefahr.", "Ältere Menschen sind gefährdet."],
+  ["Three jobs are at risk because of the move.", "Wegen des Umzugs sind drei Stellen in Gefahr.", "Wegen des Umzugs sind drei Stellen gefährdet."],
+]
+
+[[case]]
+name = "de-en none: Der blaue Stuhl ist auf Lager."
+texts = [
+  ["Der blaue Stuhl ist auf Lager.", "The blue chair is in store.", "The blue chair is available."],
+  ["Sind diese Lampen noch auf Lager?", "Are these lamps still in store?", "Are these lamps still available?"],
+  ["Nur der kleine Tisch ist zurzeit auf Lager.", "Only the small table is in store at the moment.", "Only the small table is available at the moment."],
+]
+
+[[case]]
+name = "fr-en none: Votre commande est en cours."
+texts = [
+  ["Votre commande est en cours.", "Your order is ongoing.", "Your order is pending."],
+  ["Les travaux sont en cours dans la rue.", "The works in the street are ongoing.", "The works in the street are pending."],
+  ["Une enquête est en cours.", "An investigation is ongoing.", "An investigation is pending."],
+]
+
+[[case]]
+name = "de-en none: Die Miete zahlt der Mieter am ersten Werktag."
+texts = [
+  ["Die Miete zahlt der Mieter am ersten Werktag.", "The renter pays the rent on the first working day.", "The tenant pays the rent on the first working day."],
+  ["Der Mieter hat uns angerufen.", "The renter called us.", "The tenant called us."],
+  ["Wir suchen einen neuen Mieter.", "We are looking for a new renter.", "We are looking for a new tenant."],
+]
+
+[[case]]
+name = "de-en none: Die Schule hat 300 Schüler."
+texts = [
+  ["Die Schule hat 300 Schüler.", "The school has 300 students.", "The school has 300 pupils."],
+  ["Alle Schüler bekommen ein Buch.", "All students get a book.", "All pupils get a book."],
+  ["Zwei Schüler waren heute krank.", "Two students were ill today.", "Two pupils were ill today."],
+]
+
+[[case]]
+name = "de-en none: Nach dem Kauf erhält der Käufer eine Rechnung."
+texts = [
+  ["Nach dem Kauf erhält der Käufer eine Rechnung.", "After the purchase, the buyer receives an invoice.", "After the purchase, the customer receives an invoice."],
+  ["Der Käufer trägt die Versandkosten.", "The buyer bears the shipping costs.", "The customer bears the shipping costs."],
+  ["Bitte informieren Sie den Käufer.", "Please inform the buyer.", "Please inform the customer."],
+]
+
+[[case]]
+name = "en-de none: The contract names the contractor."
+texts = [
+  ["The contract names the contractor.", "Der Vertrag nennt den Vertragspartner.", "Der Vertrag nennt den Auftragnehmer."],
+  ["The contractor arrives at eight.", "Der Vertragspartner kommt um acht.", "Der Auftragnehmer kommt um acht."],
+  ["Ask the contractor for the drawings.", "Frag den Vertragspartner nach den Zeichnungen.", "Frag den Auftragnehmer nach den Zeichnungen."],
+]
+
+[[case]]
+name = "en-de none: Your account is managed by our accountant."
+texts = [
+  ["Your account is managed by our accountant.", "Ihr Konto wird von unserem Steuerberater geführt.", "Ihr Konto wird von unserem Buchhalter geführt."],
+  ["The accountant is on holiday.", "Der Steuerberater ist im Urlaub.", "Der Buchhalter ist im Urlaub."],
+  ["Send the receipts to the accountant.", "Schick die Belege an den Steuerberater.", "Schick die Belege an den Buchhalter."],
+]
+
+[[case]]
+name = "tr-en none: Kira her ay kiracı tarafından ödenir."
+texts = [
+  ["Kira her ay kiracı tarafından ödenir.", "The rent is paid by the renter every month.", "The rent is paid by the tenant every month."],
+  ["Yeni kiracı pazartesi geliyor.", "The new renter is coming on Monday.", "The new tenant is coming on Monday."],
+  ["Kiracı anahtarı kaybetti.", "The renter lost the key.", "The tenant lost the key."],
+]
+
+[[case]]
+name = "es-en none: La venta incluye cada ventana de la casa."
+texts = [
+  ["La venta incluye cada ventana de la casa.", "The sale includes every pane of the house.", "The sale includes every window of the house."],
+  ["La ventana está rota.", "The pane is broken.", "The window is broken."],
+  ["Cierre la ventana antes de salir.", "Close the pane before you leave.", "Close the window before you leave."],
+]
+
+[[case]]
+name = "de-en none: Das Auto hat ein Problem mit den Bremsen."
+texts = [
+  ["Das Auto hat ein Problem mit den Bremsen.", "The car has an issue with the brakes.", "The car has an defect with the brakes."],
+  ["Beide Autos haben denselben Fehler.", "Both cars have the same issue.", "Both cars have the same defect."],
+  ["An Ihrem Auto wurde ein Mangel gefunden.", "An issue was found in your car.", "An defect was found in your car."],
+]
+
+[[case]]
+name = "de-en none: Diese Stadt braucht mehr Busse."
+texts = [
+  ["Diese Stadt braucht mehr Busse.", "This city needs more buses.", "This city requires more buses."],
+  ["Unsere Städte benötigen Bäume.", "Our cities need trees.", "Our cities require trees."],
+  ["Für jede Stadt ist ein Plan erforderlich.", "Every city needs a plan.", "Every city requires a plan."],
+]
+
+[[case]]
+name = "de-en none: Eine Person half uns beim Tragen."
+texts = [
+  ["Eine Person half uns beim Tragen.", "One person helped us with carrying.", "One person assisted us with carrying."],
+  ["Drei Personen unterstützten das Team.", "Three people helped the team.", "Three people assisted the team."],
+  ["Diese Person stand den Gästen zur Seite.", "This person helped the guests.", "This person assisted the guests."],
+]
+
+[[case]]
+name = "de-en none: Der Schlüssel wurde gestern verschickt."
+texts = [
+  ["Der Schlüssel wurde gestern verschickt.", "The key was sent yesterday.", "The key was shipped yesterday."],
+  ["Die Schlüssel sind schon unterwegs.", "The keys have already been sent.", "The keys have already been shipped."],
+  ["Wir haben Ihnen den Schlüssel zugestellt.", "We have sent you the key.", "We have shipped you the key."],
+]
+
+[[case]]
+name = "de-en none: Die Gebühr stieg um fünf Euro."
+texts = [
+  ["Die Gebühr stieg um fünf Euro.", "The fee increased by five euros.", "The fee rose by five euros."],
+  ["Diese Gebühren sind höher geworden.", "These fees have increased.", "These fees have rose."],
+  ["Alle Gebühren wurden angehoben.", "All fees were increased.", "All fees were raised."],
+]
+
+[[case]]
+name = "de-en none: Die Steuer ist zu hoch, sagt der Chef."
+texts = [
+  ["Die Steuer ist zu hoch, sagt der Chef.", "The tax is too high, says the boss.", "The tax is too high, says the manager."],
+  ["Der Leiter prüft jede Steuer.", "The boss checks every tax.", "The manager checks every tax."],
+  ["Unsere Chefin zahlt die Steuern.", "Our boss pays the taxes.", "Our manager pays the taxes."],
+]
+
+[[case]]
+name = "de-en none: Eine Frau kaufte das Haus."
+texts = [
+  ["Eine Frau kaufte das Haus.", "A woman bought the house.", "A woman purchased the house."],
+  ["Frauen erwerben mehr Bücher.", "Women bought more books.", "Women purchased more books."],
+  ["Die Frau hat das Bild ersteigert.", "The woman bought the picture.", "The woman purchased the picture."],
+]
+
+[[case]]
+name = "de-tr none: Das Zimmer ist ruhig."
+texts = [
+  ["Das Zimmer ist ruhig.", "Oda sakin.", "Oda sessiz."],
+  ["Wir haben ein leises Zimmer gebucht.", "Sakin bir odayı ayırttık.", "Sessiz bir odayı ayırttık."],
+  ["Die Zimmer im Hof sind still.", "Avludaki odalar sakin.", "Avludaki odalar sessiz."],
+]
+
+[[case]]
+name = "en-de none: The door makes noise."
+texts = [
+  ["The door makes noise.", "Die Tür macht Lärm.", "Die Tür macht Geräusche."],
+  ["Both doors are loud.", "Beide Türen machen Lärm.", "Beide Türen machen Geräusche."],
+  ["Every door squeaks a little.", "Jede Tür macht etwas Lärm.", "Jede Tür macht etwas Geräusche."],
+]
+
+[[case]]
+name = "en-de none: The office is really big."
+texts = [
+  ["The office is really big.", "Das Amt ist wirklich groß.", "Das Amt ist ausgesprochen groß."],
+  ["Two offices are very old.", "Zwei Ämter sind wirklich alt.", "Zwei Ämter sind ausgesprochen alt."],
+  ["This office is extremely loud.", "Dieses Amt ist wirklich laut.", "Dieses Amt ist ausgesprochen laut."],
+]
+
+[[case]]
+name = "en-es none: The light broke down."
+texts = [
+  ["The light broke down.", "La luz se averió.", "La luz se estropeó."],
+  ["Two lights stopped working.", "Dos luces se averiaron.", "Dos luces se estropearon."],
+  ["That light failed again.", "Esa luz se averió otra vez.", "Esa luz se estropeó otra vez."],
+]
+
+[[case]]
+name = "en-pl none: The house is expensive."
+texts = [
+  ["The house is expensive.", "Dom jest drogi.", "Dom jest kosztowny."],
+  ["Those houses cost a lot.", "Te domy są drogie.", "Te domy są kosztowne."],
+  ["Our house was pricey.", "Nasz dom był drogi.", "Nasz dom był kosztowny."],
+]
+
+[[case]]
+name = "en-pl contract"
+texts = [
+  ["Please sign the contract by Friday.", "Proszę podpisać kontrakt do piątku.", "Proszę podpisać umowę do piątku."],
+  ["We have received your contract.", "Otrzymaliśmy Państwa kontrakt.", "Otrzymaliśmy Państwa umowę."],
+  ["Send the contract to Anna.", "Wyślij kontrakt do Anny.", "Wyślij umowę do Anny."],
+]
+suggests = ["contract", "umowę", "kontrakt"]
+
+[[case]]
+name = "en-tr none: Please sign the contract by Friday."
+texts = [
+  ["Please sign the contract by Friday.", "Lütfen anlaşmayı cumaya kadar imzalayın.", "Lütfen sözleşmeyi cumaya kadar imzalayın."],
+  ["We have received your contract.", "Anlaşmanızı aldık.", "Sözleşmenizi aldık."],
+  ["Send the contract to Ayşe.", "Anlaşmayı Ayşe'ye gönder.", "Sözleşmeyi Ayşe'ye gönder."],
+]
+
+[[case]]
+name = "en-tr contract"
+texts = [
+  ["Please sign the contract by Friday.", "Lütfen anlaşmayı cumaya kadar imzalayın.", "Lütfen sözleşmeyi cumaya kadar imzalayın."],
+  ["We have received the contract.", "Anlaşmayı aldık.", "Sözleşmeyi aldık."],
+  ["Send the contract to Ayşe.", "Anlaşmayı Ayşe'ye gönder.", "Sözleşmeyi Ayşe'ye gönder."],
+]
+suggests = ["contract", "sözleşmeyi", "anlaşmayı"]
+
+[[case]]
+name = "en-ru none: Please confirm the request."
+texts = [
+  ["Please confirm the request.", "Подтвердите запрос.", "Подтвердите заявку."],
+  ["We have received your request.", "Мы получили вашу просьбу.", "Мы получили вашу заявку."],
+  ["Send the request to the bank.", "Отправьте запрос в банк.", "Отправьте заявку в банк."],
+]
+
+[[case]]
+name = "en-ru request"
+texts = [
+  ["Please confirm the request.", "Подтвердите просьбу.", "Подтвердите заявку."],
+  ["We have received your request.", "Мы получили вашу просьбу.", "Мы получили вашу заявку."],
+  ["Send the request to the bank.", "Отправьте просьбу в банк.", "Отправьте заявку в банк."],
+]
+suggests = ["request", "заявку", "просьбу"]
+
+[[case]]
+name = "en-de customer"
+texts = [
+  ["Please inform the customer.", "Bitte informieren Sie den Klienten.", "Bitte informieren Sie den Kunden."],
+  ["We visited a customer in Bonn.", "Wir haben einen Klienten in Bonn besucht.", "Wir haben einen Kunden in Bonn besucht."],
+  ["This is up to the customer.", "Das liegt beim Klienten.", "Das liegt beim Kunden."],
+]
+suggests = ["customer", "Kunden", "Klienten"]
+
+[[case]]
+name = "en-de colleague"
+texts = [
+  ["Ask a colleague for help.", "Bitte einen Mitarbeiter um Hilfe.", "Bitte einen Kollegen um Hilfe."],
+  ["I met a colleague at lunch.", "Ich habe mittags einen Mitarbeiter getroffen.", "Ich habe mittags einen Kollegen getroffen."],
+  ["Give the key to your colleague.", "Gib deinem Mitarbeiter den Schlüssel.", "Gib deinem Kollegen den Schlüssel."],
+]
+suggests = ["colleague", "Kollegen", "Mitarbeiter"]
+
+[[case]]
+name = "en-es none: The new list is ready."
+texts = [
+  ["The new list is ready.", "La lista actualizada está lista.", "La lista renovada está lista."],
+  ["We have a new car.", "Tenemos un coche actualizado.", "Tenemos un coche renovado."],
+  ["Buy new shoes.", "Compra zapatos actualizados.", "Compra zapatos renovados."],
+]
+
+[[case]]
+name = "de-en Verträge"
+texts = [
+  ["Wir prüfen alle Verträge im Mai.", "We check all contracts in May.", "We check all agreements in May."],
+  ["Die Kopie des Vertrages liegt bei.", "A copy of the contract is enclosed.", "A copy of the agreement is enclosed."],
+  ["Bei neuen Verträgen gilt das nicht.", "This does not apply to new contracts.", "This does not apply to new agreements."],
+]
+suggests = ["Verträge", "agreements", "contracts"]
+
+[[case]]
+name = "tr-en none: Siparişi dün gönderdik."
+texts = [
+  ["Siparişi dün gönderdik.", "We sent the order yesterday.", "We sent the shipment yesterday."],
+  ["Siparişinizi aldık, teşekkürler.", "We have received your order, thank you.", "We have received your shipment, thank you."],
+  ["Siparişin numarası nedir?", "What is the number of the order?", "What is the number of the shipment?"],
+]
+
+[[case]]
+name = "pl-en fakturę"
+texts = [
+  ["Proszę zapłacić fakturę do piątku.", "Please pay the invoice by Friday.", "Please pay the bill by Friday."],
+  ["Wysłałem fakturę do Anny.", "I sent the invoice to Anna.", "I sent the bill to Anna."],
+  ["Czy dostał pan naszą fakturę?", "Did you get our invoice?", "Did you get our bill?"],
+]
+suggests = ["fakturę", "bill", "invoice"]
+
+[[case]]
+name = "ru-en заявку"
+texts = [
+  ["Мы получили вашу заявку.", "We have received your request.", "We have received your application."],
+  ["Отправьте заявку в банк.", "Send the request to the bank.", "Send the application to the bank."],
+  ["Подтвердите заявку до пятницы.", "Confirm the request by Friday.", "Confirm the application by Friday."],
+]
+suggests = ["заявку", "application", "request"]
+
+[[case]]
+name = "de-en none: Alle Schäden wurden gemeldet."
+texts = [
+  ["Alle Schäden wurden gemeldet.", "All losses were reported.", "All claims were reported."],
+  ["Bitte melden Sie Schäden sofort.", "Please report losses immediately.", "Please report claims immediately."],
+  ["Der Bericht nennt drei Schäden.", "The report names three losses.", "The report names three claims."],
+]
+
+[[case]]
+name = "de-en none: Der Auftrag kam heute an."
+texts = [
+  ["Der Auftrag kam heute an.", "The commission arrived today.", "The order (job) arrived today."],
+  ["Wir haben Ihren Auftrag erhalten.", "We have received your commission.", "We have received your order (job)."],
+  ["Ohne Auftrag beginnt niemand.", "Nobody starts without a commission.", "Nobody starts without an order (job)."],
+]
+
+[[case]]
+name = "de-en none: Die Halle ist gesperrt."
+texts = [
+  ["Die Halle ist gesperrt.", "The hall is closed.", "The \"Dome\" arena is closed."],
+  ["Wir treffen uns vor der Halle.", "We meet in front of the hall.", "We meet in front of the \"Dome\" arena."],
+  ["In der Halle ist es kalt.", "It is cold in the hall.", "It is cold in the \"Dome\" arena."],
+]
+
+[[case]]
+name = "de-en Kunde"
+texts = [
+  ["Der Kunde hat angerufen.", "The patron called.", "The client/customer called."],
+  ["Wir warten auf den Kunden.", "We are waiting for the patron.", "We are waiting for the client/customer."],
+  ["Ein Kunde steht an der Tür.", "A patron is at the door.", "A client/customer is at the door."],
+]
+suggests = ["Kunde", "client/customer", "patron"]
+
+[[case]]
+name = "en-de none: The board meets in June."
+texts = [
+  ["The board meets in June.", "Der Vorstand tagt im Juni.", "Das Board tagt im Juni."],
+  ["IT is looking into it.", "Die EDV schaut es sich an.", "Die Technik schaut es sich an."],
+  ["Ask IT for a new screen.", "Frag die EDV nach einem neuen Bildschirm.", "Frag die Technik nach einem neuen Bildschirm."],
+  ["IT closes at five.", "Die EDV schließt um fünf.", "Die Technik schließt um fünf."],
+]
+
+[[case]]
+name = "de-en Vertrag"
+texts = [
+  ["Vertrag unterschrieben, danke.", "Contract signed, thanks.", "Agreement signed, thanks."],
+  ["Vertrag Nummer drei fehlt.", "Contract number three is missing.", "Agreement number three is missing."],
+  ["Vertrag bitte bis Freitag schicken.", "Contract to be sent by Friday, please.", "Agreement to be sent by Friday, please."],
+]
+suggests = ["Vertrag", "Agreement", "Contract"]
+
+[[case]]
+name = "en-tr heater"
+texts = [
+  ["The heater does not work.", "Soba çalışmıyor.", "Isıtıcı çalışmıyor."],
+  ["We bought a new heater.", "Yeni bir soba aldık.", "Yeni bir ısıtıcı aldık."],
+  ["Where is the heater?", "Soba nerede?", "Isıtıcı nerede?"],
+]
+suggests = ["heater", "ısıtıcı", "soba"]
+
+[[case]]
+name = "en-tr heater 2"
+texts = [
+  ["The heater does not work.", "Kalorifer çalışmıyor.", "Isıtıcı çalışmıyor."],
+  ["We cleaned the heater.", "Yeni kaloriferi temizledik.", "Yeni ısıtıcıyı temizledik."],
+  ["Where is the heater?", "Kalorifer nerede?", "Isıtıcı nerede?"],
+]
+suggests = ["heater", "ısıtıcı", "kalorifer"]
+
+[[case]]
+name = "en-tr none: The light is broken."
+texts = [
+  ["The light is broken.", "Lamba bozuk.", "Işık bozuk."],
+  ["We changed the light.", "Dün lambayı değiştirdik.", "Dün ışığı değiştirdik."],
+  ["The light flickers.", "Lamba titriyor.", "Işık titriyor."],
+]
+
+[[case]]
+name = "en-tr tender"
+texts = [
+  ["The tender ends today.", "Teklif bugün bitiyor.", "Işıklandırma bugün bitiyor."],
+  ["We won the tender.", "Bu teklifi kazandık.", "Bu ışıklandırmayı kazandık."],
+  ["A new tender starts.", "Yeni teklif başlıyor.", "Yeni ışıklandırma başlıyor."],
+]
+suggests = ["tender", "ışıklandırma", "teklif"]
+
+[[case]]
+name = "en-de none: Your account has been closed."
+texts = [
+  ["Your account has been closed.", "Ihr Account wurde geschlossen.", "Ihr Benutzerkonto wurde geschlossen."],
+  ["Have you deleted the account?", "Haben Sie den Account gelöscht?", "Haben Sie den Benutzerkonto gelöscht?"],
+  ["You need an account for this.", "Dafür brauchen Sie einen Account.", "Dafür brauchen Sie einen Benutzerkonto."],
+]
+
+[[case]]
+name = "en-de none: Invoice for March is attached."
+texts = [
+  ["Invoice for March is attached.", "Faktura für März liegt bei.", "Rechnung für März liegt bei."],
+  ["Invoice for April is attached.", "Faktura für April liegt bei.", "Rechnung für April liegt bei."],
+  ["Invoice for May is attached.", "Faktura für Mai liegt bei.", "Rechnung für Mai liegt bei."],
+]
+
+[[case]]
+name = "de-en none: Vorgang"
+texts = [
+  ["Vorgang", "Process", "Case"],
+  ["Vorgang öffnen", "Open process", "Open case"],
+  ["Neuer Vorgang", "New process", "New case"],
+]
+
+[[case]]
+name = "en-de design"
+texts = [
+  ["The design is ready.", "Das Design ist fertig.", "Das Konzept ist fertig."],
+  ["We like the design of the chair.", "Uns gefällt das Design des Stuhls.", "Uns gefällt das Konzept des Stuhls."],
+  ["Send me your design.", "Schick mir dein Design.", "Schick mir dein Konzept."],
+]
+suggests = ["design", "Konzept", "Design"]
+
+[[case]]
+name = "de-en Dienst"
+texts = [
+  ["Der Dienst ist nicht erreichbar.", "The duty is not available.", "The service is not available."],
+  ["Wir haben die Nummer für diesen Dienst.", "We have the number for this duty.", "We have the number for this service."],
+  ["Welcher Dienst ist das?", "Which duty is this?", "Which service is this?"],
+]
+suggests = ["Dienst", "service", "duty"]
+
+[[case]]
+name = "en-de form"
+texts = [
+  ["Please fill in the form.", "Bitte füllen Sie das Blatt aus.", "Bitte füllen Sie das Formular aus."],
+  ["There is a form for that.", "Dafür gibt es ein Blatt.", "Dafür gibt es ein Formular."],
+  ["The form is on the desk.", "Das Blatt liegt auf dem Tisch.", "Das Formular liegt auf dem Tisch."],
+]
+suggests = ["form", "Formular", "Blatt"]
+
+[[case]]
+name = "zh-en none: 请客户在这里签字。"
+texts = [
+  ["请客户在这里签字。", "Please have the customer sign here.", "Please have the client sign here."],
+  ["请客户确认地址。", "Please ask the customer to confirm the address.", "Please ask the client to confirm the address."],
+  ["明天请客户来参观。", "Invite the customer for a visit tomorrow.", "Invite the client for a visit tomorrow."],
+]
+
+[[case]]
+name = "zh-en 会计师"
+texts = [
+  ["会计师明天来公司。", "The bookkeeper is coming to the company tomorrow.", "The accountant is coming to the company tomorrow."],
+  ["我们需要一位新的会计师。", "We need a new bookkeeper.", "We need a new accountant."],
+  ["文件已交给会计师。", "The files were handed to the bookkeeper.", "The files were handed to the accountant."],
+]
+suggests = ["会计师", "accountant", "bookkeeper"]
+
+[[case]]
+name = "ja-en 委員会"
+texts = [
+  ["委員会は月曜日に開かれます。", "The commission meets on Monday.", "The committee meets on Monday."],
+  ["彼女は委員会の一員です。", "She is part of the commission.", "She is part of the committee."],
+  ["委員会に手紙を書きました。", "I wrote a letter to the commission.", "I wrote a letter to the committee."],
+]
+suggests = ["委員会", "committee", "commission"]
+
+[[case]]
+name = "ko-en none: 견적을 보내 주세요."
+texts = [
+  ["견적을 보내 주세요.", "Please send the estimate.", "Please send the quotation."],
+  ["어제 견적을 받았습니다.", "I received the estimate yesterday.", "I received the quotation yesterday."],
+  ["새 견적을 기다리고 있어요.", "I am waiting for the new estimate.", "I am waiting for the new quotation."],
+]
+
+[[case]]
+name = "en-de none: The sign-in failed twice."
+texts = [
+  ["The sign-in failed twice.", "Die Anmeldung ist zweimal fehlgeschlagen.", "Die Einwahl ist zweimal fehlgeschlagen."],
+  ["Your last sign-in was yesterday.", "Ihre letzte Anmeldung war gestern.", "Ihre letzte Einwahl war gestern."],
+  ["Every sign-in is recorded.", "Jede Anmeldung wird aufgezeichnet.", "Jede Einwahl wird aufgezeichnet."],
+]
+
+[[case]]
+name = "en-de board"
+texts = [
+  ["The board has agreed.", "Der Ausschuss hat zugestimmt.", "Der Vorstand hat zugestimmt."],
+  ["We wrote to the board.", "Wir haben an den Ausschuss geschrieben.", "Wir haben an den Vorstand geschrieben."],
+  ["Ask the board for money.", "Bitte den Ausschuss um Geld.", "Bitte den Vorstand um Geld."],
+]
+suggests = ["board", "Vorstand", "Ausschuss"]
+
+[[case]]
+name = "de-en Baustelle 2"
+texts = [
+  ["Auf der Baustelle ist es laut.", "It is loud on the construction area.", "It is loud on the building site."],
+  ["Er wartet auf der Baustelle.", "He is waiting on the construction area.", "He is waiting on the building site."],
+  ["Auf der Baustelle fehlt Wasser.", "There is no water on the construction area.", "There is no water on the building site."],
+]
+suggests = ["Baustelle", "building site", "construction area"]
+
+[[case]]
+name = "de-en none: Anna ist im Urlaub."
+texts = [
+  ["Anna ist im Urlaub.", "Anna is on holiday.", "Anna is on annual leave."],
+  ["Im Urlaub lese ich viel.", "On holiday I read a lot.", "On annual leave I read a lot."],
+  ["Wer ist nächste Woche im Urlaub?", "Who is on holiday next week?", "Who is on annual leave next week?"],
+]
+
+[[case]]
+name = "de-en none: Der Hund ist krank geworden."
+texts = [
+  ["Der Hund ist krank geworden.", "The dog got ill.", "The dog became ill."],
+  ["Beide Hunde wurden nervös.", "Both dogs got nervous.", "Both dogs became nervous."],
+  ["Mit dem Hund ging alles besser.", "Everything got better with the dog.", "Everything became better with the dog."],
+]
+
+[[case]]
+name = "de-en none: Das Kind lacht viel."
+texts = [
+  ["Das Kind lacht viel.", "The child laughs a lot.", "The child laughs constantly."],
+  ["Die Kinder weinen ständig.", "The children cry a lot.", "The children cry constantly."],
+  ["Jedes Kind redet dauernd.", "Every child talks a lot.", "Every child talks constantly."],
+]
+
+[[case]]
+name = "de-en none: Der Bus war fast leer."
+texts = [
+  ["Der Bus war fast leer.", "The bus was almost empty.", "The bus was nearly empty."],
+  ["Beinahe alle Busse sind pünktlich.", "Almost all buses are on time.", "Nearly all buses are on time."],
+  ["Dieser Bus ist so gut wie neu.", "This bus is almost new.", "This bus is nearly new."],
+]
+
+[[case]]
+name = "en-fr trainer"
+texts = [
+  ["The training was led by our trainer.", "La formation était dirigée par notre entraîneur.", "La formation était dirigée par notre formateur."],
+  ["Our trainer lives in Lyon.", "Notre entraîneur habite à Lyon.", "Notre formateur habite à Lyon."],
+  ["Ask the trainer about lunch.", "Demande au entraîneur pour le repas.", "Demande au formateur pour le repas."],
+]
+suggests = ["trainer", "formateur", "entraîneur"]
+
+[[case]]
+name = "fr-en dossier"
+texts = [
+  ["Le dossier de Paul est complet.", "Paul's folder is complete.", "Paul's file is complete."],
+  ["Il manque un dossier de candidature.", "One application folder is missing.", "One application file is missing."],
+  ["Votre dossier de prêt est prêt.", "Your loan folder is ready.", "Your loan file is ready."],
+]
+suggests = ["dossier", "file", "folder"]
+
+[[case]]
+name = "de-en none: Der Antrag wurde abgelehnt."
+texts = [
+  ["Der Antrag wurde abgelehnt.", "The request was not accepted.", "The request was not approved."],
+  ["Ihr Urlaub ist abgelehnt.", "Your holiday is not accepted.", "Your holiday is not approved."],
+  ["Der Plan wurde gestern abgelehnt.", "The plan was not accepted yesterday.", "The plan was not approved yesterday."],
+]
+
+[[case]]
+name = "en-de none: The request wasn't approved."
+texts = [
+  ["The request wasn't approved.", "Der Antrag wurde zurückgewiesen.", "Der Antrag wurde abgelehnt."],
+  ["Your leave isn't approved.", "Ihr Urlaub ist zurückgewiesen.", "Ihr Urlaub ist abgelehnt."],
+  ["The plan hasn't been approved yesterday.", "Der Plan wurde gestern zurückgewiesen.", "Der Plan wurde gestern abgelehnt."],
+]
+
+[[case]]
+name = "en-zh none: The part was rejected."
+texts = [
+  ["The part was rejected.", "该零件不合格。", "该零件不达标。"],
+  ["Rejected goods go back.", "不合格的货物退回。", "不达标的货物退回。"],
+  ["All samples were rejected yesterday.", "昨天所有样品都不合格。", "昨天所有样品都不达标。"],
+]
+
+[[case]]
+name = "de-en none: Das Projekt ist angehalten."
+texts = [
+  ["Das Projekt ist angehalten.", "The project is on pause.", "The project is on hold."],
+  ["Der Umzug wird angehalten.", "The move is on pause.", "The move is on hold."],
+  ["Alle Zahlungen sind angehalten.", "All payments are on pause.", "All payments are on hold."],
+]
+
+[[case]]
+name = "ja-en none: 買い物客が増えました。"
+texts = [
+  ["買い物客が増えました。", "The number of customers has grown.", "The number of shoppers has grown."],
+  ["買い物客に聞きました。", "I asked the customers.", "I asked the shoppers."],
+  ["昨日の買い物客は少なかった。", "There were few customers yesterday.", "There were few shoppers yesterday."],
+]
+
+[[case]]
+name = "ja-en none: 支払いは月末です。"
+texts = [
+  ["支払いは月末です。", "The payment is due at the end of the month.", "The settlement is due at the end of the month."],
+  ["支払いを確認しました。", "I checked the payment.", "I checked the settlement."],
+  ["次の支払いが遅れます。", "The next payment will be late.", "The next settlement will be late."],
+]
+
+[[case]]
+name = "zh-en none: 货物在仓库。"
+texts = [
+  ["货物在仓库。", "The goods are in the storehouse.", "The goods are in the warehouse."],
+  ["我们在仓库等你。", "We are waiting for you in the storehouse.", "We are waiting for you in the warehouse."],
+  ["他在仓库工作。", "He works in the storehouse.", "He works in the warehouse."],
+]
+
+[[case]]
+name = "zh-en none: 我给客户打电话。"
+texts = [
+  ["我给客户打电话。", "I called the customer.", "I called the client."],
+  ["请把文件给客户。", "Please give the file to the customer.", "Please give the file to the client."],
+  ["她给客户写信。", "She writes to the customer.", "She writes to the client."],
+]
+
+[[case]]
+name = "de-en none: Die Rechnung für März fehlt."
+texts = [
+  ["Die Rechnung für März fehlt.", "The invoice for March is missing.", "The bill for March is missing."],
+  ["Hier ist die Rechnung für den Umbau.", "Here is the invoice for the conversion.", "Here is the bill for the conversion."],
+  ["Wer zahlt die Rechnung für das Essen?", "Who pays the invoice for the meal?", "Who pays the bill for the meal?"],
+]
+
+[[case]]
+name = "th-en none: บ้านหลังนี้เก่า"
+texts = [
+  ["บ้านหลังนี้เก่า", "This house is old.", "This home is old."],
+  ["ฉันซื้อบ้าน", "I bought a house.", "I bought a home."],
+  ["บ้านของเขาใหญ่", "His house is big.", "His home is big."],
+]
+
+[[case]]
+name = "de-tr Heizung"
+texts = [
+  ["Die Heizung ist kaputt.", "Kalorifer bozuk.", "Isıtıcı bozuk."],
+  ["Die Heizung ist neu.", "Kalorifer yeni.", "Isıtıcı yeni."],
+  ["Die Heizung ist laut.", "Kalorifer gürültülü.", "Isıtıcı gürültülü."],
+]
+suggests = ["Heizung", "Isıtıcı", "Kalorifer"]
+
+[[case]]
+name = "de-en neue Vertrag"
+texts = [
+  ["Der neue Vertrag endet am 31. Mai.", "The new contract ends on 31 May.", "The new agreement ends on 31 May."],
+  ["Der neue Vertrag kommt bis Freitag.", "The new contract will come by Friday.", "The new agreement will come by Friday."],
+  ["Wo ist der neue Vertrag?", "Where is the new contract?", "Where is the new agreement?"],
+]
+suggests = ["neue Vertrag", "new agreement", "new contract"]
+
+[[case]]
+name = "de-en none: Das E-Auto steht in der Garage."
+texts = [
+  ["Das E-Auto steht in der Garage.", "The e-car is in the garage.", "The electric vehicle is in the garage."],
+  ["Ein E-Auto ist sehr leise.", "An e-car is very quiet.", "An electric vehicle is very quiet."],
+  ["Wir laden das E-Auto nachts.", "We charge the e-car at night.", "We charge the electric vehicle at night."],
+]
+
+[[case]]
+name = "de-en none: Die E-Rechnung ist jetzt Pflicht."
+texts = [
+  ["Die E-Rechnung ist jetzt Pflicht.", "Electronic billing is now mandatory.", "Digital invoicing is now mandatory."],
+  ["Viele Firmen nutzen schon die E-Rechnung.", "Many companies already use electronic billing.", "Many companies already use digital invoicing."],
+  ["Für die E-Rechnung brauchen wir ein Programm.", "We need a program for electronic billing.", "We need a program for digital invoicing."],
+]
+
+[[case]]
+name = "de-en none: Die S-Bahn hat Verspätung."
+texts = [
+  ["Die S-Bahn hat Verspätung.", "The tram is delayed.", "The suburban train is delayed."],
+  ["Ich fahre mit der S-Bahn zur Arbeit.", "I take the tram to work.", "I take the suburban train to work."],
+  ["Nachts fährt keine S-Bahn.", "No tram runs at night.", "No suburban train runs at night."],
+]
+
+[[case]]
+name = "en-fr none: I will send you an e-mail tonight."
+texts = [
+  ["I will send you an e-mail tonight.", "Je vous enverrai un message ce soir.", "Je vous enverrai un courriel ce soir."],
+  ["Did you read my last e-mail?", "Avez-vous lu mon dernier message ?", "Avez-vous lu mon dernier courriel ?"],
+  ["This e-mail has two attachments.", "Ce message contient deux pièces jointes.", "Ce courriel contient deux pièces jointes."],
+]
+
+[[case]]
+name = "en-de none: The e-book costs less."
+texts = [
+  ["The e-book costs less.", "Das elektronische Buch kostet weniger.", "Das Digitalbuch kostet weniger."],
+  ["You can read the e-book on your phone.", "Sie können das elektronische Buch auf dem Handy lesen.", "Sie können das Digitalbuch auf dem Handy lesen."],
+  ["Our library lends every e-book for two weeks.", "Unsere Bücherei verleiht jedes elektronische Buch zwei Wochen.", "Unsere Bücherei verleiht jedes Digitalbuch zwei Wochen."],
+]
+
+[[case]]
+name = "fr-en none: Il a acheté une voiture d'occasion."
+texts = [
+  ["Il a acheté une voiture d'occasion.", "He bought a used car.", "He bought a second-hand car."],
+  ["Nous vendons aussi des livres d'occasion.", "We also sell used books.", "We also sell second-hand books."],
+  ["Ce vélo est d'occasion.", "This bike is used.", "This bike is second-hand."],
+]
+
+[[case]]
+name = "fr-en none: Le train est de nouveau en retard."
+texts = [
+  ["Le train est de nouveau en retard.", "The train is late again.", "The train is late once more."],
+  ["Il pleut de nouveau.", "It is raining again.", "It is raining once more."],
+  ["Elle a de nouveau perdu ses clés.", "She has lost her keys again.", "She has lost her keys once more."],
+]
+
+[[case]]
+name = "es-en none: El ascensor está de nuevo averiado."
+texts = [
+  ["El ascensor está de nuevo averiado.", "The lift is broken again.", "The lift is broken once more."],
+  ["Llueve de nuevo en Bilbao.", "It is raining in Bilbao again.", "It is raining in Bilbao once more."],
+  ["Tuvimos que empezar de nuevo.", "We had to start again.", "We had to start once more."],
+]
+
+[[case]]
+name = "es-en none: Todos están de acuerdo."
+texts = [
+  ["Todos están de acuerdo.", "Everyone is agreed.", "Everyone is in favour."],
+  ["El jefe no está de acuerdo.", "The boss is not agreed.", "The boss is not in favour."],
+  ["Mi madre está de acuerdo con el plan.", "My mother is agreed with the plan.", "My mother is in favour with the plan."],
+]
+
+[[case]]
+name = "fr-en none: Le médecin de garde arrive."
+texts = [
+  ["Le médecin de garde arrive.", "The doctor on guard is coming.", "The doctor on call is coming."],
+  ["Quelle pharmacie est de garde ce soir ?", "Which pharmacy is on guard tonight?", "Which pharmacy is on call tonight?"],
+  ["Je suis de garde dimanche.", "I am on guard on Sunday.", "I am on call on Sunday."],
+]
+
+[[case]]
+name = "en-de none: I am a little tired."
+texts = [
+  ["I am a little tired.", "Ich bin etwas müde.", "Ich bin ein bisschen müde."],
+  ["Could you speak a little louder?", "Könnten Sie etwas lauter sprechen?", "Könnten Sie ein bisschen lauter sprechen?"],
+  ["The soup is a little salty.", "Die Suppe ist etwas salzig.", "Die Suppe ist ein bisschen salzig."],
+]
+
+[[case]]
+name = "de-en none: Das heißt, wir fangen später an."
+texts = [
+  ["Das heißt, wir fangen später an.", "That means, we will start later.", "In other words, we will start later."],
+  ["Der Laden zieht um, das heißt, er schließt im Mai.", "The shop is moving, that means, it closes in May.", "The shop is moving, in other words, it closes in May."],
+  ["Er ist krank, das heißt, ich fahre allein.", "He is ill, that means, I will drive alone.", "He is ill, in other words, I will drive alone."],
+]
+
+[[case]]
+name = "en-de none: The lamp is out of stock."
+texts = [
+  ["The lamp is out of stock.", "Die Lampe ist ausverkauft.", "Die Lampe ist vergriffen."],
+  ["Both sizes are out of stock.", "Beide Größen sind ausverkauft.", "Beide Größen sind vergriffen."],
+  ["This book has been out of stock for weeks.", "Dieses Buch ist seit Wochen ausverkauft.", "Dieses Buch ist seit Wochen vergriffen."],
+]
+
+[[case]]
+name = "en-pl none: The price went up again."
+texts = [
+  ["The price went up again.", "Cena znowu wzrosła.", "Cena znowu podskoczyła."],
+  ["Our prices climbed last year.", "W zeszłym roku nasze ceny wzrosły.", "W zeszłym roku nasze ceny podskoczyły."],
+  ["Nobody knows why the price rose.", "Nikt nie wie, dlaczego cena wzrosła.", "Nikt nie wie, dlaczego cena podskoczyła."],
+]
+
+[[case]]
+name = "en-ru none: The price is much too high."
+texts = [
+  ["The price is much too high.", "Цена слишком высокая.", "Цена слишком завышена."],
+  ["These prices seem excessive.", "Эти цены кажутся высокими.", "Эти цены кажутся завышенными."],
+  ["I find the price unreasonable.", "Я считаю цену высокой.", "Я считаю цену завышенной."],
+]
+
+[[case]]
+name = "en-pl none: Anna bought a new bike."
+texts = [
+  ["Anna bought a new bike.", "Anna kupiła nowy rower.", "Anna nabyła nowy rower."],
+  ["We got a present for Anna.", "Kupiliśmy prezent dla Anny.", "Nabyliśmy prezent dla Anny."],
+  ["Yesterday Anna picked up a lamp.", "Wczoraj Anna kupiła lampę.", "Wczoraj Anna nabyła lampę."],
+]
+
+[[case]]
+name = "en-ru none: Anna looks after the garden."
+texts = [
+  ["Anna looks after the garden.", "Анна следит за садом.", "Анна ухаживает за садом."],
+  ["Does Anna take care of the dog?", "Анна следит за собакой?", "Анна ухаживает за собакой?"],
+  ["I saw Anna watering flowers.", "Я видел, как Анна следит за цветами.", "Я видел, как Анна ухаживает за цветами."],
+]
+
+[[case]]
+name = "en-ru none: The water is freezing."
+texts = [
+  ["The water is freezing.", "Вода холодная.", "Вода ледяная."],
+  ["He jumped into the icy water.", "Он прыгнул в холодную воду.", "Он прыгнул в ледяную воду."],
+  ["I washed the cup with chilly water.", "Я вымыл чашку холодной водой.", "Я вымыл чашку ледяной водой."],
+]
+
+[[case]]
+name = "de-en none: Die Stadt baut neue Radwege."
+texts = [
+  ["Die Stadt baut neue Radwege.", "The city is building new cycle paths.", "The city is constructing new cycle paths."],
+  ["Viele Städte errichten Brücken.", "Many cities are building bridges.", "Many cities are constructing bridges."],
+  ["In unserer Stadt entsteht ein Bad.", "Our city is building a swimming pool.", "Our city is constructing a swimming pool."],
+]
+
+[[case]]
+name = "de-en none: Die Kopie ist kaum lesbar."
+texts = [
+  ["Die Kopie ist kaum lesbar.", "The copy is hardly legible.", "The copy is barely legible."],
+  ["Die Kopien sind fast nicht zu gebrauchen.", "The copies are hardly usable.", "The copies are barely usable."],
+  ["Auf dieser Kopie sieht man so gut wie nichts.", "You can hardly see anything on this copy.", "You can barely see anything on this copy."],
+]
+
+[[case]]
+name = "en-zh none: The door is very heavy."
+texts = [
+  ["The door is very heavy.", "这扇门非常重。", "这扇门特别重。"],
+  ["Both doors are really old.", "两扇门都非常旧。", "两扇门都特别旧。"],
+  ["That door closes extremely slowly.", "那扇门关得非常慢。", "那扇门关得特别慢。"],
+]
+
+[[case]]
+name = "en-zh none: The tree fell down in the storm."
+texts = [
+  ["The tree fell down in the storm.", "树在暴风雨中倒下了。", "树在暴风雨中倒塌了。"],
+  ["Three trees collapsed yesterday.", "昨天有三棵树倒下。", "昨天有三棵树倒塌。"],
+  ["That tree could topple any day.", "那棵树随时可能倒下。", "那棵树随时可能倒塌。"],
+]
+
+[[case]]
+name = "en-ja none: The water is clean."
+texts = [
+  ["The water is clean.", "水はきれいです。", "水は透明です。"],
+  ["We need clear water.", "きれいな水が必要です。", "透明な水が必要です。"],
+  ["Pure water comes from the mountain.", "山からきれいな水が来ます。", "山から透明な水が来ます。"],
+]
+
+[[case]]
+name = "de-pl none: Der Hund ist riesig."
+texts = [
+  ["Der Hund ist riesig.", "Pies jest wielki.", "Pies jest ogromny."],
+  ["Wir haben einen großen Hund gesehen.", "Widzieliśmy wielkiego psa.", "Widzieliśmy ogromnego psa."],
+  ["Zwei gewaltige Hunde bellten.", "Szczekały dwa wielkie psy.", "Szczekały dwa ogromne psy."],
+]
+
+[[case]]
+name = "en-tr none: The street is narrow."
+texts = [
+  ["The street is narrow.", "Sokak dar.", "Sokak ensiz."],
+  ["We live in a tight street.", "Dar bir sokakta oturuyoruz.", "Ensiz bir sokakta oturuyoruz."],
+  ["This street is too small for lorries.", "Bu sokak kamyonlar için çok dar.", "Bu sokak kamyonlar için çok ensiz."],
+]
+
+[[case]]
+name = "en-de none: The new trainer starts in May."
+texts = [
+  ["The new trainer starts in May.", "Der neue Ausbilder fängt im Mai an.", "Der neue Übungsleiter fängt im Mai an."],
+  ["Every train of thought needs a good trainer.", "Jeder Gedankengang braucht einen guten Ausbilder.", "Jeder Gedankengang braucht einen guten Übungsleiter."],
+  ["Our trainer is from Oslo.", "Unser Ausbilder kommt aus Oslo.", "Unser Übungsleiter kommt aus Oslo."],
+]
+
+[[case]]
+name = "de-en none: Der Lehrer erklärt die Regel."
+texts = [
+  ["Der Lehrer erklärt die Regel.", "The instructor explains the rule.", "The schoolteacher explains the rule."],
+  ["Er macht eine Lehre bei einem Lehrer.", "He is doing an apprenticeship with an instructor.", "He is doing an apprenticeship with a schoolteacher."],
+  ["Mein Lehrer war streng.", "My instructor was strict.", "My schoolteacher was strict."],
+]
+
+[[case]]
+name = "de-en Bank"
+texts = [
+  ["Die Bank im Park ist nass.", "The bank in the park is wet.", "The bench in the park is wet."],
+  ["Wir saßen auf einer Bank am See.", "We sat on a bank by the lake.", "We sat on a bench by the lake."],
+  ["Die Bank vor dem Haus ist neu.", "The bank in front of the house is new.", "The bench in front of the house is new."],
+]
+suggests = ["Bank", "bench", "bank"]
+
+[[case]]
+name = "en-de neighbour"
+texts = [
+  ["I met a neighbour on the stairs.", "Ich traf einen Anwohner auf der Treppe.", "Ich traf einen Nachbarn auf der Treppe."],
+  ["Give the parcel to the neighbour.", "Gib das Paket dem Anwohner.", "Gib das Paket dem Nachbarn."],
+  ["We invited every neighbour.", "Wir haben jeden Anwohner eingeladen.", "Wir haben jeden Nachbarn eingeladen."],
+]
+suggests = ["neighbour", "Nachbarn", "Anwohner"]
+
+[[case]]
+name = "en-pl list"
+texts = [
+  ["Please check the list.", "Proszę sprawdzić spis.", "Proszę sprawdzić listę."],
+  ["I lost the list.", "Zgubiłem spis.", "Zgubiłem listę."],
+  ["Did you print the list?", "Czy wydrukowałeś spis?", "Czy wydrukowałeś listę?"],
+]
+suggests = ["list", "listę", "spis"]
+
+[[case]]
+name = "zh-en none: 不良品放在左边。"
+texts = [
+  ["不良品放在左边。", "Put the bad products on the left.", "Put the rejects on the left."],
+  ["今天只有两件不良品。", "Today there are only two bad products.", "Today there are only two rejects."],
+  ["请把不良品退给供应商。", "Please return the bad products to the supplier.", "Please return the rejects to the supplier."],
+]
+
+[[case]]
+name = "zh-en none: 非会员需要付费。"
+texts = [
+  ["非会员需要付费。", "Outsiders have to pay.", "Non-members have to pay."],
+  ["这个价格是给非会员的。", "This price is for outsiders.", "This price is for non-members."],
+  ["今天非会员也能进来。", "Today outsiders can come in too.", "Today non-members can come in too."],
+]
+
+[[case]]
+name = "zh-en 劳动合同"
+texts = [
+  ["劳动合同已经签好。", "The labour contract has been signed.", "The employment contract has been signed."],
+  ["他没有劳动合同。", "He has no labour contract.", "He has no employment contract."],
+  ["劳动合同在抽屉里。", "The labour contract is in the drawer.", "The employment contract is in the drawer."],
+]
+suggests = ["劳动合同", "employment contract", "labour contract"]
+
+[[case]]
+name = "ja-en none: 未払いの請求が三件あります。"
+texts = [
+  ["未払いの請求が三件あります。", "There are three open claims.", "There are three unpaid claims."],
+  ["家賃はまだ未払いです。", "The rent is still open.", "The rent is still unpaid."],
+  ["未払いの分を確認します。", "I will check the open part.", "I will check the unpaid part."],
+]
+
+[[case]]
+name = "ja-en 取引先"
+texts = [
+  ["取引先から電話がありました。", "There was a call from a customer.", "There was a call from a business partner."],
+  ["明日、取引先に行きます。", "Tomorrow I will visit a customer.", "Tomorrow I will visit a business partner."],
+  ["この取引先は長い付き合いです。", "We have known this customer for a long time.", "We have known this business partner for a long time."],
+]
+suggests = ["取引先", "business partner", "customer"]
+
+[[case]]
+name = "ja-en 無料"
+texts = [
+  ["この駐車場は無料です。", "This car park is gratis.", "This car park is free of charge."],
+  ["無料の地図をもらいました。", "I got a map gratis.", "I got a map free of charge."],
+  ["子供は無料で入れます。", "Children get in gratis.", "Children get in free of charge."],
+]
+suggests = ["無料", "free of charge", "gratis"]
+
+[[case]]
+name = "ko-en none: 거래처가 전화했습니다."
+texts = [
+  ["거래처가 전화했습니다.", "The account called.", "The client called."],
+  ["내일 거래처를 만납니다.", "I am meeting the account tomorrow.", "I am meeting the client tomorrow."],
+  ["새 거래처는 부산에 있습니다.", "The new account is in Busan.", "The new client is in Busan."],
+]
+
+[[case]]
+name = "en-de cloud storage"
+texts = [
+  ["Cloud storage is full.", "Der Wolkenspeicher ist voll.", "Der Cloud-Speicher ist voll."],
+  ["Our cloud storage costs little.", "Unser Wolkenspeicher kostet wenig.", "Unser Cloud-Speicher kostet wenig."],
+  ["Move the files to cloud storage.", "Verschiebe die Dateien in den Wolkenspeicher.", "Verschiebe die Dateien in den Cloud-Speicher."],
+]
+suggests = ["cloud storage", "Cloud-Speicher", "Wolkenspeicher"]
+
+[[case]]
+name = "de-en none: Der Betriebsrat stimmt zu."
+texts = [
+  ["Der Betriebsrat stimmt zu.", "The staff council agrees.", "The works council (Betriebsrat) agrees."],
+  ["Fragen Sie den Betriebsrat.", "Ask the staff council.", "Ask the works council (Betriebsrat)."],
+  ["Unser Betriebsrat hat neun Mitglieder.", "Our staff council has nine members.", "Our works council (Betriebsrat) has nine members."],
+]
+
+[[case]]
+name = "en-de none: The kitchen smells of paint."
+texts = [
+  ["The kitchen smells of paint.", "Die Küche riecht nach Farbe.", "Die Küche riecht nach Lack."],
+  ["We painted the kitchen yellow.", "Wir haben die Küche gelb gestrichen.", "Wir haben die Küche gelb lackiert."],
+  ["The kitchen needs new lamps.", "Die Küche braucht neue Lampen.", "Die Küche braucht neue Leuchten."],
+]
+
+[[case]]
+name = "en-pl none: The price is very high."
+texts = [
+  ["The price is very high.", "Cena jest bardzo wysoka.", "Cena jest niezwykle wysoka."],
+  ["These prices are really low.", "Te ceny są bardzo niskie.", "Te ceny są niezwykle niskie."],
+  ["I think the price is extremely fair.", "Uważam tę cenę za bardzo uczciwą.", "Uważam tę cenę za niezwykle uczciwą."],
+]
+
+[[case]]
+name = "en-ru none: The price is very high."
+texts = [
+  ["The price is very high.", "Цена очень высокая.", "Цена крайне высокая."],
+  ["These prices are really low.", "Эти цены очень низкие.", "Эти цены крайне низкие."],
+  ["I consider the price extremely fair.", "Я считаю цену очень справедливой.", "Я считаю цену крайне справедливой."],
+]
+
+[[case]]
+name = "en-pl none: Anna moved to Lublin last week."
+texts = [
+  ["Anna moved to Lublin last week.", "Anna niedawno przeniosła się do Lublina.", "Anna ostatnio przeniosła się do Lublina."],
+  ["We recently wrote to Anna.", "Niedawno pisaliśmy do Anny.", "Ostatnio pisaliśmy do Anny."],
+  ["Not long ago I met Anna.", "Niedawno spotkałem Annę.", "Ostatnio spotkałem Annę."],
+]
+
+[[case]]
+name = "en-zh none: The water is clean."
+texts = [
+  ["The water is clean.", "水很干净。", "水很清澈。"],
+  ["We need clear water.", "我们需要干净的水。", "我们需要清澈的水。"],
+  ["Pure water comes from the mountain.", "山里流来干净的水。", "山里流来清澈的水。"],
+]
+
+[[case]]
+name = "en-ja none: The water is clean."
+texts = [
+  ["The water is clean.", "水は清潔です。", "水は透明です。"],
+  ["We need clear water.", "清潔な水が必要です。", "透明な水が必要です。"],
+  ["Pure water comes from the mountain.", "山から清潔な水が来ます。", "山から透明な水が来ます。"],
+]
+
+[[case]]
+name = "de-en none: Die Kopie ist kaum lesbar."
+texts = [
+  ["Die Kopie ist kaum lesbar.", "The copy is hardly legible.", "The copy is barely legible."],
+  ["Die Kopien sind fast unbrauchbar.", "The copies are hardly usable.", "The copies are barely usable."],
+  ["Diese Kopie ist so gut wie leer.", "This copy is hardly printed.", "This copy is barely printed."],
+]
+
+[[case]]
+name = "de-en none: Das Baby schläft fest."
+texts = [
+  ["Das Baby schläft fest.", "The baby is sound asleep.", "The baby is sleeping deeply."],
+  ["Beide Babys schlummern tief.", "Both babies are sound asleep.", "Both babies are sleeping deeply."],
+  ["Unser Baby ist gerade weggenickt.", "Our baby is sound asleep.", "Our baby is sleeping deeply."],
+]
+
+[[case]]
+name = "de-en none: Der Arzt kam erst spät."
+texts = [
+  ["Der Arzt kam erst spät.", "The doctor came late.", "The doctor came with a delay."],
+  ["Mein Arzt ist nett.", "My doctor is nice.", "My doctor is friendly."],
+  ["Ein Arzt half ihr.", "A physician helped her.", "A physician assisted her."],
+]
+
+[[case]]
+name = "en-fr none: Please answer the e-mail today."
+texts = [
+  ["Please answer the e-mail today.", "Merci de répondre au mail aujourd'hui.", "Merci de répondre au courriel aujourd'hui."],
+  ["Your e-mail went to the wrong folder.", "Votre mail est allé dans le mauvais dossier.", "Votre courriel est allé dans le mauvais dossier."],
+  ["I deleted the e-mail by mistake.", "J'ai supprimé le mail par erreur.", "J'ai supprimé le courriel par erreur."],
+]
+
+[[case]]
+name = "en-tr none: Please answer the e-mail today."
+texts = [
+  ["Please answer the e-mail today.", "Lütfen bugün maile cevap verin.", "Lütfen bugün e-postaya cevap verin."],
+  ["Your e-mail went to the wrong folder.", "Mailiniz yanlış klasöre gitmiş.", "E-postanız yanlış klasöre gitmiş."],
+  ["The e-mail is empty.", "Mail boş.", "E-posta boş."],
+]
+
+[[case]]
+name = "de-en none: E-Autos sind teuer."
+texts = [
+  ["E-Autos sind teuer.", "E-cars are expensive.", "Electric cars are expensive."],
+  ["Das E-Auto lädt gerade.", "The e-car is charging.", "The electric car is charging."],
+  ["Mein Nachbar fährt ein E-Auto.", "My neighbour drives an e-car.", "My neighbour drives an electric car."],
+]
+
+[[case]]
+name = "de-en none: Die nächste S-Bahn kommt gleich."
+texts = [
+  ["Die nächste S-Bahn kommt gleich.", "The next S-Bahn is coming soon.", "The next city train is coming soon."],
+  ["In der S-Bahn war es voll.", "It was crowded on the S-Bahn.", "It was crowded on the city train."],
+  ["Wir haben die S-Bahn verpasst.", "We missed the S-Bahn.", "We missed the city train."],
+]
+
+[[case]]
+name = "fr-en none: Le patron est d'accord."
+texts = [
+  ["Le patron est d'accord.", "The boss agrees.", "The boss is fine with it."],
+  ["Ma sœur n'est pas d'accord.", "My sister doesn't agree.", "My sister isn't fine with it."],
+  ["Nous sommes tous d'accord.", "We all agree.", "We all are fine with it."],
+]
+
+[[case]]
+name = "fr-en none: Il a été opéré d'urgence."
+texts = [
+  ["Il a été opéré d'urgence.", "He had urgent surgery.", "He had emergency surgery."],
+  ["Une réunion d'urgence est prévue.", "An urgent meeting is planned.", "An emergency meeting is planned."],
+  ["Elle a un numéro d'urgence.", "She has an urgent number.", "She has an emergency number."],
+]
+
+[[case]]
+name = "it-en none: Il treno è di nuovo in ritardo."
+texts = [
+  ["Il treno è di nuovo in ritardo.", "The train is late again.", "The train is late once more."],
+  ["Piove di nuovo.", "It is raining again.", "It is raining once more."],
+  ["Ha perso di nuovo le chiavi.", "She lost the keys again.", "She lost the keys once more."],
+]
+
+[[case]]
+name = "en-de none: We live in the same street."
+texts = [
+  ["We live in the same street.", "Wir wohnen in derselben Straße.", "Wir wohnen in der gleichen Straße."],
+  ["She wore the same dress.", "Sie trug dasselbe Kleid.", "Sie trug das gleiche Kleid."],
+  ["They have the same car.", "Sie haben dasselbe Auto.", "Sie haben das gleiche Auto."],
+]
+
+[[case]]
+name = "de-en Vermieter"
+texts = [
+  ["Der Vermieter wohnt im selben Haus.", "The lessor lives in the same house.", "The landlord lives in the same house."],
+  ["Haben Sie den Vermieter schon gefragt?", "Have you asked the lessor yet?", "Have you asked the landlord yet?"],
+  ["Unser Vermieter repariert das Dach selbst.", "Our lessor is repairing the roof himself.", "Our landlord is repairing the roof himself."],
+]
+suggests = ["Vermieter", "landlord", "lessor"]
+
+[[case]]
+name = "de-en Anhang"
+texts = [
+  ["Der Anhang lässt sich nicht öffnen.", "The appendix cannot be opened.", "The attachment cannot be opened."],
+  ["Im Anhang finden Sie zwei Fotos.", "You will find two photos in the appendix.", "You will find two photos in the attachment."],
+  ["Leider fehlte der Anhang in Ihrer Nachricht.", "Unfortunately the appendix was missing from your message.", "Unfortunately the attachment was missing from your message."],
+]
+suggests = ["Anhang", "attachment", "appendix"]
+
+[[case]]
+name = "de-en Pförtner"
+texts = [
+  ["Geben Sie den Schlüssel beim Pförtner ab.", "Leave the key with the gatekeeper.", "Leave the key with the porter."],
+  ["Der Pförtner hat nichts gesehen.", "The gatekeeper saw nothing.", "The porter saw nothing."],
+  ["Nachts sitzt kein Pförtner am Eingang.", "At night there is no gatekeeper at the entrance.", "At night there is no porter at the entrance."],
+]
+suggests = ["Pförtner", "porter", "gatekeeper"]
+
+[[case]]
+name = "de-en none: Herr Yılmaz kommt am Abend."
+texts = [
+  ["Herr Yılmaz kommt am Abend.", "Mr. Yilmaz is coming in the evening.", "Mr Yılmaz is coming in the evening."],
+  ["Das Paket ist für Herrn Yılmaz.", "The parcel is for Mr. Yilmaz.", "The parcel is for Mr Yılmaz."],
+  ["Rufen Sie bitte Herrn Yılmaz an.", "Please call Mr. Yilmaz.", "Please call Mr Yılmaz."],
+]
+
+[[case]]
+name = "de-en none: Der Film war ziemlich langweilig."
+texts = [
+  ["Der Film war ziemlich langweilig.", "The film was quite boring.", "The film was rather boring."],
+  ["Das Wasser ist recht kalt.", "The water is quite cold.", "The water is rather cold."],
+  ["Sie sprach einigermaßen schnell.", "She spoke quite fast.", "She spoke rather fast."],
+]
+
+[[case]]
+name = "de-en none: Ihre Bestellung ist unterwegs."
+texts = [
+  ["Ihre Bestellung ist unterwegs.", "Your order is on its way.", "Your purchase is on the way."],
+  ["Wir haben die Bestellung storniert.", "We have cancelled the order.", "We cancelled the purchase."],
+  ["Zu dieser Bestellung gibt es keine Rechnung.", "There is no invoice for this order.", "This purchase has no invoice."],
+]
+
+[[case]]
+name = "en-de receipt"
+texts = [
+  ["Please keep your receipt.", "Bitte bewahren Sie Ihren Beleg auf.", "Bitte bewahren Sie Ihren Kassenbon auf."],
+  ["Without a receipt we cannot exchange anything.", "Ohne Beleg können wir nichts umtauschen.", "Ohne Kassenbon können wir nichts umtauschen."],
+  ["The receipt is in the bag.", "Der Beleg ist in der Tüte.", "Der Kassenbon ist in der Tüte."],
+]
+suggests = ["receipt", "Kassenbon", "Beleg"]
+
+[[case]]
+name = "en-de branch"
+texts = [
+  ["Our branch in Kiel is moving.", "Unser Zweig in Kiel zieht um.", "Unsere Filiale in Kiel zieht um."],
+  ["Which branch is closest to you?", "Welcher Zweig liegt am nächsten?", "Welche Filiale liegt am nächsten?"],
+  ["The branches close at noon on Saturdays.", "Die Zweige schließen samstags um zwölf.", "Die Filialen schließen samstags um zwölf."],
+]
+suggests = ["branch", "Filiale", "Zweig"]
+
+[[case]]
+name = "en-de shift"
+texts = [
+  ["My shift ends at six.", "Mein Dienst endet um sechs.", "Meine Schicht endet um sechs."],
+  ["Who is taking the late shift?", "Wer übernimmt den späten Dienst?", "Wer übernimmt die späte Schicht?"],
+  ["We swapped our shifts.", "Wir haben unsere Dienste getauscht.", "Wir haben unsere Schichten getauscht."],
+]
+suggests = ["shift", "Schicht", "Dienst"]
+
+[[case]]
+name = "en-de waiting list"
+texts = [
+  ["You are on the waiting list.", "Sie stehen auf der Wartliste.", "Sie stehen auf der Warteliste."],
+  ["The waiting list is very long.", "Die Wartliste ist sehr lang.", "Die Warteliste ist sehr lang."],
+  ["Shall I put you on our waiting list?", "Soll ich Sie auf unsere Wartliste setzen?", "Soll ich Sie auf unsere Warteliste setzen?"],
+]
+suggests = ["waiting list", "Warteliste", "Wartliste"]
+
+[[case]]
+name = "en-de none: The soup tastes great."
+texts = [
+  ["The soup tastes great.", "Die Suppe schmeckt toll.", "Die Suppe schmeckt ausgezeichnet."],
+  ["She did a wonderful job.", "Sie hat tolle Arbeit geleistet.", "Sie hat ausgezeichnete Arbeit geleistet."],
+  ["What a nice view!", "Was für eine tolle Aussicht!", "Was für eine ausgezeichnete Aussicht!"],
+]
+
+[[case]]
+name = "en-fr screen"
+texts = [
+  ["The screen stays black.", "Le moniteur reste noir.", "L'écran reste noir."],
+  ["We ordered a bigger screen.", "Nous avons commandé un moniteur plus grand.", "Nous avons commandé un écran plus grand."],
+  ["Please do not touch the screen.", "Merci de ne pas toucher le moniteur.", "Merci de ne pas toucher l'écran."],
+]
+suggests = ["screen", "écran", "moniteur"]
+
+[[case]]
+name = "en-fr neighbour"
+texts = [
+  ["A neighbour found the cat.", "Un riverain a trouvé le chat.", "Un voisin a trouvé le chat."],
+  ["Our neighbour plays the piano.", "Notre riverain joue du piano.", "Notre voisin joue du piano."],
+  ["Ask the neighbour for the ladder.", "Demande l'échelle au riverain.", "Demande l'échelle au voisin."],
+]
+suggests = ["neighbour", "voisin", "riverain"]
+
+[[case]]
+name = "en-fr none: Did you sleep well?"
+texts = [
+  ["Did you sleep well?", "Avez-vous bien dormi ?", "As-tu bien dormi ?"],
+  ["Take your time.", "Prenez votre temps.", "Prends ton temps."],
+  ["You look tired.", "Vous avez l'air fatigué.", "Tu as l'air fatigué."],
+]
+
+[[case]]
+name = "fr-en caution"
+texts = [
+  ["La caution vous sera rendue.", "The guarantee will be returned to you.", "The deposit will be returned to you."],
+  ["Combien coûte la caution ?", "How much is the guarantee?", "How much is the deposit?"],
+  ["Il a oublié de payer la caution.", "He forgot to pay the guarantee.", "He forgot to pay the deposit."],
+]
+suggests = ["caution", "deposit", "guarantee"]
+
+[[case]]
+name = "fr-en chantier"
+texts = [
+  ["Le chantier est fermé au public.", "The yard is closed to the public.", "The building site is closed to the public."],
+  ["Un camion bloque le chantier.", "A lorry is blocking the yard.", "A lorry is blocking the building site."],
+  ["Nos chantiers commencent tôt.", "Our yards start early.", "Our building sites start early."],
+]
+suggests = ["chantier", "building site", "yard"]
+
+[[case]]
+name = "es-en factura"
+texts = [
+  ["La factura incluye el transporte.", "The bill includes the transport.", "The invoice includes the transport."],
+  ["¿Me puede enviar otra factura?", "Can you send me another bill?", "Can you send me another invoice?"],
+  ["Perdí la factura del taller.", "I lost the bill from the garage.", "I lost the invoice from the garage."],
+]
+suggests = ["factura", "invoice", "bill"]
+
+[[case]]
+name = "es-en vivienda"
+texts = [
+  ["La vivienda tiene dos baños.", "The dwelling has two bathrooms.", "The home has two bathrooms."],
+  ["Buscan una vivienda cerca del mar.", "They are looking for a dwelling near the sea.", "They are looking for a home near the sea."],
+  ["Cada vivienda paga su agua.", "Every dwelling pays for its water.", "Every home pays for its water."],
+]
+suggests = ["vivienda", "home", "dwelling"]
+
+[[case]]
+name = "en-es driver"
+texts = [
+  ["The driver was very kind.", "El chofer fue muy amable.", "El conductor fue muy amable."],
+  ["Ask the driver where to get off.", "Pregunte al chofer dónde bajar.", "Pregunte al conductor dónde bajar."],
+  ["Our drivers know the city.", "Nuestros choferes conocen la ciudad.", "Nuestros conductores conocen la ciudad."],
+]
+suggests = ["driver", "conductor", "chofer"]
+
+[[case]]
+name = "en-es none: We had a great time."
+texts = [
+  ["We had a great time.", "Lo pasamos genial.", "Lo pasamos estupendamente."],
+  ["The kids slept really well.", "Los niños durmieron genial.", "Los niños durmieron estupendamente."],
+  ["It fits you perfectly.", "Te queda genial.", "Te queda estupendamente."],
+]
+
+[[case]]
+name = "tr-en fatura"
+texts = [
+  ["Fatura henüz ödenmedi.", "The bill has not been paid yet.", "The invoice has not been paid yet."],
+  ["Bu ay fatura çok yüksek geldi.", "This month the bill was very high.", "This month the invoice was very high."],
+  ["Eski faturalar dolapta.", "The old bills are in the cupboard.", "The old invoices are in the cupboard."],
+]
+suggests = ["fatura", "invoice", "bill"]
+
+[[case]]
+name = "tr-en usta"
+texts = [
+  ["Usta çatıyı iki günde onardı.", "The master repaired the roof in two days.", "The craftsman repaired the roof in two days."],
+  ["İyi bir usta bulmak zor.", "It is hard to find a good master.", "It is hard to find a good craftsman."],
+  ["Mutfak için usta çağırdık.", "We called a master for the kitchen.", "We called a craftsman for the kitchen."],
+]
+suggests = ["usta", "craftsman", "master"]
+
+[[case]]
+name = "en-tr delivery"
+texts = [
+  ["Delivery takes two days.", "Gönderim iki gün sürer.", "Teslimat iki gün sürer."],
+  ["Is delivery free?", "Gönderim ücretsiz mi?", "Teslimat ücretsiz mi?"],
+  ["We changed the delivery address.", "Gönderim adresini değiştirdik.", "Teslimat adresini değiştirdik."],
+]
+suggests = ["delivery", "teslimat", "gönderim"]
+
+[[case]]
+name = "en-tr employee"
+texts = [
+  ["Every employee has a card.", "Her personelin bir kartı var.", "Her çalışanın bir kartı var."],
+  ["A new employee starts today.", "Bugün yeni bir personel başlıyor.", "Bugün yeni bir çalışan başlıyor."],
+  ["Two employees are ill.", "İki personel hasta.", "İki çalışan hasta."],
+]
+suggests = ["employee", "çalışan", "personel"]
+
+[[case]]
+name = "en-pl order"
+texts = [
+  ["Your order is ready.", "Twoje zlecenie jest gotowe.", "Twoje zamówienie jest gotowe."],
+  ["We cancelled the order.", "Anulowaliśmy zlecenie.", "Anulowaliśmy zamówienie."],
+  ["The order arrived too late.", "Zlecenie dotarło za późno.", "Zamówienie dotarło za późno."],
+]
+suggests = ["order", "zamówienie", "zlecenie"]
+
+[[case]]
+name = "en-pl none: The company is hiring."
+texts = [
+  ["The company is hiring.", "Spółka zatrudnia.", "Firma zatrudnia."],
+  ["She left the company in May.", "W maju odeszła ze spółki.", "W maju odeszła ze firmy."],
+  ["We know this company well.", "Dobrze znamy tę spółkę.", "Dobrze znamy tę firmę."],
+]
+
+[[case]]
+name = "pl-en umowa"
+texts = [
+  ["Umowa wygasa w grudniu.", "The contract expires in December.", "The agreement expires in December."],
+  ["Nowa umowa jest korzystna.", "The new contract is favourable.", "The new agreement is favourable."],
+  ["Czy umowa leży na biurku?", "Is the contract on the desk?", "Is the agreement on the desk?"],
+]
+suggests = ["umowa", "agreement", "contract"]
+
+[[case]]
+name = "pl-en dostawa"
+texts = [
+  ["Dostawa jest opóźniona.", "The delivery is delayed.", "The shipment is delayed."],
+  ["Druga dostawa będzie w piątek.", "The second delivery will be on Friday.", "The second shipment will be on Friday."],
+  ["Każda dostawa ma swój numer.", "Each delivery has its own number.", "Each shipment has its own number."],
+]
+suggests = ["dostawa", "shipment", "delivery"]
+
+[[case]]
+name = "ru-en счёт"
+texts = [
+  ["Счёт уже оплачен.", "The bill has already been paid.", "The invoice has already been paid."],
+  ["Вы прислали нам не тот счёт.", "You sent us the wrong bill.", "You sent us the wrong invoice."],
+  ["Мне нужен счёт за апрель.", "I need the bill for April.", "I need the invoice for April."],
+]
+suggests = ["счёт", "invoice", "bill"]
+
+[[case]]
+name = "ru-en сотрудник"
+texts = [
+  ["Наш сотрудник вам поможет.", "Our worker will help you.", "Our employee will help you."],
+  ["Каждый сотрудник носит форму.", "Every worker wears a uniform.", "Every employee wears a uniform."],
+  ["Два сотрудника заболели.", "Two workers fell ill.", "Two employees fell ill."],
+]
+suggests = ["сотрудник", "employee", "worker"]
+
+[[case]]
+name = "en-ru none: The building is old."
+texts = [
+  ["The building is old.", "Строение старое.", "Здание старое."],
+  ["Smoking is forbidden in the building.", "Курить в строении запрещено.", "Курить в здании запрещено."],
+  ["We are renting the whole building.", "Мы арендуем всё строение.", "Мы арендуем всё здание."],
+]
+
+[[case]]
+name = "en-ru none: The coffee is good."
+texts = [
+  ["The coffee is good.", "Кофе хороший.", "Кофе отличный."],
+  ["That was a nice evening.", "Это был хороший вечер.", "Это был отличный вечер."],
+  ["We have a pleasant view.", "У нас хороший вид.", "У нас отличный вид."],
+]
+
+[[case]]
+name = "zh-en 押金"
+texts = [
+  ["押金一个月后退还。", "The pledge is returned after one month.", "The deposit is returned after one month."],
+  ["他忘记付押金。", "He forgot to pay the pledge.", "He forgot to pay the deposit."],
+  ["这套房子的押金太高。", "The pledge for this flat is too high.", "The deposit for this flat is too high."],
+]
+suggests = ["押金", "deposit", "pledge"]
+
+[[case]]
+name = "zh-en 供应商"
+texts = [
+  ["供应商提高了价格。", "The provider raised the prices.", "The supplier raised the prices."],
+  ["我们换了一家供应商。", "We switched to another provider.", "We switched to another supplier."],
+  ["两家供应商都来自广州。", "Both providers are from Guangzhou.", "Both suppliers are from Guangzhou."],
+]
+suggests = ["供应商", "supplier", "provider"]
+
+[[case]]
+name = "en-zh discount"
+texts = [
+  ["Students get a discount.", "学生可享受折扣。", "学生可享受优惠。"],
+  ["The discount ends on Sunday.", "折扣星期日结束。", "优惠星期日结束。"],
+  ["Is there a discount for groups?", "团体有折扣吗？", "团体有优惠吗？"],
+]
+suggests = ["discount", "优惠", "折扣"]
+
+[[case]]
+name = "ja-en 工場"
+texts = [
+  ["工場は川の近くにあります。", "The factory is near the river.", "The plant is near the river."],
+  ["新しい工場で働いています。", "I work at the new factory.", "I work at the new plant."],
+  ["この工場は二年前にできました。", "This factory was built two years ago.", "This plant was built two years ago."],
+]
+suggests = ["工場", "plant", "factory"]
+
+[[case]]
+name = "ja-en アカウント"
+texts = [
+  ["アカウントを消してください。", "Please delete the profile.", "Please delete the account."],
+  ["新しいアカウントを作りました。", "I created a new profile.", "I created a new account."],
+  ["アカウントが使えません。", "I cannot use my profile.", "I cannot use my account."],
+]
+suggests = ["アカウント", "account", "profile"]
+
+[[case]]
+name = "en-ja none: The customer is waiting outside."
+texts = [
+  ["The customer is waiting outside.", "顧客が外で待っています。", "お客様が外で待っています。"],
+  ["I will ask the customer.", "顧客に聞いてみます。", "お客様に聞いてみます。"],
+  ["This customer comes every week.", "この顧客は毎週来ます。", "このお客様は毎週来ます。"],
+]

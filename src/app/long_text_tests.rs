@@ -13,6 +13,7 @@ use super::flow_tests::{blur, frame, key_event};
 use super::golden_tests::settle;
 use super::held::{HeldKind, ProblemCause};
 use super::providers::ProviderCache;
+use super::refine_tests::request;
 use super::translation::notification_body;
 use super::{AppState, ClipApp};
 use crate::checks::{Finding, Issue};
@@ -404,11 +405,16 @@ fn a_retry_over_another_connection_keeps_the_finished_parts() {
     t.sent();
     t.f.write(&OWN.replace("model = \"small\"", "model = \"large\""));
     t.retry();
+    // They may have been sent with another key: what is learned from the
+    // text depends on it.
+    let maker = request(&t.f.app).maker.clone().unwrap();
     t.settle();
     let sent = t.sent();
     assert_eq!(sent.len(), 3);
     let large = OWN_ADDRESS.replace("small", "large");
     assert!(sent.iter().all(|(to, _)| *to == large), "{sent:?}");
+    let before = maker.before.expect("who made the finished parts");
+    assert!(before.provider.is_some());
 }
 
 /// A part counts as done only if the model would be told the same again.

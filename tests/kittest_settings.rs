@@ -564,3 +564,34 @@ fn a_dirty_form_says_that_comments_go_to_a_copy() {
     harness.run();
     assert!(label_exists(&harness, note));
 }
+
+#[test]
+fn behavior_tells_the_state_of_the_translation_memory() {
+    use clipt9n::memory::MemoryError;
+    use clipt9n::ui::memory::Status;
+    let still = "Translation memory is still on (124 stored).";
+    for (memory, says) in [
+        (Status::Off { stored: 0 }, "Off"),
+        (Status::Off { stored: 124 }, "Off, 124 still stored"),
+        (Status::Opening, "On"),
+        (Status::On { stored: 124 }, "On, 124 stored"),
+        (Status::Paused(MemoryError::InUse), "Paused"),
+    ] {
+        for history in [true, false] {
+            let mut model = model_on(SettingsTab::Behavior);
+            model.memory = memory.clone();
+            model.cfg.history.enabled = history;
+            model.original = model.cfg.clone();
+            let (mut harness, _, outcome) = harness_for(model);
+            harness.set_size(egui::vec2(700.0, 1200.0));
+            harness.run();
+            assert!(label_exists(&harness, says), "{memory:?}");
+            // Turning History off doesn't turn this off.
+            let is_on = matches!(memory, Status::On { .. });
+            assert_eq!(label_exists(&harness, still), is_on && !history);
+            harness.get_by_label("Open translation memory…").click();
+            harness.run();
+            assert_eq!(*outcome.lock().unwrap(), Some(SettingsOutcome::OpenMemory));
+        }
+    }
+}

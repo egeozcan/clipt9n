@@ -19,7 +19,7 @@ use crate::ui::held::HeldListOutcome;
 use crate::ui::size_confirm::SizeConfirmOutcome;
 
 /// The request that is under way.
-fn request(app: &ClipApp) -> &Job {
+pub(super) fn request(app: &ClipApp) -> &Job {
     let state = match &app.app_state {
         AppState::ConfirmingQuit {
             running: Some(running),

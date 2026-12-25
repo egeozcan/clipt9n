@@ -69,6 +69,9 @@ pub struct GlossaryModel {
     /// after a delete the next row doesn't inherit the deleted row's
     /// widget ids — and with them its keyboard focus.
     pub row_ids: Vec<u64>,
+    /// What to say about a row (by its id) that was opened for a suggestion
+    /// of the translation memory.
+    pub hint: Option<(u64, String)>,
     /// Source of `row_ids`.
     pub next_row_id: u64,
     /// This opening of the editor: field ids are keyed by it, the row id
@@ -185,6 +188,17 @@ pub fn blank_entry() -> GlossaryEntry {
         languages: vec!["*".into()],
         note: None,
     }
+}
+
+/// Add a row and open it in the edit panel. Returns the field to begin in.
+pub fn add_entry(model: &mut GlossaryModel, entry: GlossaryEntry) -> egui::Id {
+    // A blank row matches no non-empty query, so clear the
+    // filter — otherwise Add appears to do nothing.
+    model.query.clear();
+    model.entries.push(entry);
+    let index = model.entries.len() - 1;
+    begin_editing(model, index);
+    model.field_id(index, "Source")
 }
 
 /// Point the edit panel at `index`, refilling the text buffers from
@@ -596,12 +610,7 @@ fn draw_toolbar(ui: &mut egui::Ui, model: &mut GlossaryModel) {
         let add = widgets::button(ui, Kind::Secondary, "Add entry", Some(Icon::Plus))
             .accessible_name("+ Add entry");
         if add.clicked() {
-            // A blank row matches no non-empty query, so clear the
-            // filter — otherwise Add appears to do nothing.
-            model.query.clear();
-            model.entries.push(blank_entry());
-            begin_editing(model, model.entries.len() - 1);
-            let source = model.field_id(model.entries.len() - 1, "Source");
+            let source = add_entry(model, blank_entry());
             ui.memory_mut(|m| m.request_focus(source));
         }
         ui.add_space(space::XS);
@@ -857,6 +866,10 @@ fn row_term(term: &str) -> String {
     }
 }
 
+/// For a new entry with the words as they stood in the user's texts: the
+/// glossary finds a term only as it is written.
+pub const BASIC_FORM: &str = "Enter the basic form, for example the singular.";
+
 /// The card for the row under edit: a 2×2 grid (Source, Target / Scope,
 /// Note), the scope help, and `Close editor`.
 fn draw_edit_card(ui: &mut egui::Ui, model: &mut GlossaryModel) {
@@ -876,15 +889,19 @@ fn draw_edit_card(ui: &mut egui::Ui, model: &mut GlossaryModel) {
             .map(|(_, id)| *id)
             .expect("every card field has an id")
     };
+    let row = model.row_id(index);
     // Split the buffers off `model` so the entry can be borrowed
     // mutably alongside them.
     let GlossaryModel {
         entries,
         lang_buf,
         note_buf,
+        hint,
         ..
     } = model;
     let entry = &mut entries[index];
+    let hint = hint.as_ref().filter(|(of, _)| *of == row);
+    let hint = hint.map(|(_, hint)| hint.as_str());
 
     egui::Frame::new()
         .fill(p.surface_2)
@@ -905,7 +922,7 @@ fn draw_edit_card(ui: &mut egui::Ui, model: &mut GlossaryModel) {
                         b: (&str, &mut String, &str, bool)| {
                 ui.horizontal_top(|ui| {
                     ui.spacing_mut().item_spacing.x = space::L;
-                    for (label, value, hint, mono) in [a, b] {
+                    for (label, value, example, mono) in [a, b] {
                         ui.allocate_ui_with_layout(
                             vec2(col_w, 0.0),
                             Layout::top_down(Align::Min),
@@ -921,13 +938,19 @@ fn draw_edit_card(ui: &mut egui::Ui, model: &mut GlossaryModel) {
                                 }
                                 let mut edit = TextEdit::singleline(value)
                                     .id(id_of(label))
-                                    .hint_text(hint)
+                                    .hint_text(example)
                                     .desired_width(col_w);
                                 if mono {
                                     edit = edit.font(egui::TextStyle::Monospace);
                                 }
                                 let r = ui.add(edit).labelled_by(l.id);
                                 widgets::focus_ring(ui, &r);
+                                let hint = hint.filter(|_| !mono && label != "Note");
+                                if let Some(hint) = hint {
+                                    ui.ctx().accesskit_node_builder(r.id, |node| {
+                                        node.set_description(hint);
+                                    });
+                                }
                             },
                         );
                     }
@@ -954,16 +977,19 @@ fn draw_edit_card(ui: &mut egui::Ui, model: &mut GlossaryModel) {
                 ui.add(egui::Label::new(scope_help(ui)).wrap().selectable(false));
             }
             ui.horizontal(|ui| {
-                ui.add(
-                    egui::Label::new(
-                        text::caption("Changes are written when you press Save.").color(p.ink_3),
-                    )
-                    .selectable(false),
-                );
+                let about = match hint {
+                    Some(hint) => text::caption(hint).color(p.ink_2),
+                    None => {
+                        text::caption("Changes are written when you press Save.").color(p.ink_3)
+                    }
+                };
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if widgets::button(ui, Kind::Ghost, "Close editor", None).clicked() {
                         close = true;
                     }
+                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                        ui.add(egui::Label::new(about).wrap().selectable(false));
+                    });
                 });
             });
         });
