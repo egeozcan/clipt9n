@@ -2,10 +2,12 @@
 
 use std::collections::HashSet;
 use std::fmt;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
 use crate::checks::{Finding, Issue};
+use crate::memory::choose::PER_JOB;
 
 /// Glossary entries (term, translation) whose warning the user has already
 /// overruled.
@@ -53,6 +55,9 @@ impl fmt::Debug for Translated {
 pub struct JobParts {
     done: Mutex<Vec<DonePart>>,
     progress: Mutex<Progress>,
+    /// How many examples went along with the requests that were answered,
+    /// each as often as it did.
+    examples: AtomicUsize,
 }
 
 /// A part and exactly what it was made from.
@@ -102,6 +107,15 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 impl JobParts {
     pub fn progress(&self) -> Progress {
         *lock(&self.progress)
+    }
+
+    /// How many examples can still go along, in this run or a retry.
+    pub fn examples_left(&self) -> usize {
+        PER_JOB.saturating_sub(self.examples.load(Ordering::Relaxed))
+    }
+
+    pub(crate) fn count_examples(&self, count: usize) {
+        self.examples.fetch_add(count, Ordering::Relaxed);
     }
 
     pub(crate) fn update(&self, change: impl FnOnce(&mut Progress)) {

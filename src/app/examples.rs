@@ -63,6 +63,14 @@ impl Looking {
         }
     }
 
+    /// As if they had only just come, however slow the machine is.
+    #[cfg(test)]
+    pub(super) fn shown_just_now(&mut self) {
+        for (_, since) in &mut self.shown_since {
+            *since = Instant::now() + Duration::from_secs(60);
+        }
+    }
+
     pub(super) fn ended(&mut self, number: u64, found: Vec<Vec<i64>>) {
         if self.number.load(Ordering::Relaxed) == number {
             self.found = Some(found);
@@ -187,6 +195,12 @@ impl super::ClipApp {
         let there = memory.may_send(&job.examples, &to);
         let ids = job.examples.iter().copied();
         ids.filter(|id| there.contains_key(id)).collect()
+    }
+
+    /// How many the user is told about before `job` is sent.
+    pub(super) fn examples_along(&self, job: &Job) -> usize {
+        let left = job.parts.examples_left();
+        self.examples_of(job).len().min(left)
     }
 }
 

@@ -461,7 +461,8 @@ replaced word ("addition" / "deletion"). One comparison takes 0.2 to 0.3 ms, so 
 
 Candidates are corrected sentences with the same language, label and template, the same service and key, no glossary conflict,
 and not the opposite. **The most similar wins; newest only breaks ties.** One example per sentence, 2 per request, 6 per job
-(an example that goes along with three parts counts three times: B7 counts in `Translator::run`, where they are sent).
+with its retries (an example that goes along with three parts counts three times; `JobParts` counts, because a retry shares it).
+A request that nobody answered doesn't count: the same goes out again, and offline the examples would be used up unsent.
 Total weight ≤ 1.5 × the text, at least 240 and at most 480; less if part, context and examples would exceed 4,800 (Ollama's
 default context). The most similar example stands last, next to the text; the context of the previous part comes after them.
 

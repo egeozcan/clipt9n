@@ -17,7 +17,6 @@ use crate::error::TranslateError;
 use crate::llm::templates::{render, Templates};
 use crate::llm::{ChatReply, ChatRequest, MaxWait, Repeats, StreamEvent, MAX_REPLY_CHARS};
 use crate::markup::Template;
-use crate::memory::choose::PER_JOB;
 use crate::memory::suspect::is_suspicious;
 use crate::memory::{Example, ExampleSource};
 use crate::scan::{is_cjk, is_unspaced, shows_nothing};
@@ -117,8 +116,6 @@ struct Memory {
     limits: usize,
     /// Letters of the finished parts and of their results.
     lengths: (usize, usize),
-    /// How many examples went along, each as often as it did.
-    examples: usize,
 }
 
 /// The parts that `text` is sent in, each with the white space after it.
@@ -317,7 +314,16 @@ impl Translator<'_> {
             resent: false,
         };
         let first = asker.ask(&piece.system, memory).await;
-        memory.examples += asker.shown_examples.len();
+        // Without an answer the job ends, and a retry sends the same again.
+        if matches!(
+            first,
+            Ok(_)
+                | Err(TranslateError::Declined
+                    | TranslateError::EmptyReply
+                    | TranslateError::IncompleteReply)
+        ) {
+            shown.parts.count_examples(asker.shown_examples.len());
+        }
         // They can mislead, so no second request has any.
         asker.examples = None;
         if let Ok(attempt) = &first {
@@ -415,7 +421,7 @@ impl Asker<'_> {
     async fn ask(&mut self, system: &str, memory: &mut Memory) -> Result<Attempt, TranslateError> {
         let pauses = self.translator.pauses;
         loop {
-            let left = PER_JOB.saturating_sub(memory.examples);
+            let left = self.shown.parts.examples_left();
             let examples = self.examples.filter(|_| left > 0);
             self.shown_examples = examples.map_or_else(Vec::new, |examples| {
                 let context = self.earlier.iter().map(|(a, b)| weight(a) + weight(b));

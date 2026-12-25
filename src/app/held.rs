@@ -699,7 +699,7 @@ impl super::ClipApp {
         }
         let mut job = job.clone();
         job.route_over(cfg);
-        match self.examples_of(&job).len() {
+        match self.examples_along(&job) {
             0 => String::new(),
             n => format!(", with {}", earlier_corrections(n)),
         }

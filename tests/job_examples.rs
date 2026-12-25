@@ -187,7 +187,7 @@ async fn run(
     examples: &Given,
     text: &str,
 ) -> Result<Translated, TranslateError> {
-    run_formatted(provider, examples, text, None).await
+    run_formatted(provider, examples, text, None, &JobParts::default()).await
 }
 
 async fn run_formatted(
@@ -195,13 +195,14 @@ async fn run_formatted(
     examples: &Given,
     text: &str,
     markup: Option<&Template>,
+    parts: &JobParts,
 ) -> Result<Translated, TranslateError> {
     let (config, templates, glossary) =
         (Config::default(), Templates::built_in(), Glossary::empty());
     Translator::new(&config, provider, &templates, &glossary)
         .with_examples(examples)
         .with_pauses(Duration::from_millis(1))
-        .run(&translate(), text, markup, &JobParts::default())
+        .run(&translate(), text, markup, parts)
         .await
 }
 
@@ -265,7 +266,8 @@ async fn a_formatted_text_gets_examples_and_keeps_its_formatting() {
         let provider = Scripted::new([]);
         let script = replies.iter().map(|reply| Ok(reply.to_string()));
         *provider.replies.lock().unwrap() = script.collect();
-        let result = run_formatted(&provider, &given, ON_FRIDAY, Some(&formatting));
+        let parts = JobParts::default();
+        let result = run_formatted(&provider, &given, ON_FRIDAY, Some(&formatting), &parts);
         let result = result.await.unwrap();
         assert_eq!((result.text.as_str(), result.findings.len()), (RIGHT, 0));
         let html = result.html.expect("the formatting");
@@ -369,6 +371,32 @@ async fn a_long_text_does_not_get_more_and_more() {
     let sent: Vec<usize> = provider.turns().iter().map(examples).collect();
     assert_eq!(sent, [2, 2, 2, 0, 0]);
     assert_eq!(*given.most.lock().unwrap(), [6, 4, 2]);
+}
+
+/// A retry goes on counting. Only what nobody answered goes along again.
+#[tokio::test]
+async fn a_retry_does_not_start_with_six_new_ones() {
+    let names = ["first", "second", "third", "fourth", "fifth"];
+    let text = names.map(part).join("\n\n");
+    let given = Given::new(&[("The lamp is new.", "Die Lampe ist neu."), HARBOUR]);
+    let replies = ["eins", "zwei", "drei", "vier", "fünf"].map(|n| translated(n, RIGHT));
+    let [one, two, three, four, five] = replies.each_ref().map(|reply| Ok(reply.as_str()));
+    let refused = || {
+        Err(TranslateError::Provider {
+            status: 500,
+            message: String::new(),
+        })
+    };
+    let provider = Scripted::new([one, two, refused(), refused(), three, four, five]);
+    let parts = JobParts::default();
+    for left in [2, 2, 0] {
+        let result = run_formatted(&provider, &given, &text, None, &parts).await;
+        assert_eq!(result.is_ok(), left == 0);
+        assert_eq!(parts.examples_left(), left);
+    }
+    let examples = |turns: &Turns| turns.iter().filter(|t| **t == turn(HARBOUR)).count() * 2;
+    let sent: Vec<usize> = provider.turns().iter().map(examples).collect();
+    assert_eq!(sent, [2, 2, 2, 2, 2, 0, 0]);
 }
 
 #[tokio::test]
