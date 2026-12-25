@@ -72,7 +72,7 @@ pub(super) struct Ticked {
 
 /// How long a tick has to be there before it counts. Enter in the moment it
 /// appears was pressed without having seen it.
-const TICK_SEEN: Duration = Duration::from_millis(300);
+pub(super) const TICK_SEEN: Duration = Duration::from_millis(300);
 
 #[derive(Debug, Clone)]
 pub(super) struct Version {

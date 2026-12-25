@@ -14,7 +14,7 @@ use super::job::{is_quiet, is_quiet_term, JobParts, PartCount, Phase, Progress, 
 use super::{is_likelier_answer, post_process, strip_unopened_thinking, Action, Translator};
 use crate::checks::{self, check, Checked, Finding, Issue, Level, Scope};
 use crate::error::TranslateError;
-use crate::llm::templates::render;
+use crate::llm::templates::{render, Templates};
 use crate::llm::{ChatReply, ChatRequest, MaxWait, Repeats, StreamEvent, MAX_REPLY_CHARS};
 use crate::markup::Template;
 use crate::memory::suspect::is_suspicious;
@@ -116,6 +116,20 @@ struct Memory {
     limits: usize,
     /// Letters of the finished parts and of their results.
     lengths: (usize, usize),
+}
+
+/// The parts that `text` is sent in, each with the white space after it.
+pub fn pieces_of<'t>(
+    action: &Action,
+    templates: &Templates,
+    text: &'t str,
+) -> Vec<(&'t str, &'t str)> {
+    let level = Scope::of(action, templates, None, Vec::new()).level;
+    if matches!(level, Level::OwnTemplate | Level::Custom) {
+        return vec![(text, "")];
+    }
+    let parts = split(text);
+    parts.iter().map(|part| (part.text, part.after)).collect()
 }
 
 impl Translator<'_> {
@@ -244,11 +258,7 @@ impl Translator<'_> {
         let from = language.as_deref().and_then(crate::glossary::iso3_to_iso2);
         let level = Scope::of(action, self.templates, from, Vec::new()).level;
         let whole = matches!(level, Level::OwnTemplate | Level::Custom);
-        let cut = if whole { None } else { Some(split(text)) };
-        let cut = cut.map_or_else(
-            || vec![(text, "")],
-            |parts| parts.iter().map(|part| (part.text, part.after)).collect(),
-        );
+        let cut = pieces_of(action, self.templates, text);
         // Tags and lines are only compared as a whole.
         let markup = markup.filter(|m| cut.len() == 1 && (whole || split(m.tagged()).len() == 1));
         cut.into_iter()
@@ -304,6 +314,16 @@ impl Translator<'_> {
             resent: false,
         };
         let first = asker.ask(&piece.system, memory).await;
+        // Without an answer the job ends, and a retry sends the same again.
+        if matches!(
+            first,
+            Ok(_)
+                | Err(TranslateError::Declined
+                    | TranslateError::EmptyReply
+                    | TranslateError::IncompleteReply)
+        ) {
+            shown.parts.count_examples(asker.shown_examples.len());
+        }
         // They can mislead, so no second request has any.
         asker.examples = None;
         if let Ok(attempt) = &first {
@@ -401,9 +421,11 @@ impl Asker<'_> {
     async fn ask(&mut self, system: &str, memory: &mut Memory) -> Result<Attempt, TranslateError> {
         let pauses = self.translator.pauses;
         loop {
-            self.shown_examples = self.examples.map_or_else(Vec::new, |examples| {
+            let left = self.shown.parts.examples_left();
+            let examples = self.examples.filter(|_| left > 0);
+            self.shown_examples = examples.map_or_else(Vec::new, |examples| {
                 let context = self.earlier.iter().map(|(a, b)| weight(a) + weight(b));
-                examples.for_part(self.piece.source, context.sum())
+                examples.for_part(self.piece.source, context.sum(), left)
             });
             let waiting = Mutex::new(None);
             let reply = self.send(system, memory.works, &waiting).await;

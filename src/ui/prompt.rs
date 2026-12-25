@@ -31,6 +31,7 @@ use egui::{
 use crate::actions::PickerRow;
 use crate::config::Config;
 use crate::screen_text::{ScreenAction, ScreenProblem};
+use crate::ui::memory::earlier_corrections;
 use crate::ui::screen_text::{self, CardRows};
 use crate::ui::theme::{self, size, space, text, Palette, RADIUS_CARD, RADIUS_CONTROL};
 use crate::ui::widgets::{self, Icon, Kind, Tone};
@@ -81,9 +82,11 @@ pub struct PromptModel {
     /// (pair-agnostic preview; the translator applies pair scoping).
     pub glossary_hits: Vec<GlossaryHit>,
     /// Entries of the memory that the marks on the rows stand for.
-    pub saved: Vec<i64>,
+    pub marked: Vec<i64>,
     /// Whether they are used for this text. `None`: there are none.
     pub earlier: Option<bool>,
+    /// More of them may be found.
+    pub is_looking: bool,
     /// Clipboard or selected text.
     pub source_kind: SourceKind,
     /// "Review before copying" — remembered for the session, default off.
@@ -142,6 +145,16 @@ impl PromptModel {
     pub fn is_armed(&self) -> bool {
         !self.clipboard_text.is_empty() && self.screen_problem.is_none()
     }
+
+    /// Whether corrections go along with any row.
+    pub fn has_examples(&self) -> bool {
+        self.actions.iter().any(|row| !row.examples.is_empty())
+    }
+
+    /// Whether a row uses something from the memory.
+    fn has_marks(&self) -> bool {
+        self.has_examples() || self.actions.iter().any(|row| row.saved)
+    }
 }
 
 /// What the user did in the picker this frame.
@@ -178,6 +191,10 @@ pub struct Search {
     /// The rows on screen in order, as indices into the list: the first
     /// nine have the digits. Set by every draw.
     pub shown: Vec<usize>,
+    /// The rows, as such indices, that say on screen that corrections go
+    /// along. None while [`PromptModel::earlier`] has no room to be declined.
+    /// Set by every draw.
+    pub announced: Vec<usize>,
     /// The field has the keyboard. Set by every draw.
     pub field_focused: bool,
     /// One-shot: focus the first row.
@@ -302,6 +319,8 @@ struct List<'a> {
     runs: Vec<(bool, Range<usize>)>,
     /// The search field and the line below it.
     searchable: bool,
+    /// Where a row sends that has no destination of its own.
+    origin: String,
 }
 
 impl<'a> List<'a> {
@@ -322,6 +341,7 @@ impl<'a> List<'a> {
             rows,
             runs,
             searchable: searchable(model),
+            origin: destination(cfg).origin,
         }
     }
 
@@ -403,6 +423,8 @@ pub mod metrics {
     pub const FIND_GAP: f32 = 4.0;
     /// Most rows shown at once; a longer list scrolls.
     pub const MAX_ROWS: usize = 12;
+    /// With fewer rows in sight, the line about the memory gives way.
+    pub const LEAST_ROWS: f32 = 2.0;
     /// Group header ("Translate to") and its compressed replacement.
     pub const GROUP_HEADER: f32 = 24.0;
     pub const GROUP_GAP: f32 = 4.0;
@@ -446,7 +468,8 @@ pub enum Compression {
     /// A custom destination folds to one middle-ellipsized line with
     /// `Details` inline.
     OneLineDestination,
-    /// The slot list scrolls.
+    /// The slot list scrolls. If hardly any of it is left, the preview goes,
+    /// then the line about the memory.
     Scroll,
 }
 
@@ -469,7 +492,8 @@ struct Plan {
     screen: Option<CardRows>,
     card: f32,
     glossary_line: bool,
-    /// Height of the line about the memory, 0 without one.
+    /// Height of the line about the memory, 0 without one. It goes last:
+    /// without it nobody can decline examples, and then none are offered.
     earlier: f32,
     dest: f32,
     stacked_dest: bool,
@@ -499,6 +523,25 @@ impl Plan {
             + m::GAP
             + self.find
             + self.list
+    }
+
+    /// Make room for some rows of a list that scrolls in `avail`.
+    fn keep_rows(&mut self, avail: f32) {
+        let least = (m::LEAST_ROWS * self.row).min(self.list);
+        let has_room = |plan: &Self| avail - (plan.content() - plan.list) >= least;
+        if self.earlier == 0.0 || has_room(self) {
+            return;
+        }
+        let preview = Self {
+            preview_lines: 0,
+            card: self.card - m::CARD_META_GAP - m::PREVIEW_LINE,
+            ..*self
+        };
+        if self.preview_lines > 0 && has_room(&preview) {
+            *self = preview;
+        } else {
+            self.earlier = 0.0;
+        }
     }
 }
 
@@ -730,7 +773,7 @@ fn plan(
         glossary_line: level == Compression::Full
             && !model.glossary_hits.is_empty()
             && model.earlier.is_none(),
-        earlier: if level == Compression::Full && model.earlier.is_some() {
+        earlier: if model.earlier.is_some() {
             theme::control_height(ctx)
         } else {
             0.0
@@ -790,8 +833,12 @@ fn choose(
     avail: f32,
 ) -> Plan {
     for level in LEVELS {
-        let p = plan(ctx, cfg, model, list, level);
-        if level == Compression::Scroll || p.content() <= avail + 0.5 {
+        let mut p = plan(ctx, cfg, model, list, level);
+        if p.content() <= avail + 0.5 {
+            return p;
+        }
+        if level == Compression::Scroll {
+            p.keep_rows(avail);
             return p;
         }
     }
@@ -851,6 +898,7 @@ pub fn draw_searching(
         let full = ui.max_rect();
         search.field_focused = false;
         search.shown.clear();
+        search.announced.clear();
         if !model.is_armed() {
             draw_empty(ui, cfg, model, held_label, focus_target, &mut out);
         } else if full.height() < m::TINY_BELOW {
@@ -1189,13 +1237,14 @@ fn draw_full(
                 find_field(&mut ui, &list, search, focus_target);
                 ui.add_space(m::FIND_GAP);
             }
-            let rows = Shown::new(&list, search, search.query != before);
+            let mut rows = Shown::new(&list, search, search.query != before);
+            rows.offers_examples = plan.earlier > 0.0;
             if list.searchable {
                 line_below(
                     &mut ui,
                     model,
                     &list,
-                    &rows,
+                    &mut rows,
                     &plan,
                     focus_target,
                     focused_slot,
@@ -1207,12 +1256,13 @@ fn draw_full(
                 &mut ui,
                 model,
                 &list,
-                &rows,
+                &mut rows,
                 &plan,
                 focus_target,
                 focused_slot,
                 out,
             );
+            search.announced = rows.announced;
         },
         |_| {},
     );
@@ -1385,7 +1435,13 @@ fn earlier_line(ui: &mut Ui, model: &PromptModel, height: f32, out: &mut Option<
         if tick.changed() {
             *out = Some(PromptOutcome::UseEarlier(on));
         }
-        if on {
+        if on && !model.has_marks() {
+            if !model.is_looking {
+                let p = theme::palette(ui);
+                let none = text::small("None for this text").color(p.ink_3);
+                ui.add(egui::Label::new(none).selectable(false));
+            }
+        } else if on {
             let show = widgets::button(ui, Kind::Ghost, "Show", None);
             show.widget_info(|| {
                 WidgetInfo::labeled(egui::Role::Button, true, "Show earlier translations")
@@ -1635,6 +1691,10 @@ struct Shown {
     to_top: bool,
     /// Focus the first row.
     into_list: bool,
+    /// The user can decline examples, so the rows may offer them.
+    offers_examples: bool,
+    /// The rows that did where it can be read.
+    announced: Vec<usize>,
 }
 
 impl Shown {
@@ -1653,6 +1713,8 @@ impl Shown {
             enter_runs_first: searching && search.field_focused,
             to_top: changed,
             into_list: std::mem::take(&mut search.into_list),
+            offers_examples: false,
+            announced: Vec::new(),
         }
     }
 }
@@ -1735,7 +1797,7 @@ fn line_below(
     ui: &mut Ui,
     model: &PromptModel,
     list: &List<'_>,
-    rows: &Shown,
+    rows: &mut Shown,
     plan: &Plan,
     focus_target: Option<u8>,
     focused_slot: &mut Option<u8>,
@@ -1748,10 +1810,13 @@ fn line_below(
             place: Place::Repeated,
             cap: Cap::None,
             action: &list.rows[usize::from(n) - 1],
+            offers_examples: rows.offers_examples,
+            origin: &list.origin,
             is_last: true,
             height: plan.row,
         };
-        if slot_row(ui, row, focus_target == Some(n), focused_slot) {
+        let focus = focus_target == Some(n);
+        if slot_row(ui, row, focus, focused_slot, &mut rows.announced) {
             *out = Some(PromptOutcome::Pick(n));
         }
         return;
@@ -1786,7 +1851,7 @@ fn slot_list(
     ui: &mut Ui,
     model: &PromptModel,
     list: &List<'_>,
-    rows: &Shown,
+    rows: &mut Shown,
     plan: &Plan,
     focus_target: Option<u8>,
     focused_slot: &mut Option<u8>,
@@ -1809,6 +1874,7 @@ fn slot_list(
     if rows.to_top {
         area = area.vertical_scroll_offset(0.0);
     }
+    let mut announced = std::mem::take(&mut rows.announced);
     area.show(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
         let mut row = |ui: &mut Ui, at: usize, i: usize| {
@@ -1822,11 +1888,13 @@ fn slot_list(
                     _ => Cap::None,
                 },
                 action: &list.rows[i],
+                offers_examples: rows.offers_examples,
+                origin: &list.origin,
                 is_last: model.last_slot == Some(n),
                 height: plan.row,
             };
             let focus = focus_target == Some(n) || (at == 0 && rows.into_list);
-            if slot_row(ui, row, focus, focused_slot) {
+            if slot_row(ui, row, focus, focused_slot, &mut announced) {
                 *out = Some(PromptOutcome::Pick(n));
             }
         };
@@ -1858,6 +1926,7 @@ fn slot_list(
             }
         }
     });
+    rows.announced = announced;
     if focused_slot.is_none() {
         ui.ctx().data_mut(|d| d.remove::<u8>(scrolled_to_id()));
     }
@@ -1902,25 +1971,48 @@ struct SlotRow<'a> {
     place: Place,
     cap: Cap,
     action: &'a PickerRow,
+    /// It may say that corrections go along.
+    offers_examples: bool,
+    /// Where it sends without a destination of its own.
+    origin: &'a str,
     is_last: bool,
     height: f32,
 }
 
 /// What a screen reader calls a row. A standard one is just its name.
-fn row_name(row: &PickerRow) -> String {
+/// `origin`: where it sends without a destination of its own. `examples`: how
+/// many corrections it offers to send along.
+fn row_name(row: &PickerRow, origin: &str, examples: usize) -> String {
     if row.blocked.is_some() {
         return format!("{}, not available", row.name);
     }
     let mut name = row.name.clone();
     if row.saved {
         name.push_str(", uses your saved translation, sends nothing");
-    } else if let Some(destination) = &row.destination {
-        name.push_str(&format!(", sends to {}", destination.label));
+    } else {
+        let along = earlier_corrections(examples);
+        let has_examples = examples > 0;
+        match &row.destination {
+            Some(to) if has_examples => {
+                name.push_str(&format!(", sends to {}, with {along}", to.label));
+            }
+            Some(to) => name.push_str(&format!(", sends to {}", to.label)),
+            None if has_examples => name.push_str(&format!(", also sends {along} to {origin}")),
+            None => {}
+        }
     }
     if row.review {
         name.push_str(", opens Review");
     }
     name
+}
+
+/// "+2 examples"
+fn examples_mark(count: usize) -> String {
+    match count {
+        1 => "+1 example".to_owned(),
+        n => format!("+{n} examples"),
+    }
 }
 
 /// Which of a row's marks fit beside its name in `avail`.
@@ -1997,12 +2089,14 @@ pub(crate) fn shortened_galley(
 /// One action row: number cap, name, then the marks — `Last used`,
 /// `Review`, `Saved` or where it sends if that is somewhere else, and the muted
 /// language code ([`fit_marks`] says what goes when it gets narrow). The
-/// row is a single focusable button.
+/// row is a single focusable button. It joins `announced` if it is on screen
+/// that corrections go along.
 fn slot_row(
     ui: &mut Ui,
     row: SlotRow<'_>,
     should_focus: bool,
     focused_slot: &mut Option<u8>,
+    announced: &mut Vec<usize>,
 ) -> bool {
     let p = theme::palette(ui);
     let action = row.action;
@@ -2110,8 +2204,8 @@ fn slot_row(
         right -= 14.0 + space::S;
     }
     // Never left out: that it sends nothing, or where it sends if that is
-    // somewhere else, and that it can't run. The name gives way, down to half
-    // of the row.
+    // somewhere else, what goes along, and that it can't run. The name gives
+    // way, down to half of the row.
     let pinned = match (blocked, &action.destination) {
         (None, _) if action.saved => Some(ui.painter().layout_no_wrap(
             "Saved".to_owned(),
@@ -2130,7 +2224,26 @@ fn slot_row(
         }
         (None, None) => None,
     };
-    let pinned_w = pinned.as_ref().map_or(0.0, |g| g.size().x + gap);
+    let sends = blocked.is_none() && !action.saved;
+    let along = if sends && row.offers_examples {
+        action.examples.len()
+    } else {
+        0
+    };
+    // In the colour of an address: this sends more, and only "Saved" sends
+    // nothing.
+    let examples = (along > 0).then(|| {
+        ui.painter().layout_no_wrap(
+            examples_mark(along),
+            FontId::proportional(size::SMALL),
+            p.ink_2,
+        )
+    });
+    let pinned_w: f32 = [&pinned, &examples]
+        .into_iter()
+        .flatten()
+        .map(|g| g.size().x + gap)
+        .sum();
 
     let pill_font = theme::strong_font(ui.ctx(), size::CAPTION);
     let pill = |shown: bool, label: &str, color: Color32| {
@@ -2167,6 +2280,17 @@ fn slot_row(
     }
     if let Some(g) = pinned {
         // The galley has its own color.
+        right = place(ui, right, g, p.ink_2);
+    }
+    if let Some(g) = examples {
+        let size = g.size();
+        let min = pos2(right - size.x, rect.center().y - size.y / 2.0);
+        if ui
+            .clip_rect()
+            .contains_rect(Rect::from_min_size(min, size).shrink(0.5))
+        {
+            announced.push(usize::from(row.n) - 1);
+        }
         right = place(ui, right, g, p.ink_2);
     }
     // On the focused row (already accent_soft) the pill doubles the tint so
@@ -2209,7 +2333,7 @@ fn slot_row(
             .truncate(),
     );
 
-    let mut name = row_name(action);
+    let mut name = row_name(action, row.origin, along);
     if repeated {
         name.push_str(", last used");
     }
@@ -2236,10 +2360,21 @@ fn slot_row(
                 action.name
             ));
         }
-        (None, Some(destination)) => {
-            resp.on_hover_text(format!("{}\nSends to {}", action.name, destination.address));
+        (None, destination) => {
+            let mut about = Vec::new();
+            if let Some(destination) = destination {
+                about.push(format!("Sends to {}", destination.address));
+            }
+            if along > 0 {
+                let to = destination.as_ref().map_or(row.origin, |to| &to.label);
+                let corrections = earlier_corrections(along);
+                let examples = if along == 1 { "an example" } else { "examples" };
+                about.push(format!("Also sends {corrections} to {to}, as {examples}"));
+            }
+            if !about.is_empty() {
+                resp.on_hover_text(format!("{}\n{}", action.name, about.join("\n")));
+            }
         }
-        (None, None) => {}
     }
     clicked
 }
@@ -2298,7 +2433,8 @@ fn draw_tiny(
         searchable: false,
         ..List::new(cfg, model)
     };
-    let rows = Shown::new(&actions, search, false);
+    // Nor for the line about the memory.
+    let mut rows = Shown::new(&actions, search, false);
     let full_text = format!("{}{}", dest_text(&dest), dest_suffix(actions.marked()));
     let g = elided(
         ui,
@@ -2332,7 +2468,7 @@ fn draw_tiny(
         &mut list_ui,
         model,
         &actions,
-        &rows,
+        &mut rows,
         &plan,
         focus_target,
         focused_slot,

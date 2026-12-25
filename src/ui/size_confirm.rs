@@ -8,6 +8,7 @@
 use egui::text::{LayoutJob, TextFormat, TextWrapping};
 use egui::{pos2, vec2, Align, FontId, Layout, Rect, Sense, Stroke, StrokeKind, UiBuilder};
 
+use crate::ui::memory::earlier_corrections;
 use crate::ui::prompt::SourceKind;
 use crate::ui::theme::{self, size, space, text, RADIUS_CARD};
 use crate::ui::widgets::{self, Icon, Kind, Tone};
@@ -44,6 +45,8 @@ pub struct SizeConfirmModel {
     /// A retry whose connection (provider, base URL or key) differs from
     /// the failed request's: `(previous, now)`, stated before Send.
     pub origin_change: Option<(String, String)>,
+    /// How many earlier corrections go along as examples.
+    pub examples: usize,
     /// Identity of this confirmation: salts the preview's scroll state,
     /// so a new confirmation never inherits an earlier one's offset.
     pub confirm_id: u64,
@@ -274,7 +277,12 @@ fn body(ui: &mut egui::Ui, model: &SizeConfirmModel) -> bool {
                     );
                     job.append(what, 0.0, TextFormat::simple(plain.clone(), p.ink_2));
                     job.append(&model.destination, 0.0, TextFormat::simple(strong, p.ink));
-                    job.append(&requests, 0.0, TextFormat::simple(plain, p.ink_2));
+                    let mut rest = requests;
+                    if model.examples > 0 {
+                        let along = earlier_corrections(model.examples);
+                        rest.push_str(&format!(" Also sends {along}."));
+                    }
+                    job.append(&rest, 0.0, TextFormat::simple(plain, p.ink_2));
                     job.wrap.max_width = ui.available_width();
                     dest_rect = ui.add(egui::Label::new(job).selectable(false)).rect;
                 });
@@ -457,6 +465,7 @@ mod tests {
             large: true,
             parts: None,
             origin_change: None,
+            examples: 0,
             confirm_id: 0,
         };
         let mut harness = egui_kittest::Harness::builder()

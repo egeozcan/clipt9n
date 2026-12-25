@@ -168,8 +168,8 @@ fn row_names_say_what_is_special() {
     h.get_by_label("Sends to api.anthropic.com, or where marked →");
 }
 
-/// A row with a saved translation says that it sends nothing, whatever the
-/// size of the window. The line about it is there where there is room.
+/// A row with a saved translation says that it sends nothing, and the line
+/// about it is there, whatever the size of the window.
 #[test]
 fn rows_with_a_saved_translation_say_so() {
     for compact in [false, true] {
@@ -198,14 +198,9 @@ fn rows_with_a_saved_translation_say_so() {
             row(&h, "Own 1");
             h.get_by_label("run now");
             h.get_by_label("uses your earlier text, sends nothing");
-            let tick = by().role(Role::CheckBox).label("Use earlier translations");
-            let has_room = last_compression(&h.ctx) == Some(Compression::Full);
-            assert_eq!(h.query(tick.clone()).is_some(), has_room, "{size}");
-            assert_eq!(has_room, height == natural.y, "{size}");
-            if !has_room {
-                continue;
-            }
-            let shown = h.get(tick.clone());
+            let is_full = last_compression(&h.ctx) == Some(Compression::Full);
+            assert_eq!(is_full, height == natural.y, "{size}");
+            let shown = h.get(by().role(Role::CheckBox).label("Use earlier translations"));
             assert_eq!(shown.accesskit_node().toggled(), Some(Toggled::True));
             shown.click();
             settle(&mut h);
@@ -232,10 +227,165 @@ fn rows_with_a_saved_translation_say_so() {
 
         // The picker with an edited text comes back after the other window.
         model.earlier = Some(true);
+        model.actions[0].saved = true;
         model.source_edited = true;
         let (h, _) = searching(cfg, model, natural);
         h.get_by_label("Use earlier translations");
         h.get_by_label("Show earlier translations");
+    }
+}
+
+/// Whatever the size, a row that sends corrections along says how many, and a
+/// screen reader hears to whom.
+#[test]
+fn rows_say_which_corrections_go_along() {
+    for compact in [false, true] {
+        let cfg = config(compact);
+        let toml = format!(
+            "[[action]]\nid = \"slot_1\"\n[[action]]\nid = \"slot_2\"\n\
+             [[action]]\nid = \"k\"\nname = \"Kundenmail DE\"\ndoes = \"translate\"\n\
+             language = \"German\"\nprovider = \"openai\"\n{OPENAI}\n{}",
+            list(6)
+        );
+        let mut model = model(&toml, &cfg);
+        // The line is there while they are looked for: it moves nothing.
+        model.earlier = Some(true);
+        model.is_looking = true;
+        let natural = natural_size(&cfg, &model);
+        let none = "None for this text";
+        let (h, _) = searching(cfg.clone(), model.clone(), natural);
+        assert!(h.query_by_label(none).is_none(), "nobody knows yet");
+        let before = row(&h, "English");
+        model.is_looking = false;
+        let (h, _) = searching(cfg.clone(), model.clone(), natural);
+        h.get_by_label(none);
+        assert!(h.query_by_label("Show earlier translations").is_none());
+
+        model.actions[0].examples = vec![7, 8];
+        model.actions[1].saved = true;
+        model.actions[2].examples = vec![7];
+        assert_eq!(natural_size(&cfg, &model), natural);
+        for size in [natural, Vec2::new(480.0, 480.0), Vec2::new(480.0, 360.0)] {
+            let (h, _) = searching(cfg.clone(), model.clone(), size);
+            let english = row(
+                &h,
+                "English, also sends 2 earlier corrections to api.anthropic.com",
+            );
+            row(&h, "Deutsch, uses your saved translation, sends nothing");
+            let own = "Kundenmail DE, sends to api.openai.com, with 1 earlier correction";
+            assert!(row(&h, own).right() <= size.x);
+            assert!(h.query_by_label(none).is_none());
+            if size == natural {
+                assert_eq!(english, before);
+                h.get_by_label("Show earlier translations");
+            }
+        }
+    }
+}
+
+/// The texts on screen that say that corrections go along.
+fn painted_marks(h: &Harness<'_>) -> usize {
+    let shapes = h.output().shapes.iter();
+    let marks = shapes.filter(|clipped| match &clipped.shape {
+        egui::Shape::Text(text) => {
+            let is_mark = text.galley.text().contains(" example");
+            let rect = text.galley.rect.translate(text.pos.to_vec2());
+            is_mark && clipped.clip_rect.expand(0.5).contains_rect(rect)
+        }
+        _ => false,
+    });
+    marks.count()
+}
+
+/// The line that declines them is the last to go in a low window: the list
+/// scrolls instead. Without it, no row offers any.
+#[test]
+fn examples_are_offered_only_beside_the_line_that_declines_them() {
+    let sizes = [
+        (520.0, 748.0),
+        (520.0, 380.0),
+        (464.0, 308.0),
+        (480.0, 300.0),
+    ];
+    for (n, elsewhere) in [(8, false), (8, true), (13, false), (13, true)] {
+        for (width, height) in sizes {
+            let mut cfg = config(width < 500.0);
+            if elsewhere {
+                cfg.provider.base_url = "http://127.0.0.1:19400".into();
+            }
+            let mut model = model(&list(n), &cfg);
+            model.earlier = Some(true);
+            for at in [0, 1, n - 1] {
+                model.actions[at].examples = vec![7, 8];
+            }
+            let size = Vec2::new(width, height);
+            let (h, state) = searching(cfg, model, size);
+            let line = by().role(Role::CheckBox).label("Use earlier translations");
+            let line = h.query(line).is_some();
+            let announced = state.lock().unwrap().search.announced.clone();
+            // Beside the search field there is no row left to choose from.
+            assert_eq!(line, n == 8 || height > 308.0, "{n} {size}");
+            let offers = h
+                .query_all_by_label_contains("also sends 2 earlier")
+                .count();
+            assert_eq!(offers, if line { 3 } else { 0 }, "{n} {size}");
+            assert_eq!(painted_marks(&h), announced.len(), "{n} {size}");
+            // The last row is out of sight unless the whole list fits.
+            let in_sight: &[usize] = match (line, n == 8 && height > 700.0) {
+                (false, _) => &[],
+                (true, false) => &[0, 1],
+                (true, true) => &[0, 1, 7],
+            };
+            assert_eq!(announced, in_sight, "{n} {size}");
+        }
+    }
+
+    // Used last and without a digit, it is there once more.
+    let cfg = config(false);
+    let mut model = model(&list(13), &cfg);
+    model.earlier = Some(true);
+    model.last_slot = Some(13);
+    model.actions[12].examples = vec![7];
+    let (h, state) = searching(cfg, model, Vec2::new(520.0, 380.0));
+    assert_eq!(state.lock().unwrap().search.announced, [12]);
+    row(
+        &h,
+        "Own 13, also sends 1 earlier correction to api.anthropic.com, last used",
+    );
+}
+
+/// The mark is painted, whatever else the row has, and nothing runs into it.
+#[test]
+fn a_mark_for_corrections_never_gives_way() {
+    let cfg = config(false);
+    let long = "Kundenmail für die Hausverwaltung mit freundlicher Anrede";
+    let toml = format!(
+        "[[action]]\nid = \"k\"\nname = \"{long}\"\ndoes = \"translate\"\n\
+         language = \"German\"\ncode = \"de\"\nprovider = \"openai\"\n\
+         output = \"review\"\n{OPENAI}"
+    );
+    let mut model = model(&toml, &cfg);
+    model.earlier = Some(true);
+    model.actions[0].examples = vec![7, 8];
+    for width in [natural_size(&cfg, &model).x, 480.0, 400.0] {
+        let h = show(cfg.clone(), model.clone(), Vec2::new(width, 480.0));
+        let mut painted = Vec::new();
+        for clipped in &h.output().shapes {
+            if let egui::Shape::Text(text) = &clipped.shape {
+                let rect = text.galley.rect.translate(text.pos.to_vec2());
+                painted.push((text.galley.text().to_owned(), rect, clipped.clip_rect));
+            }
+        }
+        let find = |what: &str| {
+            let mut all = painted.iter().filter(|(text, ..)| text.contains(what));
+            all.next().unwrap_or_else(|| panic!("{what}: {painted:?}"))
+        };
+        let (_, mark, clip) = find("+2 examples");
+        assert!(clip.contains_rect(*mark) && mark.right() < width);
+        let (_, name, _) = find("Kundenmail");
+        assert!(name.right() <= mark.left(), "{name:?} {mark:?}");
+        let (_, to, _) = find("api.openai.com");
+        assert!(!to.intersects(*mark), "{to:?} {mark:?}");
     }
 }
 

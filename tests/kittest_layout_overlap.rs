@@ -288,6 +288,7 @@ fn other_transient_views_never_overlap() {
             large: true,
             parts: None,
             origin_change,
+            examples: 0,
             confirm_id: 0,
         };
         check_view("size confirm", 340.0, move |ui| {

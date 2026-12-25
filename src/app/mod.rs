@@ -16,6 +16,9 @@ mod action_tests;
 pub(crate) mod atomic;
 mod channels;
 mod draft;
+mod examples;
+#[cfg(test)]
+mod examples_tests;
 #[cfg(test)]
 mod flow_tests;
 mod glossary;
@@ -191,8 +194,7 @@ enum AppState {
     },
     /// The Translation memory window is open. What it shows is the app's;
     /// the model holds the search and the selection. `over_picker`: closing
-    /// it leads back to the picker and its text from the screen, which is
-    /// nowhere else.
+    /// it leads back to the picker and its text.
     ShowingMemory {
         model: crate::ui::memory::MemoryModel,
         over_picker: bool,
@@ -493,6 +495,8 @@ pub struct ClipApp {
     fits: Option<suggested::Fits>,
     /// Where the glossary editor leads when it closes.
     after_glossary: Option<suggested::After>,
+    /// The held result that the memory's window leads back to.
+    after_memory: Option<u64>,
     /// The thread that learns from the last copy, after those before it.
     learning: Option<std::thread::JoinHandle<()>>,
 
@@ -731,6 +735,7 @@ impl ClipApp {
             judged: None,
             fits: None,
             after_glossary: None,
+            after_memory: None,
             learning: None,
             reduced_motion,
             pending_preview: false,
@@ -934,7 +939,8 @@ impl ClipApp {
                     overlay_label,
                 };
                 if !self.pick_saved(ctx, position, &run, &request) {
-                    self.dispatch_translate(ctx, &run, request);
+                    let examples = self.announced_examples(position);
+                    self.dispatch_translate(ctx, &run, request, examples);
                 }
             }
             pure::Intent::EnterCustom => {

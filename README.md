@@ -259,7 +259,7 @@ clipt9n can remember the translations you copy from the review window. This is o
 - **The same text again** is answered at once, the way you copied it. The picker marks the action with `Saved`. If you had changed more than the wording, for example a name or a number, the review window opens first. In that window you can also **Translate again** or let clipt9n **Forget** the text. To have a new text translated without the memory, untick **Use earlier translations** in the picker.
 - **Terms for your glossary.** If you change a word in the same way in three different texts, clipt9n suggests it for the [glossary](#glossary), in the review window and in **Translation memory…**. Nothing gets into the glossary before you save it.
 
-**Nothing is sent for this.** Remembering, finding and suggesting happen on your computer. Only **Translate again** sends the text, like any translation, and shows the address first.
+**Nothing is sent for this.** Remembering, finding and suggesting happen on your computer. Only **Translate again** sends the text, like any translation, and shows the address first. Your corrections are sent only if you turn on [examples](#corrections-as-examples), which are off at first.
 
 <img src="docs/images/memory.png" width="720" alt="clipt9n translation memory window">
 
@@ -279,6 +279,22 @@ clipt9n can remember the translations you copy from the review window. This is o
 **Where it is.** In the file `memory.db`, next to `config.toml`. The texts, languages, dates and providers in it are encrypted. Without the key, only the number and the rough size of the entries can be seen, and whether the memory is on. The key is in your system's keychain: Keychain on macOS, Credential Manager on Windows, and a Secret Service such as GNOME Keyring or KWallet on Linux. Without a keychain the memory can't be turned on, and there is no unencrypted version of it. If the keychain is locked later, the memory pauses and everything else works as usual.
 
 **See, delete, turn off.** **Translation memory…** lists everything that is stored, with a search. **Delete** removes one entry and can be undone for a few seconds. **Delete all…** removes all of them and the key, so older copies of the file can't be read any more unless you also have a copy of the keychain. Entries you don't use for 12 months are deleted, and so are the ones used least recently when there are more than 2,000. Turning the memory off stops storing and using at once; what is stored stays until you delete it. History is separate: clearing one doesn't clear the other.
+
+### Corrections as examples
+
+The second switch in **Translation memory…**, **Also send similar corrections as examples**, is off at first. When it is on and a text resembles a sentence you corrected, that sentence and your correction go along with the text, so that the service can use your wording again.
+
+- **You see it before anything is sent.** The picker marks the action with `+1 example` or `+2 examples`, and **Show** opens them. If you don't want them for a text, untick **Use earlier translations**. On a screen too low for that line, or while the marked action is scrolled out of sight, none are sent. The question before a long text and the **Retry** of a failed request say it too, and the review window then says `Sent with 2 earlier corrections`.
+- **They go only to the service that translated them,** and only with the same API key. After you change one of the two, your earlier corrections stay on your computer.
+- **At most 2 go with one request** and 6 with one text, retries included. Only a request that failed takes its own along again. They make the request longer, by up to about 170 tokens.
+- **Only from the picker.** Replacing a selection, the shortcuts of your actions, the changes in the review window and the command line send none, because they couldn't tell you first.
+- **Only in English, German, French, Turkish, Chinese and Japanese,** the language of the text. In these, clipt9n leaves out corrections that say the opposite or are about somebody else, as far as it recognizes that.
+
+Rarely, the service may repeat an example instead of translating your text. If clipt9n notices, it asks once more without examples, which is a second request. It doesn't notice every time, so check the result.
+
+Measured with DeepSeek V4.1 Flash in December 2026, with made-up sentences in four runs: the corrected wording came back in 21 to 28 of 60 similar sentences, without examples in 2 or 3. In 150 sentences with other names, numbers or days, nothing from an example was left in the translation. In 220 sentences of all kinds, an example made at most 2 worse. Other services weren't measured.
+
+If you turn the memory off, this is off too, and stays off until you turn it on again.
 
 ## Glossary
 

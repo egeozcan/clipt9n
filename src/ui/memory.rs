@@ -10,7 +10,8 @@ use egui::{vec2, Align, FontSelection, Layout, Role, Sense, Stroke, WidgetInfo};
 use super::history::{self, HistoryCommand, HistoryFocus, RowText, LIST_PAD, ROW_HEIGHT};
 use super::result::{ADD, DISMISS};
 use crate::glossary::language_name_iso2;
-use crate::memory::{Entry, Kind as EntryKind, MemoryError, Suggestion};
+use crate::memory::choose::{is_example, PER_REQUEST};
+use crate::memory::{Entry, Kind as EntryKind, MemoryError, Recipient, Suggestion};
 use crate::ui::theme::{self, space, text, RADIUS_CARD};
 use crate::ui::widgets::{self, Icon, Kind, Tone};
 
@@ -113,11 +114,14 @@ pub struct MemoryModel {
     pub seen: Option<(u64, u64)>,
     entries: Vec<(i64, Arc<Entry>)>,
     query: String,
-    /// Those of `entries` that fit `query`, by position.
+    /// Those that the window was opened for.
+    only: Option<Only>,
+    /// Those of `entries` that fit `query` and `only`, by position.
     shown: Vec<usize>,
     selected: Option<i64>,
     /// Terms for the glossary, the most frequent first.
     pub suggestions: Vec<Suggestion>,
+    pub examples: Examples,
     pub question: Option<Question>,
     /// Where the focus was at the end of the last pass, for
     /// [`history::route_keys`].
@@ -132,11 +136,34 @@ pub struct MemoryModel {
     bar: BarState,
 }
 
+/// Sending corrections along as examples.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Examples {
+    pub on: bool,
+    /// The service that translations are made with now.
+    pub address: String,
+    /// How many corrections can be examples.
+    pub stored: usize,
+    /// Those of them that were made with another service or API key.
+    pub others: usize,
+}
+
+/// Some entries that the user wants to see.
+#[derive(Debug, Clone)]
+struct Only {
+    ids: Vec<i64>,
+    /// "for this text"
+    what: &'static str,
+    on: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MemoryOutcome {
     Close,
     TurnOn,
     TurnOff,
+    /// Whether corrections may go along as examples.
+    SendExamples(bool),
     TryAgain,
     /// Delete a file that can't be read, and begin a new one.
     StartAgain,
@@ -170,6 +197,36 @@ impl MemoryModel {
         }
     }
 
+    /// Show only these entries, until the user takes the tick away.
+    pub fn show_only(&mut self, what: &'static str, ids: &[i64]) {
+        self.only = Some(Only {
+            ids: ids.to_vec(),
+            what,
+            on: true,
+        });
+        self.search();
+        if let Some(n) = self.shown.first() {
+            self.select(self.entries[*n].0);
+        }
+    }
+
+    /// How many of those the window was opened for are there.
+    fn count_only(&self) -> usize {
+        let is_there = |id: &&i64| self.entries.iter().any(|(there, _)| there == *id);
+        let ids = self.only.iter().flat_map(|only| &only.ids);
+        ids.filter(is_there).count()
+    }
+
+    /// Count the corrections that can be examples. `to`: the service that is
+    /// used now.
+    pub fn count_examples(&mut self, to: &Recipient) {
+        let all = self.entries.iter().map(|(_, entry)| entry);
+        let all: Vec<_> = all.filter(|entry| is_example(entry)).collect();
+        self.examples.stored = all.len();
+        let others = all.iter().filter(|entry| !entry.made_by.same(to));
+        self.examples.others = others.count();
+    }
+
     /// Go to an entry, also with the focus.
     pub fn select(&mut self, id: i64) {
         self.selected = Some(id);
@@ -192,13 +249,17 @@ impl MemoryModel {
 
     fn search(&mut self) {
         let query = self.query.trim().to_lowercase();
-        let fits = |entry: &Entry| {
+        let only = self.only.as_ref().filter(|only| only.on);
+        // Without any of them, there would be nothing to see.
+        let only = only.filter(|_| self.count_only() > 0);
+        let fits = |id: &i64, entry: &Entry| {
             let parts = [&entry.source, &entry.target, &entry.label];
-            query.is_empty() || parts.iter().any(|s| s.to_lowercase().contains(&query))
+            only.is_none_or(|only| only.ids.contains(id))
+                && (query.is_empty() || parts.iter().any(|s| s.to_lowercase().contains(&query)))
         };
         let shown = self.entries.iter().enumerate();
         self.shown = shown
-            .filter(|(_, (_, entry))| fits(entry))
+            .filter(|(_, (id, entry))| fits(id, entry))
             .map(|(n, _)| n)
             .collect();
     }
@@ -265,6 +326,14 @@ fn delete_gesture(
 
 fn search_id() -> egui::Id {
     egui::Id::unique("clipt9n.memory.search")
+}
+
+/// "2 earlier corrections": what goes along with a text.
+pub fn earlier_corrections(n: usize) -> String {
+    match n {
+        1 => "1 earlier correction".into(),
+        n => format!("{n} earlier corrections"),
+    }
 }
 
 fn translations(n: usize) -> String {
@@ -479,6 +548,7 @@ fn body(
         });
     });
     ui.add_space(space::M);
+    examples_switch(ui, model, outcome);
 
     if let Some(said) = &model.notice {
         let (tone, said) = notice(said);
@@ -549,6 +619,73 @@ fn body(
             entries(ui, model, bottom, focus);
         }
     }
+}
+
+/// What sending examples means. `address`: the service that is used now.
+fn about_examples(examples: &Examples) -> String {
+    let Examples {
+        address,
+        stored,
+        others,
+        ..
+    } = examples;
+    let mut said = format!(
+        "When a text resembles a sentence you corrected, that sentence and your correction are \
+         sent with it: at most {PER_REQUEST} per request, only to the service that translated \
+         them ({address})."
+    );
+    let elsewhere = format!("made with another service or API key and won't go to {address}.");
+    let of_today = stored.saturating_sub(*others);
+    let applies = match (of_today, others) {
+        (0, 0) => String::new(),
+        (0, 1) => format!(" The correction already stored was {elsewhere}"),
+        (0, n) => format!(" The {n} corrections already stored were {elsewhere}"),
+        (1, 0) => " This includes 1 correction already stored.".into(),
+        (n, 0) => format!(" This includes {n} corrections already stored."),
+        (n, 1) => format!(
+            " This includes {n} of {stored} corrections already stored. The other one was \
+             {elsewhere}"
+        ),
+        (n, others) => format!(
+            " This includes {n} of {stored} corrections already stored. The other {others} were \
+             {elsewhere}"
+        ),
+    };
+    said.push_str(&applies);
+    said.push_str(
+        "\nRarely, the service may repeat an example instead of translating your text. Check the \
+         result.",
+    );
+    said
+}
+
+/// The second switch needs the first.
+fn examples_switch(ui: &mut egui::Ui, model: &MemoryModel, outcome: &mut Option<MemoryOutcome>) {
+    if !matches!(
+        model.status,
+        Status::On { .. } | Status::Deleting { on: true }
+    ) {
+        return;
+    }
+    let mut on = model.examples.on;
+    let switch = ui.add_enabled_ui(!model.status.is_busy(), |ui| {
+        widgets::checkbox(ui, &mut on, "Also send similar corrections as examples")
+    });
+    let about = about_examples(&model.examples);
+    ui.ctx().accesskit_node_builder(switch.inner.id, |node| {
+        node.set_description(about.as_str());
+    });
+    if switch.inner.changed() {
+        *outcome = Some(MemoryOutcome::SendExamples(on));
+    }
+    ui.horizontal(|ui| {
+        ui.add_space(SWITCH_INDENT);
+        ui.vertical(|ui| {
+            let about = text::small(about).color(theme::palette(ui).ink_3);
+            ui.add(egui::Label::new(about).wrap().selectable(false));
+        });
+    });
+    ui.add_space(space::M);
 }
 
 /// How many suggestions there are at a time. The others follow when these
@@ -658,6 +795,19 @@ fn entries(ui: &mut egui::Ui, model: &mut MemoryModel, bottom: f32, focus: &mut 
     }
     focus.search = search.has_focus();
     ui.add_space(space::M);
+    let count = model.count_only();
+    if let Some(only) = model.only.as_mut().filter(|_| count > 0) {
+        let label = match count {
+            1 => format!("Only the one {}", only.what),
+            n => format!("Only the {n} {}", only.what),
+        };
+        if widgets::checkbox(ui, &mut only.on, &label).changed() {
+            model.search();
+            model.keep_selection_in_view();
+            model.scroll_to_selected = true;
+        }
+        ui.add_space(space::M);
+    }
 
     if model.shown.is_empty() {
         let title = format!("No matches for '{}'", model.query.trim());
@@ -757,6 +907,14 @@ fn detail(ui: &mut egui::Ui, id: i64, entry: &Entry, height: f32) {
     if entry.used > entry.created {
         about.push_str(" · used ");
         about.push_str(&history::ago_label(entry.used, None));
+    }
+    if let (Some(to), Some(at)) = (&entry.sent_to, entry.sent_at) {
+        let times = match entry.sent {
+            1 => "once".to_owned(),
+            n => format!("{n} times, last"),
+        };
+        let ago = history::ago_label(at, None);
+        about.push_str(&format!(" · sent {times} {ago} to {to}"));
     }
     let inner = height - 2.0 * space::M - 2.0;
     egui::Frame::new()

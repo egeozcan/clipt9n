@@ -2,7 +2,7 @@
 //!
 //! An example is only worth something if it is close to a sentence of the
 //! text, and it costs tokens and shows the service what the user wrote. So
-//! there are few, and an entry goes only where the user allows it.
+//! there are few, and an entry goes only to the service that translated it.
 
 use crate::checks::{check, Issue, Level, Scope};
 use crate::glossary::Glossary;
@@ -12,7 +12,7 @@ use super::learn::can_be_example;
 use super::opposite::may_differ;
 use super::segment::lookups;
 use super::similar::Index;
-use super::{Entry, Recipient, Row};
+use super::{Entry, Row};
 
 /// The most examples in one request.
 pub const PER_REQUEST: usize = 2;
@@ -37,9 +37,6 @@ pub struct Job<'a> {
     /// examples.
     pub lang: Option<&'a str>,
     pub glossary: &'a Glossary,
-    /// What was made with the first may go to the second: the pairs the
-    /// user ticked.
-    pub allowed: &'a [(Recipient, Recipient)],
 }
 
 /// The sentences of one part of a text that resemble stored ones. They are
@@ -66,23 +63,27 @@ pub fn is_example(entry: &Entry) -> bool {
     entry.corrected && !entry.replaced.is_empty() && can_be_example(&entry.source, &entry.target)
 }
 
+impl Row<'_> {
+    /// Whether `entry`, if it is an example, is one for some text here.
+    pub(super) fn may_use(&self, entry: &Entry) -> bool {
+        entry.corrected
+            && !entry.replaced.is_empty()
+            && entry.code == self.code
+            && entry.label == self.label
+            && entry.template == self.template
+            && entry.made_by.same(self.to)
+    }
+}
+
 impl Job<'_> {
     /// Whether `entry` may go along: it shows how to translate what the job
-    /// is about, and the user allows it to go there.
+    /// is about, and goes to the service and with the key that made it.
     pub fn may_use(&self, entry: &Entry) -> bool {
         self.is_about(entry) && is_example(entry) && agrees(entry, &self.row, self.glossary)
     }
 
     fn is_about(&self, entry: &Entry) -> bool {
-        let row = &self.row;
-        let mut allowed = self.allowed.iter();
-        self.lang.is_some()
-            && entry.lang.as_deref() == self.lang
-            && entry.code == row.code
-            && entry.label == row.label
-            && entry.template == row.template
-            && (entry.made_by.same(row.to)
-                || allowed.any(|(from, to)| entry.made_by.same(from) && row.to.same(to)))
+        self.lang.is_some() && entry.lang.as_deref() == self.lang && self.row.may_use(entry)
     }
 
     /// The examples for one request, at most `most`, the most similar last:
@@ -132,6 +133,9 @@ impl Job<'_> {
         let mut left = PER_JOB;
         let mut all = Vec::new();
         for part in parts {
+            if left == 0 {
+                break;
+            }
             let chosen = self.for_part(part, 0, left, &get);
             left -= chosen.len();
             for id in chosen {
@@ -207,7 +211,7 @@ mod tests {
     use super::*;
     use crate::config::{ConnectionId, GlossaryConfig};
     use crate::glossary::GlossaryEntry;
-    use crate::memory::{KeyMark, Kind};
+    use crate::memory::{KeyMark, Kind, Recipient};
 
     fn service(url: &str, key: u8) -> Recipient {
         Recipient {
@@ -237,6 +241,7 @@ mod tests {
             used: 0,
             sent: 0,
             sent_to: None,
+            sent_at: None,
         }
     }
 
@@ -263,7 +268,6 @@ mod tests {
             },
             lang: Some("de"),
             glossary: &Glossary::empty(),
-            allowed: &[],
         })
     }
 
@@ -323,33 +327,24 @@ mod tests {
     }
 
     #[test]
-    fn a_text_goes_only_to_the_service_that_knows_it_or_where_the_user_allows() {
+    fn a_text_goes_only_to_the_service_and_key_that_know_it() {
         let entries = [boat()];
         let here = service("https://a.example", 1);
         let other_key = service("https://a.example", 2);
         let other = service("https://b.example", 1);
-        let to = |to: &Recipient, allowed: &[(Recipient, Recipient)]| {
+        let to = |to: &Recipient| {
             let similar = Similar::find(OTHER_BOAT, &index(&entries));
             with_job(|job| {
                 let row = Row { to, ..job.row };
-                let job = Job {
-                    row,
-                    allowed,
-                    ..job
-                };
+                let job = Job { row, ..job };
                 let found = job.for_part(&similar, 0, PER_JOB, |id| entries.get(id as usize));
                 !found.is_empty()
             })
         };
-        assert!(to(&here, &[]));
-        assert!(!to(&other_key, &[]));
-        assert!(!to(&other, &[]));
-
-        let ticked = [(here.clone(), other.clone())];
-        assert!(to(&other, &ticked));
-        assert!(!to(&other_key, &ticked));
-        assert!(!to(&service("https://b.example", 2), &ticked));
-        assert!(!to(&other, &[(other.clone(), here.clone())]));
+        assert!(to(&here));
+        assert!(!to(&other_key));
+        assert!(!to(&other));
+        assert!(!to(&service("https://b.example", 2)));
 
         // Two unknown keys aren't the same key.
         let unknown = Recipient {
@@ -359,7 +354,7 @@ mod tests {
         let mut entry = boat();
         entry.made_by = unknown.clone();
         assert!(chosen(OTHER_BOAT, &[entry], |_| {}).is_empty());
-        assert!(!to(&unknown, &[(unknown.clone(), unknown.clone())]));
+        assert!(!to(&unknown));
     }
 
     #[test]

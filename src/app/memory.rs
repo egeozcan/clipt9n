@@ -11,10 +11,14 @@ use std::time::{Duration, Instant};
 
 use egui::ViewportCommand;
 
+use super::atomic::fnv1a;
+use super::examples::Looking;
+use super::held::origin_of;
 use super::history::UNDO_WINDOW;
 use super::suggested::{After, Made, Suggested};
 use super::{pure, AppState};
 use crate::glossary::Glossary;
+pub(super) use crate::memory::now;
 use crate::memory::{Entry, Event, KeyStore, Memory, MemoryError, Notify, Opened, Suggestion};
 use crate::platform::Platform;
 use crate::ui::history::HistoryCommand;
@@ -38,7 +42,7 @@ pub(super) enum MemoryState {
 
 /// What a thread does with the file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Task {
+pub(super) enum Task {
     Open,
     TurnOn,
     TurnOff,
@@ -47,10 +51,12 @@ enum Task {
     DeleteAll,
 }
 
-enum News {
+pub(super) enum News {
     Done(Task, Result<Opened, MemoryError>),
     Event(Event),
     Suggested(Made, Vec<Suggestion>),
+    /// Of the search with this number: the examples for each row.
+    Examples(u64, Vec<Vec<i64>>),
 }
 
 /// A moment in the life of what is stored: another one after the user deleted
@@ -82,6 +88,8 @@ struct Deleted {
 pub(super) struct Forgotten {
     /// The result.
     pub(super) item: u64,
+    /// The text that was on screen then.
+    pub(super) text: u64,
     entries: Vec<(i64, Arc<Entry>)>,
     /// Whether its tick was off before.
     pub(super) was_unticked: bool,
@@ -110,7 +118,11 @@ pub(super) struct AppMemory {
     deleting: bool,
     /// Turned off, and the file isn't given back yet.
     leaving: Option<Arc<Memory>>,
+    /// The user turned examples off. If that couldn't be written, the file
+    /// says something else when it is opened again.
+    no_examples: bool,
     pub(super) suggested: Suggested,
+    pub(super) looking: Looking,
 }
 
 impl AppMemory {
@@ -133,7 +145,9 @@ impl AppMemory {
             task: Task::Open,
             deleting: false,
             leaving: None,
+            no_examples: false,
             suggested: Suggested::default(),
+            looking: Looking::default(),
         };
         if memory.path.exists() {
             memory.begin(Task::Open);
@@ -199,6 +213,9 @@ impl AppMemory {
             }
             match news {
                 News::Done(_, Ok(Opened::On(memory))) => {
+                    if self.no_examples {
+                        memory.set_sends(false);
+                    }
                     self.state = MemoryState::On(Arc::new(memory));
                 }
                 News::Done(task, Ok(Opened::Off { stored })) => {
@@ -214,6 +231,7 @@ impl AppMemory {
                         self.suggested.found(made, memory.revision(), list);
                     }
                 }
+                News::Examples(number, found) => self.looking.ended(number, found),
             }
         }
     }
@@ -231,19 +249,28 @@ impl AppMemory {
             return;
         };
         let (terms, glossary) = (memory.terms(), Glossary::read_shared(glossary).clone());
-        let (round, tell, ctx) = (self.round, self.tell.clone(), self.ctx.clone());
-        let look = move || {
-            let list = terms.suggest(&glossary);
-            let _ = tell.send((round, News::Suggested(made, list)));
-            ctx.request_repaint();
-        };
-        let started = std::thread::Builder::new()
-            .name("clipt9n-suggest".into())
-            .spawn(look);
-        if let Err(e) = started {
-            tracing::warn!(error = %e, "no suggestions for the glossary");
+        let look = move || News::Suggested(made, terms.suggest(&glossary));
+        if !self.on_a_thread("clipt9n-suggest", look) {
             self.suggested.failed();
         }
+    }
+
+    /// Look for something in what is stored now. Returns whether it began.
+    pub(super) fn on_a_thread(
+        &self,
+        name: &str,
+        look: impl FnOnce() -> News + Send + 'static,
+    ) -> bool {
+        let (round, tell, ctx) = (self.round, self.tell.clone(), self.ctx.clone());
+        let work = move || {
+            let _ = tell.send((round, look()));
+            ctx.request_repaint();
+        };
+        let started = std::thread::Builder::new().name(name.into()).spawn(work);
+        if let Err(e) = &started {
+            tracing::warn!(thread = name, error = %e, "nothing is looked for in the memory");
+        }
+        started.is_ok()
     }
 
     pub(super) fn dismiss(&mut self, suggestion: &Suggestion) {
@@ -325,6 +352,10 @@ impl AppMemory {
         }
     }
 
+    pub(super) fn try_again(&mut self) {
+        self.begin(Task::Open);
+    }
+
     pub(super) fn turn_off(&mut self) {
         match &self.state {
             MemoryState::On(memory) => {
@@ -337,6 +368,14 @@ impl AppMemory {
             }
             MemoryState::Paused(_) => self.begin(Task::TurnOff),
             MemoryState::Off { .. } | MemoryState::Opening => {}
+        }
+    }
+
+    /// Whether corrections may go along as examples.
+    pub(super) fn send_examples(&mut self, on: bool) {
+        self.no_examples = !on;
+        if let MemoryState::On(memory) = &self.state {
+            memory.set_sends(on);
         }
     }
 
@@ -361,11 +400,12 @@ impl AppMemory {
         }
     }
 
-    /// Delete the entry that the result `item` came from.
-    pub(super) fn forget(&mut self, id: i64, item: u64, was_unticked: bool) {
+    /// Delete the entry that the result `item` came from. `text` is on screen.
+    pub(super) fn forget(&mut self, id: i64, item: u64, text: &str, was_unticked: bool) {
         if let MemoryState::On(memory) = &self.state {
             self.forgotten = Some(Forgotten {
                 item,
+                text: fnv1a(text.as_bytes()),
                 entries: memory.delete(id),
                 was_unticked,
             });
@@ -494,18 +534,11 @@ impl AppMemory {
     }
 }
 
-/// Unix time in seconds.
-pub(super) fn now() -> i64 {
-    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
-    since.map_or(0, |since| {
-        i64::try_from(since.as_secs()).unwrap_or(i64::MAX)
-    })
-}
-
 impl super::ClipApp {
     pub(super) fn drain_memory(&mut self) {
         self.memory.drain();
         self.let_go_of_forgotten();
+        self.mark_example_rows();
         let glossary = self.cfg.glossary.enabled.then_some(&*self.glossary);
         self.memory.suggest(glossary);
         if matches!(self.app_state, AppState::ShowingMemory { .. }) {
@@ -541,6 +574,7 @@ impl super::ClipApp {
             if self.guard_open_work(ctx, "translation memory") {
                 return;
             }
+            self.after_memory = None;
             self.app_state = AppState::ShowingMemory {
                 model: MemoryModel::default(),
                 over_picker: false,
@@ -557,14 +591,43 @@ impl super::ClipApp {
         crate::platform::current().activate_app();
     }
 
+    /// Bring the memory's window up to date.
+    pub(super) fn show_memory_in(&mut self, model: &mut MemoryModel, now: Instant) {
+        let had = model.seen;
+        self.memory.show_in(model, now);
+        let Some((memory, _)) = self.memory.get() else {
+            return;
+        };
+        model.examples.on = memory.sends();
+        if model.seen != had {
+            let to = self.recipient_of(&self.cfg, memory);
+            model.examples.address = origin_of(&self.cfg)
+                .trim_start_matches("https://")
+                .to_owned();
+            model.count_examples(&to);
+        }
+    }
+
     fn close_memory(&mut self, ctx: &egui::Context, over_picker: bool) {
-        if over_picker {
+        let result = self.after_memory.take().and_then(|id| self.take_held(id));
+        if let Some(item) = result {
+            self.show_item(item, None);
+            self.bring_to_front(ctx);
+        } else if over_picker && self.picker_text_is_current() {
             // What it has for the text may be deleted by now.
             self.fill_picker_rows();
             self.show_picker_again(ctx);
         } else {
             self.dismiss_history_to_idle(ctx);
         }
+    }
+
+    /// The window can stay open for long. Whoever has copied something else
+    /// since wants to translate that, but a text from the screen is nowhere
+    /// else.
+    fn picker_text_is_current(&mut self) -> bool {
+        let mark = self.source_mark.clone();
+        self.prompt_model.is_from_screen() || !self.clipboard_changed(&mark)
     }
 
     pub(super) fn update_showing_memory(
@@ -575,9 +638,9 @@ impl super::ClipApp {
     ) {
         let ctx = &ui.ctx().clone();
         let now = Instant::now();
-        self.memory.show_in(&mut model, now);
-        if over_picker {
-            // The glossary editor doesn't lead back to the picker.
+        self.show_memory_in(&mut model, now);
+        if over_picker || self.after_memory.is_some() {
+            // The glossary editor doesn't lead back to what is behind this.
             model.suggestions.clear();
         }
         if let Some(deleted) = &self.memory.deleted {
@@ -611,13 +674,14 @@ impl super::ClipApp {
                 self.answer_memory_question(false);
                 self.memory.turn_off();
             }
-            Some(MemoryOutcome::TryAgain) => self.memory.begin(Task::Open),
+            Some(MemoryOutcome::SendExamples(on)) => self.memory.send_examples(on),
+            Some(MemoryOutcome::TryAgain) => self.memory.try_again(),
             Some(MemoryOutcome::StartAgain) => self.memory.begin(Task::StartAgain),
             Some(MemoryOutcome::DeleteAll) => self.memory.delete_all(),
             Some(MemoryOutcome::Delete(id)) => self.memory.delete(id, now),
             Some(MemoryOutcome::Undo) => {
                 if let Some(id) = self.memory.undo() {
-                    self.memory.show_in(&mut model, now);
+                    self.show_memory_in(&mut model, now);
                     model.select(id);
                 }
             }

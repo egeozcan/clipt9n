@@ -32,6 +32,8 @@ struct Given {
     examples: Vec<Example>,
     /// The parts, with the weight of what goes along with them.
     asked: Mutex<Vec<(String, usize)>>,
+    /// How many it may give each time.
+    most: Mutex<Vec<usize>>,
 }
 
 impl Given {
@@ -48,9 +50,10 @@ impl Given {
 }
 
 impl ExampleSource for Given {
-    fn for_part(&self, part: &str, context: usize) -> Vec<Example> {
+    fn for_part(&self, part: &str, context: usize, most: usize) -> Vec<Example> {
         self.asked.lock().unwrap().push((part.into(), context));
-        self.examples.clone()
+        self.most.lock().unwrap().push(most);
+        self.examples.iter().take(most).cloned().collect()
     }
 }
 
@@ -184,7 +187,7 @@ async fn run(
     examples: &Given,
     text: &str,
 ) -> Result<Translated, TranslateError> {
-    run_formatted(provider, examples, text, None).await
+    run_formatted(provider, examples, text, None, &JobParts::default()).await
 }
 
 async fn run_formatted(
@@ -192,13 +195,14 @@ async fn run_formatted(
     examples: &Given,
     text: &str,
     markup: Option<&Template>,
+    parts: &JobParts,
 ) -> Result<Translated, TranslateError> {
     let (config, templates, glossary) =
         (Config::default(), Templates::built_in(), Glossary::empty());
     Translator::new(&config, provider, &templates, &glossary)
         .with_examples(examples)
         .with_pauses(Duration::from_millis(1))
-        .run(&translate(), text, markup, &JobParts::default())
+        .run(&translate(), text, markup, parts)
         .await
 }
 
@@ -262,7 +266,8 @@ async fn a_formatted_text_gets_examples_and_keeps_its_formatting() {
         let provider = Scripted::new([]);
         let script = replies.iter().map(|reply| Ok(reply.to_string()));
         *provider.replies.lock().unwrap() = script.collect();
-        let result = run_formatted(&provider, &given, ON_FRIDAY, Some(&formatting));
+        let parts = JobParts::default();
+        let result = run_formatted(&provider, &given, ON_FRIDAY, Some(&formatting), &parts);
         let result = result.await.unwrap();
         assert_eq!((result.text.as_str(), result.findings.len()), (RIGHT, 0));
         let html = result.html.expect("the formatting");
@@ -353,6 +358,47 @@ async fn in_a_long_text_the_end_of_the_part_before_comes_last() {
     assert!(asked[1].1 > 0);
 }
 
+/// Six in all, however many parts there are.
+#[tokio::test]
+async fn a_long_text_does_not_get_more_and_more() {
+    let names = ["first", "second", "third", "fourth", "fifth"];
+    let text = names.map(part).join("\n\n");
+    let given = Given::new(&[("The lamp is new.", "Die Lampe ist neu."), HARBOUR]);
+    let replies = ["eins", "zwei", "drei", "vier", "fünf"].map(|n| translated(n, RIGHT));
+    let provider = Scripted::new(replies.each_ref().map(|reply| Ok(reply.as_str())));
+    run(&provider, &given, &text).await.unwrap();
+    let examples = |turns: &Turns| turns.iter().filter(|t| **t == turn(HARBOUR)).count() * 2;
+    let sent: Vec<usize> = provider.turns().iter().map(examples).collect();
+    assert_eq!(sent, [2, 2, 2, 0, 0]);
+    assert_eq!(*given.most.lock().unwrap(), [6, 4, 2]);
+}
+
+/// A retry goes on counting. Only what nobody answered goes along again.
+#[tokio::test]
+async fn a_retry_does_not_start_with_six_new_ones() {
+    let names = ["first", "second", "third", "fourth", "fifth"];
+    let text = names.map(part).join("\n\n");
+    let given = Given::new(&[("The lamp is new.", "Die Lampe ist neu."), HARBOUR]);
+    let replies = ["eins", "zwei", "drei", "vier", "fünf"].map(|n| translated(n, RIGHT));
+    let [one, two, three, four, five] = replies.each_ref().map(|reply| Ok(reply.as_str()));
+    let refused = || {
+        Err(TranslateError::Provider {
+            status: 500,
+            message: String::new(),
+        })
+    };
+    let provider = Scripted::new([one, two, refused(), refused(), three, four, five]);
+    let parts = JobParts::default();
+    for left in [2, 2, 0] {
+        let result = run_formatted(&provider, &given, &text, None, &parts).await;
+        assert_eq!(result.is_ok(), left == 0);
+        assert_eq!(parts.examples_left(), left);
+    }
+    let examples = |turns: &Turns| turns.iter().filter(|t| **t == turn(HARBOUR)).count() * 2;
+    let sent: Vec<usize> = provider.turns().iter().map(examples).collect();
+    assert_eq!(sent, [2, 2, 2, 2, 2, 0, 0]);
+}
+
 #[tokio::test]
 async fn a_copied_part_that_fails_again_stays_in_the_original_language() {
     let text = [part("first"), part("second")].join("\n\n");
@@ -373,7 +419,7 @@ async fn a_copied_part_that_fails_again_stays_in_the_original_language() {
 async fn a_request_sent_again_gets_the_examples_of_that_moment() {
     struct Deleted(Mutex<Vec<Example>>);
     impl ExampleSource for Deleted {
-        fn for_part(&self, _: &str, _: usize) -> Vec<Example> {
+        fn for_part(&self, _: &str, _: usize, _: usize) -> Vec<Example> {
             std::mem::take(&mut self.0.lock().unwrap())
         }
     }

@@ -1,6 +1,6 @@
 //! The entries in memory, for looking them up without the file.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::{BuildHasher, RandomState};
 use std::sync::Arc;
 
@@ -66,6 +66,8 @@ pub(super) struct Index {
     deletions: u64,
     /// Terms that aren't suggested any more.
     dismissed: Vec<Dismissed>,
+    /// Whether corrections may go along as examples.
+    sends: bool,
 }
 
 impl Index {
@@ -148,6 +150,31 @@ impl Index {
         change
     }
 
+    /// The entries go along with a request to `to`.
+    pub fn sent(&mut self, ids: &[i64], to: &str, now: i64) -> Change {
+        let mut change = Change::default();
+        for id in ids {
+            let Some(entry) = self.entries.get(id) else {
+                continue;
+            };
+            let mut entry = Entry::clone(entry);
+            entry.used = entry.used.max(now);
+            entry.sent = entry.sent.saturating_add(1);
+            entry.sent_to = Some(to.to_owned());
+            entry.sent_at = Some(now);
+            self.replace(*id, entry, &mut change);
+        }
+        change
+    }
+
+    pub fn sends(&self) -> bool {
+        self.sends
+    }
+
+    pub fn set_sends(&mut self, on: bool) {
+        self.sends = on;
+    }
+
     pub fn used(&mut self, id: i64, now: i64) -> Change {
         let mut change = Change::default();
         if let Some(entry) = self.entries.get(&id) {
@@ -176,11 +203,17 @@ impl Index {
 
     /// Bring back what [`Self::delete`] took, under the same ids: otherwise a
     /// sentence would no longer belong to its text. What was stored again
-    /// meanwhile stays.
+    /// meanwhile stays, and then the sentences of the old text don't come back.
     pub fn restore(&mut self, deleted: Vec<(i64, Arc<Entry>)>) -> Change {
         let mut change = Change::default();
+        let is_new = |(id, entry): &(i64, Arc<Entry>)| {
+            let has_newer = self.answer(&Question::of(entry)).is_some();
+            has_newer.then_some(*id)
+        };
+        let newer: BTreeSet<i64> = deleted.iter().filter_map(is_new).collect();
         for (id, entry) in deleted {
-            if self.answer(&Question::of(&entry)).is_none() {
+            let text = entry.from.unwrap_or(id);
+            if !newer.contains(&id) && !newer.contains(&text) {
                 self.put(id, Arc::clone(&entry));
                 change.put.push((id, entry));
             }
@@ -245,6 +278,7 @@ impl Index {
     /// Forget everything and take nothing new: there is no file any more.
     pub fn close(&mut self) {
         self.clear();
+        self.sends = false;
         self.closed = true;
     }
 
@@ -443,7 +477,21 @@ mod tests {
         index.remember(vec![corrected("Frist. Neu.", "Period. New.")], false);
         let change = index.restore(deleted);
         assert_eq!(answer(&index, "Frist. Neu.").unwrap(), "Period. New.");
-        assert_eq!(change.put.len(), 1, "only the sentence comes back");
+        assert!(change.put.is_empty(), "its sentence was of the old one");
+        assert_eq!(sources(&index), ["Frist. Neu."]);
+
+        // Its sentence was stored again, with another text.
+        let mut index = with(taught("Frist. Neu.", "Notice. New.", ["Frist.", "Notice."]));
+        let deleted = index.delete(1);
+        index.remember(
+            taught("Frist. Alt.", "Period. Old.", ["Frist.", "Period."]),
+            false,
+        );
+        let change = index.restore(deleted);
+        assert_eq!(change.put.len(), 1);
+        assert_eq!(sources(&index), ["Frist. Neu.", "Frist. Alt.", "Frist."]);
+        let sentence = index.entries().values().last().unwrap();
+        assert_eq!(sentence.target, "Period.");
     }
 
     #[test]

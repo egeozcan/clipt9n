@@ -101,6 +101,8 @@ pub enum ResultOutcome {
     Remember(bool),
     /// Send the source of a saved translation after all.
     TranslateAgain,
+    /// Show the corrections that were sent with this text.
+    ShowSent,
     /// Put the suggested term into the glossary.
     AddToGlossary,
     /// Don't suggest it any more.

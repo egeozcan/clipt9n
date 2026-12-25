@@ -6,23 +6,22 @@
 
 use std::sync::Arc;
 
-use super::held::Request;
+use super::held::{with_reason, Request};
 use super::remember::{template_id, Saved};
 use super::AppState;
 use crate::actions::{Intent, Prepared};
 use crate::config::Config;
 use crate::glossary::Glossary;
-use crate::memory::{Entry, Found, KeyMark, Recipient, Row};
+use crate::memory::{Entry, KeyMark, Recipient, Row};
 use crate::translator::{Action, Translated};
 use crate::ui::memory::MemoryModel;
-use crate::ui::prompt::SourceKind;
 
 /// A row of the picker that translates.
-struct Asked {
-    code: String,
-    label: String,
-    to: Recipient,
-    cfg: Arc<Config>,
+pub(super) struct Asked {
+    pub(super) code: String,
+    pub(super) label: String,
+    pub(super) to: Recipient,
+    pub(super) cfg: Arc<Config>,
 }
 
 impl Asked {
@@ -44,6 +43,16 @@ impl Asked {
             cfg: Arc::clone(&run.cfg),
         })
     }
+
+    pub(super) fn row<'a>(&'a self, template: &'a str) -> Row<'a> {
+        Row {
+            code: &self.code,
+            label: &self.label,
+            template,
+            to: &self.to,
+            glossary: &self.cfg.glossary,
+        }
+    }
 }
 
 /// Whether the user has to see a saved translation before it is copied: they
@@ -63,33 +72,25 @@ impl super::ClipApp {
         };
         let template = template_id(&self.templates);
         let asked: Vec<_> = runs.iter().map(Asked::of).collect();
-        let rows: Vec<_> = asked.iter().flatten().collect();
-        let rows: Vec<_> = rows
-            .iter()
-            .map(|row| Row {
-                code: &row.code,
-                label: &row.label,
-                template: &template,
-                to: &row.to,
-                glossary: &row.cfg.glossary,
-            })
-            .collect();
+        let rows = asked.iter().flatten().map(|asked| asked.row(&template));
+        let rows: Vec<_> = rows.collect();
         let glossary = Glossary::read_shared(&self.glossary);
         let mut found = memory.find(text, &rows, &glossary).into_iter();
         let saved = asked.iter().map(|asked| {
             asked.as_ref()?;
-            let Some(Found::Saved(id)) = found.next()? else {
-                return None;
-            };
+            let id = found.next()??;
             Some((id, memory.get(id)?))
         });
         saved.collect()
     }
 
-    /// Mark the rows that have a saved translation.
+    /// Mark the rows that have a saved translation, and look for examples for
+    /// the others.
     pub(super) fn mark_saved_rows(&mut self) {
+        self.memory.looking.stop();
         let model = &mut self.prompt_model;
-        model.saved = Vec::new();
+        model.marked = Vec::new();
+        model.is_looking = false;
         if model.earlier == Some(false) {
             return;
         }
@@ -104,12 +105,23 @@ impl super::ClipApp {
         let saved = self.saved_for(&runs);
         let model = &mut self.prompt_model;
         model.earlier = None;
-        for (row, (id, entry)) in at.into_iter().zip(saved).filter_map(|(r, s)| Some((r, s?))) {
+        let mut others = Vec::new();
+        for ((row, saved), run) in at.into_iter().zip(saved).zip(&runs) {
+            let Some((id, entry)) = saved else {
+                others.extend(Asked::of(run).map(|asked| (row, asked)));
+                continue;
+            };
             model.earlier = Some(true);
-            model.saved.push(id);
+            model.marked.push(id);
             let row = &mut model.actions[row];
             row.saved = true;
             row.review |= needs_review(&entry);
+        }
+        if !self.prompt_model.clipboard_text.trim().is_empty() && self.look_for_examples(others) {
+            // The line about them is there from the beginning: nothing may
+            // move under the pointer when they are found.
+            self.prompt_model.is_looking = true;
+            self.prompt_model.earlier = Some(true);
         }
     }
 
@@ -122,13 +134,38 @@ impl super::ClipApp {
     /// Open the memory's window on what the picker's marks stand for.
     pub(super) fn show_earlier(&mut self, ctx: &egui::Context) {
         let mut model = MemoryModel::default();
-        self.memory.show_in(&mut model, std::time::Instant::now());
-        if let Some(id) = self.prompt_model.saved.first() {
+        self.show_memory_in(&mut model, std::time::Instant::now());
+        self.after_memory = None;
+        let marked = &self.prompt_model.marked;
+        if self.prompt_model.has_examples() {
+            model.show_only("for this text", marked);
+        } else if let Some(id) = marked.first() {
             model.select(*id);
         }
         self.app_state = AppState::ShowingMemory {
             model,
-            over_picker: self.prompt_model.source_kind == SourceKind::Screen,
+            over_picker: true,
+        };
+        self.show_memory_window(ctx);
+    }
+
+    /// Open the memory's window on the corrections that went along with the
+    /// text in Review. It waits in Held work and comes back afterwards.
+    pub(super) fn show_sent(&mut self, ctx: &egui::Context) {
+        let AppState::ShowingResult { item, banner } =
+            std::mem::replace(&mut self.app_state, AppState::Idle)
+        else {
+            return;
+        };
+        let (id, sent) = (item.id, item.job.sent.ids());
+        self.hold(with_reason(item, banner));
+        let mut model = MemoryModel::default();
+        self.show_memory_in(&mut model, std::time::Instant::now());
+        model.show_only("sent with this text", &sent);
+        self.after_memory = Some(id);
+        self.app_state = AppState::ShowingMemory {
+            model,
+            over_picker: false,
         };
         self.show_memory_window(ctx);
     }

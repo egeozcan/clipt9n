@@ -413,6 +413,7 @@ impl super::ClipApp {
             focus_target,
             &mut focused_slot,
         );
+        self.picker_shown();
         let routed = key.and_then(|key| self.picked_by_key(key));
         // The search was erased: Enter runs the row the picker opened on
         // again. Not while an input method composes, it needs the field.
@@ -607,6 +608,7 @@ impl super::ClipApp {
             large: pure::requires_size_confirm(&job.source_text, &self.cfg),
             parts: *parts,
             origin_change: retry_origin_change(job, retry_of.as_deref()),
+            examples: self.examples_along(job),
             confirm_id: self.size_confirm_seq,
         };
         // Click takes priority over key: when a button is Tab-focused and

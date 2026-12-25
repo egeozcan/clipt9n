@@ -27,6 +27,7 @@ pub fn entry(kind: Kind, corrected: bool, source: &str, target: &str) -> Entry {
         used: 1_700_000_000,
         sent: 0,
         sent_to: None,
+        sent_at: None,
     }
 }
 

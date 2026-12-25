@@ -449,8 +449,28 @@ fn render_memory() {
     let mut entries: Vec<_> = entries.collect();
     entries.reverse();
     stored.set_entries(entries);
+    // The first correction has two sentences.
+    stored.examples = ui::memory::Examples {
+        on: false,
+        address: "api.anthropic.com".into(),
+        stored: 2,
+        others: 0,
+    };
     shoot_themed("09_memory", size, memory(stored.clone()));
     let small = Vec2::new(480.0, 420.0);
+    // Corrections may go along as examples.
+    let mut sending = stored.clone();
+    sending.examples = ui::memory::Examples {
+        on: true,
+        address: "api.deepseek.com".into(),
+        stored: 3,
+        others: 1,
+    };
+    sending.show_only("for this text", &[6, 4]);
+    for (name, size) in [("", size), ("_small", small)] {
+        let model = memory(sending.clone());
+        shoot_themed(&format!("09_memory_examples{name}"), size, model);
+    }
     let mut suggesting = stored.clone();
     suggesting.suggestions = [
         ("Vorgang", "case", 5),
@@ -841,6 +861,7 @@ fn render_transient_windows() {
         large: true,
         parts: None,
         origin_change: None,
+        examples: 0,
         confirm_id: 0,
     };
     let parts = ui::size_confirm::SizeConfirmModel {
@@ -1093,8 +1114,27 @@ fn render_own_actions() {
             row.saved = true;
         }
         let size = ui::prompt::picker_size(&mctx, &cfg, &model);
-        shoot_themed(name, size, picker(cfg, model, None));
+        shoot_themed(name, size, picker(cfg.clone(), model.clone(), None));
+        // Corrections go along with three others.
+        model.actions[2].examples = vec![1, 2];
+        model.actions[3].examples = vec![1];
+        model.actions[4].examples = vec![1, 2];
+        let name = name.replace("saved", "examples");
+        shoot_themed(&name, size, picker(cfg.clone(), model.clone(), None));
+        for (size, height) in [("small", 480.0), ("low", 300.0)] {
+            let size = (format!("{name}_{size}"), Vec2::new(480.0, height));
+            shoot_themed(&size.0, size.1, picker(cfg.clone(), model.clone(), None));
+        }
     }
+    // As many actions as this need more room than a small laptop has.
+    let mut own = Config::default();
+    own.provider.base_url = "http://127.0.0.1:19400".into();
+    let mut many = with_actions(&actions_toml(13), &own, 2);
+    many.earlier = Some(true);
+    many.actions[1].examples = vec![1, 2];
+    many.actions[2].examples = vec![1];
+    let laptop = Vec2::new(ui::prompt::metrics::WIDTH, 748.0);
+    shoot_themed("23c_picker_examples_13", laptop, picker(own, many, None));
     model.notice = model.actions[0].blocked.clone();
     shoot_themed(
         "21b_actions_why",
@@ -1758,6 +1798,11 @@ fn render_review() {
     let saved = ui::result::Says::Saved { stored, is_on };
     let often = suggestion("Rechnung", "invoice", "bill", 3);
     let often = ui::result::Says::Often(often);
+    let forgotten = ui::result::Says::Forgotten { can_undo: true };
+    let sent = ui::result::Says::SentWith {
+        count: 2,
+        can_show: true,
+    };
     for (name, memory) in [
         ("51_remember", remembers(None, Some(true), false)),
         ("52_saved", remembers(Some(saved.clone()), None, false)),
@@ -1779,6 +1824,8 @@ fn render_review() {
             remembers(Some(ui::result::Says::Ask), None, true),
         ),
         ("57_suggests", remembers(Some(often), Some(true), false)),
+        ("58_forgotten", remembers(Some(forgotten), None, false)),
+        ("59_sent_with", remembers(Some(sent), Some(true), false)),
     ] {
         for (narrow, size) in [
             ("", Vec2::new(520.0, 420.0)),

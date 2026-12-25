@@ -4,10 +4,10 @@
 
 use std::sync::{Arc, Mutex};
 
-use clipt9n::memory::{Entry, Kind, MemoryError, Suggestion};
+use clipt9n::memory::{Entry, KeyMark, Kind, MemoryError, Suggestion};
 use clipt9n::ui::history::{route_keys, HistoryFocus};
 use clipt9n::ui::memory::{
-    apply_command, draw, Attempt, MemoryModel, MemoryOutcome, Notice, Status,
+    apply_command, draw, Attempt, Examples, MemoryModel, MemoryOutcome, Notice, Status,
 };
 use egui::accesskit::{Role, Toggled};
 use egui::{Key, Modifiers, Vec2};
@@ -119,6 +119,7 @@ impl Rig {
 }
 
 const SWITCH: &str = "Remember the texts you copy from Review";
+const EXAMPLES: &str = "Also send similar corrections as examples";
 
 fn enabled(rig: &Rig, label: &str) -> bool {
     let node = rig.window.get_by_label(label);
@@ -615,9 +616,11 @@ fn three_suggestions_are_shown_at_a_time() {
     assert!(rig.says("Glossary suggestions, 3 of 7"));
     let shown = rig.window.get_all_by_label_contains("Dismiss Wort");
     assert_eq!(shown.count(), 3);
-    // They leave the room to the translations.
+    // They leave the room to the translations: nothing but these scrolls.
     let search = rig.window.get_by_label("Search stored translations");
-    assert!(search.rect().top() < 260.0, "{}", search.rect());
+    let footer = rig.window.get_by_label("Close").rect().top();
+    let room = footer - search.rect().top();
+    assert!(room > 280.0, "{room}");
 }
 
 /// The second click lands on the one that has moved up.
@@ -667,6 +670,7 @@ fn suggestions_are_answered_with_the_keyboard() {
     let mut rig = Rig::new(suggesting(1));
     for label in [
         SWITCH,
+        EXAMPLES,
         "Add to glossary… Wort 1 → word 1",
         "Dismiss Wort 1 → word 1",
         "Search stored translations",
@@ -706,13 +710,24 @@ fn the_focus_below_the_list_does_not_scroll_it() {
             });
             row.rect()
         };
-        let place = latest(&rig);
+        // In a small window everything scrolls, and the list with it.
+        let search = |rig: &Rig| {
+            let search = rig.window.get_by_label("Search stored translations");
+            search.rect().top()
+        };
+        let in_list = |rig: &Rig| latest(rig).top() - search(rig);
+        let place = in_list(&rig);
         rig.tab_to("Close");
-        assert_eq!(latest(&rig), place, "{size:?}");
-        let mut seen = 0;
+        assert_eq!(in_list(&rig), place, "{size:?}");
+        let (mut seen, mut before) = (0, latest(&rig));
         for _ in 0..4 {
             rig.press(Key::Tab, Modifiers::SHIFT);
-            assert_eq!(latest(&rig), place, "{size:?} {:?}", focused(&rig));
+            assert_eq!(in_list(&rig), place, "{size:?} {:?}", focused(&rig));
+            let in_footer = focused(&rig).is_some_and(|name| name.starts_with("Delete"));
+            if in_footer || size.y > 600.0 {
+                assert_eq!(latest(&rig), before, "{size:?} {:?}", focused(&rig));
+            }
+            before = latest(&rig);
             seen += usize::from(focused(&rig).as_deref() == Some("Delete"));
         }
         assert_eq!(seen, 1, "{size:?}");
@@ -736,5 +751,245 @@ fn everything_can_be_reached_in_a_small_window() {
             right = rect.right();
         }
         assert!(window.contains_rect(rig.window.get_by_label(SWITCH).rect()));
+    }
+}
+
+/// The two switches can fill a low window. What is below them comes with the
+/// wheel, and with the focus.
+#[test]
+fn the_list_is_reached_below_the_switches_of_a_low_window() {
+    let search = "Search stored translations";
+    let mut model = stored(30);
+    model.examples = Examples {
+        on: true,
+        address: "api.example.com".into(),
+        stored: 3,
+        others: 1,
+    };
+    model.show_only("for this text", &[30, 29]);
+    let size = Vec2::new(480.0, 300.0);
+    let latest = |rig: &Rig| {
+        let row = rig.window.get_by(|node| {
+            node.role() == Role::ListBoxOption
+                && node.label().is_some_and(|label| label.contains("Text 30"))
+        });
+        row.rect()
+    };
+    // The footer takes the rest.
+    let body = egui::Rect::from_min_size(egui::Pos2::ZERO, size - Vec2::new(0.0, 50.0));
+
+    let mut rig = Rig::sized(model.clone(), size);
+    assert!(!body.contains_rect(latest(&rig)));
+    rig.tab_to(search);
+    let field = rig.window.get_by_label(search).rect();
+    assert!(body.contains_rect(field), "{field:?}");
+    rig.tab_to("Only the 2 for this text");
+    rig.press(Key::Tab, Modifiers::NONE);
+    assert!(body.contains_rect(latest(&rig)), "{:?}", latest(&rig));
+
+    let rig = &mut Rig::sized(model, size);
+    rig.window.event(egui::Event::PointerMoved(body.center()));
+    let mut seen = [false; 2];
+    for _ in 0..40 {
+        rig.window.event(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: Vec2::new(0.0, -20.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+            modifiers: Modifiers::NONE,
+        });
+        rig.window.run_steps(10);
+        seen[0] |= body.contains_rect(rig.window.get_by_label(search).rect());
+        seen[1] |= body.contains_rect(latest(rig));
+    }
+    assert_eq!(seen, [true; 2]);
+}
+
+// --- corrections as examples ---
+
+/// A correction that can be an example.
+fn correction(source: &str, target: &str, was: &str, is: &str) -> Arc<Entry> {
+    let mut entry = entry(Kind::Sentence, true, source, target);
+    entry.replaced = vec![(was.into(), is.into())];
+    Arc::new(entry)
+}
+
+/// The switch is there only while the memory is on, and says what it does
+/// before it is turned on.
+#[test]
+fn the_second_switch_says_what_is_sent_to_whom() {
+    for status in [
+        Status::Off { stored: 3 },
+        Status::Opening,
+        Status::TurningOff,
+        Status::Paused(MemoryError::InUse),
+        Status::Deleting { on: false },
+    ] {
+        assert!(!Rig::new(in_state(status)).says(EXAMPLES));
+    }
+    let always = "When a text resembles a sentence you corrected, that sentence and your \
+                  correction are sent with it: at most 2 per request, only to the service that \
+                  translated them (api.example.com).";
+    let risk = "\nRarely, the service may repeat an example instead of translating your text. \
+                Check the result.";
+    let entries = |n| {
+        let one = |n| {
+            (
+                n,
+                correction("Das Boot ist da.", "The boat is here.", "ship", "boat"),
+            )
+        };
+        let whole = whole("Zwei Sätze. Hier.", "Two. Here.", true);
+        let all = std::iter::once((9, whole)).chain((1..=n).map(one));
+        all.collect::<Vec<_>>()
+    };
+    for (stored, others, says) in [
+        (0, 0, ""),
+        (1, 0, " This includes 1 correction already stored."),
+        (2, 0, " This includes 2 corrections already stored."),
+        (
+            3,
+            1,
+            " This includes 2 of 3 corrections already stored. The other one was made with \
+             another service or API key and won't go to api.example.com.",
+        ),
+        (
+            3,
+            2,
+            " This includes 1 of 3 corrections already stored. The other 2 were made with \
+             another service or API key and won't go to api.example.com.",
+        ),
+        (
+            1,
+            1,
+            " The correction already stored was made with another service or API key and won't go \
+             to api.example.com.",
+        ),
+        (
+            7,
+            7,
+            " The 7 corrections already stored were made with another service or API key and \
+             won't go to api.example.com.",
+        ),
+    ] {
+        let mut model = in_state(Status::On { stored: 1 });
+        model.set_entries(entries(stored));
+        model.examples = Examples {
+            on: false,
+            address: "api.example.com".into(),
+            stored: stored as usize,
+            others,
+        };
+        let mut rig = Rig::new(model);
+        let about = format!("{always}{says}{risk}");
+        assert!(rig.says(&about), "{about}");
+        let switch = rig.window.get_by_label(EXAMPLES).accesskit_node();
+        assert_eq!(switch.toggled(), Some(Toggled::False));
+        assert_eq!(switch.data().description(), Some(about.as_str()));
+        rig.tab_to(EXAMPLES);
+        rig.press(Key::Space, Modifiers::NONE);
+        assert_eq!(rig.took(), [MemoryOutcome::SendExamples(true)]);
+        rig.set(|model| model.examples.on = true);
+        let switch = rig.window.get_by_label(EXAMPLES).accesskit_node();
+        assert_eq!(switch.toggled(), Some(Toggled::True));
+        rig.click(EXAMPLES);
+        assert_eq!(rig.took(), [MemoryOutcome::SendExamples(false)]);
+    }
+    let rig = Rig::new(in_state(Status::Deleting { on: true }));
+    assert!(!enabled(&rig, EXAMPLES), "nobody can say what a click does");
+}
+
+/// Only those that can be examples, and whose service isn't known to be the
+/// one of today.
+#[test]
+fn corrections_are_counted_for_the_service_of_today() {
+    let made_by = |mark: Option<u8>| {
+        let mut maker = entry(Kind::Whole, true, "", "").made_by.clone();
+        maker.key_mark = mark.map_or(KeyMark::Unknown, |mark| KeyMark::Known([mark; 16]));
+        maker
+    };
+    let by = |mark| {
+        let mut one = (*correction("Das Boot ist da.", "It is here.", "ship", "boat")).clone();
+        one.made_by = made_by(mark);
+        Arc::new(one)
+    };
+    let mut model = in_state(Status::On { stored: 5 });
+    model.set_entries(vec![
+        (1, by(Some(1))),
+        (2, by(Some(1))),
+        (3, by(Some(2))),
+        (4, by(None)),
+        (5, whole("Das Schiff ist da.", "The ship is here.", false)),
+    ]);
+    for (now, others) in [(Some(1), 2), (Some(2), 3), (None, 4)] {
+        model.count_examples(&made_by(now));
+        assert_eq!((model.examples.stored, model.examples.others), (4, others));
+    }
+}
+
+/// Opened from the picker or from Review: the list begins with what they
+/// meant, and has the rest too.
+#[test]
+fn the_window_opens_on_the_ones_that_are_meant() {
+    let mut model = stored(20);
+    model.show_only("for this text", &[4, 9]);
+    let mut rig = Rig::new(model);
+    let rows = |rig: &Rig| {
+        let rows = rig
+            .window
+            .get_all_by(|node| node.role() == Role::ListBoxOption);
+        rows.count()
+    };
+    let only = "Only the 2 for this text";
+    assert_eq!((rows(&rig), rig.selected()), (2, 9));
+    let tick = rig.window.get_by_label(only).accesskit_node().toggled();
+    assert_eq!(tick, Some(Toggled::True));
+    rig.tab_to(only);
+    rig.press(Key::Space, Modifiers::NONE);
+    assert!(rows(&rig) > 2, "all");
+    assert_eq!(rig.selected(), 9);
+    rig.click(only);
+    assert_eq!(rows(&rig), 2);
+
+    // One is deleted, then the other.
+    let without = |ids: &'static [i64]| {
+        move |model: &mut MemoryModel| {
+            let entry = |id: i64| (id, whole(&format!("Text {id}"), "Result", true));
+            let left = (1..=20).rev().filter(|id| !ids.contains(id));
+            model.set_entries(left.map(entry).collect());
+        }
+    };
+    rig.set(without(&[9]));
+    assert!(rig.says("Only the one for this text"));
+    assert_eq!((rows(&rig), rig.selected()), (1, 4));
+    rig.set(without(&[4, 9]));
+    assert!(rig.window.query_by_label_contains("Only the").is_none());
+    assert!(rows(&rig) > 2, "nothing to filter for");
+}
+
+#[test]
+fn an_entry_says_when_it_was_sent_and_to_whom() {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    let now = now.unwrap().as_secs() as i64;
+    for (sent, says) in [
+        (0, None),
+        (1, Some("sent once 3 h ago to api.example.com")),
+        (3, Some("sent 3 times, last 3 h ago to api.example.com")),
+    ] {
+        let mut one = entry(Kind::Sentence, true, "Das Boot.", "The boat.");
+        if sent > 0 {
+            one.sent = sent;
+            one.sent_to = Some("api.example.com".into());
+            one.sent_at = Some(now - 3 * 3600 - 60);
+        }
+        let mut model = in_state(Status::On { stored: 1 });
+        model.set_entries(vec![(1, Arc::new(one))]);
+        let rig = Rig::new(model);
+        let shown = rig.window.query_by_label_contains(" · sent ");
+        let shown = shown.map(|node| node.accesskit_node().value().unwrap());
+        assert_eq!(shown.is_some(), says.is_some());
+        if let (Some(shown), Some(says)) = (shown, says) {
+            assert!(shown.ends_with(says), "{shown}");
+        }
     }
 }
