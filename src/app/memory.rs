@@ -613,13 +613,21 @@ impl super::ClipApp {
         if let Some(item) = result {
             self.show_item(item, None);
             self.bring_to_front(ctx);
-        } else if over_picker {
+        } else if over_picker && self.picker_text_is_current() {
             // What it has for the text may be deleted by now.
             self.fill_picker_rows();
             self.show_picker_again(ctx);
         } else {
             self.dismiss_history_to_idle(ctx);
         }
+    }
+
+    /// The window can stay open for long. Whoever has copied something else
+    /// since wants to translate that, but a text from the screen is nowhere
+    /// else.
+    fn picker_text_is_current(&mut self) -> bool {
+        let mark = self.source_mark.clone();
+        self.prompt_model.is_from_screen() || !self.clipboard_changed(&mark)
     }
 
     pub(super) fn update_showing_memory(

@@ -121,6 +121,8 @@ impl LlmProvider for Service {
 struct Harbour {
     f: Fixture,
     ctx: egui::Context,
+    /// Of the window. Without one it has room for everything.
+    size: Option<egui::Vec2>,
     shared: Arc<Shared>,
     /// Of the main connection.
     key: Arc<Mutex<String>>,
@@ -129,8 +131,13 @@ struct Harbour {
 /// With both corrections in the memory, made by the main connection, and
 /// examples turned on.
 fn harbour() -> Harbour {
+    harbour_with(LIST)
+}
+
+/// The same with another list of actions.
+fn harbour_with(list: &str) -> Harbour {
     std::env::set_var("CLIPT9N_EXAMPLES_KEY", "sk-own");
-    let mut f = app_with(LIST);
+    let mut f = app_with(list);
     let shared = Arc::new(Shared::default());
     let key = Arc::new(Mutex::new("sk-main".to_string()));
     f.app.provider = Some(Arc::new(Service {
@@ -154,6 +161,7 @@ fn harbour() -> Harbour {
     Harbour {
         f,
         ctx: egui::Context::default(),
+        size: None,
         shared,
         key,
     }
@@ -173,8 +181,21 @@ impl Harbour {
     }
 
     fn draw(&mut self) {
-        let ctx = self.ctx.clone();
-        frame(&mut self.f.app, &ctx, vec![]);
+        self.draw_after(vec![]);
+    }
+
+    fn draw_after(&mut self, events: Vec<egui::Event>) {
+        let screen_rect = self
+            .size
+            .map(|size| egui::Rect::from_min_size(egui::Pos2::ZERO, size));
+        let mut input = egui::RawInput {
+            screen_rect,
+            events,
+            ..Default::default()
+        };
+        self.f.app.preprocess_input(&mut input);
+        let mut output = self.ctx.run_ui(input, |ui| self.f.app.render(ui));
+        output.textures_delta.clear();
     }
 
     /// Open the picker on `text`, before anything is found.
@@ -346,6 +367,88 @@ fn what_was_not_on_screen_does_not_go_along() {
         harbour.draw();
         harbour.f.app.memory.looking.shown_earlier(longer);
         assert_eq!(harbour.f.app.announced_examples(1).len(), sent);
+    }
+}
+
+/// What can't be declined isn't sent: the line for that has no room in this
+/// window, or the row with the mark isn't on screen.
+#[test]
+fn examples_that_nobody_was_shown_stay_here() {
+    let own = |n: usize| {
+        format!(
+            "[[action]]\nid = \"own-{n}\"\nname = \"Own {n}\"\n\
+             does = \"instruction\"\ninstruction = \"Shorten it.\"\n"
+        )
+    };
+    let others: String = (1..=9).map(own).collect();
+    let first = format!("{LIST}{others}");
+    let last = format!("{others}{LIST}");
+    for (list, position, height, sent) in [
+        (&first, 1, 700.0, BOTH),
+        (&first, 1, 380.0, BOTH),
+        // The row is there, the line isn't.
+        (&first, 1, 330.0, 0),
+        (&first, 1, 200.0, 0),
+        (&last, 10, 700.0, BOTH),
+        (&last, 10, 380.0, 0),
+    ] {
+        let mut harbour = harbour_with(list);
+        harbour.size = Some(egui::vec2(520.0, height));
+        harbour.picker();
+        assert_eq!(harbour.marks()[usize::from(position) - 1], BOTH);
+        harbour.pick(position);
+        settle(harbour.app());
+        let along: Vec<_> = harbour.sent().iter().map(Vec::len).collect();
+        assert_eq!(along, [sent], "row {position} at {height}");
+    }
+}
+
+/// The row is far down in the list, and only the search brings it up. Whoever
+/// types and presses Enter at once has seen its name, but hardly the mark.
+#[test]
+fn a_mark_counts_from_when_its_row_is_in_sight() {
+    let own = |n: usize| {
+        format!(
+            "[[action]]\nid = \"own-{n}\"\nname = \"Own {n}\"\n\
+             does = \"instruction\"\ninstruction = \"Shorten it.\"\n"
+        )
+    };
+    let list: String = (1..=18).map(own).collect();
+    let zebra = "[[action]]\nid = \"last\"\nname = \"Zebra\"\ndoes = \"translate\"\n\
+                 language = \"English\"\ncode = \"en\"\n";
+    let list = list + zebra;
+    let letters = || egui::Event::Text("zeb".into());
+    let enter = |pressed| key_event(Key::Enter, pressed, Modifiers::NONE);
+    for (case, waits, sent) in [
+        ("in one frame", None, 0),
+        ("in the next", Some(false), 0),
+        ("once it was there", Some(true), BOTH),
+    ] {
+        let mut harbour = harbour_with(&list);
+        harbour.size = Some(egui::vec2(520.0, 760.0));
+        harbour.picker();
+        // Long enough for every row that was in sight.
+        harbour.app().memory.looking.shown_earlier(LONG);
+        harbour.app().key_arming.let_pass(LONG);
+        harbour.app().last_translation_at = None;
+        assert_eq!(harbour.marks()[18], BOTH);
+        assert_eq!(harbour.f.app.picker_search.announced, [0; 0]);
+        match waits {
+            None => harbour.draw_after(vec![letters(), enter(true)]),
+            Some(wait) => {
+                harbour.draw_after(vec![letters()]);
+                assert_eq!(harbour.f.app.picker_search.announced, [18]);
+                match wait {
+                    true => harbour.app().memory.looking.shown_earlier(TICK_SEEN),
+                    false => harbour.app().memory.looking.shown_just_now(),
+                }
+                harbour.draw_after(vec![enter(true)]);
+            }
+        }
+        harbour.draw_after(vec![enter(false)]);
+        settle(harbour.app());
+        let along: Vec<_> = harbour.sent().iter().map(Vec::len).collect();
+        assert_eq!(along, [sent], "{case}");
     }
 }
 
@@ -539,6 +642,34 @@ fn a_retry_sends_what_its_line_says() {
         harbour.retry();
         let sent = harbour.sent();
         assert_eq!(sent[0].len(), left, "{case}");
+    }
+}
+
+/// A text has had all of its examples: Retry sends no more, and says so.
+#[test]
+fn a_retry_says_how_many_are_left() {
+    for (before, left) in [(4, 2), (5, 1), (6, 0)] {
+        let mut harbour = harbour();
+        harbour.picker();
+        harbour.then(&[Err(401)]);
+        harbour.pick(1);
+        settle(harbour.app());
+        assert_eq!(harbour.sent()[0].len(), BOTH);
+        let AppState::ShowingProblem { item, .. } = &harbour.f.app.app_state else {
+            panic!("{}", harbour.f.app.app_state.label());
+        };
+        item.job.parts.count_examples(before);
+        let line = harbour.retry_line();
+        match left {
+            0 => assert!(!line.contains("correction"), "{line}"),
+            1 => assert!(line.ends_with("with 1 earlier correction"), "{line}"),
+            n => assert!(
+                line.ends_with(&format!("with {n} earlier corrections")),
+                "{line}"
+            ),
+        }
+        harbour.retry();
+        assert_eq!(harbour.sent()[0].len(), left, "{before}");
     }
 }
 

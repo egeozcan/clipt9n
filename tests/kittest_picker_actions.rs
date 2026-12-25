@@ -168,8 +168,8 @@ fn row_names_say_what_is_special() {
     h.get_by_label("Sends to api.anthropic.com, or where marked →");
 }
 
-/// A row with a saved translation says that it sends nothing, whatever the
-/// size of the window. The line about it is there where there is room.
+/// A row with a saved translation says that it sends nothing, and the line
+/// about it is there, whatever the size of the window.
 #[test]
 fn rows_with_a_saved_translation_say_so() {
     for compact in [false, true] {
@@ -198,14 +198,9 @@ fn rows_with_a_saved_translation_say_so() {
             row(&h, "Own 1");
             h.get_by_label("run now");
             h.get_by_label("uses your earlier text, sends nothing");
-            let tick = by().role(Role::CheckBox).label("Use earlier translations");
-            let has_room = last_compression(&h.ctx) == Some(Compression::Full);
-            assert_eq!(h.query(tick.clone()).is_some(), has_room, "{size}");
-            assert_eq!(has_room, height == natural.y, "{size}");
-            if !has_room {
-                continue;
-            }
-            let shown = h.get(tick.clone());
+            let is_full = last_compression(&h.ctx) == Some(Compression::Full);
+            assert_eq!(is_full, height == natural.y, "{size}");
+            let shown = h.get(by().role(Role::CheckBox).label("Use earlier translations"));
             assert_eq!(shown.accesskit_node().toggled(), Some(Toggled::True));
             shown.click();
             settle(&mut h);
@@ -286,6 +281,77 @@ fn rows_say_which_corrections_go_along() {
             }
         }
     }
+}
+
+/// The texts on screen that say that corrections go along.
+fn painted_marks(h: &Harness<'_>) -> usize {
+    let shapes = h.output().shapes.iter();
+    let marks = shapes.filter(|clipped| match &clipped.shape {
+        egui::Shape::Text(text) => {
+            let is_mark = text.galley.text().contains(" example");
+            let rect = text.galley.rect.translate(text.pos.to_vec2());
+            is_mark && clipped.clip_rect.expand(0.5).contains_rect(rect)
+        }
+        _ => false,
+    });
+    marks.count()
+}
+
+/// The line that declines them is the last to go in a low window: the list
+/// scrolls instead. Without it, no row offers any.
+#[test]
+fn examples_are_offered_only_beside_the_line_that_declines_them() {
+    let sizes = [
+        (520.0, 748.0),
+        (520.0, 380.0),
+        (464.0, 308.0),
+        (480.0, 300.0),
+    ];
+    for (n, elsewhere) in [(8, false), (8, true), (13, false), (13, true)] {
+        for (width, height) in sizes {
+            let mut cfg = config(width < 500.0);
+            if elsewhere {
+                cfg.provider.base_url = "http://127.0.0.1:19400".into();
+            }
+            let mut model = model(&list(n), &cfg);
+            model.earlier = Some(true);
+            for at in [0, 1, n - 1] {
+                model.actions[at].examples = vec![7, 8];
+            }
+            let size = Vec2::new(width, height);
+            let (h, state) = searching(cfg, model, size);
+            let line = by().role(Role::CheckBox).label("Use earlier translations");
+            let line = h.query(line).is_some();
+            let announced = state.lock().unwrap().search.announced.clone();
+            // Beside the search field there is no row left to choose from.
+            assert_eq!(line, n == 8 || height > 308.0, "{n} {size}");
+            let offers = h
+                .query_all_by_label_contains("also sends 2 earlier")
+                .count();
+            assert_eq!(offers, if line { 3 } else { 0 }, "{n} {size}");
+            assert_eq!(painted_marks(&h), announced.len(), "{n} {size}");
+            // The last row is out of sight unless the whole list fits.
+            let in_sight: &[usize] = match (line, n == 8 && height > 700.0) {
+                (false, _) => &[],
+                (true, false) => &[0, 1],
+                (true, true) => &[0, 1, 7],
+            };
+            assert_eq!(announced, in_sight, "{n} {size}");
+        }
+    }
+
+    // Used last and without a digit, it is there once more.
+    let cfg = config(false);
+    let mut model = model(&list(13), &cfg);
+    model.earlier = Some(true);
+    model.last_slot = Some(13);
+    model.actions[12].examples = vec![7];
+    let (h, state) = searching(cfg, model, Vec2::new(520.0, 380.0));
+    assert_eq!(state.lock().unwrap().search.announced, [12]);
+    row(
+        &h,
+        "Own 13, also sends 1 earlier correction to api.anthropic.com, last used",
+    );
 }
 
 /// The mark is painted, whatever else the row has, and nothing runs into it.

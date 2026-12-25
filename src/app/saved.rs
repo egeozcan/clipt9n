@@ -15,7 +15,6 @@ use crate::glossary::Glossary;
 use crate::memory::{Entry, KeyMark, Recipient, Row};
 use crate::translator::{Action, Translated};
 use crate::ui::memory::MemoryModel;
-use crate::ui::prompt::SourceKind;
 
 /// A row of the picker that translates.
 pub(super) struct Asked {
@@ -145,7 +144,7 @@ impl super::ClipApp {
         }
         self.app_state = AppState::ShowingMemory {
             model,
-            over_picker: self.prompt_model.source_kind == SourceKind::Screen,
+            over_picker: true,
         };
         self.show_memory_window(ctx);
     }

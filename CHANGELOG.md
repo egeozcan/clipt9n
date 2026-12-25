@@ -54,13 +54,6 @@
   it, and the picker marks it with `Saved`. A word that you change in the same
   way in three texts is suggested for the glossary. This is off until you turn
   it on, and nothing is sent for it.
-- **Corrections as examples.** A second switch in **Translation memory…**, off
-  at first, sends sentences you corrected along with similar texts, so that the
-  service uses your wording again: at most 2 per request, and only to the
-  service that translated them, with the same API key. The picker says so first
-  (`+2 examples`). Rarely, the service may repeat an example instead of
-  translating your text, so check the result. The README has what was measured,
-  with DeepSeek only.
 - Each text has its own tick, **Remember this translation**, before you copy it.
   Texts that seem to hold a password, a key or personal numbers are left out,
   but not all of them are recognized. **Translation memory…** in the menu bar
@@ -69,6 +62,13 @@
   Without a keychain the memory can't be turned on. The keychain part has only
   been tested automatically so far, with a stand-in for the real one. Please
   report problems.
+- **Corrections as examples.** A second switch in **Translation memory…**, off
+  at first, sends sentences you corrected along with similar texts, so that the
+  service uses your wording again: at most 2 per request, and only to the
+  service that translated them, with the same API key. The picker says so first
+  (`+2 examples`). Rarely, the service may repeat an example instead of
+  translating your text, so check the result. The README has what was measured,
+  with DeepSeek only.
 - A warning about a missing number, link or glossary term leaves the review
   window when you have put it back into its line. Warnings that clipt9n can't
   check again stay until you copy or discard the result.

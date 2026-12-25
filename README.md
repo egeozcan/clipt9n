@@ -284,9 +284,9 @@ clipt9n can remember the translations you copy from the review window. This is o
 
 The second switch in **Translation memory…**, **Also send similar corrections as examples**, is off at first. When it is on and a text resembles a sentence you corrected, that sentence and your correction go along with the text, so that the service can use your wording again.
 
-- **You see it before anything is sent.** The picker marks the action with `+1 example` or `+2 examples`, and **Show** opens them. If you don't want them for a text, untick **Use earlier translations**. The question before a long text and the **Retry** of a failed request say it too, and the review window then says `Sent with 2 earlier corrections`.
+- **You see it before anything is sent.** The picker marks the action with `+1 example` or `+2 examples`, and **Show** opens them. If you don't want them for a text, untick **Use earlier translations**. On a screen too low for that line, or while the marked action is scrolled out of sight, none are sent. The question before a long text and the **Retry** of a failed request say it too, and the review window then says `Sent with 2 earlier corrections`.
 - **They go only to the service that translated them,** and only with the same API key. After you change one of the two, your earlier corrections stay on your computer.
-- **At most 2 go with one request** and 6 with one text. They make the request longer, by up to about 170 tokens.
+- **At most 2 go with one request** and 6 with one text, retries included. Only a request that failed takes its own along again. They make the request longer, by up to about 170 tokens.
 - **Only from the picker.** Replacing a selection, the shortcuts of your actions, the changes in the review window and the command line send none, because they couldn't tell you first.
 - **Only in English, German, French, Turkish, Chinese and Japanese,** the language of the text. In these, clipt9n leaves out corrections that say the opposite or are about somebody else, as far as it recognizes that.
 

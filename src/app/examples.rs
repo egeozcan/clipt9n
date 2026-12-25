@@ -4,8 +4,10 @@
 //!   anything is sent. Replacing the selection, shortcuts of actions, the
 //!   changes in Review and the command line have none.
 //! - A job gets the entries that its row had a mark for, and only if that
-//!   mark was on screen for a moment. Whether each may still go is looked at whenever it
-//!   is said again, and before each request (`memory/send.rs`).
+//!   mark was on screen for a moment, together with the line that declines
+//!   them. In a window without room for that line nothing goes along.
+//! - Whether each may still go is looked at whenever it is said again, and
+//!   before each request (`memory/send.rs`).
 //! - Looking for them can take seconds for a long text, so that is done on a
 //!   thread of its own.
 
@@ -36,15 +38,15 @@ pub(super) struct Looking {
     rows: Vec<usize>,
     /// What it found for each of them.
     found: Option<Vec<Vec<i64>>>,
-    /// Since when the marks have been on screen.
-    shown_since: Option<Instant>,
+    /// The rows with a mark on screen, and since when.
+    shown_since: Vec<(usize, Instant)>,
 }
 
 impl Looking {
     /// Nothing that is found from now on is of use any more.
     pub(super) fn stop(&mut self) -> u64 {
         self.found = None;
-        self.shown_since = None;
+        self.shown_since.clear();
         self.number.fetch_add(1, Ordering::Relaxed) + 1
     }
 
@@ -56,7 +58,17 @@ impl Looking {
     /// As if the marks had been there for that much longer.
     #[cfg(test)]
     pub(super) fn shown_earlier(&mut self, by: Duration) {
-        self.shown_since = self.shown_since.map(|since| since - by);
+        for (_, since) in &mut self.shown_since {
+            *since -= by;
+        }
+    }
+
+    /// As if they had only just come, however slow the machine is.
+    #[cfg(test)]
+    pub(super) fn shown_just_now(&mut self) {
+        for (_, since) in &mut self.shown_since {
+            *since = Instant::now() + Duration::from_secs(60);
+        }
     }
 
     pub(super) fn ended(&mut self, number: u64, found: Vec<Vec<i64>>) {
@@ -152,19 +164,24 @@ impl super::ClipApp {
 
     /// The picker was drawn.
     pub(super) fn picker_shown(&mut self) {
-        if !self.prompt_model.is_looking {
-            let since = &mut self.memory.looking.shown_since;
-            since.get_or_insert_with(Instant::now);
+        let rows = &self.picker_search.announced;
+        let shown = &mut self.memory.looking.shown_since;
+        shown.retain(|(row, _)| rows.contains(row));
+        for row in rows {
+            if !shown.iter().any(|(other, _)| other == row) {
+                shown.push((*row, Instant::now()));
+            }
         }
     }
 
-    /// The examples that row `position` has a mark for. None if it has only
-    /// just appeared: the user may have pressed the key without having seen it.
+    /// The examples that go along with row `position`: those it has a mark
+    /// for. None if that isn't on screen, or has only just appeared: the user
+    /// may have pressed the key without having seen it.
     pub(super) fn announced_examples(&self, position: u8) -> Vec<i64> {
-        let since = self.memory.looking.shown_since;
-        let was_shown = since.is_some_and(|since| since.elapsed() >= TICK_SEEN);
-        let row = usize::from(position).checked_sub(1).filter(|_| was_shown);
-        let row = row.and_then(|row| self.prompt_model.actions.get(row));
+        let mut shown = self.memory.looking.shown_since.iter();
+        let is_picked = |row: usize| row + 1 == usize::from(position);
+        let shown = shown.find(|(row, since)| is_picked(*row) && since.elapsed() >= TICK_SEEN);
+        let row = shown.and_then(|(row, _)| self.prompt_model.actions.get(*row));
         row.map(|row| row.examples.clone()).unwrap_or_default()
     }
 
@@ -178,6 +195,12 @@ impl super::ClipApp {
         let there = memory.may_send(&job.examples, &to);
         let ids = job.examples.iter().copied();
         ids.filter(|id| there.contains_key(id)).collect()
+    }
+
+    /// How many the user is told about before `job` is sent.
+    pub(super) fn examples_along(&self, job: &Job) -> usize {
+        let left = job.parts.examples_left();
+        self.examples_of(job).len().min(left)
     }
 }
 

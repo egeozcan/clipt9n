@@ -608,7 +608,7 @@ impl super::ClipApp {
             large: pure::requires_size_confirm(&job.source_text, &self.cfg),
             parts: *parts,
             origin_change: retry_origin_change(job, retry_of.as_deref()),
-            examples: self.examples_of(job).len(),
+            examples: self.examples_along(job),
             confirm_id: self.size_confirm_seq,
         };
         // Click takes priority over key: when a button is Tab-focused and

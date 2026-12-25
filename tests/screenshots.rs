@@ -1121,9 +1121,20 @@ fn render_own_actions() {
         model.actions[4].examples = vec![1, 2];
         let name = name.replace("saved", "examples");
         shoot_themed(&name, size, picker(cfg.clone(), model.clone(), None));
-        let small = Vec2::new(480.0, 480.0);
-        shoot_themed(&format!("{name}_small"), small, picker(cfg, model, None));
+        for (size, height) in [("small", 480.0), ("low", 300.0)] {
+            let size = (format!("{name}_{size}"), Vec2::new(480.0, height));
+            shoot_themed(&size.0, size.1, picker(cfg.clone(), model.clone(), None));
+        }
     }
+    // As many actions as this need more room than a small laptop has.
+    let mut own = Config::default();
+    own.provider.base_url = "http://127.0.0.1:19400".into();
+    let mut many = with_actions(&actions_toml(13), &own, 2);
+    many.earlier = Some(true);
+    many.actions[1].examples = vec![1, 2];
+    many.actions[2].examples = vec![1];
+    let laptop = Vec2::new(ui::prompt::metrics::WIDTH, 748.0);
+    shoot_themed("23c_picker_examples_13", laptop, picker(own, many, None));
     model.notice = model.actions[0].blocked.clone();
     shoot_themed(
         "21b_actions_why",
