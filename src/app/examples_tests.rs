@@ -121,6 +121,8 @@ impl LlmProvider for Service {
 struct Harbour {
     f: Fixture,
     ctx: egui::Context,
+    /// Of the window. Without one it has room for everything.
+    size: Option<egui::Vec2>,
     shared: Arc<Shared>,
     /// Of the main connection.
     key: Arc<Mutex<String>>,
@@ -129,8 +131,13 @@ struct Harbour {
 /// With both corrections in the memory, made by the main connection, and
 /// examples turned on.
 fn harbour() -> Harbour {
+    harbour_with(LIST)
+}
+
+/// The same with another list of actions.
+fn harbour_with(list: &str) -> Harbour {
     std::env::set_var("CLIPT9N_EXAMPLES_KEY", "sk-own");
-    let mut f = app_with(LIST);
+    let mut f = app_with(list);
     let shared = Arc::new(Shared::default());
     let key = Arc::new(Mutex::new("sk-main".to_string()));
     f.app.provider = Some(Arc::new(Service {
@@ -154,6 +161,7 @@ fn harbour() -> Harbour {
     Harbour {
         f,
         ctx: egui::Context::default(),
+        size: None,
         shared,
         key,
     }
@@ -173,8 +181,16 @@ impl Harbour {
     }
 
     fn draw(&mut self) {
-        let ctx = self.ctx.clone();
-        frame(&mut self.f.app, &ctx, vec![]);
+        let screen_rect = self
+            .size
+            .map(|size| egui::Rect::from_min_size(egui::Pos2::ZERO, size));
+        let mut input = egui::RawInput {
+            screen_rect,
+            ..Default::default()
+        };
+        self.f.app.preprocess_input(&mut input);
+        let mut output = self.ctx.run_ui(input, |ui| self.f.app.render(ui));
+        output.textures_delta.clear();
     }
 
     /// Open the picker on `text`, before anything is found.
@@ -346,6 +362,39 @@ fn what_was_not_on_screen_does_not_go_along() {
         harbour.draw();
         harbour.f.app.memory.looking.shown_earlier(longer);
         assert_eq!(harbour.f.app.announced_examples(1).len(), sent);
+    }
+}
+
+/// What can't be declined isn't sent: the line for that has no room in this
+/// window, or the row with the mark isn't on screen.
+#[test]
+fn examples_that_nobody_was_shown_stay_here() {
+    let own = |n: usize| {
+        format!(
+            "[[action]]\nid = \"own-{n}\"\nname = \"Own {n}\"\n\
+             does = \"instruction\"\ninstruction = \"Shorten it.\"\n"
+        )
+    };
+    let others: String = (1..=9).map(own).collect();
+    let first = format!("{LIST}{others}");
+    let last = format!("{others}{LIST}");
+    for (list, position, height, sent) in [
+        (&first, 1, 700.0, BOTH),
+        (&first, 1, 380.0, BOTH),
+        // The row is there, the line isn't.
+        (&first, 1, 330.0, 0),
+        (&first, 1, 200.0, 0),
+        (&last, 10, 700.0, BOTH),
+        (&last, 10, 380.0, 0),
+    ] {
+        let mut harbour = harbour_with(list);
+        harbour.size = Some(egui::vec2(520.0, height));
+        harbour.picker();
+        assert_eq!(harbour.marks()[usize::from(position) - 1], BOTH);
+        harbour.pick(position);
+        settle(harbour.app());
+        let along: Vec<_> = harbour.sent().iter().map(Vec::len).collect();
+        assert_eq!(along, [sent], "row {position} at {height}");
     }
 }
 

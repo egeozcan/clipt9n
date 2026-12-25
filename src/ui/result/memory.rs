@@ -238,10 +238,15 @@ impl MemoryRow {
                         Some("Deletes it from the translation memory".to_owned())
                     }
                     (ResultOutcome::AddToGlossary, _) => says.entry(),
-                    (ResultOutcome::ShowSent, _) => Some(
-                        "Opens them in the translation memory. This text waits in Held work"
-                            .to_owned(),
-                    ),
+                    (ResultOutcome::ShowSent, _) => {
+                        let what = match says {
+                            Says::SentWith { count: 1, .. } => "it",
+                            _ => "them",
+                        };
+                        Some(format!(
+                            "Opens {what} in the translation memory. This text waits in Held work"
+                        ))
+                    }
                     _ => None,
                 };
                 if let Some(about) = about {
@@ -593,8 +598,10 @@ mod tests {
                 }
                 let show = view.get(by().role(AccessRole::Button).label(SHOW));
                 let about = show.accesskit_node().description();
-                let leads = "Opens them in the translation memory. This text waits in Held work";
-                assert_eq!(about.as_deref(), Some(leads));
+                let what = if count == 1 { "it" } else { "them" };
+                let leads =
+                    format!("Opens {what} in the translation memory. This text waits in Held work");
+                assert_eq!(about.as_deref(), Some(leads.as_str()));
                 show.focus();
                 view.run();
                 view.key_press(Key::Space);

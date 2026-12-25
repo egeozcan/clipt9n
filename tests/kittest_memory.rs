@@ -754,6 +754,57 @@ fn everything_can_be_reached_in_a_small_window() {
     }
 }
 
+/// The two switches can fill a low window. What is below them comes with the
+/// wheel, and with the focus.
+#[test]
+fn the_list_is_reached_below_the_switches_of_a_low_window() {
+    let search = "Search stored translations";
+    let mut model = stored(30);
+    model.examples = Examples {
+        on: true,
+        address: "api.example.com".into(),
+        stored: 3,
+        others: 1,
+    };
+    model.show_only("for this text", &[30, 29]);
+    let size = Vec2::new(480.0, 300.0);
+    let latest = |rig: &Rig| {
+        let row = rig.window.get_by(|node| {
+            node.role() == Role::ListBoxOption
+                && node.label().is_some_and(|label| label.contains("Text 30"))
+        });
+        row.rect()
+    };
+    // The footer takes the rest.
+    let body = egui::Rect::from_min_size(egui::Pos2::ZERO, size - Vec2::new(0.0, 50.0));
+
+    let mut rig = Rig::sized(model.clone(), size);
+    assert!(!body.contains_rect(latest(&rig)));
+    rig.tab_to(search);
+    let field = rig.window.get_by_label(search).rect();
+    assert!(body.contains_rect(field), "{field:?}");
+    rig.tab_to("Only the 2 for this text");
+    rig.press(Key::Tab, Modifiers::NONE);
+    assert!(body.contains_rect(latest(&rig)), "{:?}", latest(&rig));
+
+    let rig = &mut Rig::sized(model, size);
+    rig.window.event(egui::Event::PointerMoved(body.center()));
+    let mut seen = [false; 2];
+    for _ in 0..40 {
+        rig.window.event(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: Vec2::new(0.0, -20.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+            modifiers: Modifiers::NONE,
+        });
+        rig.window.run_steps(10);
+        seen[0] |= body.contains_rect(rig.window.get_by_label(search).rect());
+        seen[1] |= body.contains_rect(latest(rig));
+    }
+    assert_eq!(seen, [true; 2]);
+}
+
 // --- corrections as examples ---
 
 /// A correction that can be an example.
@@ -794,18 +845,31 @@ fn the_second_switch_says_what_is_sent_to_whom() {
     };
     for (stored, others, says) in [
         (0, 0, ""),
-        (1, 0, " Applies to 1 correction already stored."),
+        (1, 0, " This includes 1 correction already stored."),
+        (2, 0, " This includes 2 corrections already stored."),
         (
             3,
             1,
-            " Applies to 3 corrections already stored. 1 of them was made with another service \
-             or API key and won't go to api.example.com.",
+            " This includes 2 of 3 corrections already stored. The other one was made with \
+             another service or API key and won't go to api.example.com.",
         ),
         (
             3,
             2,
-            " Applies to 3 corrections already stored. 2 of them were made with another service \
-             or API key and won't go to api.example.com.",
+            " This includes 1 of 3 corrections already stored. The other 2 were made with \
+             another service or API key and won't go to api.example.com.",
+        ),
+        (
+            1,
+            1,
+            " The correction already stored was made with another service or API key and won't go \
+             to api.example.com.",
+        ),
+        (
+            7,
+            7,
+            " The 7 corrections already stored were made with another service or API key and \
+             won't go to api.example.com.",
         ),
     ] {
         let mut model = in_state(Status::On { stored: 1 });
@@ -896,7 +960,7 @@ fn the_window_opens_on_the_ones_that_are_meant() {
         }
     };
     rig.set(without(&[9]));
-    assert!(rig.says("Only the 1 for this text"));
+    assert!(rig.says("Only the one for this text"));
     assert_eq!((rows(&rig), rig.selected()), (1, 4));
     rig.set(without(&[4, 9]));
     assert!(rig.window.query_by_label_contains("Only the").is_none());

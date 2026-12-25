@@ -634,18 +634,24 @@ fn about_examples(examples: &Examples) -> String {
          sent with it: at most {PER_REQUEST} per request, only to the service that translated \
          them ({address})."
     );
-    match stored {
-        0 => {}
-        1 => said.push_str(" Applies to 1 correction already stored."),
-        n => said.push_str(&format!(" Applies to {n} corrections already stored.")),
-    }
-    if *others > 0 {
-        let were = if *others == 1 { "was" } else { "were" };
-        said.push_str(&format!(
-            " {others} of them {were} made with another service or API key and won't go to \
-             {address}."
-        ));
-    }
+    let elsewhere = format!("made with another service or API key and won't go to {address}.");
+    let of_today = stored.saturating_sub(*others);
+    let applies = match (of_today, others) {
+        (0, 0) => String::new(),
+        (0, 1) => format!(" The correction already stored was {elsewhere}"),
+        (0, n) => format!(" The {n} corrections already stored were {elsewhere}"),
+        (1, 0) => " This includes 1 correction already stored.".into(),
+        (n, 0) => format!(" This includes {n} corrections already stored."),
+        (n, 1) => format!(
+            " This includes {n} of {stored} corrections already stored. The other one was \
+             {elsewhere}"
+        ),
+        (n, others) => format!(
+            " This includes {n} of {stored} corrections already stored. The other {others} were \
+             {elsewhere}"
+        ),
+    };
+    said.push_str(&applies);
     said.push_str(
         "\nRarely, the service may repeat an example instead of translating your text. Check the \
          result.",
@@ -791,7 +797,10 @@ fn entries(ui: &mut egui::Ui, model: &mut MemoryModel, bottom: f32, focus: &mut 
     ui.add_space(space::M);
     let count = model.count_only();
     if let Some(only) = model.only.as_mut().filter(|_| count > 0) {
-        let label = format!("Only the {count} {}", only.what);
+        let label = match count {
+            1 => format!("Only the one {}", only.what),
+            n => format!("Only the {n} {}", only.what),
+        };
         if widgets::checkbox(ui, &mut only.on, &label).changed() {
             model.search();
             model.keep_selection_in_view();

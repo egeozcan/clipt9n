@@ -226,8 +226,8 @@ apply at once.
 >
 > ☐ **Also send similar corrections as examples**
 > When a text resembles a sentence you corrected, that sentence and your correction are sent with it: at most 2 per request,
-> only to the service that translated them (api.anthropic.com). Applies to 38 corrections already stored. 8 of them were
-> made with another service or API key and won't go to api.anthropic.com.
+> only to the service that translated them (api.anthropic.com). This includes 30 of 38 corrections already stored. The
+> other 8 were made with another service or API key and won't go to api.anthropic.com.
 > Rarely, the service may repeat an example instead of translating your text. Check the result.
 
 What it costs and what was measured is in the README: here it pushed the list out of the window.
@@ -239,7 +239,7 @@ again` writes it first.
 
 | Part | Content |
 |---|---|
-| Only some | when `Show` opened it: `☑ Only the 2 for this text` or `☑ Only the 2 sent with this text`, above the list |
+| Only some | when `Show` opened it: `☑ Only the 2 for this text` or `☑ Only the 2 sent with this text` (`Only the one …`), above the list |
 | Glossary suggestions | `Vorgang → case, German to English, 3 corrections` · `Add to glossary…` (leads back here) · `Dismiss`. Three at a time, the most frequent first (`Glossary suggestions, 3 of 7`), so that the list keeps its room. The second click of a double click dismisses nothing. None if the glossary is turned off in Settings |
 | List and detail | search, newest first, a text before its sentences, `Corrected` / `Confirmed` (`Confirmed, copied without changes` in the detail) / `Sentence`; result, source, `stored 2 d ago · used 1 h ago`, and `sent 3 times, last 5 h ago to api.anthropic.com`. Relative times as in History: the app has no calendar of the user |
 | Footer | `Delete all…` · `Delete` · `Close`. For 6 seconds `Deleted · Undo` stands in the place of `Delete all…`, which then ignores clicks for another 1.5 seconds: they were meant for Undo |
@@ -272,9 +272,14 @@ Settings while memory is on, a line there says `Translation memory is still on (
 | Size question | – | `Also sends 2 earlier corrections.` |
 | Problem, retry line | – | `Retry Translate to Deutsch, sends to api.anthropic.com, with 2 earlier corrections` |
 
-The picker line replaces the glossary line, which folds into its `Glossary 3` pill; in a window that is too short it goes, the
-marks stay. `Show` opens the window of 3.3 on the saved translation. With a text from the screen, edited or not, closing it leads
-back to the picker, because that text is nowhere else; the window has no glossary suggestions then. A `Saved` row copies at once, with today's clipboard check, History entry and notification; with Shift it opens
+The picker line replaces the glossary line, which folds into its `Glossary 3` pill. In a low window everything else gives way
+first and the list scrolls; the line goes last, once fewer than two rows would be in sight. Without it no row offers examples and
+none are sent: what can't be declined doesn't go. `Saved` stays, because it sends nothing. The mark for examples has the neutral
+colour of an address, `Saved` alone is green.
+
+`Show` opens the window of 3.3 on the saved translation. Closing it leads back to the picker, unless something else was copied
+meanwhile; a text from the screen, edited or not, always waits, because it is nowhere else. The window has no glossary
+suggestions then. A `Saved` row copies at once, with today's clipboard check, History entry and notification; with Shift it opens
 Review, and also if the entry is corrected but without `replaced`: then the user changed more than the wording anywhere in it,
 maybe a name or a number that was right on that day only. If the entry is deleted before the row is picked, nothing is sent and the picker says
 so. With a `Saved` row the footer says `run now` and `runs focused`, not `send now`, and while the focus is on that row `Enter
@@ -282,7 +287,7 @@ uses your earlier text, sends nothing`. Replace-in-place, action shortcuts and
 the command line use neither, because they show nothing beforehand.
 
 **What wasn't announced doesn't go.** A job gets the examples that its row had a mark for, once the mark was on screen for
-300 ms: a key that was pressed before sends none. From then on it can lose some, never gain any. Whether each may still go
+300 ms: a key that was pressed before sends none, nor does a row that is scrolled out of sight. From then on it can lose some, never gain any. Whether each may still go
 is asked again where it is said (question, Retry, held list) and before each request. `Translate again`, `Shorter` and `More
 formal` have none.
 

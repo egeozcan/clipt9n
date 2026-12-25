@@ -1791,13 +1791,31 @@ fn a_screen_text_waits_behind_the_memory() {
         Some("Your edited text is still open. Esc closes it.")
     );
 
-    // A text from the clipboard is still there, so the window just closes.
-    let mut t = Test::new();
-    t.app.on_hotkey(&ctx(BEHIND), HotkeyAction::Prompt);
-    t.app.show_earlier(&t.window.clone());
-    frame(&mut t.app, &t.window.clone(), vec![]);
-    t.press(egui::Key::Escape);
-    assert_eq!(t.state(), "idle");
+    // A text from the clipboard waits as well, until another one is copied.
+    for is_newer in [false, true] {
+        let mut t = Test::new();
+        t.copy("copied before");
+        t.app.on_hotkey(&ctx(BEHIND), HotkeyAction::Prompt);
+        t.app.previous_app_pid = Some(USERS_APP);
+        t.app.show_earlier(&t.window.clone());
+        frame(&mut t.app, &t.window.clone(), vec![]);
+        t.blur();
+        assert_eq!(t.state(), "showing_memory");
+        if is_newer {
+            t.copy("copied since");
+        }
+        t.press(egui::Key::Escape);
+        if is_newer {
+            assert_eq!(t.state(), "idle");
+            continue;
+        }
+        assert_eq!(t.state(), "showing");
+        assert_eq!(t.app.prompt_model.clipboard_text, "copied before");
+        t.app.last_translation_at = None;
+        t.press(egui::Key::Num1);
+        assert_eq!(t.sent(), "copied before");
+        assert_eq!(t.app.previous_app_pid, Some(USERS_APP));
+    }
 }
 
 #[test]

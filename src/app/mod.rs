@@ -194,8 +194,7 @@ enum AppState {
     },
     /// The Translation memory window is open. What it shows is the app's;
     /// the model holds the search and the selection. `over_picker`: closing
-    /// it leads back to the picker and its text from the screen, which is
-    /// nowhere else.
+    /// it leads back to the picker and its text.
     ShowingMemory {
         model: crate::ui::memory::MemoryModel,
         over_picker: bool,
