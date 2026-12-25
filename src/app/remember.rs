@@ -291,16 +291,22 @@ fn memory_row(
     may_ask: bool,
 ) -> MemoryRow {
     let is_on = matches!(memory.status(), Status::On { .. });
-    let forgotten = memory.forgotten.as_ref();
-    let can_undo = forgotten.is_some_and(|forgotten| forgotten.item == item);
-    let (saved, gone) = match &translation.by {
+    let (saved, is_gone) = match &translation.by {
         By::Saved(saved) if translation.is_stored => {
             let stored = ago_label(saved.created, None);
-            (Some(Says::Saved { stored, is_on }), None)
+            (Some(Says::Saved { stored, is_on }), false)
         }
-        By::Saved(_) => (None, Some(Says::Forgotten { can_undo })),
-        By::Service(_) => (None, None),
+        By::Saved(_) => (None, true),
+        By::Service(_) => (None, false),
     };
+    let forgotten = memory.forgotten.as_ref();
+    let forgotten = forgotten.filter(|forgotten| is_gone && forgotten.item == item);
+    let can_undo = forgotten.is_some();
+    // The answer to the click, also about a text that the user had edited.
+    // With the next change there are other things to say.
+    let text = fnv1a(translation.copied.as_bytes());
+    let answers = forgotten.is_some_and(|forgotten| forgotten.text == text);
+    let gone = Says::Forgotten { can_undo };
     // Those of the first translation: another one was made without any.
     let sent = Some(translation.job.sent.ids()).filter(|ids| !ids.is_empty() && !translation.again);
     let sent = sent.map(|ids| Says::SentWith {
@@ -314,10 +320,11 @@ fn memory_row(
     };
     let asks = may_ask && translation.is_edited() && verdict == Verdict::Remember;
     let says = saved
+        .or(answers.then(|| gone.clone()))
         .or(kept_out.filter(|_| is_on))
         .or(sent)
         .or((draft.asking == Some(Asking::TurningOn)).then_some(Says::TurningOn))
-        .or(gone.filter(|_| !translation.is_edited()))
+        .or((is_gone && !translation.is_edited()).then_some(gone))
         .or(suggested.map(Says::Often))
         .or(asks.then_some(Says::Ask));
     MemoryRow {
@@ -459,8 +466,9 @@ impl super::ClipApp {
         let AppState::ShowingResult { item, .. } = &self.app_state else {
             return;
         };
-        if let (Some(saved), HeldKind::Result { draft, .. }) = (&item.job.saved, &item.kind) {
-            self.memory.forget(saved.id, item.id, draft.unticked);
+        if let (Some(saved), HeldKind::Result { draft, text, .. }) = (&item.job.saved, &item.kind) {
+            let shown = draft.text(text);
+            self.memory.forget(saved.id, item.id, shown, draft.unticked);
             self.change_draft(ctx, |draft, _| draft.unticked = true);
         }
     }

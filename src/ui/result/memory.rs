@@ -194,12 +194,14 @@ impl MemoryRow {
             };
             if let Says::Forgotten { can_undo: true } = says {
                 // Not at the end of the line, where a second click on "Forget"
-                // would undo it.
-                says.draw(ui, f32::INFINITY);
-                clicked = widgets::button(ui, Kind::Ghost, UNDO, None)
-                    .on_hover_text("Puts it back into the translation memory")
-                    .clicked()
-                    .then_some(ResultOutcome::UndoForget);
+                // would undo it. The ids are its own: the tick can be in the
+                // row of the source, and is the first there as well.
+                let undo = ui.push_id("forgotten", |ui| {
+                    says.draw(ui, f32::INFINITY);
+                    widgets::button(ui, Kind::Ghost, UNDO, None)
+                        .on_hover_text("Puts it back into the translation memory")
+                });
+                clicked = undo.inner.clicked().then_some(ResultOutcome::UndoForget);
                 return;
             }
             let buttons: &[(&str, ResultOutcome)] = match says {

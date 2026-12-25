@@ -7,6 +7,7 @@ use super::held::{with_reason, HeldKind};
 use super::remember::Translation;
 use super::AppState;
 use crate::glossary::{Glossary, GlossaryEntry};
+use crate::memory::suggest::is_same_term;
 use crate::memory::Suggestion;
 use crate::platform::Platform;
 use crate::ui::glossary;
@@ -209,14 +210,21 @@ impl super::ClipApp {
                 languages: vec![one.pair()],
                 note: None,
             };
-            let is_known = |entry: &GlossaryEntry| one.is_known_to(entry);
-            let (row, hint) = match model.entries.iter().position(is_known) {
+            let Suggestion { source, target, .. } = one;
+            let is_part = |entry: &GlossaryEntry| !is_same_term(&entry.source, source);
+            let known = model.entries.iter().enumerate();
+            let known = known.filter(|(_, entry)| one.is_known_to(entry));
+            // The term itself rather than a part of it.
+            let known = known.min_by_key(|(_, entry)| is_part(entry));
+            let (row, hint) = match known.map(|(index, _)| index) {
                 Some(index) => {
                     glossary::begin_editing(&mut model, index);
-                    let Suggestion { source, target, .. } = one;
-                    let known = "Your glossary already has this term.";
+                    let known = match &model.entries[index] {
+                        part if is_part(part) => format!("“{}”", part.source.trim()),
+                        _ => "this term".to_owned(),
+                    };
                     let often = format!("You often write “{target}” for “{source}”.");
-                    (index, format!("{known} {often}"))
+                    (index, format!("Your glossary already has {known}. {often}"))
                 }
                 None => {
                     glossary::add_entry(&mut model, entry);
